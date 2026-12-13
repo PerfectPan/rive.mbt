@@ -4,6 +4,7 @@ pub struct InputInfo {
   name : String
   kind : String
   initial : Double
+  range : Array[Double]
 }
 
 ///|
@@ -20,6 +21,7 @@ priv struct Arc {
   flags : Int32
   duration : Double
   exit_time : Double
+  exit_source : Int32
   conditions : Array[Condition]
 }
 
@@ -27,6 +29,10 @@ priv struct Arc {
 priv struct State {
   kind : Int32
   clip : Int32
+  driver : Int32
+  speed : Double
+  reset : Bool
+  sources : Array[BlendSource]
   edges : Array[Arc]
 }
 
@@ -88,10 +94,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         59 => number(obj.props.get(141), 0)
         _ => 0.0
       }
-      m.inputs.push({ name: text(obj, 138), kind: tag, initial, })
+      m.inputs.push({ name: text(obj, 138), kind: tag, initial, range: [], })
     }
     57 => m.layers.push({ states: [], entry: -1, any: -1, })
-    61 | 62 | 63 | 64 => {
+    61 | 62 | 63 | 64 | 73 | 76 => {
       guard m.layers.last() is Some(layer) else {
         fail("missing state machine layer")
       }
@@ -101,9 +107,44 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       if kind == 62 {
         layer.any = layer.states.length()
       }
-      layer.states.push({ kind, clip: int_field(obj, 149, -1), edges: [], })
+      layer.states.push({
+        kind,
+        clip: int_field(obj, 149, -1),
+        driver: int_field(obj, 167, -1),
+        speed: number(obj.props.get(292), 1),
+        reset: (int_field(obj, 536, 0) & 2) != 0,
+        sources: [],
+        edges: [],
+      })
     }
-    65 => {
+    75 | 77 => {
+      guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
+        fail("blend source without state")
+      }
+      guard (state.kind == 73 && kind == 77) || (state.kind == 76 && kind == 75) else {
+        fail("blend source belongs to wrong state")
+      }
+      let source = int_field(obj, 298, 0)
+      if kind == 77 && source > 1 {
+        m.unsupported = "direct data binding"
+        return
+      }
+      let input = if kind == 77 && source == 0 {
+        int_field(obj, 168, -1)
+      } else {
+        -1
+      }
+      if kind == 77 && source == 0 && input < 0 {
+        fail("missing direct blend input")
+      }
+      let position = if kind == 75 {
+        number(obj.props.get(166), 0)
+      } else {
+        number(obj.props.get(297), 100)
+      }
+      state.sources.push({ clip: int_field(obj, 165, -1), input, position, })
+    }
+    65 | 78 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
         fail("transition without state")
       }
@@ -115,6 +156,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         flags: int_field(obj, 152, 0),
         duration: number(obj.props.get(158), 0),
         exit_time: number(obj.props.get(160), 0),
+        exit_source: int_field(obj, 171, -1),
         conditions: [],
       })
     }
@@ -199,7 +241,11 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
       if state.kind == 61 && state.clip >= nclips {
         fail("animation state references a missing timeline")
       }
+      state.validate_blend(m.inputs, nclips)
       for arc in state.edges {
+        if arc.exit_source >= state.sources.length() {
+          fail("invalid blend exit source")
+        }
         if arc.to < 0 || arc.to >= layer.states.length() {
           fail("invalid transition target")
         }
@@ -249,6 +295,8 @@ priv struct Cursor {
   mut previous : Int32
   mut previous_time : Double
   mut hold : Bool
+  mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
+  mut last_reset : Map[(Int32, Int32), @rive.RivValue]
 }
 
 ///|
@@ -261,6 +309,8 @@ fn Cursor::new(layer : Layer) -> Cursor {
     previous: -1,
     previous_time: 0,
     hold: false,
+    reset_pose: Map([]),
+    last_reset: Map([]),
   }
 }
 
@@ -278,7 +328,8 @@ fn Cursor::next(
   c : Cursor,
   layer : Layer,
   values : Array[Double],
-  seconds : Double,
+  state : State,
+  clips : Array[@rive.Clip],
 ) -> Arc? {
   for source in [layer.any, c.selected] {
     if source < 0 {
@@ -289,7 +340,12 @@ fn Cursor::next(
         continue
       }
       if (arc.flags & 4) != 0 &&
-        c.elapsed < arc_time(arc.exit_time, (arc.flags & 8) != 0, seconds) {
+        c.elapsed * state.speed.abs() <
+        arc_time(
+          arc.exit_time,
+          (arc.flags & 8) != 0,
+          state.length(clips, arc.exit_source),
+        ) {
         continue
       }
       if arc.conditions.iter().all(cond => cond.matches(values)) {
@@ -301,13 +357,7 @@ fn Cursor::next(
 }
 
 ///|
-fn Cursor::advance(
-  c : Cursor,
-  layer : Layer,
-  values : Array[Double],
-  clips : Array[@rive.Clip],
-  dt : Double,
-) -> Unit {
+fn Cursor::advance(c : Cursor, dt : Double) -> Unit {
   c.elapsed += dt
   c.progress += dt
   if !c.hold {
@@ -316,22 +366,30 @@ fn Cursor::advance(
   if c.progress >= c.duration {
     c.previous = -1
   }
-  // Resolve at most one edge at each input or clock event. A malformed
-  // unconditional cycle must never spin inside the caller's render loop.
+}
+
+///|
+fn Cursor::transition(
+  c : Cursor,
+  layer : Layer,
+  values : Array[Double],
+  clips : Array[@rive.Clip],
+) -> Bool {
   let state = layer.states[c.selected]
-  let seconds = match clips.get(state.clip) {
-    Some(clip) => clip.duration.to_double() / clip.fps.to_double()
-    None => 0.0
-  }
-  guard c.next(layer, values, seconds) is Some(arc) else { return }
+  guard c.next(layer, values, state, clips) is Some(arc) else { return false }
   if c.previous >= 0 && (arc.flags & 32) == 0 {
-    return
+    return false
   }
-  c.duration = arc_time(arc.duration, (arc.flags & 2) != 0, seconds)
-  c.previous = if c.duration > 0 { state.clip } else { -1 }
+  c.duration = arc_time(
+    arc.duration,
+    (arc.flags & 2) != 0,
+    state.length(clips, arc.exit_source),
+  )
+  c.previous = if c.duration > 0 { c.selected } else { -1 }
   c.previous_time = c.elapsed
   c.progress = 0.0
   c.hold = (arc.flags & 16) != 0
   c.elapsed = 0.0
   c.selected = arc.to
+  true
 }

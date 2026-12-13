@@ -5,7 +5,10 @@ pub struct Picture {
   /// Clip index per state-machine layer, or a single index for timeline playback.
   clips : Array[Int32]
   frames : Array[Double]
+  /// Combined timeline and state speed for each layer, including its sign.
+  rates : Array[Double]
   inputs : Array[Double]
+  contributions : Array[Contribution]
 }
 
 ///|
@@ -18,6 +21,9 @@ pub struct Player {
   priv clip : Int32
   priv mut clock : Double
   priv mut scrubbing : Bool
+  priv active_clips : Array[Int32]
+  priv active_frames : Array[Double]
+  priv contributions : Array[Contribution]
 }
 
 ///|
@@ -70,6 +76,9 @@ pub fn Movie::play(
     clip: selected,
     clock: 0.0,
     scrubbing: false,
+    active_clips: [],
+    active_frames: [],
+    contributions: [],
   }
   player.tick(0.0)
   player
@@ -77,17 +86,13 @@ pub fn Movie::play(
 
 ///|
 fn Player::tick(self : Player, dt : Double) -> Unit {
+  self.evaluate(Some(dt))
   if self.machine is Some(m) {
-    for i, layer in m.layers {
-      self.cursors[i].advance(layer, self.values, self.board.clips, dt)
-    }
     for i, input in m.inputs {
       if input.kind == "trigger" {
         self.values[i] = 0.0
       }
     }
-  } else {
-    self.clock += dt
   }
 }
 
@@ -117,6 +122,8 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     c.previous = -1
     c.progress = c.duration
   }
+  self.frame.pose.clear()
+  self.evaluate(None)
 }
 
 ///|
@@ -138,20 +145,40 @@ pub fn Player::input(
 }
 
 ///|
-fn frame_time(seconds : Double, clip : @rive.Clip, scrubbing : Bool) -> Double {
-  let n = clip.duration.to_double()
-  if n <= 0.0 {
-    return 0.0
+fn frame_time(
+  seconds : Double,
+  clip : @rive.Clip,
+  scrubbing : Bool,
+  multiplier : Double,
+) -> Double {
+  let start = clip.start_frame.to_double()
+  let end = clip.end_frame.to_double()
+  let span = end - start
+  if span <= 0 {
+    return start
   }
-  let pos = seconds * clip.fps.to_double()
-  if scrubbing && (pos - n).abs() < 0.0000001 {
-    return n
+  let rate = clip.speed * multiplier
+  let pos = seconds * clip.fps.to_double() * rate.abs()
+  let turns = (pos / span).floor()
+  let t = pos - turns * span
+  let f = if scrubbing && (pos - span).abs() < 0.0000001 {
+    span
+  } else {
+    match clip.loop_mode {
+      1 => t
+      2 => if turns % 2.0 >= 1.0 { span - t } else { t }
+      _ => pos.min(span)
+    }
   }
-  let t = pos - (pos / n).floor() * n
-  match clip.loop_mode {
-    1 => t
-    2 => if (pos / n).floor().to_int() % 2 == 1 { n - t } else { t }
-    _ => pos.min(n)
+  let result = if rate < 0.0 { end - f } else { start + f }
+  // Converting an exact frame to seconds and back can land one ULP below
+  // the intended integer. Never round ordinary playback across a keyframe.
+  if scrubbing && (result - result.round()).abs() < 1.0e-7 {
+    result.round()
+  } else if clip.quantize {
+    result.floor()
+  } else {
+    result
   }
 }
 
@@ -186,56 +213,104 @@ fn Frame::apply_clip(
   for track in c.tracks {
     if @rive.sample(track, at) is Some(value) {
       let k = (track.target, track.property)
-      if weight < 1.0 {
-        let previous = match f.pose.get(k) {
-          Some(v) => Some(v)
-          None => f.objects[track.target].props.get(track.property)
-        }
-        if previous is Some(old) {
-          f.pose[k] = crossfade(old, value, weight)
-          continue
+      f.pose[k] = if weight < 1.0 {
+        crossfade(f.value(track.target, track.property), value, weight)
+      } else {
+        value
+      }
+    }
+  }
+}
+
+///|
+fn Player::evaluate_layer(
+  self : Player,
+  layer : Layer,
+  cur : Cursor,
+  i : Int32,
+) -> (Int32, Double) {
+  let mut mix = 1.0
+  if layer.states.get(cur.previous) is Some(prev) && cur.duration > 0 {
+    ignore(self.paint_state(prev, cur.previous_time, 1.0, i, cur.last_reset))
+    mix = (cur.progress / cur.duration).clamp(min=0, max=1)
+  }
+  self.paint_state(
+    layer.states[cur.selected],
+    cur.elapsed,
+    mix,
+    i,
+    cur.reset_pose,
+  )
+}
+
+///|
+/// Blend sources are applied successively to the live pose. A second read
+/// of picture() must not accumulate the same contributions twice.
+fn Player::evaluate(self : Player, tick : Double?) -> Unit {
+  self.active_clips.clear()
+  self.active_frames.clear()
+  self.contributions.clear()
+  if self.machine is Some(m) {
+    for i, layer in m.layers {
+      let cur = self.cursors[i]
+      let before = self.contributions.length()
+      if tick is Some(dt) {
+        cur.advance(dt)
+      }
+      // The departing state applies once at its last frame. The new state
+      // can depend on that pose even for a zero-duration transition.
+      let mut result = self.evaluate_layer(layer, cur, i)
+      if tick is Some(_) {
+        // Some exporters route Entry through an empty blend. Resolve only
+        // bounded pass-through edges, never a graph cycle in an event loop.
+        for _ in 0..<16 {
+          if !cur.transition(layer, self.values, self.board.clips) {
+            break
+          }
+          self.contributions.truncate(before)
+          let state = layer.states[cur.selected]
+          self.enter_state(state, cur)
+          result = self.evaluate_layer(layer, cur, i)
+          if (state.kind != 73 && state.kind != 76) ||
+            !state.sources.is_empty() ||
+            cur.duration > 0 {
+            break
+          }
         }
       }
-      f.pose[k] = value
+      let (id, at) = result
+      self.active_clips.push(id)
+      self.active_frames.push(at)
     }
+  } else if self.board.clips.get(self.clip) is Some(c) {
+    if tick is Some(dt) {
+      self.clock += dt
+    }
+    let t = frame_time(self.clock, c, self.scrubbing, 1)
+    self.frame.apply_clip(c, t, 1)
+    self.active_clips.push(self.clip)
+    self.active_frames.push(t)
   }
 }
 
 ///|
 /// Produce a renderer-independent vector display list without advancing time.
 pub fn Player::picture(self : Player) -> Picture {
-  let f = self.frame
-  f.pose.clear()
-  let clips = []
-  let frames = []
-  let timelines = self.board.clips
-  if self.machine is Some(m) {
-    for i, layer in m.layers {
-      let cur = self.cursors[i]
-      let active = layer.states[cur.selected].clip
-      let mut mix = 1.0
-      if timelines.get(cur.previous) is Some(prior) && cur.duration > 0 {
-        f.apply_clip(prior, frame_time(cur.previous_time, prior, false), 1.0)
-        mix = (cur.progress / cur.duration).clamp(min=0, max=1)
+  {
+    draws: self.frame.display(),
+    clips: self.active_clips.copy(),
+    frames: self.active_frames.copy(),
+    rates: self.active_clips.mapi(fn(i, clip) {
+      guard self.board.clips.get(clip) is Some(c) else { return 0.0 }
+      if self.machine is Some(m) {
+        c.speed * m.layers[i].states[self.cursors[i].selected].speed
+      } else {
+        c.speed
       }
-      let at = match timelines.get(active) {
-        Some(c) => {
-          let t = frame_time(cur.elapsed, c, self.scrubbing)
-          f.apply_clip(c, t, mix)
-          t
-        }
-        None => 0.0
-      }
-      clips.push(active)
-      frames.push(at)
-    }
-  } else if timelines.get(self.clip) is Some(c) {
-    let t = frame_time(self.clock, c, self.scrubbing)
-    f.apply_clip(c, t, 1.0)
-    clips.push(self.clip)
-    frames.push(t)
+    }),
+    inputs: self.values.copy(),
+    contributions: self.contributions.copy(),
   }
-  { draws: f.display(), clips, frames, inputs: self.values.copy(), }
 }
 
 ///|

@@ -2,6 +2,8 @@
 package "PerfectPan/rive/bridge"
 
 // Values
+pub fn current(Handle) -> String
+
 pub fn describe(Handle) -> String
 
 pub fn load_rive(Bytes) -> Handle

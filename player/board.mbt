@@ -14,6 +14,10 @@ pub struct TimelineInfo {
   fps : Int32
   duration : Int32
   loop_mode : Int32
+  speed : Double
+  start_frame : Int32
+  end_frame : Int32
+  quantize : Bool
   tracks : Array[TrackInfo]
 }
 
@@ -37,6 +41,7 @@ pub struct BoardInfo {
   shapes : Int32
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
+  default_machine : Int32
   warnings : Array[String]
 }
 
@@ -89,6 +94,12 @@ fn board_from(
         machine.read(obj)
       }
     } else if components {
+      // Data binding directives attach to the previous object. They do not
+      // take component slots, even when the binding itself cannot run.
+      if obj.kind == 446 || obj.kind == 447 || obj.kind == 643 {
+        warnings.insert("DataBind")
+        continue
+      }
       objects.push(obj)
       match obj.kind {
         3 => {
@@ -183,7 +194,13 @@ fn board_from(
   }
   let timelines : Array[TimelineInfo] = []
   for c in clips {
-    guard c.fps > 0 && c.fps <= 10000 && c.duration >= 0 else {
+    guard c.fps > 0 &&
+      c.fps <= 10000 &&
+      c.duration >= 0 &&
+      c.start_frame >= 0 &&
+      c.end_frame >= c.start_frame &&
+      c.end_frame <= c.duration &&
+      c.speed.is_finite() else {
       fail("invalid animation clock")
     }
     let tracks : Array[TrackInfo] = []
@@ -207,6 +224,10 @@ fn board_from(
       fps: c.fps,
       duration: c.duration,
       loop_mode: c.loop_mode,
+      speed: c.speed,
+      start_frame: c.start_frame,
+      end_frame: c.end_frame,
+      quantize: c.quantize,
       tracks,
     })
   }
@@ -215,6 +236,7 @@ fn board_from(
     width,
     height,
     components: objects.length(),
+    default_machine: int_field(objects[0], 236, -1),
     shapes: shape_count,
     timelines,
     machines: machines.map(m => {

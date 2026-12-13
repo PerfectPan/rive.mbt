@@ -11,17 +11,36 @@ import { Movie } from "../web/runtime.mjs";
 const hash = JSON.parse(readFileSync(new URL("../test/upstream-hashes.json", import.meta.url)));
 const dir = process.argv[2];
 
+function sweep(values) {
+  return values.map((v) => ({ dt: .115, input: v == null ? undefined : [0, v] }));
+}
 const scenarios = {
   trim_path_linear: [{ clip: 0 }],
-  advance_blend_mode: [{ board: 2, clip: 0 }, { board: 3, clip: 1 }],
-  animation_reset_cases: [{ clip: 5 }, { board: 1, clip: 1 }],
+  advance_blend_mode: [{ board: 2, clip: 0 }, { board: 3, clip: 1 }, {
+    board: 3,
+    machine: 0,
+    steps: sweep([null, 0, 70, 34, 100, 2]),
+  }],
+  animation_reset_cases: [{ clip: 5 }, { board: 1, clip: 1 }, {
+    machine: 0,
+    steps: [{}, { dt: .22, input: [2, 1] }, { dt: .1, input: [3, 60] }, { dt: .1, input: [1, 1] }, {
+      dt: .1,
+      input: [3, 100],
+    }, { dt: .18, input: [0, 1] }],
+  }],
   ball_test: [{ board: 1, clip: 0 }, { board: 2, clip: 0 }],
-  blend_test: [{ clip: 1 }, { clip: 2 }, { clip: 3 }],
+  blend_test: [{ clip: 1 }, { clip: 2 }, { clip: 3 }, {
+    machine: 0,
+    steps: sweep([null, 0, 35, 60, 80, 35, 40, 85]),
+  }, { machine: 1, steps: sweep([null, 0, 35, 60, 80, 35, 40, 85, 0, 60, 90, 40, 5, 90]) }],
   circle_clips: [{ clip: 0 }],
   fix_rectangle: [{ clip: 0 }],
   light_switch: [{ machine: 0 }],
   multiple_state_machines: [{ machine: 0 }, { machine: 1 }],
-  oneshotblend: [{ clip: 0 }, { clip: 1 }],
+  oneshotblend: [{ clip: 0 }, { clip: 1 }, {
+    machine: 0,
+    steps: sweep([null, null, 0, 23, 50, 95, 100, 130, -20]),
+  }],
   shapetest: [{}],
   state_machine_transition: [{ clip: 0 }, { clip: 1 }],
   state_machine_triggers: [{ clip: 0 }],

@@ -20,6 +20,7 @@ pub struct BoardInfo {
   shapes : Int32
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
+  default_machine : Int32
   warnings : Array[String]
 }
 
@@ -33,6 +34,14 @@ pub struct ClipPath {
 pub struct Contour {
   segments : Array[Array[Double]]
   closed : Bool
+}
+
+#derive(@json.ToJson)
+pub struct Contribution {
+  layer : Int32
+  clip : Int32
+  weight : Double
+  frame : Double
 }
 
 #derive(@json.ToJson)
@@ -57,6 +66,7 @@ pub struct InputInfo {
   name : String
   kind : String
   initial : Double
+  range : Array[Double]
 }
 
 #derive(@json.ToJson)
@@ -112,7 +122,9 @@ pub struct Picture {
   draws : Array[Draw]
   clips : Array[Int32]
   frames : Array[Double]
+  rates : Array[Double]
   inputs : Array[Double]
+  contributions : Array[Contribution]
 }
 
 pub struct Player {
@@ -136,6 +148,10 @@ pub struct TimelineInfo {
   fps : Int32
   duration : Int32
   loop_mode : Int32
+  speed : Double
+  start_frame : Int32
+  end_frame : Int32
+  quantize : Bool
   tracks : Array[TrackInfo]
 }
 

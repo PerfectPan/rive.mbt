@@ -80,3 +80,12 @@ pub fn pointer(h : Handle, id : Int32, event : Int32) -> Bool {
   guard h.active is Some(p) else { return false }
   p.pointer(id, event)
 }
+
+///|
+/// Inspect without ticking. Some blend states intentionally accumulate on
+/// each clock event, including an explicit zero-second update.
+#export_name("currentRive")
+pub fn current(h : Handle) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  @json.to_json(p.picture()).stringify()
+}

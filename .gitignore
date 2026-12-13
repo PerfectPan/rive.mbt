@@ -26,3 +26,6 @@ temp/
 _build/
 .mooncakes/
 *.tmp
+
+# Reproducible preview assets
+/examples/radio.riv
