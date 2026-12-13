@@ -1,0 +1,126 @@
+// Writer for the original sample artwork. It only emits the v7 records used
+// below. The player accepts bytes, never this authoring representation.
+import { mkdirSync, writeFileSync } from "node:fs";
+
+const strings = new Set([4, 55, 138]);
+const colors = new Set([37, 38, 88]);
+const unsigned = new Set([5, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 67, 68,
+  69, 62, 117, 125, 141, 149, 151, 152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 196, 224, 225, 227, 228, 236, 298, 376, 536]);
+
+function encode(objects) {
+  const data = [82, 73, 86, 69, 7, 0, 0, 0];
+  function uint(n) {
+    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) throw Error("Invalid integer");
+    do {
+      const v = n & 127;
+      n >>>= 7;
+      data.push(n ? v | 128 : v);
+    } while (n);
+  }
+  const buf = Buffer.alloc(4);
+  for (const [kind, values] of objects) {
+    uint(kind);
+    for (const [k, value] of Object.entries(values)) {
+      if (value === undefined) continue;
+      const id = Number(k);
+      uint(id);
+      if (strings.has(id)) {
+        const s = new TextEncoder().encode(value);
+        uint(s.length);
+        data.push(...s);
+      } else if (unsigned.has(id)) uint(value);
+      else {
+        if (!Number.isFinite(value)) throw Error("Invalid property " + k);
+        if (colors.has(id)) buf.writeUInt32LE(value);
+        else buf.writeFloatLE(value);
+        data.push(...buf);
+      }
+    }
+    uint(0);
+  }
+  return Uint8Array.from(data);
+}
+
+export const rgb = (hex) => Number.parseInt(hex.length === 6 ? "ff" + hex : hex,16);
+
+export class Board {
+  records = [[23, {}]];
+  constructor(name, width, height) {
+    this.add(1, {4:name, 7:width, 8:height, 236:0});
+  }
+  add(type, props={}) {
+    this.records.push([type, props]);
+    return this.records.length - 2;
+  }
+  group(name,x=0,y=0,parent=0,props={}) {
+    return this.add(2,{4:name,5:parent,13:x,14:y,...props});
+  }
+  paint(parent, paint, stroke=0) {
+    const id = stroke ? this.add(24,{5:parent,47:stroke,48:1,49:1}) : this.add(20,{5:parent});
+    if (typeof paint === "string") return this.add(18,{5:id,37:rgb(paint)});
+    const [x,y,x2,y2,...colors] = paint;
+    const gradient = this.add(22,{5:id,42:x,33:y,34:x2,35:y2});
+    return colors.map((c,i)=>this.add(19,{5:gradient,38:rgb(c),39:i/(colors.length-1)}));
+  }
+  shape(parent,x,y,paint,type,props={},extra={}) {
+    const id=this.add(3,{5:parent,13:x,14:y,...extra});
+    const path=this.add(type,{5:id,...props});
+    return {id,path,color:this.paint(id,paint)};
+  }
+  oval(parent,x,y,w,h,paint,extra={}) {
+    return this.shape(parent,x,y,paint,4,{20:w,21:h},extra);
+  }
+  rect(parent,x,y,w,h,r,paint,extra={}) {
+    return this.shape(parent,x,y,paint,7,{20:w,21:h,31:r},extra);
+  }
+  // Each vertex is an endpoint or a cubic segment [cx1,cy1,cx2,cy2,x,y].
+  path(parent,paint,segments,stroke=0,extra={}) {
+    const id=this.add(3,{5:parent,...extra});
+    const path=this.add(16,{5:id,32:stroke?0:1});
+    const points=[];
+    for (let i=0;i<segments.length;i++){
+      const s=segments[i];
+      const [x,y]=s.slice(-2);
+      const point={24:x,25:y,5:path};
+      if (s.length===6){
+        const previous=points.at(-1);
+        previous[86]=Math.atan2(s[1]-previous[25],s[0]-previous[24]);
+        previous[87]=Math.hypot(s[0]-previous[24],s[1]-previous[25]);
+        point[84]=Math.atan2(s[3]-y,s[2]-x);
+        point[85]=Math.hypot(s[2]-x,s[3]-y);
+      }
+      if(!stroke && i && i===segments.length-1 && x===points[0][24] && y===points[0][25]){
+        Object.assign(points[0],point);
+      }else points.push(point);
+    }
+    for(const v of points)this.add(84 in v||86 in v?6:5,v);
+    return {id,path,color:this.paint(id,paint,stroke)};
+  }
+  trim(path, start, end, offset=0, mode=1) {
+    const paint=this.records[path.color+1][1][5];
+    return this.add(47,{5:paint,114:start,115:end,116:offset,117:mode});
+  }
+  clip(name, duration, tracks, loop=1, options={}) {
+    this.add(31,{55:name,56:60,57:duration,59:loop,...options});
+    const grouped = new Map();
+    for (const [id,prop,keys] of tracks) {
+      if(!grouped.has(id))grouped.set(id,[]);
+      grouped.get(id).push([prop,keys]);
+    }
+    for(const [id,entries] of grouped){
+      this.add(25,{51:id});
+      for(const [prop,keys]of entries){
+        this.add(26,{53:prop});
+        const color=prop===37||prop===38;
+        for(const [frame,value,mode=1,curve]of keys){
+          this.add(color?37:30,{67:frame,68:mode,69:curve,[color?88:70]:value});
+        }
+      }
+    }
+  }
+  bytes() { return encode(this.records); }
+  save(name) {
+    mkdirSync(new URL("../../examples/", import.meta.url), { recursive: true });
+    writeFileSync(new URL("../../examples/"+name+".riv",import.meta.url),this.bytes());
+  }
+}

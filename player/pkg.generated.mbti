@@ -104,6 +104,7 @@ pub struct Paint {
   axis : Array[Double]
   radial : Bool
   stops : Array[Stop]
+  paths : Array[Contour]?
 }
 
 #derive(@json.ToJson)

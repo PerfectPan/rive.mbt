@@ -12,6 +12,7 @@ const hash = JSON.parse(readFileSync(new URL("../test/upstream-hashes.json", imp
 const dir = process.argv[2];
 
 const scenarios = {
+  trim_path_linear: [{ clip: 0 }],
   advance_blend_mode: [{ board: 2, clip: 0 }, { board: 3, clip: 1 }],
   animation_reset_cases: [{ clip: 5 }, { board: 1, clip: 1 }],
   ball_test: [{ board: 1, clip: 0 }, { board: 2, clip: 0 }],

@@ -19,6 +19,9 @@ pub struct Paint {
   axis : Array[Double]
   radial : Bool
   stops : Array[Stop]
+  /// None shares the original outline. A trimmed stroke can be empty while
+  /// a fill on the very same shape still uses the entire outline.
+  paths : Array[Contour]?
 }
 
 ///|
@@ -40,7 +43,12 @@ pub struct Draw {
 }
 
 ///|
-fn Frame::paint(f : Frame, id : Int32, owner : Int32) -> Paint? {
+fn Frame::paint(
+  f : Frame,
+  id : Int32,
+  owner : Int32,
+  paths : Array[Contour],
+) -> Paint? {
   if f.num(id, 41, 1) == 0 {
     return None
   }
@@ -83,7 +91,32 @@ fn Frame::paint(f : Frame, id : Int32, owner : Int32) -> Paint? {
       } else {
         own
       }
+      let mut trimmed = None
+      for child in f.children[id] {
+        if f.objects[child].kind != 47 {
+          continue
+        }
+        let mode = int_field(f.objects[child], 117, 0)
+        if mode != 1 && mode != 2 {
+          continue
+        }
+        let before = match trimmed {
+          Some(contours) => contours
+          None => paths
+        }
+        trimmed = Some(
+          trim_contours(
+            before,
+            f.num(child, 114, 0),
+            f.num(child, 115, 0),
+            f.num(child, 116, 0),
+            mode,
+            !stroke,
+          ),
+        )
+      }
       return Some({
+        paths: trimmed,
         width,
         blend,
         cap: f.num(id, 48, 0).to_int(),
@@ -143,11 +176,18 @@ fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
   if opacity <= 0 {
     return None
   }
+  let paths = f.outline(id, identity())
+  if paths.is_empty() {
+    return None
+  }
   let paints : Array[Paint] = []
   let masks : Array[ClipPath] = []
   for child in f.children[id] {
     match f.objects[child].kind {
-      20 | 24 => if f.paint(child, id) is Some(paint) { paints.push(paint) }
+      20 | 24 =>
+        if f.paint(child, id, paths) is Some(paint) {
+          paints.push(paint)
+        }
       42 => {
         // The mask's outline is in artboard space. Even an invisible paint
         // may supply geometry for another shape's clipping path.
@@ -168,12 +208,7 @@ fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
   if paints.is_empty() {
     return None
   }
-  let paths = f.outline(id, identity())
-  if paths.is_empty() {
-    None
-  } else {
-    Some({ id, transform, opacity, paths, paints, masks, })
-  }
+  Some({ id, transform, opacity, paths, paints, masks, })
 }
 
 ///|

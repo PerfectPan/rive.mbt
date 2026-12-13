@@ -98,6 +98,12 @@ fn board_from(
             warnings.insert("BlendMode")
           }
         }
+        47 => {
+          let mode = int_field(obj, 117, 0)
+          if mode != 1 && mode != 2 {
+            warnings.insert("TrimPathMode")
+          }
+        }
         1
         | 2
         | 4

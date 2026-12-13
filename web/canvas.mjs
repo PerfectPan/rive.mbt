@@ -12,21 +12,19 @@ export function drawFrame(ctx, board, picture) {
   for (const shape of picture.draws) {
     const { a, b, c, d, x, y } = shape.transform;
     ctx.save();
-    for(const mask of shape.masks) {
-      trace(ctx,mask);
+    for (const mask of shape.masks) {
+      trace(ctx, mask.paths);
       ctx.clip(mask.evenodd ? "evenodd" : "nonzero");
     }
     ctx.transform(a, b, c, d, x, y);
-    trace(ctx,shape);
     for (const p of shape.paints) {
+      trace(ctx, p.paths ?? shape.paths);
       ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
       ctx.globalAlpha = shape.opacity * p.opacity;
       const style = brush(ctx, p);
       if (p.width > 0) {
         ctx.strokeStyle = style;
-        ctx.lineWidth = p.width;
-        ctx.lineCap = ["butt", "round", "square"][p.cap] ?? "butt";
-        ctx.lineJoin = ["miter", "round", "bevel"][p.join] ?? "miter";
+        strokeOptions(ctx, p);
         ctx.stroke();
       } else {
         ctx.fillStyle = style;
@@ -52,48 +50,73 @@ function brush(ctx, paint) {
   return gradient;
 }
 
-function trace(ctx,shape){
-    ctx.beginPath();
-    for (const { segments, closed } of shape.paths) {
-      if (!segments.length) continue;
-      ctx.moveTo(...segments[0]);
-      for (let i = 1; i < segments.length; i++) {
-        const v = segments[i];
-        if (v.length === 2) ctx.lineTo(...v);
-        else ctx.bezierCurveTo(...v);
-      }
-      if (closed) ctx.closePath();
+function trace(ctx, paths) {
+  ctx.beginPath();
+  for (const { segments, closed } of paths) {
+    if (!segments.length) continue;
+    ctx.moveTo(...segments[0]);
+    for (let i = 1; i < segments.length; i++) {
+      const v = segments[i];
+      if (v.length === 2) ctx.lineTo(...v);
+      else ctx.bezierCurveTo(...v);
     }
+    if (closed) ctx.closePath();
+  }
 }
 
-const blendModes={12:"lighter",14:"screen",15:"overlay",16:"darken",17:"lighten",18:"color-dodge",19:"color-burn",20:"hard-light",21:"soft-light",22:"difference",23:"exclusion",24:"multiply",25:"hue",26:"saturation",27:"color",28:"luminosity"};
+const blendModes = {
+  12: "lighter",
+  14: "screen",
+  15: "overlay",
+  16: "darken",
+  17: "lighten",
+  18: "color-dodge",
+  19: "color-burn",
+  20: "hard-light",
+  21: "soft-light",
+  22: "difference",
+  23: "exclusion",
+  24: "multiply",
+  25: "hue",
+  26: "saturation",
+  27: "color",
+  28: "luminosity",
+};
 
 // Pointer coordinates and draw paths must use the same artboard space.
 // Ignore higher layers without listeners so decorations do not hide a button.
 export function hit(ctx, picture, targets, x, y) {
-  for(let i=picture.draws.length-1; i>=0; i--){
-    const shape=picture.draws[i];
-    if(!targets.has(shape.id)||shape.id===0)continue;
-    if(!shape.masks.every(mask=>{
-      trace(ctx,mask);
-      return ctx.isPointInPath(x,y,mask.evenodd?"evenodd":"nonzero");
-    }))continue;
+  for (let i = picture.draws.length - 1; i >= 0; i--) {
+    const shape = picture.draws[i];
+    if (!targets.has(shape.id) || shape.id === 0) continue;
+    if (
+      !shape.masks.every((mask) => {
+        trace(ctx, mask.paths);
+        return ctx.isPointInPath(x, y, mask.evenodd ? "evenodd" : "nonzero");
+      })
+    ) continue;
     ctx.save();
-    const {a,b,c,d,x:tx,y:ty}=shape.transform;
-    ctx.setTransform(a,b,c,d,tx,ty);
-    trace(ctx,shape);
-    let found=false;
-    for(const paint of shape.paints){
-      if(paint.width>0) {
-        ctx.lineWidth=paint.width;
-        ctx.lineCap=["butt","round","square"][paint.cap]??"butt";
-        ctx.lineJoin=["miter","round","bevel"][paint.join]??"miter";
-        found=ctx.isPointInStroke(x,y);
-      }else found=ctx.isPointInPath(x,y,paint.evenodd?"evenodd":"nonzero");
-      if(found)break;
+    const { a, b, c, d, x: tx, y: ty } = shape.transform;
+    ctx.setTransform(a, b, c, d, tx, ty);
+    let found = false;
+    for (const paint of shape.paints) {
+      trace(ctx, paint.paths ?? shape.paths);
+      if (paint.width > 0) {
+        strokeOptions(ctx, paint);
+        found = ctx.isPointInStroke(x, y);
+      } else found = ctx.isPointInPath(x, y, paint.evenodd ? "evenodd" : "nonzero");
+      if (found) break;
     }
     ctx.restore();
-    if(found)return shape.id;
+    if (found) return shape.id;
   }
-  return targets.has(0)?0:-1;
+  return targets.has(0) ? 0 : -1;
+}
+
+function strokeOptions(ctx, paint) {
+  ctx.lineWidth = paint.width;
+  ctx.lineCap = ["butt", "round", "square"][paint.cap] ?? "butt";
+  ctx.lineJoin = ["miter", "round", "bevel"][paint.join] ?? "miter";
+  // Rive's canvas backend clips acute stroke joins sooner than Canvas2D's default.
+  ctx.miterLimit = 4;
 }
