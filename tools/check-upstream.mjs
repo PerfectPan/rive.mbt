@@ -54,8 +54,12 @@ const scenarios = {
   state_machine_triggers: [{ clip: 0 }],
   two_bone_ik: [{ clip: 0 }],
 };
+for (const [name, configs] of Object.entries(scenarios)) {
+  assert.ok(Object.hasOwn(hash, name), `Unpinned rendering scenario: ${name}.riv`);
+  assert.ok(configs.length > 0, `No rendering scenarios for ${name}.riv`);
+}
 const R = await official();
-let artboards = 0, frames = 0, worst = 0, largest = 0;
+let artboards = 0, comparedFiles = 0, frames = 0, worst = 0, largest = 0;
 for (const [name, digest] of Object.entries(hash)) {
   const file = name + ".riv";
   const data = dir ? readFileSync(join(dir, file)) : load(file);
@@ -72,10 +76,13 @@ for (const [name, digest] of Object.entries(hash)) {
     artboards++;
   }
   source.delete();
+  const before = frames;
   for (const config of scenarios[name] || []) {
     const steps = config.steps ?? [{}, { dt: .16 }, { dt: .1 }, { dt: .22 }, { dt: .55 }];
+    assert.ok(steps.length > 0, `Empty rendering scenario for ${file}`);
     if (name === "light_switch") steps[2].input = [0, 0];
     const result = await compare(data, { ...config, steps });
+    assert.equal(result.length, steps.length, `Missing rendered frames for ${file}`);
     for (const [i, s] of result.entries()) {
       assert.ok(s.mean < .12 && s.fraction < .003, JSON.stringify({ file, ...config, i, ...s }));
       worst = Math.max(s.mean, worst);
@@ -90,13 +97,15 @@ for (const [name, digest] of Object.entries(hash)) {
     assert.deepEqual(m.picture(.25).inputs, [0]);
     assert.deepEqual(m.picture().clips, [0]);
   }
-  console.log(file, scenarios[name] ? "metadata + selected frames" : "metadata only");
+  if (frames > before) comparedFiles++;
+  console.log(file, frames > before ? "metadata + selected frames" : "metadata only");
 }
+assert.ok(comparedFiles >= 18 && frames >= 180, `Reduced rendering coverage: ${comparedFiles} files, ${frames} frames`);
 console.log(
   JSON.stringify({
     files: Object.keys(hash).length,
     artboards,
-    comparedFiles: Object.keys(scenarios).length,
+    comparedFiles,
     frames,
     meanMax: worst,
     above8Max: largest,
