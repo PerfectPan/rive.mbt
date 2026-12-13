@@ -1,0 +1,17 @@
+{
+  "name": "rive-mbt-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "fixtures": "node tools/prepare-upstream.mjs",
+    "test": "npm run fixtures && node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "1.2.1",
+    "@rive-app/canvas-advanced": "2.59.0"
+  }
+}
