@@ -1,0 +1,26 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "PerfectPan/rive/bridge"
+
+// Values
+pub fn describe(Handle) -> String
+
+pub fn load_rive(Bytes) -> Handle
+
+pub fn pointer(Handle, Int32, Int32) -> Bool
+
+pub fn render(Handle, Double, Bool) -> String
+
+pub fn select_player(Handle, Int32, Int32, Int32) -> String
+
+pub fn set_value(Handle, Int32, Double) -> String
+
+// Errors
+
+// Types and methods
+pub struct Handle {
+  // private fields
+}
+
+// Type aliases
+
+// Traits

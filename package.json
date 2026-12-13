@@ -8,8 +8,10 @@
   },
   "scripts": {
     "fixtures": "node tools/prepare-upstream.mjs",
-    "test": "npm run fixtures && moon check --target js --deny-warn && moon test --target js && node --test test/*.test.mjs",
-    "test:native": "node tools/test-native.mjs"
+    "test": "npm run fixtures && moon check --target js --deny-warn && moon test --target js && npm run build && node --test test/*.test.mjs",
+    "test:native": "node tools/test-native.mjs",
+    "build": "moon build bridge --target js --release",
+    "test:upstream": "npm run fixtures && npm run build && node tools/check-upstream.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
