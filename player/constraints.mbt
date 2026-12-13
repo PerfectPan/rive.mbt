@@ -687,14 +687,20 @@ fn build_constraints(
 ///|
 /// Solve all valid constraints in precomputed topological order into a fresh
 /// world-transform map (artboard content space) without mutating `f.pose`.
-fn Frame::solve_constraints(f : Frame) -> Map[Int32, Matrix] {
-  let worlds : Map[Int32, Matrix] = Map([])
+fn Frame::solve_constraints(
+  f : Frame,
+  worlds~ : Map[Int32, Matrix] = Map([]),
+) -> Map[Int32, Matrix] {
   if f.constraints.is_empty() {
     return worlds
   }
   for step in f.constraints {
     let owner = step.owner
-    worlds[owner] = parent_world_of(f, owner, worlds).concat(f.transform(owner))
+    if !worlds.contains(owner) {
+      worlds[owner] = parent_world_of(f, owner, worlds).concat(
+        f.transform(owner),
+      )
+    }
     for spec in step.constraints {
       match spec.kind {
         81 => apply_ik_constraint(f, spec.id, spec.target, spec.bones, worlds)

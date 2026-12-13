@@ -22,13 +22,19 @@ fn empty_draw_order() -> DrawOrderPlan {
 
 ///|
 fn is_drawable_kind(kind : Int32) -> Bool {
-  kind == 3 || kind == 92 || kind == 100 || kind == 134
+  kind == 3 ||
+  kind == 92 ||
+  kind == 100 ||
+  kind == 134 ||
+  kind == 409 ||
+  kind == 451 ||
+  kind == 452
 }
 
 ///|
 fn is_clip_source_kind(kind : Int32) -> Bool {
   match kind {
-    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 => true
+    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 409 | 451 | 452 => true
     _ => false
   }
 }
@@ -68,6 +74,21 @@ fn build_draw_order(
     }
   }
 
+  if has_layout_nodes(objects) {
+    // Layout containers paint behind their contents. Use postorder for the
+    // front-to-back list so a draw rule can still move a whole container.
+    drawables.clear()
+    fn collect(owner : Int32) -> Unit {
+      for child in children[owner] {
+        collect(child)
+        if is_drawable_kind(objects[child].kind) {
+          id_to_slot[child] = drawables.length()
+          drawables.push(child)
+        }
+      }
+    }
+    collect(0)
+  }
   let flattened_rules : Map[Int32, Int32] = Map([])
   if !component_rules.is_empty() {
     for d in drawables {

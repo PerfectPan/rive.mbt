@@ -123,7 +123,11 @@ fn Frame::path_vertex(f : Frame, id : Int32) -> Vertex {
 }
 
 ///|
-fn Frame::vertices(f : Frame, id : Int32) -> Array[Vertex] {
+fn Frame::vertices(
+  f : Frame,
+  id : Int32,
+  path_sizes? : Map[Int32, (Double, Double)],
+) -> Array[Vertex] {
   let kind = f.objects[id].kind
   if kind == 16 {
     let nodes = []
@@ -135,8 +139,14 @@ fn Frame::vertices(f : Frame, id : Int32) -> Array[Vertex] {
     }
     return rounded(nodes)
   }
-  let w = f.num(id, 20, 0)
-  let h = f.num(id, 21, 0)
+  let (w, h) = match path_sizes {
+    Some(m) =>
+      match m.get(id) {
+        Some(sz) => sz
+        None => (f.num(id, 20, 0), f.num(id, 21, 0))
+      }
+    None => (f.num(id, 20, 0), f.num(id, 21, 0))
+  }
   let x = -w * f.num(id, 123, 0.5)
   let y = -h * f.num(id, 124, 0.5)
   let right = x + w

@@ -1,9 +1,19 @@
 ///|
-/// Maximum nesting depth and expanded instance count enforced before allocation.
+/// Maximum nesting depth, hard expanded instance cap, and linear expansion
+/// multiplier enforced before allocation. Legitimate wide layout grids with
+/// many declared nested components stay under the hard cap, while small-file
+/// exponential DAG bombs (e.g. 10-layer binary DAG: 18 edges -> 1022 instances)
+/// are rejected by `max(BASE, reachable_decl_edges * RATIO)`.
 const MAX_NESTED_DEPTH : Int32 = 16
 
 ///|
-const MAX_NESTED_INSTANCES : Int32 = 256
+const MAX_NESTED_INSTANCES_BASE : Int32 = 256
+
+///|
+const MAX_NESTED_INSTANCES_HARD : Int32 = 4096
+
+///|
+const MAX_NESTED_EXPANSION_RATIO : Int32 = 32
 
 ///|
 priv enum NestedAnimKind {
@@ -88,7 +98,7 @@ fn extract_nested(
   let specs : Array[NestedSpec] = []
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if obj.kind != 92 {
+    if obj.kind != 92 && obj.kind != 451 && obj.kind != 452 {
       continue
     }
     if obj.props.contains(582) {
@@ -285,8 +295,8 @@ fn validate_nesting(
       guard depth + height <= MAX_NESTED_DEPTH else {
         fail("nested artboard depth limit exceeded")
       }
-      guard sub_total < MAX_NESTED_INSTANCES &&
-        total <= MAX_NESTED_INSTANCES - 1 - sub_total else {
+      guard sub_total < MAX_NESTED_INSTANCES_HARD &&
+        total <= MAX_NESTED_INSTANCES_HARD - 1 - sub_total else {
         fail("nested artboard instance limit exceeded")
       }
       total += 1 + sub_total
@@ -295,8 +305,39 @@ fn validate_nesting(
     memo[board_idx] = Some((total, height))
     (total, height)
   }
+  fn count_reachable_decl_edges(root : Int32) -> Int32 {
+    let seen : Array[Bool] = Array::make(count, false)
+    let stack : Array[Int32] = [root]
+    seen[root] = true
+    let mut edges = 0
+    while !stack.is_empty() {
+      let cur = stack.unsafe_pop()
+      let nested_list = boards[cur].nested
+      edges += nested_list.length()
+      for spec in nested_list {
+        let target = spec.artboard_id
+        if target >= 0 && target < count && !seen[target] {
+          seen[target] = true
+          stack.push(target)
+        }
+      }
+    }
+    edges
+  }
   for i in 0..<count {
-    ignore(dfs(i, 0))
+    let (total, _) = dfs(i, 0)
+    if total > MAX_NESTED_INSTANCES_BASE {
+      let decl_edges = count_reachable_decl_edges(i)
+      let linear_cap = if decl_edges >
+        MAX_NESTED_INSTANCES_HARD / MAX_NESTED_EXPANSION_RATIO {
+        MAX_NESTED_INSTANCES_HARD
+      } else {
+        (decl_edges * MAX_NESTED_EXPANSION_RATIO).max(MAX_NESTED_INSTANCES_BASE)
+      }
+      guard total <= linear_cap else {
+        fail("nested artboard instance limit exceeded")
+      }
+    }
   }
   for i in 0..<count {
     let host = boards[i]
@@ -386,7 +427,7 @@ fn build_nested_instances(
     guard depth < MAX_NESTED_DEPTH else {
       fail("nested artboard depth limit exceeded")
     }
-    guard budget.val < MAX_NESTED_INSTANCES else {
+    guard budget.val < MAX_NESTED_INSTANCES_HARD else {
       fail("nested artboard instance limit exceeded")
     }
     budget.val += 1
@@ -1105,6 +1146,98 @@ fn clip_rect(w : Double, h : Double, m : Matrix) -> ClipPath {
 }
 
 ///|
+fn display_nested_host(
+  f : Frame,
+  id : Int32,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  content_transform : Matrix,
+  board_alpha : Double,
+  effective_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  out : Array[Draw],
+  bones_out : Array[Bone],
+  layouts_out : Array[LayoutBox],
+) -> Unit {
+  let kind = f.objects[id].kind
+  guard nested_by_id.get(id) is Some(idx) else { return }
+  let inst = nested[idx]
+  let (nested_world, nested_alpha) = f.world_with(
+    id, content_transform, overrides,
+  )
+  let combined_alpha = board_alpha * nested_alpha
+  if combined_alpha <= 0.0 {
+    return
+  }
+  let child_masks = f.ancestor_masks(
+    id, content_transform, effective_masks, overrides,
+  )
+  let child_origin = if inst.spec.origin_override >= 0 {
+    let oid = inst.spec.origin_override
+    Some((f.num(oid, 1040, 0), f.num(oid, 1041, 0)))
+  } else {
+    None
+  }
+  let (ox, oy) = match child_origin {
+    Some(pair) => pair
+    None => (inst.frame.num(0, 11, 0), inst.frame.num(0, 12, 0))
+  }
+  let mut child_transform = nested_world
+  let mut child_size : (Double, Double)? = None
+  if kind == 452 {
+    if layout.nested_sizes.get(id) is Some((sw, sh)) {
+      child_size = Some((sw, sh))
+      child_transform = nested_world.concat({
+        ..identity(),
+        x: ox * sw,
+        y: oy * sh,
+      })
+    }
+  } else if kind == 451 {
+    let parent_id = int_field(f.objects[id], 5, 0)
+    let fit = f.num(id, 538, 0.0).to_int()
+    let ax = f.num(id, 644, 0.0)
+    let ay = f.num(id, 645, 0.0)
+    let cw = inst.frame.num(0, 7, 0.0)
+    let ch = inst.frame.num(0, 8, 0.0)
+    let (pw, ph) = match layout.boxes.get(parent_id) {
+      Some((_, _, bw, bh)) => (bw, bh)
+      None => (cw, ch)
+    }
+    if fit == 7 {
+      child_size = Some((pw, ph))
+      child_transform = nested_world.concat({
+        ..identity(),
+        x: ox * pw,
+        y: oy * ph,
+      })
+    } else {
+      let align_m = compute_leaf_alignment(fit, ax, ay, pw, ph, cw, ch)
+      child_transform = nested_world
+        .concat(align_m)
+        .concat({ ..identity(), x: ox * cw, y: oy * ch, })
+    }
+  }
+  display_artboard(
+    inst.frame,
+    inst.nested,
+    inst.nested_by_id,
+    child_transform,
+    combined_alpha,
+    child_masks,
+    false,
+    child_origin,
+    out,
+    bones_out,
+    media=inst.board.media,
+    order=inst.board.order,
+    size_override?=child_size,
+    layouts_out~,
+  )
+}
+
+///|
 fn display_artboard(
   f : Frame,
   nested : Array[NestedInstance],
@@ -1118,13 +1251,17 @@ fn display_artboard(
   bones_out : Array[Bone],
   media~ : Media = empty_media(),
   order~ : DrawOrderPlan = empty_draw_order(),
+  size_override? : (Double, Double),
+  layouts_out~ : Array[LayoutBox] = [],
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
   if board_alpha <= 0.0 {
     return
   }
-  let w = f.num(0, 7, 0)
-  let h = f.num(0, 8, 0)
+  let (w, h) = match size_override {
+    Some(sz) => sz
+    None => (f.num(0, 7, 0), f.num(0, 8, 0))
+  }
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (f.num(0, 11, 0), f.num(0, 12, 0))
@@ -1139,86 +1276,99 @@ fn display_artboard(
   } else {
     parent_transform
   }
-  let overrides = f.solve_constraints()
+  let layout = f.solve_layout(w, h, nested, nested_by_id)
+  let overrides = f.solve_constraints(worlds=layout.transforms)
   f.collect_bones(content_transform, board_alpha, overrides, bones_out)
+  if !layout.boxes.is_empty() {
+    for id in 1..<f.objects.length() {
+      let k = f.objects[id].kind
+      if (k == 409 || k == 452) && !layout.hidden.contains(id) {
+        if layout.boxes.get(id) is Some((_, _, bw, bh)) {
+          let (world_m, _) = f.world_with(id, content_transform, overrides)
+          layouts_out.push({
+            id: if is_root {
+              id
+            } else {
+              -1
+            },
+            name: text(f.objects[id], 4),
+            x: world_m.x,
+            y: world_m.y,
+            width: bw,
+            height: bh,
+          })
+        }
+      }
+    }
+  }
   let effective_masks = parent_masks.copy()
   if !is_root && f.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
-  if f.draw_with(
+  let bg_draw = if size_override is Some(_) {
+    f.layout_draw_with(
+      0, w, h, bg_transform, board_alpha, effective_masks, is_root, overrides,
+    )
+  } else {
+    f.draw_with(
       0, bg_transform, board_alpha, effective_masks, is_root, overrides,
     )
-    is Some(bg) {
+  }
+  if bg_draw is Some(bg) {
     out.push(bg)
   }
   for id in f.ordered_drawables(order) {
-    let kind = f.objects[id].kind
-    if kind == 3 {
-      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
-        continue
-      }
-      if f.draw_with(
-          id, content_transform, board_alpha, effective_masks, is_root, overrides,
+    if layout.hidden.contains(id) || (int_field(f.objects[id], 129, 0) & 1) != 0 {
+      continue
+    }
+    let masks = f.layout_masks(
+      id, content_transform, effective_masks, overrides, layout,
+    )
+    let draw = match f.objects[id].kind {
+      3 =>
+        f.draw_with(
+          id,
+          content_transform,
+          board_alpha,
+          masks,
+          is_root,
+          overrides,
+          path_sizes=layout.path_sizes,
         )
-        is Some(draw) {
-        out.push(draw)
-      }
-    } else if kind == 134 {
-      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
-        continue
-      }
-      if f.text_draw_with(
-          id, content_transform, board_alpha, effective_masks, is_root, overrides,
+      100 =>
+        f.image_draw(
+          id, content_transform, board_alpha, masks, is_root, media, overrides,
         )
-        is Some(draw) {
-        out.push(draw)
-      }
-    } else if kind == 100 {
-      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
-        continue
-      }
-      if f.image_draw(
-          id, content_transform, board_alpha, effective_masks, is_root, media, overrides,
+      134 =>
+        f.text_draw_with(
+          id,
+          content_transform,
+          board_alpha,
+          masks,
+          is_root,
+          overrides,
+          layout_slot?=layout.text_slots.get(id),
         )
-        is Some(draw) {
-        out.push(draw)
+      409 => {
+        let (bw, bh) = match layout.boxes.get(id) {
+          Some((_, _, bw, bh)) => (bw, bh)
+          None => (f.num(id, 7, 0.0), f.num(id, 8, 0.0))
+        }
+        f.layout_draw_with(
+          id, bw, bh, content_transform, board_alpha, masks, is_root, overrides,
+        )
       }
-    } else if kind == 92 {
-      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
-        continue
-      }
-      guard nested_by_id.get(id) is Some(idx) else { continue }
-      let inst = nested[idx]
-      let (nested_world, nested_alpha) = f.world_with(
-        id, content_transform, overrides,
-      )
-      let combined_alpha = board_alpha * nested_alpha
-      if combined_alpha <= 0.0 {
-        continue
-      }
-      let child_masks = f.ancestor_masks(
-        id, content_transform, effective_masks, overrides,
-      )
-      let child_origin = if inst.spec.origin_override >= 0 {
-        let oid = inst.spec.origin_override
-        Some((f.num(oid, 1040, 0), f.num(oid, 1041, 0)))
-      } else {
+      92 | 451 | 452 => {
+        display_nested_host(
+          f, id, nested, nested_by_id, content_transform, board_alpha, masks, overrides,
+          layout, out, bones_out, layouts_out,
+        )
         None
       }
-      display_artboard(
-        inst.frame,
-        inst.nested,
-        inst.nested_by_id,
-        nested_world,
-        combined_alpha,
-        child_masks,
-        false,
-        child_origin,
-        out,
-        bones_out,
-        media=inst.board.media,
-        order=inst.board.order,
-      )
+      _ => None
+    }
+    if draw is Some(item) {
+      out.push(item)
     }
   }
 }

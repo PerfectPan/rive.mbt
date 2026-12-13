@@ -3,6 +3,7 @@
 pub struct Picture {
   draws : Array[Draw]
   bones : Array[Bone]
+  layouts : Array[LayoutBox]
   /// Clip index per state-machine layer, or a single index for timeline playback.
   clips : Array[Int32]
   frames : Array[Double]
@@ -500,6 +501,7 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
 pub fn Player::picture(self : Player) -> Picture {
   let draws : Array[Draw] = []
   let bones : Array[Bone] = []
+  let layouts : Array[LayoutBox] = []
   display_artboard(
     self.frame,
     self.nested,
@@ -513,10 +515,12 @@ pub fn Player::picture(self : Player) -> Picture {
     bones,
     media=self.board.media,
     order=self.board.order,
+    layouts_out=layouts,
   )
   {
     draws,
     bones,
+    layouts,
     clips: self.active_clips.copy(),
     frames: self.active_frames.copy(),
     rates: self.active_clips.mapi(fn(i, clip) {

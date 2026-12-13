@@ -139,6 +139,16 @@ pub struct InputInfo {
 }
 
 #derive(@json.ToJson)
+pub struct LayoutBox {
+  id : Int32
+  name : String
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+#derive(@json.ToJson)
 pub struct Listener {
   target : Int32
   event : Int32
@@ -200,6 +210,7 @@ pub struct Paint {
 pub struct Picture {
   draws : Array[Draw]
   bones : Array[Bone]
+  layouts : Array[LayoutBox]
   clips : Array[Int32]
   frames : Array[Double]
   rates : Array[Double]

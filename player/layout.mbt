@@ -1,0 +1,1661 @@
+///|
+/// Publicly observable resolved layout box for a LayoutComponent (409) in root
+/// artboard space. Coordinates match `worldTransform().decompose()` (top-left).
+#derive(ToJson)
+pub struct LayoutBox {
+  id : Int32
+  name : String
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+///|
+/// Per-frame solved layout state for one artboard frame. Computed cleanly from
+/// the current pose so repeated `picture()` reads never accumulate state.
+priv struct LayoutSolution {
+  /// Local slot (x, y, width, height) relative to parent content space.
+  boxes : Map[Int32, (Double, Double, Double, Double)]
+  /// Artboard transform overrides for layout-controlled components (409 / 452).
+  /// Merged with IK overrides so world transforms are shared consistently.
+  transforms : Map[Int32, Matrix]
+  /// Components collapsed by `display: none` (including their subtrees).
+  hidden : Set[Int32]
+  /// Resolved box size (width, height) passed down to NestedArtboardLayout (452).
+  nested_sizes : Map[Int32, (Double, Double)]
+  /// Resolved inner content size (w, h, w_scale, h_scale) for Text inside LayoutComponent.
+  text_slots : Map[Int32, (Double, Double, Int32, Int32)]
+  /// Propagated (width, height) for ParametricPath children (4/7/8/51/52) inside LayoutComponent.
+  path_sizes : Map[Int32, (Double, Double)]
+  /// Per-frame memo for `measure_container_hug` so deep Hug trees stay linear O(N).
+  hug_memo : Map[Int32, (Double, Double)]
+}
+
+///|
+fn empty_layout_solution() -> LayoutSolution {
+  {
+    boxes: Map([]),
+    transforms: Map([]),
+    hidden: Set([]),
+    nested_sizes: Map([]),
+    text_slots: Map([]),
+    path_sizes: Map([]),
+    hug_memo: Map([]),
+  }
+}
+
+///|
+priv struct LayoutStyle {
+  display_none : Bool
+  position_type : Int32 // 0=static, 1=relative, 2=absolute
+  flex_direction : Int32 // 0=col, 1=col-rev, 2=row, 3=row-rev
+  direction : Int32 // 0=inherit, 1=ltr, 2=rtl
+  flex_wrap : Int32 // 0=nowrap, 1=wrap, 2=wrap-rev
+  alignment_type : Int32 // 0..11 LayoutAlignmentType
+  w_scale : Int32 // 0=fixed, 1=fill, 2=hug
+  h_scale : Int32
+  w_units : Int32 // 0=undef, 1=point, 2=percent, 3=auto
+  h_units : Int32
+  min_w : Double
+  max_w : Double
+  min_h : Double
+  max_h : Double
+  min_w_units : Int32
+  max_w_units : Int32
+  min_h_units : Int32
+  max_h_units : Int32
+  gap_h : Double
+  gap_v : Double
+  gap_h_units : Int32
+  gap_v_units : Int32
+  pad_l : Double
+  pad_r : Double
+  pad_t : Double
+  pad_b : Double
+  pad_l_units : Int32
+  pad_r_units : Int32
+  pad_t_units : Int32
+  pad_b_units : Int32
+  mar_l : Double
+  mar_r : Double
+  mar_t : Double
+  mar_b : Double
+  mar_l_units : Int32
+  mar_r_units : Int32
+  mar_t_units : Int32
+  mar_b_units : Int32
+  bor_l : Double
+  bor_r : Double
+  bor_t : Double
+  bor_b : Double
+  bor_l_units : Int32
+  bor_r_units : Int32
+  bor_t_units : Int32
+  bor_b_units : Int32
+  pos_l : Double
+  pos_r : Double
+  pos_t : Double
+  pos_b : Double
+  pos_l_units : Int32
+  pos_r_units : Int32
+  pos_t_units : Int32
+  pos_b_units : Int32
+  flex_basis : Double
+  flex_basis_units : Int32
+  aspect_ratio : Double
+  intrinsically_sized : Bool
+  link_corner_radius : Bool
+  radius_tl : Double
+  radius_tr : Double
+  radius_bl : Double
+  radius_br : Double
+}
+
+///|
+fn default_layout_style() -> LayoutStyle {
+  {
+    display_none: false,
+    position_type: 1,
+    flex_direction: 2,
+    direction: 0,
+    flex_wrap: 0,
+    alignment_type: 0,
+    w_scale: 0,
+    h_scale: 0,
+    w_units: 1,
+    h_units: 1,
+    min_w: 0.0,
+    max_w: 0.0,
+    min_h: 0.0,
+    max_h: 0.0,
+    min_w_units: 0,
+    max_w_units: 0,
+    min_h_units: 0,
+    max_h_units: 0,
+    gap_h: 0.0,
+    gap_v: 0.0,
+    gap_h_units: 0,
+    gap_v_units: 0,
+    pad_l: 0.0,
+    pad_r: 0.0,
+    pad_t: 0.0,
+    pad_b: 0.0,
+    pad_l_units: 0,
+    pad_r_units: 0,
+    pad_t_units: 0,
+    pad_b_units: 0,
+    mar_l: 0.0,
+    mar_r: 0.0,
+    mar_t: 0.0,
+    mar_b: 0.0,
+    mar_l_units: 0,
+    mar_r_units: 0,
+    mar_t_units: 0,
+    mar_b_units: 0,
+    bor_l: 0.0,
+    bor_r: 0.0,
+    bor_t: 0.0,
+    bor_b: 0.0,
+    bor_l_units: 0,
+    bor_r_units: 0,
+    bor_t_units: 0,
+    bor_b_units: 0,
+    pos_l: 0.0,
+    pos_r: 0.0,
+    pos_t: 0.0,
+    pos_b: 0.0,
+    pos_l_units: 0,
+    pos_r_units: 0,
+    pos_t_units: 0,
+    pos_b_units: 0,
+    flex_basis: 0.0,
+    flex_basis_units: 3,
+    aspect_ratio: 0.0,
+    intrinsically_sized: false,
+    link_corner_radius: true,
+    radius_tl: 0.0,
+    radius_tr: 0.0,
+    radius_bl: 0.0,
+    radius_br: 0.0,
+  }
+}
+
+///|
+fn Frame::style_id_of(f : Frame, id : Int32) -> Int32 {
+  let sid = int_field(f.objects[id], 494, -1)
+  if f.objects.get(sid) is Some(obj) && obj.kind == 420 {
+    return sid
+  }
+  for child in f.children[id] {
+    if f.objects[child].kind == 420 {
+      return child
+    }
+  }
+  -1
+}
+
+///|
+fn Frame::read_layout_style(f : Frame, id : Int32) -> LayoutStyle {
+  let sid = f.style_id_of(id)
+  if sid < 0 {
+    return default_layout_style()
+  }
+  {
+    display_none: f.num(sid, 596, 0.0).to_int() == 1,
+    position_type: f.num(sid, 597, 1.0).to_int(),
+    flex_direction: f.num(sid, 598, 2.0).to_int(),
+    direction: f.num(sid, 599, 0.0).to_int(),
+    flex_wrap: f.num(sid, 604, 0.0).to_int(),
+    alignment_type: f.num(sid, 632, 0.0).to_int(),
+    w_scale: f.num(sid, 655, 0.0).to_int(),
+    h_scale: f.num(sid, 656, 0.0).to_int(),
+    w_units: f.num(sid, 607, 1.0).to_int(),
+    h_units: f.num(sid, 608, 1.0).to_int(),
+    min_w: f.num(sid, 502, 0.0),
+    max_w: f.num(sid, 500, 0.0),
+    min_h: f.num(sid, 503, 0.0),
+    max_h: f.num(sid, 501, 0.0),
+    min_w_units: f.num(sid, 627, 0.0).to_int(),
+    max_w_units: f.num(sid, 629, 0.0).to_int(),
+    min_h_units: f.num(sid, 628, 0.0).to_int(),
+    max_h_units: f.num(sid, 630, 0.0).to_int(),
+    gap_h: f.num(sid, 498, 0.0),
+    gap_v: f.num(sid, 499, 0.0),
+    gap_h_units: f.num(sid, 625, 0.0).to_int(),
+    gap_v_units: f.num(sid, 626, 0.0).to_int(),
+    pad_l: f.num(sid, 512, 0.0),
+    pad_r: f.num(sid, 513, 0.0),
+    pad_t: f.num(sid, 514, 0.0),
+    pad_b: f.num(sid, 515, 0.0),
+    pad_l_units: f.num(sid, 617, 0.0).to_int(),
+    pad_r_units: f.num(sid, 618, 0.0).to_int(),
+    pad_t_units: f.num(sid, 619, 0.0).to_int(),
+    pad_b_units: f.num(sid, 620, 0.0).to_int(),
+    mar_l: f.num(sid, 508, 0.0),
+    mar_r: f.num(sid, 509, 0.0),
+    mar_t: f.num(sid, 510, 0.0),
+    mar_b: f.num(sid, 511, 0.0),
+    mar_l_units: f.num(sid, 613, 0.0).to_int(),
+    mar_r_units: f.num(sid, 614, 0.0).to_int(),
+    mar_t_units: f.num(sid, 615, 0.0).to_int(),
+    mar_b_units: f.num(sid, 616, 0.0).to_int(),
+    bor_l: f.num(sid, 504, 0.0),
+    bor_r: f.num(sid, 505, 0.0),
+    bor_t: f.num(sid, 506, 0.0),
+    bor_b: f.num(sid, 507, 0.0),
+    bor_l_units: f.num(sid, 609, 0.0).to_int(),
+    bor_r_units: f.num(sid, 610, 0.0).to_int(),
+    bor_t_units: f.num(sid, 611, 0.0).to_int(),
+    bor_b_units: f.num(sid, 612, 0.0).to_int(),
+    pos_l: f.num(sid, 516, 0.0),
+    pos_r: f.num(sid, 517, 0.0),
+    pos_t: f.num(sid, 518, 0.0),
+    pos_b: f.num(sid, 519, 0.0),
+    pos_l_units: f.num(sid, 621, 0.0).to_int(),
+    pos_r_units: f.num(sid, 622, 0.0).to_int(),
+    pos_t_units: f.num(sid, 623, 0.0).to_int(),
+    pos_b_units: f.num(sid, 624, 0.0).to_int(),
+    flex_basis: f.num(sid, 523, 0.0),
+    flex_basis_units: f.num(sid, 705, 3.0).to_int(),
+    aspect_ratio: f.num(sid, 524, 0.0),
+    intrinsically_sized: f.num(sid, 606, 0.0) != 0.0,
+    link_corner_radius: f.num(sid, 639, 1.0) != 0.0,
+    radius_tl: f.num(sid, 640, 0.0),
+    radius_tr: f.num(sid, 641, 0.0),
+    radius_bl: f.num(sid, 642, 0.0),
+    radius_br: f.num(sid, 643, 0.0),
+  }
+}
+
+///|
+fn is_layout_provider_kind(kind : Int32) -> Bool {
+  kind == 409 || kind == 452
+}
+
+///|
+fn has_layout_nodes(objects : Array[@rive.RivObject]) -> Bool {
+  for i in 1..<objects.length() {
+    let k = objects[i].kind
+    if k == 409 || k == 451 || k == 452 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Emit honest warnings for unsupported layout features (Grid, Stack, Scroll).
+fn validate_layout_warnings(
+  objects : Array[@rive.RivObject],
+  warnings : Set[String],
+) -> Unit {
+  for obj in objects {
+    if obj.kind == 420 {
+      let ltype = int_field(obj, 1059, 0)
+      if ltype == 1 {
+        warnings.insert("LayoutGrid")
+      } else if ltype == 2 {
+        warnings.insert("LayoutStack")
+      } else if ltype > 2 {
+        warnings.insert("LayoutType")
+      }
+      if int_field(obj, 605, 0) == 2 {
+        warnings.insert("LayoutScroll")
+      }
+    }
+  }
+}
+
+///|
+fn mark_subtree_hidden(f : Frame, id : Int32, hidden : Set[Int32]) -> Unit {
+  hidden.insert(id)
+  for child in f.children[id] {
+    mark_subtree_hidden(f, child, hidden)
+  }
+}
+
+///|
+/// Collect direct layout providers under `container_id`, descending through
+/// transparent `Node (2)` wrappers just like Rive's `forEachLayoutProvider`.
+fn collect_layout_children(
+  f : Frame,
+  container_id : Int32,
+  out : Array[Int32],
+) -> Unit {
+  for child in f.children[container_id] {
+    let k = f.objects[child].kind
+    if is_layout_provider_kind(k) {
+      out.push(child)
+    } else if k == 2 {
+      collect_layout_children(f, child, out)
+    }
+  }
+}
+
+///|
+fn resolve_unit(val : Double, units : Int32, basis : Double) -> Double {
+  match units {
+    1 => val
+    2 => basis * val / 100.0
+    _ => 0.0
+  }
+}
+
+///|
+fn resolve_optional_unit(
+  val : Double,
+  units : Int32,
+  basis : Double,
+) -> Double? {
+  match units {
+    1 => Some(val)
+    2 => Some(basis * val / 100.0)
+    _ => None
+  }
+}
+
+///|
+/// Map Rive LayoutAlignmentType (0..11) + main-axis orientation to
+/// `(main_distribute, cross_align)` where:
+/// main: 0=start, 1=center, 2=end, 3=spaceBetween
+/// cross: 0=start, 1=center, 2=end
+fn container_alignment(align_type : Int32, is_row : Bool) -> (Int32, Int32) {
+  match align_type {
+    9 => (3, 0)
+    10 => (3, 1)
+    11 => (3, 2)
+    _ => {
+      let horiz = match align_type {
+        0 | 3 | 6 => 0
+        1 | 4 | 7 => 1
+        _ => 2
+      }
+      let vert = match align_type {
+        0 | 1 | 2 => 0
+        3 | 4 | 5 => 1
+        _ => 2
+      }
+      if is_row {
+        (horiz, vert)
+      } else {
+        (vert, horiz)
+      }
+    }
+  }
+}
+
+///|
+fn clamp_min_max(
+  val : Double,
+  min_v : Double,
+  min_u : Int32,
+  max_v : Double,
+  max_u : Int32,
+  basis : Double,
+) -> Double {
+  let mut out = val
+  if resolve_optional_unit(max_v, max_u, basis) is Some(hi) && hi >= 0.0 {
+    if out > hi {
+      out = hi
+    }
+  }
+  if resolve_optional_unit(min_v, min_u, basis) is Some(lo) && lo > 0.0 {
+    if out < lo {
+      out = lo
+    }
+  }
+  out.max(0.0)
+}
+
+///|
+/// Effective sizing specification for a child node (409 or 452).
+priv struct ChildSpec {
+  id : Int32
+  style : LayoutStyle
+  is_nested_layout : Bool
+  w_val : Double
+  h_val : Double
+  w_units : Int32
+  h_units : Int32
+  w_scale : Int32
+  h_scale : Int32
+  frac_w : Double
+  frac_h : Double
+  mar_l : Double
+  mar_r : Double
+  mar_t : Double
+  mar_b : Double
+  is_ltr : Bool
+}
+
+///|
+fn read_child_spec(
+  f : Frame,
+  id : Int32,
+  parent_w : Double,
+  parent_h : Double,
+  parent_is_ltr : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+) -> ChildSpec {
+  let obj = f.objects[id]
+  let is_nested_layout = obj.kind == 452
+  if is_nested_layout {
+    let base_style = match nested_by_id.get(id) {
+      Some(idx) => nested[idx].frame.read_layout_style(0)
+      None => default_layout_style()
+    }
+    let child_w_default = match nested_by_id.get(id) {
+      Some(idx) => nested[idx].frame.num(0, 7, 0.0)
+      None => 0.0
+    }
+    let child_h_default = match nested_by_id.get(id) {
+      Some(idx) => nested[idx].frame.num(0, 8, 0.0)
+      None => 0.0
+    }
+    let iw = f.num(id, 663, -1.0)
+    let ih = f.num(id, 664, -1.0)
+    let w_val = if iw >= 0.0 { iw } else { child_w_default }
+    let h_val = if ih >= 0.0 { ih } else { child_h_default }
+    let w_units = if obj.props.contains(665) {
+      f.num(id, 665, 1.0).to_int()
+    } else {
+      base_style.w_units
+    }
+    let h_units = if obj.props.contains(666) {
+      f.num(id, 666, 1.0).to_int()
+    } else {
+      base_style.h_units
+    }
+    let w_scale = if obj.props.contains(667) {
+      f.num(id, 667, 0.0).to_int()
+    } else {
+      base_style.w_scale
+    }
+    let h_scale = if obj.props.contains(668) {
+      f.num(id, 668, 0.0).to_int()
+    } else {
+      base_style.h_scale
+    }
+    let mar_start = resolve_unit(
+      base_style.mar_l,
+      base_style.mar_l_units,
+      parent_w,
+    )
+    let mar_end = resolve_unit(
+      base_style.mar_r,
+      base_style.mar_r_units,
+      parent_w,
+    )
+    let (mar_l, mar_r) = if parent_is_ltr {
+      (mar_start, mar_end)
+    } else {
+      (mar_end, mar_start)
+    }
+    let mar_t = resolve_unit(base_style.mar_t, base_style.mar_t_units, parent_h)
+    let mar_b = resolve_unit(base_style.mar_b, base_style.mar_b_units, parent_h)
+    return {
+      id,
+      style: base_style,
+      is_nested_layout: true,
+      w_val,
+      h_val,
+      w_units,
+      h_units,
+      w_scale,
+      h_scale,
+      frac_w: 1.0,
+      frac_h: 1.0,
+      mar_l,
+      mar_r,
+      mar_t,
+      mar_b,
+      is_ltr: match base_style.direction {
+        2 => false
+        1 => true
+        _ => parent_is_ltr
+      },
+    }
+  }
+  let style = f.read_layout_style(id)
+  let mar_start = resolve_unit(style.mar_l, style.mar_l_units, parent_w)
+  let mar_end = resolve_unit(style.mar_r, style.mar_r_units, parent_w)
+  let (mar_l, mar_r) = if parent_is_ltr {
+    (mar_start, mar_end)
+  } else {
+    (mar_end, mar_start)
+  }
+  let mar_t = resolve_unit(style.mar_t, style.mar_t_units, parent_h)
+  let mar_b = resolve_unit(style.mar_b, style.mar_b_units, parent_h)
+  let is_ltr = match style.direction {
+    2 => false
+    1 => true
+    _ => parent_is_ltr
+  }
+  {
+    id,
+    style,
+    is_nested_layout: false,
+    w_val: f.num(id, 7, 0.0).max(0.0),
+    h_val: f.num(id, 8, 0.0).max(0.0),
+    w_units: style.w_units,
+    h_units: style.h_units,
+    w_scale: style.w_scale,
+    h_scale: style.h_scale,
+    frac_w: f.num(id, 706, 1.0).max(0.0),
+    frac_h: f.num(id, 707, 1.0).max(0.0),
+    mar_l,
+    mar_r,
+    mar_t,
+    mar_b,
+    is_ltr,
+  }
+}
+
+///|
+fn effective_axis_unit(
+  scale : Int32,
+  stored_units : Int32,
+  is_absolute : Bool,
+  is_legacy_hug : Bool,
+) -> Int32 {
+  if is_absolute && scale != 2 {
+    return stored_units
+  }
+  if scale != 0 {
+    return 3 // Auto
+  }
+  if stored_units == 1 || stored_units == 2 {
+    return stored_units
+  }
+  if is_legacy_hug {
+    3
+  } else {
+    1
+  }
+}
+
+///|
+fn estimate_text_intrinsic(f : Frame, text_id : Int32) -> (Double, Double) {
+  let sizing = f.num(text_id, 284, 0.0).to_int()
+  let authored_w = f.num(text_id, 285, 0.0).max(0.0)
+  let authored_h = f.num(text_id, 286, 0.0).max(0.0)
+  if sizing == 2 && authored_w > 0.0 && authored_h > 0.0 {
+    return (authored_w, authored_h)
+  }
+  let mut first_style = -1
+  for child in f.children[text_id] {
+    if is_text_style_kind(f.objects[child].kind) {
+      first_style = child
+      break
+    }
+  }
+  let para_spacing = f.num(text_id, 371, 0.0).max(0.0)
+  let mut max_line_w = 0.0
+  let mut cur_line_w = 0.0
+  let mut cur_line_h = 0.0
+  let mut total_h = 0.0
+  let mut has_text = false
+
+  fn char_advance(
+    ch : Char,
+    font_size : Double,
+    letter_spacing : Double,
+  ) -> Double {
+    let cp = ch.to_int()
+    let ratio = if cp == 0x20 {
+      0.32
+    } else if (cp >= 0x2E80 && cp <= 0x9FFF) ||
+      (cp >= 0xAC00 && cp <= 0xD7AF) ||
+      (cp >= 0xFF00 && cp <= 0xFFEF) {
+      1.0
+    } else {
+      0.58
+    }
+    font_size * ratio + letter_spacing
+  }
+
+  for child in f.children[text_id] {
+    if f.objects[child].kind != 135 {
+      continue
+    }
+    let content = f.str(child, 268, "")
+    if content.is_empty() {
+      continue
+    }
+    has_text = true
+    let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
+    let sid = if raw_style <= 2147483647U {
+      let cand = raw_style.reinterpret_as_int()
+      if f.objects.get(cand) is Some(sobj) && is_text_style_kind(sobj.kind) {
+        cand
+      } else {
+        first_style
+      }
+    } else {
+      first_style
+    }
+    let font_size = if sid >= 0 { f.num(sid, 274, 12.0).max(1.0) } else { 12.0 }
+    let raw_lh = if sid >= 0 { f.num(sid, 370, -1.0) } else { -1.0 }
+    let line_h = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
+    let letter_spacing = if sid >= 0 { f.num(sid, 390, 0.0) } else { 0.0 }
+    if line_h > cur_line_h {
+      cur_line_h = line_h
+    }
+    let chars = content.to_array()
+    let len = chars.length()
+    let mut i = 0
+    while i < len {
+      let ch = chars[i]
+      if ch == '\r' || ch == '\n' {
+        if cur_line_w > max_line_w {
+          max_line_w = cur_line_w
+        }
+        total_h += cur_line_h + para_spacing
+        cur_line_w = 0.0
+        cur_line_h = line_h
+        if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
+          i += 2
+        } else {
+          i += 1
+        }
+      } else if ch == '\u{2028}' {
+        if cur_line_w > max_line_w {
+          max_line_w = cur_line_w
+        }
+        total_h += cur_line_h
+        cur_line_w = 0.0
+        cur_line_h = line_h
+        i += 1
+      } else {
+        cur_line_w += char_advance(ch, font_size, letter_spacing)
+        i += 1
+      }
+    }
+  }
+  if !has_text {
+    return (authored_w, authored_h)
+  }
+  if cur_line_w > max_line_w {
+    max_line_w = cur_line_w
+  }
+  total_h += cur_line_h
+  if sizing == 1 && authored_w > 0.0 {
+    let wrapped_lines = (max_line_w / authored_w).ceil().max(1.0)
+    let est_h = (total_h * wrapped_lines).max(authored_h)
+    return (authored_w, est_h)
+  }
+  (max_line_w.max(authored_w), total_h.max(authored_h))
+}
+
+///|
+fn measure_leaf_intrinsic(f : Frame, id : Int32) -> (Double, Double) {
+  let mut max_w = 0.0
+  let mut max_h = 0.0
+  for child in f.children[id] {
+    let k = f.objects[child].kind
+    if k == 134 {
+      let (tw, th) = estimate_text_intrinsic(f, child)
+      if tw > max_w {
+        max_w = tw
+      }
+      if th > max_h {
+        max_h = th
+      }
+    } else if k == 3 {
+      for sub in f.children[child] {
+        let sk = f.objects[sub].kind
+        if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
+          let sw = f.num(sub, 20, 0.0).max(0.0)
+          let sh = f.num(sub, 21, 0.0).max(0.0)
+          if sw > max_w {
+            max_w = sw
+          }
+          if sh > max_h {
+            max_h = sh
+          }
+        }
+      }
+    }
+  }
+  (max_w, max_h)
+}
+
+///|
+/// Measure intrinsic (hug) size of a layout container when one or both axes are
+/// auto/hug. Returns `(width, height)` including container padding and border.
+fn measure_container_hug(
+  f : Frame,
+  id : Int32,
+  avail_w : Double,
+  avail_h : Double,
+  parent_is_ltr : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  sol : LayoutSolution,
+  depth : Int32,
+) -> (Double, Double) {
+  if sol.hug_memo.get(id) is Some(cached) {
+    return cached
+  }
+  if depth > 48 {
+    return (0.0, 0.0)
+  }
+  let style = f.read_layout_style(id)
+  if style.display_none {
+    sol.hug_memo[id] = (0.0, 0.0)
+    return (0.0, 0.0)
+  }
+  let is_ltr = match style.direction {
+    2 => false
+    1 => true
+    _ => parent_is_ltr
+  }
+  let pad_h = resolve_unit(style.pad_l, style.pad_l_units, avail_w) +
+    resolve_unit(style.pad_r, style.pad_r_units, avail_w) +
+    resolve_unit(style.bor_l, style.bor_l_units, avail_w) +
+    resolve_unit(style.bor_r, style.bor_r_units, avail_w)
+  let pad_v = resolve_unit(style.pad_t, style.pad_t_units, avail_h) +
+    resolve_unit(style.pad_b, style.pad_b_units, avail_h) +
+    resolve_unit(style.bor_t, style.bor_t_units, avail_h) +
+    resolve_unit(style.bor_b, style.bor_b_units, avail_h)
+  let child_ids : Array[Int32] = []
+  collect_layout_children(f, id, child_ids)
+  if child_ids.is_empty() {
+    let (lw, lh) = measure_leaf_intrinsic(f, id)
+    let res = (lw + pad_h, lh + pad_v)
+    sol.hug_memo[id] = res
+    return res
+  }
+  let is_row = style.flex_direction == 2 || style.flex_direction == 3
+  let gap_h = resolve_unit(style.gap_h, style.gap_h_units, avail_w)
+  let gap_v = resolve_unit(style.gap_v, style.gap_v_units, avail_h)
+  let main_gap = if is_row { gap_h } else { gap_v }
+  let inner_w = (avail_w - pad_h).max(0.0)
+  let inner_h = (avail_h - pad_v).max(0.0)
+  let mut sum_main = 0.0
+  let mut max_cross = 0.0
+  let mut count = 0
+  for cid in child_ids {
+    let spec = read_child_spec(
+      f, cid, inner_w, inner_h, is_ltr, nested, nested_by_id,
+    )
+    if spec.style.display_none || spec.style.position_type == 2 {
+      continue
+    }
+    let (cw, ch) = resolve_child_base_size(
+      f,
+      spec,
+      inner_w,
+      inner_h,
+      nested,
+      nested_by_id,
+      sol,
+      depth + 1,
+    )
+    let outer_w = cw + spec.mar_l + spec.mar_r
+    let outer_h = ch + spec.mar_t + spec.mar_b
+    if is_row {
+      if count > 0 {
+        sum_main += main_gap
+      }
+      sum_main += outer_w
+      if outer_h > max_cross {
+        max_cross = outer_h
+      }
+    } else {
+      if count > 0 {
+        sum_main += main_gap
+      }
+      sum_main += outer_h
+      if outer_w > max_cross {
+        max_cross = outer_w
+      }
+    }
+    count += 1
+  }
+  let res = if is_row {
+    (sum_main + pad_h, max_cross + pad_v)
+  } else {
+    (max_cross + pad_h, sum_main + pad_v)
+  }
+  sol.hug_memo[id] = res
+  res
+}
+
+///|
+fn resolve_child_base_size(
+  f : Frame,
+  spec : ChildSpec,
+  parent_inner_w : Double,
+  parent_inner_h : Double,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  sol : LayoutSolution,
+  depth : Int32,
+) -> (Double, Double) {
+  let is_abs = spec.style.position_type == 2
+  let is_legacy_hug = !spec.is_nested_layout &&
+    spec.w_scale == 0 &&
+    spec.h_scale == 0 &&
+    spec.style.intrinsically_sized
+  let wu = effective_axis_unit(
+    spec.w_scale,
+    spec.w_units,
+    is_abs,
+    is_legacy_hug,
+  )
+  let hu = effective_axis_unit(
+    spec.h_scale,
+    spec.h_units,
+    is_abs,
+    is_legacy_hug,
+  )
+  let mut w_opt = resolve_optional_unit(spec.w_val, wu, parent_inner_w)
+  let mut h_opt = resolve_optional_unit(spec.h_val, hu, parent_inner_h)
+  if (w_opt is None || h_opt is None) && !spec.is_nested_layout {
+    let (hw, hh) = measure_container_hug(
+      f,
+      spec.id,
+      parent_inner_w,
+      parent_inner_h,
+      spec.is_ltr,
+      nested,
+      nested_by_id,
+      sol,
+      depth + 1,
+    )
+    if w_opt is None {
+      w_opt = Some(hw)
+    }
+    if h_opt is None {
+      h_opt = Some(hh)
+    }
+  }
+  let mut w = match w_opt {
+    Some(v) => v
+    None => spec.w_val
+  }
+  let mut h = match h_opt {
+    Some(v) => v
+    None => spec.h_val
+  }
+  if spec.style.aspect_ratio > 0.0 {
+    if w > 0.0 && h == 0.0 {
+      h = w / spec.style.aspect_ratio
+    } else if h > 0.0 && w == 0.0 {
+      w = h * spec.style.aspect_ratio
+    }
+  }
+  w = clamp_min_max(
+    w,
+    spec.style.min_w,
+    spec.style.min_w_units,
+    spec.style.max_w,
+    spec.style.max_w_units,
+    parent_inner_w,
+  )
+  h = clamp_min_max(
+    h,
+    spec.style.min_h,
+    spec.style.min_h_units,
+    spec.style.max_h,
+    spec.style.max_h_units,
+    parent_inner_h,
+  )
+  (w, h)
+}
+
+///|
+priv struct FlexItem {
+  spec : ChildSpec
+  mut main_size : Double
+  cross_size : Double
+  main_mar_start : Double
+  main_mar_end : Double
+  cross_mar_start : Double
+  cross_mar_end : Double
+  grow : Double
+  shrink : Double
+  fill_cross : Bool
+  min_main : Double
+  max_main : Double
+  min_cross : Double
+  max_cross : Double
+}
+
+///|
+priv struct FlexLine {
+  items : Array[FlexItem]
+  mut cross_size : Double
+}
+
+///|
+fn solve_container_layout(
+  f : Frame,
+  id : Int32,
+  box_w : Double,
+  box_h : Double,
+  parent_is_ltr : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  sol : LayoutSolution,
+  depth : Int32,
+) -> Unit {
+  if depth > 48 {
+    return
+  }
+  let style = f.read_layout_style(id)
+  let is_ltr = match style.direction {
+    2 => false
+    1 => true
+    _ => parent_is_ltr
+  }
+  let pad_start = resolve_unit(style.pad_l, style.pad_l_units, box_w)
+  let pad_end = resolve_unit(style.pad_r, style.pad_r_units, box_w)
+  let (pad_l, pad_r) = if is_ltr {
+    (pad_start, pad_end)
+  } else {
+    (pad_end, pad_start)
+  }
+  let pad_t = resolve_unit(style.pad_t, style.pad_t_units, box_h)
+  let pad_b = resolve_unit(style.pad_b, style.pad_b_units, box_h)
+
+  let bor_start = resolve_unit(style.bor_l, style.bor_l_units, box_w)
+  let bor_end = resolve_unit(style.bor_r, style.bor_r_units, box_w)
+  let (bor_l, bor_r) = if is_ltr {
+    (bor_start, bor_end)
+  } else {
+    (bor_end, bor_start)
+  }
+  let bor_t = resolve_unit(style.bor_t, style.bor_t_units, box_h)
+  let bor_b = resolve_unit(style.bor_b, style.bor_b_units, box_h)
+
+  let content_x = bor_l + pad_l
+  let content_y = bor_t + pad_t
+  let inner_w = (box_w - pad_l - pad_r - bor_l - bor_r).max(0.0)
+  let inner_h = (box_h - pad_t - pad_b - bor_t - bor_b).max(0.0)
+
+  // Propagate container size to direct Shape ParametricPath (4/7/8/51/52) and
+  // Text (134) children inside a LayoutComponent (409). Plain Node (2) groups
+  // act as content-sizing barriers, and root Artboard (0) never overrides free shapes.
+  if id != 0 {
+    for child in f.children[id] {
+      let ck = f.objects[child].kind
+      if ck == 134 {
+        sol.text_slots[child] = (inner_w, inner_h, style.w_scale, style.h_scale)
+      } else if ck == 3 {
+        for sub in f.children[child] {
+          let sk = f.objects[sub].kind
+          if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
+            sol.path_sizes[sub] = (box_w, box_h)
+          }
+        }
+      }
+    }
+  }
+
+  let child_ids : Array[Int32] = []
+  collect_layout_children(f, id, child_ids)
+  if child_ids.is_empty() {
+    return
+  }
+
+  let is_row = style.flex_direction == 2 || style.flex_direction == 3
+  let is_reverse = style.flex_direction == 1 || style.flex_direction == 3
+  // In a horizontal container, RTL reverses the visual main axis direction.
+  let main_reversed = if is_row { is_reverse != !is_ltr } else { is_reverse }
+  let gap_h = resolve_unit(style.gap_h, style.gap_h_units, box_w)
+  let gap_v = resolve_unit(style.gap_v, style.gap_v_units, box_h)
+  let main_gap = if is_row { gap_h } else { gap_v }
+  let cross_gap = if is_row { gap_v } else { gap_h }
+  let avail_main = if is_row { inner_w } else { inner_h }
+  let avail_cross = if is_row { inner_h } else { inner_w }
+  let (main_dist, cross_align) = container_alignment(
+    style.alignment_type,
+    is_row,
+  )
+
+  let flow_items : Array[FlexItem] = []
+  let abs_specs : Array[ChildSpec] = []
+
+  for cid in child_ids {
+    let spec = read_child_spec(
+      f, cid, inner_w, inner_h, is_ltr, nested, nested_by_id,
+    )
+    if spec.style.display_none {
+      mark_subtree_hidden(f, cid, sol.hidden)
+      continue
+    }
+    if spec.style.position_type == 2 {
+      abs_specs.push(spec)
+      continue
+    }
+    let (base_w, base_h) = resolve_child_base_size(
+      f,
+      spec,
+      inner_w,
+      inner_h,
+      nested,
+      nested_by_id,
+      sol,
+      depth + 1,
+    )
+    let fill_main = if is_row { spec.w_scale == 1 } else { spec.h_scale == 1 }
+    let fill_cross = if is_row { spec.h_scale == 1 } else { spec.w_scale == 1 }
+    let frac_main = if is_row { spec.frac_w } else { spec.frac_h }
+    let grow = if fill_main { frac_main } else { 0.0 }
+    let shrink = if fill_main { frac_main } else { 0.0 }
+
+    let basis_opt = if fill_main {
+      resolve_optional_unit(
+        spec.style.flex_basis,
+        spec.style.flex_basis_units,
+        avail_main,
+      )
+    } else {
+      None
+    }
+    let raw_main = match basis_opt {
+      Some(b) => b.max(0.0)
+      None => if fill_main { 0.0 } else if is_row { base_w } else { base_h }
+    }
+    let raw_cross = if is_row { base_h } else { base_w }
+    let min_main = match
+      resolve_optional_unit(
+        if is_row {
+          spec.style.min_w
+        } else {
+          spec.style.min_h
+        },
+        if is_row {
+          spec.style.min_w_units
+        } else {
+          spec.style.min_h_units
+        },
+        avail_main,
+      ) {
+      Some(v) => v.max(0.0)
+      None => 0.0
+    }
+    let max_main = match
+      resolve_optional_unit(
+        if is_row {
+          spec.style.max_w
+        } else {
+          spec.style.max_h
+        },
+        if is_row {
+          spec.style.max_w_units
+        } else {
+          spec.style.max_h_units
+        },
+        avail_main,
+      ) {
+      Some(v) if v >= 0.0 => v
+      _ => 1.0e15
+    }
+    let min_cross = match
+      resolve_optional_unit(
+        if is_row {
+          spec.style.min_h
+        } else {
+          spec.style.min_w
+        },
+        if is_row {
+          spec.style.min_h_units
+        } else {
+          spec.style.min_w_units
+        },
+        avail_cross,
+      ) {
+      Some(v) => v.max(0.0)
+      None => 0.0
+    }
+    let max_cross = match
+      resolve_optional_unit(
+        if is_row {
+          spec.style.max_h
+        } else {
+          spec.style.max_w
+        },
+        if is_row {
+          spec.style.max_h_units
+        } else {
+          spec.style.max_w_units
+        },
+        avail_cross,
+      ) {
+      Some(v) if v >= 0.0 => v
+      _ => 1.0e15
+    }
+    let main_size = raw_main.max(min_main).min(max_main)
+    let cross_size = raw_cross.max(min_cross).min(max_cross)
+    let (main_mar_start, main_mar_end, cross_mar_start, cross_mar_end) = if is_row {
+      (spec.mar_l, spec.mar_r, spec.mar_t, spec.mar_b)
+    } else {
+      (spec.mar_t, spec.mar_b, spec.mar_l, spec.mar_r)
+    }
+    flow_items.push({
+      spec,
+      main_size,
+      cross_size,
+      main_mar_start,
+      main_mar_end,
+      cross_mar_start,
+      cross_mar_end,
+      grow,
+      shrink,
+      fill_cross,
+      min_main,
+      max_main,
+      min_cross,
+      max_cross,
+    })
+  }
+
+  // Partition flow items into lines.
+  let lines : Array[FlexLine] = []
+  let can_wrap = style.flex_wrap == 1 || style.flex_wrap == 2
+  if !flow_items.is_empty() {
+    let mut cur : Array[FlexItem] = []
+    let mut cur_main = 0.0
+    for item in flow_items {
+      let outer_main = item.main_size + item.main_mar_start + item.main_mar_end
+      let add_gap = if cur.is_empty() { 0.0 } else { main_gap }
+      if can_wrap &&
+        !cur.is_empty() &&
+        cur_main + add_gap + outer_main > avail_main + 0.0001 {
+        lines.push({ items: cur, cross_size: 0.0, })
+        cur = [item]
+        cur_main = outer_main
+      } else {
+        cur.push(item)
+        cur_main += add_gap + outer_main
+      }
+    }
+    if !cur.is_empty() {
+      lines.push({ items: cur, cross_size: 0.0, })
+    }
+  }
+
+  // Resolve flex grow / shrink per line and compute line cross sizes.
+  let single_line = lines.length() == 1
+  for line in lines {
+    let n = line.items.length()
+    let mut used_main = main_gap * (n - 1).to_double().max(0.0)
+    let mut total_grow = 0.0
+    let mut total_shrink = 0.0
+    for item in line.items {
+      used_main += item.main_size + item.main_mar_start + item.main_mar_end
+      total_grow += item.grow
+      total_shrink += item.shrink
+    }
+    let free_main = avail_main - used_main
+    if free_main > 0.0 && total_grow > 0.0 {
+      for item in line.items {
+        if item.grow > 0.0 {
+          let next = item.main_size + free_main * (item.grow / total_grow)
+          item.main_size = next.max(item.min_main).min(item.max_main)
+        }
+      }
+    } else if free_main < 0.0 && total_shrink > 0.0 {
+      for item in line.items {
+        if item.shrink > 0.0 {
+          let next = item.main_size + free_main * (item.shrink / total_shrink)
+          item.main_size = next.max(item.min_main).min(item.max_main)
+        }
+      }
+    }
+    let mut max_cross = 0.0
+    let mut has_fill_cross = false
+    for item in line.items {
+      if item.fill_cross {
+        has_fill_cross = true
+      }
+      let outer_cross = item.cross_size +
+        item.cross_mar_start +
+        item.cross_mar_end
+      if outer_cross > max_cross {
+        max_cross = outer_cross
+      }
+    }
+    line.cross_size = if single_line && !can_wrap {
+      avail_cross
+    } else if single_line &&
+      max_cross < avail_cross &&
+      (cross_align != 0 || has_fill_cross) {
+      avail_cross
+    } else {
+      max_cross
+    }
+  }
+
+  // Compute total cross span of all lines for multi-line cross alignment.
+  let mut total_lines_cross = cross_gap *
+    (lines.length() - 1).to_double().max(0.0)
+  for line in lines {
+    total_lines_cross += line.cross_size
+  }
+  let mut cross_cursor = match cross_align {
+    1 => (avail_cross - total_lines_cross) / 2.0
+    2 => avail_cross - total_lines_cross
+    _ => 0.0
+  }
+  let wrap_reverse = style.flex_wrap == 2
+  let line_order : Array[Int32] = Array::makei(lines.length(), fn(i) {
+    if wrap_reverse {
+      lines.length() - 1 - i
+    } else {
+      i
+    }
+  })
+
+  for li_pos, line_idx in line_order {
+    let line = lines[line_idx]
+    let n = line.items.length()
+    let mut items_main_total = 0.0
+    for item in line.items {
+      items_main_total += item.main_size +
+        item.main_mar_start +
+        item.main_mar_end
+    }
+    let gap_total = main_gap * (n - 1).to_double().max(0.0)
+    let free_main = avail_main - items_main_total - gap_total
+    let (start_main, step_gap) = match main_dist {
+      1 => (free_main / 2.0, main_gap)
+      2 => (free_main, main_gap)
+      3 =>
+        if n > 1 && free_main > 0.0 {
+          (0.0, main_gap + free_main / (n - 1).to_double())
+        } else {
+          (0.0, main_gap)
+        }
+      _ => (0.0, main_gap)
+    }
+
+    let mut main_cursor = if main_reversed {
+      avail_main - start_main
+    } else {
+      start_main
+    }
+
+    for item in line.items {
+      let item_cross = if item.fill_cross {
+        (line.cross_size - item.cross_mar_start - item.cross_mar_end)
+        .max(item.min_cross)
+        .min(item.max_cross)
+      } else {
+        item.cross_size
+      }
+      let cross_offset = match cross_align {
+        1 =>
+          cross_cursor +
+          (
+            line.cross_size -
+            item_cross -
+            item.cross_mar_start -
+            item.cross_mar_end
+          ) /
+          2.0 +
+          item.cross_mar_start
+        2 => cross_cursor + line.cross_size - item_cross - item.cross_mar_end
+        _ => cross_cursor + item.cross_mar_start
+      }
+      let main_pos = if main_reversed {
+        main_cursor -= item.main_mar_end + item.main_size
+        let p = main_cursor
+        main_cursor -= item.main_mar_start + step_gap
+        p
+      } else {
+        let p = main_cursor + item.main_mar_start
+        main_cursor += item.main_mar_start +
+          item.main_size +
+          item.main_mar_end +
+          step_gap
+        p
+      }
+      let (cx, cy, cw, ch) = if is_row {
+        (
+          content_x + main_pos,
+          content_y + cross_offset,
+          item.main_size,
+          item_cross,
+        )
+      } else {
+        (
+          content_x + cross_offset,
+          content_y + main_pos,
+          item_cross,
+          item.main_size,
+        )
+      }
+      place_layout_child(
+        f,
+        item.spec,
+        cx,
+        cy,
+        cw,
+        ch,
+        is_ltr,
+        nested,
+        nested_by_id,
+        sol,
+        depth + 1,
+      )
+    }
+    cross_cursor += line.cross_size
+    if li_pos + 1 < line_order.length() {
+      cross_cursor += cross_gap
+    }
+  }
+
+  // Place absolute children relative to container padding box.
+  let pad_box_w = (box_w - bor_l - bor_r).max(0.0)
+  let pad_box_h = (box_h - bor_t - bor_b).max(0.0)
+  for spec in abs_specs {
+    let (base_w, base_h) = resolve_child_base_size(
+      f,
+      spec,
+      pad_box_w,
+      pad_box_h,
+      nested,
+      nested_by_id,
+      sol,
+      depth + 1,
+    )
+    let pos_start = resolve_optional_unit(
+      spec.style.pos_l,
+      spec.style.pos_l_units,
+      pad_box_w,
+    )
+    let pos_end = resolve_optional_unit(
+      spec.style.pos_r,
+      spec.style.pos_r_units,
+      pad_box_w,
+    )
+    let (pos_l, pos_r) = if is_ltr {
+      (pos_start, pos_end)
+    } else {
+      (pos_end, pos_start)
+    }
+    let pos_t = resolve_optional_unit(
+      spec.style.pos_t,
+      spec.style.pos_t_units,
+      pad_box_h,
+    )
+    let pos_b = resolve_optional_unit(
+      spec.style.pos_b,
+      spec.style.pos_b_units,
+      pad_box_h,
+    )
+
+    let cw = match (pos_l, pos_r) {
+      (Some(l), Some(r)) if spec.w_units == 3 || spec.w_scale == 1 =>
+        (pad_box_w - l - r - spec.mar_l - spec.mar_r).max(0.0)
+      _ => base_w
+    }
+    let ch = match (pos_t, pos_b) {
+      (Some(t), Some(b)) if spec.h_units == 3 || spec.h_scale == 1 =>
+        (pad_box_h - t - b - spec.mar_t - spec.mar_b).max(0.0)
+      _ => base_h
+    }
+    let cx = match (pos_l, pos_r) {
+      (Some(l), _) => bor_l + l + spec.mar_l
+      (None, Some(r)) => box_w - bor_r - r - cw - spec.mar_r
+      (None, None) => content_x + spec.mar_l
+    }
+    let cy = match (pos_t, pos_b) {
+      (Some(t), _) => bor_t + t + spec.mar_t
+      (None, Some(b)) => box_h - bor_b - b - ch - spec.mar_b
+      (None, None) => content_y + spec.mar_t
+    }
+    place_layout_child(
+      f,
+      spec,
+      cx,
+      cy,
+      cw,
+      ch,
+      is_ltr,
+      nested,
+      nested_by_id,
+      sol,
+      depth + 1,
+    )
+  }
+}
+
+///|
+fn place_layout_child(
+  f : Frame,
+  spec : ChildSpec,
+  x : Double,
+  y : Double,
+  w : Double,
+  h : Double,
+  parent_is_ltr : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  sol : LayoutSolution,
+  depth : Int32,
+) -> Unit {
+  let id = spec.id
+  sol.boxes[id] = (x, y, w, h)
+  // Layout resolves containers before their descendants. Keep the overrides in
+  // artboard space, matching the transforms computed by the constraint solver.
+  let parent = parent_world_of(f, id, sol.transforms)
+  if spec.is_nested_layout {
+    sol.nested_sizes[id] = (w, h)
+    // Compose translation slot on top of any local rotation/scale.
+    let local_m = f.transform(id)
+    sol.transforms[id] = parent.concat({
+      ..local_m,
+      x: local_m.x + x,
+      y: local_m.y + y,
+    })
+  } else {
+    // LayoutComponent (409): position comes from the solved layout slot.
+    // Compose rotation/scale when non-identity around the solved slot.
+    let a = f.num(id, 15, 0.0)
+    let sx = f.num(id, 16, 1.0)
+    let sy = f.num(id, 17, 1.0)
+    let cos_a = @math.cos(a)
+    let sin_a = @math.sin(a)
+    sol.transforms[id] = parent.concat({
+      a: cos_a * sx,
+      b: sin_a * sx,
+      c: -sin_a * sy,
+      d: cos_a * sy,
+      x,
+      y,
+    })
+    solve_container_layout(
+      f, id, w, h, parent_is_ltr, nested, nested_by_id, sol, depth,
+    )
+  }
+}
+
+///|
+/// Solve layout for an artboard frame. Returns an empty solution for
+/// legacy artboards without LayoutComponent / NestedArtboardLayout / Leaf.
+fn Frame::solve_layout(
+  f : Frame,
+  board_w : Double,
+  board_h : Double,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+) -> LayoutSolution {
+  if !has_layout_nodes(f.objects) {
+    return empty_layout_solution()
+  }
+  let sol = empty_layout_solution()
+  sol.boxes[0] = (0.0, 0.0, board_w, board_h)
+  solve_container_layout(
+    f, 0, board_w, board_h, true, nested, nested_by_id, sol, 0,
+  )
+  sol
+}
+
+///|
+/// Build rounded-rectangle contour for a LayoutComponent (409) box [0, 0, w, h].
+fn layout_box_contour(
+  f : Frame,
+  id : Int32,
+  w : Double,
+  h : Double,
+  matrix : Matrix,
+) -> Contour {
+  let style = f.read_layout_style(id)
+  let is_ltr = style.direction != 2
+  let (tl, tr, br, bl) = if style.link_corner_radius {
+    let r = style.radius_tl.max(0.0)
+    (r, r, r, r)
+  } else if is_ltr {
+    (
+      style.radius_tl.max(0.0),
+      style.radius_tr.max(0.0),
+      style.radius_br.max(0.0),
+      style.radius_bl.max(0.0),
+    )
+  } else {
+    (
+      style.radius_tr.max(0.0),
+      style.radius_tl.max(0.0),
+      style.radius_bl.max(0.0),
+      style.radius_br.max(0.0),
+    )
+  }
+  let verts = rounded([
+    vertex(pt(0.0, 0.0), tl),
+    vertex(pt(w, 0.0), tr),
+    vertex(pt(w, h), br),
+    vertex(pt(0.0, h), bl),
+  ])
+  contour(verts, true, matrix)
+}
+
+///|
+/// Build Draw command for a LayoutComponent (409) container background/stroke.
+fn Frame::layout_draw_with(
+  f : Frame,
+  id : Int32,
+  w : Double,
+  h : Double,
+  offset : Matrix,
+  parent_alpha : Double,
+  inherited_masks : Array[ClipPath],
+  is_root : Bool,
+  overrides : Map[Int32, Matrix],
+) -> Draw? {
+  let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
+  let opacity = own_alpha * parent_alpha
+  if opacity <= 0.0 {
+    return None
+  }
+  let transform = offset.concat(local_world)
+  let box_path = layout_box_contour(f, id, w, h, identity())
+  let paths = [box_path]
+  let paints : Array[Paint] = []
+  let no_area = w <= 0.0 || h <= 0.0
+  for child in f.children[id] {
+    match f.objects[child].kind {
+      20 | 24 =>
+        if f.paint(child, id, paths) is Some(paint) {
+          if no_area && paint.width == 0.0 {
+            continue
+          }
+          paints.push(paint)
+        }
+      _ => ()
+    }
+  }
+  if paints.is_empty() {
+    return None
+  }
+  let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
+  let out_id = if is_root { id } else { -1 }
+  Some({
+    id: out_id,
+    transform,
+    opacity,
+    paths,
+    paints,
+    masks,
+    text: None,
+    image: None,
+  })
+}
+
+///|
+/// Compute Rive `computeAlignment` matrix for NestedArtboardLeaf (451).
+/// fit: 0=fill, 1=contain, 2=cover, 3=fitWidth, 4=fitHeight, 5=none, 6=scaleDown, 7=layout
+fn compute_leaf_alignment(
+  fit : Int32,
+  align_x : Double,
+  align_y : Double,
+  frame_w : Double,
+  frame_h : Double,
+  content_w : Double,
+  content_h : Double,
+) -> Matrix {
+  if content_w <= 0.0 || content_h <= 0.0 || frame_w <= 0.0 || frame_h <= 0.0 {
+    return identity()
+  }
+  let sx_raw = frame_w / content_w
+  let sy_raw = frame_h / content_h
+  let (sx, sy) = match fit {
+    0 => (sx_raw, sy_raw) // fill
+    1 => {
+      let s = sx_raw.min(sy_raw)
+      (s, s)
+    }
+    2 => {
+      let s = sx_raw.max(sy_raw)
+      (s, s)
+    }
+    3 => (sx_raw, sx_raw) // fitWidth
+    4 => (sy_raw, sy_raw) // fitHeight
+    5 => (1.0, 1.0) // none
+    6 => {
+      let s = sx_raw.min(sy_raw).min(1.0)
+      (s, s)
+    }
+    _ => (1.0, 1.0) // layout (artboard resized to frame)
+  }
+  let tx = (frame_w - content_w * sx) * (align_x + 1.0) * 0.5
+  let ty = (frame_h - content_h * sy) * (align_y + 1.0) * 0.5
+  { a: sx, b: 0.0, c: 0.0, d: sy, x: tx, y: ty, }
+}
+
+///|
+fn Frame::layout_masks(
+  f : Frame,
+  id : Int32,
+  offset : Matrix,
+  inherited : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+) -> Array[ClipPath] {
+  if layout.boxes.is_empty() {
+    return inherited
+  }
+  let masks = inherited.copy()
+  let mut at = int_field(f.objects[id], 5, 0)
+  while at > 0 {
+    if f.objects[at].kind == 409 &&
+      f.num(at, 196, 0.0) != 0.0 &&
+      layout.boxes.get(at) is Some((_, _, bw, bh)) &&
+      bw > 0 &&
+      bh > 0 {
+      let (m, _) = f.world_with(at, offset, overrides)
+      masks.push({
+        paths: [layout_box_contour(f, at, bw, bh, m)],
+        evenodd: false,
+      })
+    }
+    at = int_field(f.objects[at], 5, 0)
+  }
+  masks
+}

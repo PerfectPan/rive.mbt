@@ -349,6 +349,7 @@ fn Frame::text_draw_with(
   inherited_masks : Array[ClipPath],
   is_root : Bool,
   overrides : Map[Int32, Matrix],
+  layout_slot? : (Double, Double, Int32, Int32),
 ) -> Draw? {
   let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
   let opacity = own_alpha * parent_alpha
@@ -416,18 +417,36 @@ fn Frame::text_draw_with(
 
   let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
   let paragraphs = split_runs_into_paragraphs(run_entries)
+  let authored_sizing = f.num(id, 284, 0.0).to_int()
+  let authored_w = f.num(id, 285, 0.0)
+  let authored_h = f.num(id, 286, 0.0)
+  let (effective_sizing, effective_w, effective_h) = match layout_slot {
+    Some((slot_w, slot_h, w_scale, h_scale)) => {
+      let w_boxed = w_scale == 0 || w_scale == 1
+      let h_boxed = h_scale == 0 || h_scale == 1
+      let s = if w_boxed && h_boxed {
+        2
+      } else if w_boxed {
+        1
+      } else {
+        authored_sizing
+      }
+      (s, slot_w, slot_h)
+    }
+    None => (authored_sizing, authored_w, authored_h)
+  }
   let text_draw : TextDraw = {
     align: f.num(id, 281, 0.0).to_int(),
     vertical_align: f.num(id, 685, 0.0).to_int(),
-    sizing: f.num(id, 284, 0.0).to_int(),
+    sizing: effective_sizing,
     overflow: f.num(id, 287, 0.0).to_int(),
     wrap: f.num(id, 683, 0.0).to_int(),
     word_break: f.num(id, 446, 0.0).to_int(),
     origin: f.num(id, 377, 0.0).to_int(),
     origin_x: f.num(id, 366, 0.0),
     origin_y: f.num(id, 367, 0.0),
-    width: f.num(id, 285, 0.0),
-    height: f.num(id, 286, 0.0),
+    width: effective_w,
+    height: effective_h,
     paragraph_spacing: f.num(id, 371, 0.0),
     fit_from_baseline: f.num(id, 703, 1.0) != 0.0,
     styles,

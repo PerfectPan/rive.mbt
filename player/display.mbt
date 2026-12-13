@@ -202,6 +202,7 @@ fn Frame::collect_outline(
   world_to_target : Matrix,
   overrides : Map[Int32, Matrix],
   paths : Array[Contour],
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> Unit {
   for child in f.children[id] {
     let kind = f.objects[child].kind
@@ -216,7 +217,7 @@ fn Frame::collect_outline(
             }
           }
           None => {
-            let vertices = f.vertices(child)
+            let vertices = f.vertices(child, path_sizes?)
             let closed = f.num(child, 32, 0) != 0
             if vertices.length() > 1 {
               let child_m = match overrides.get(child) {
@@ -228,7 +229,7 @@ fn Frame::collect_outline(
           }
         }
       4 | 7 | 8 | 51 | 52 => {
-        let vertices = f.vertices(child)
+        let vertices = f.vertices(child, path_sizes?)
         if vertices.length() > 1 {
           let child_m = match overrides.get(child) {
             Some(w) => world_to_target.concat(w)
@@ -246,7 +247,12 @@ fn Frame::collect_outline(
             None => shape_to_target.concat(f.transform(child))
           }
           f.collect_outline(
-            child, next_shape_to_target, world_to_target, overrides, paths,
+            child,
+            next_shape_to_target,
+            world_to_target,
+            overrides,
+            paths,
+            path_sizes?,
           )
         }
       _ => ()
@@ -264,9 +270,17 @@ fn Frame::outline(
   shape_to_target : Matrix,
   world_to_target : Matrix,
   overrides : Map[Int32, Matrix],
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> Array[Contour] {
   let paths : Array[Contour] = []
-  f.collect_outline(id, shape_to_target, world_to_target, overrides, paths)
+  f.collect_outline(
+    id,
+    shape_to_target,
+    world_to_target,
+    overrides,
+    paths,
+    path_sizes?,
+  )
   if id == 0 {
     let w = f.num(0, 7, 0)
     let h = f.num(0, 8, 0)
@@ -311,6 +325,7 @@ fn Frame::draw_with(
   inherited_masks : Array[ClipPath],
   is_root : Bool,
   overrides : Map[Int32, Matrix],
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> Draw? {
   let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
   let opacity = own_alpha * parent_alpha
@@ -323,6 +338,7 @@ fn Frame::draw_with(
     identity(),
     local_world.invert_or_identity(),
     overrides,
+    path_sizes?,
   )
   if paths.is_empty() {
     return None

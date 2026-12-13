@@ -193,7 +193,10 @@ fn board_from(
         | 163
         | 164
         | 407
+        | 409
         | 420
+        | 451
+        | 452
         | 506
         | 507
         | 573
@@ -238,8 +241,11 @@ fn board_from(
       warnings.insert("DashPath")
     } else if objects[i].kind == 507 && objects[parent].kind != 506 {
       warnings.insert("Dash")
-    } else if objects[i].kind == 1039 && objects[parent].kind != 92 {
-      warnings.insert("ComponentOrigin")
+    } else if objects[i].kind == 1039 {
+      let pk = objects[parent].kind
+      if pk != 92 && pk != 409 && pk != 451 && pk != 452 {
+        warnings.insert("ComponentOrigin")
+      }
     }
     children[parent].push(i)
     // Parents may appear later in a .riv stream. Validate the entire chain
@@ -254,6 +260,7 @@ fn board_from(
       depth += 1
     }
   }
+  validate_layout_warnings(objects, warnings)
   let constraints = build_constraints(objects, children, warnings)
   let frame : Frame = {
     objects,
