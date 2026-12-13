@@ -1,11 +1,13 @@
 import { Movie, seekSeconds } from "./runtime.mjs";
 import { drawBones, drawFrame, hit } from "./canvas.mjs";
+import koi from "../examples/koi.riv";
 import airship from "../examples/airship.riv";
 import orbit from "../examples/orbit.riv";
 import radio from "../examples/radio.riv";
 import signal from "../examples/signal.riv";
 
 const examples = [
+  { title: "锦鲤游弋", name: "koi.riv", bytes: koi },
   { title: "调频电台", name: "radio.riv", bytes: radio, auto: 8 },
   { title: "飞艇巡航", name: "airship.riv", bytes: airship, auto: 5 },
   { title: "环星轨道", name: "orbit.riv", bytes: orbit },
