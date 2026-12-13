@@ -21,6 +21,7 @@ pub struct BoardInfo {
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
   default_machine : Int32
+  nested_playing : Bool
   warnings : Array[String]
 }
 

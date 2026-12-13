@@ -24,6 +24,8 @@ pub struct Player {
   priv active_clips : Array[Int32]
   priv active_frames : Array[Double]
   priv contributions : Array[Contribution]
+  priv nested : Array[NestedInstance]
+  priv nested_by_id : Map[Int32, Int32]
 }
 
 ///|
@@ -67,6 +69,8 @@ pub fn Movie::play(
     None => []
   }
   let frame = { ..b.frame, pose: {}, }
+  let budget : Ref[Int32] = Ref(0)
+  let (nested, nested_by_id) = build_nested_instances(self.boards, b, 0, budget)
   let player : Player = {
     board: b,
     frame,
@@ -79,6 +83,8 @@ pub fn Movie::play(
     active_clips: [],
     active_frames: [],
     contributions: [],
+    nested,
+    nested_by_id,
   }
   player.tick(0.0)
   player
@@ -124,6 +130,10 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   }
   self.frame.pose.clear()
   self.evaluate(None)
+  let settle = self.machine is Some(_)
+  for inst in self.nested {
+    inst.seek(self.frame, seconds, settle)
+  }
 }
 
 ///|
@@ -223,27 +233,6 @@ fn Frame::apply_clip(
 }
 
 ///|
-fn Player::evaluate_layer(
-  self : Player,
-  layer : Layer,
-  cur : Cursor,
-  i : Int32,
-) -> (Int32, Double) {
-  let mut mix = 1.0
-  if layer.states.get(cur.previous) is Some(prev) && cur.duration > 0 {
-    ignore(self.paint_state(prev, cur.previous_time, 1.0, i, cur.last_reset))
-    mix = (cur.progress / cur.duration).clamp(min=0, max=1)
-  }
-  self.paint_state(
-    layer.states[cur.selected],
-    cur.elapsed,
-    mix,
-    i,
-    cur.reset_pose,
-  )
-}
-
-///|
 /// Blend sources are applied successively to the live pose. A second read
 /// of picture() must not accumulate the same contributions twice.
 fn Player::evaluate(self : Player, tick : Double?) -> Unit {
@@ -251,37 +240,18 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   self.active_frames.clear()
   self.contributions.clear()
   if self.machine is Some(m) {
-    for i, layer in m.layers {
-      let cur = self.cursors[i]
-      let before = self.contributions.length()
-      if tick is Some(dt) {
-        cur.advance(dt)
-      }
-      // The departing state applies once at its last frame. The new state
-      // can depend on that pose even for a zero-duration transition.
-      let mut result = self.evaluate_layer(layer, cur, i)
-      if tick is Some(_) {
-        // Some exporters route Entry through an empty blend. Resolve only
-        // bounded pass-through edges, never a graph cycle in an event loop.
-        for _ in 0..<16 {
-          if !cur.transition(layer, self.values, self.board.clips) {
-            break
-          }
-          self.contributions.truncate(before)
-          let state = layer.states[cur.selected]
-          self.enter_state(state, cur)
-          result = self.evaluate_layer(layer, cur, i)
-          if (state.kind != 73 && state.kind != 76) ||
-            !state.sources.is_empty() ||
-            cur.duration > 0 {
-            break
-          }
-        }
-      }
-      let (id, at) = result
-      self.active_clips.push(id)
-      self.active_frames.push(at)
-    }
+    evaluate_machine_pose(
+      self.board,
+      self.frame,
+      m,
+      self.cursors,
+      self.values,
+      self.scrubbing,
+      tick,
+      Some(self.active_clips),
+      Some(self.active_frames),
+      Some(self.contributions),
+    )
   } else if self.board.clips.get(self.clip) is Some(c) {
     if tick is Some(dt) {
       self.clock += dt
@@ -291,13 +261,31 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
     self.active_clips.push(self.clip)
     self.active_frames.push(t)
   }
+  if tick is Some(dt) {
+    let settle = self.machine is Some(_)
+    for inst in self.nested {
+      inst.advance(self.frame, dt, settle)
+    }
+  }
 }
 
 ///|
 /// Produce a renderer-independent vector display list without advancing time.
 pub fn Player::picture(self : Player) -> Picture {
+  let draws : Array[Draw] = []
+  display_artboard(
+    self.frame,
+    self.nested,
+    self.nested_by_id,
+    identity(),
+    1.0,
+    [],
+    true,
+    None,
+    draws,
+  )
   {
-    draws: self.frame.display(),
+    draws,
     clips: self.active_clips.copy(),
     frames: self.active_frames.copy(),
     rates: self.active_clips.mapi(fn(i, clip) {

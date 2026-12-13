@@ -1,0 +1,941 @@
+///|
+/// Maximum nesting depth and expanded instance count enforced before allocation.
+const MAX_NESTED_DEPTH : Int32 = 16
+
+///|
+const MAX_NESTED_INSTANCES : Int32 = 256
+
+///|
+priv enum NestedAnimKind {
+  StateMachine
+  Simple
+  Remap
+}
+
+///|
+priv struct NestedInputSpec {
+  id : Int32
+  kind : Int32
+  input_id : Int32
+  prop : Int32
+}
+
+///|
+priv struct NestedAnimSpec {
+  id : Int32
+  kind : NestedAnimKind
+  animation_id : Int32
+  inputs : Array[NestedInputSpec]
+}
+
+///|
+priv struct NestedSpec {
+  id : Int32
+  artboard_id : Int32
+  origin_override : Int32
+  animations : Array[NestedAnimSpec]
+}
+
+///|
+priv struct NestedMachineState {
+  machine : Machine
+  cursors : Array[Cursor]
+  values : Array[Double]
+}
+
+///|
+priv struct NestedSimpleState {
+  clip_index : Int32
+  mut time : Double
+  mut direction : Int32
+  mut initialized : Bool
+}
+
+///|
+priv enum NestedAnimRuntime {
+  Machine(NestedMachineState)
+  Simple(NestedSimpleState)
+  Remap(Int32)
+  Inactive
+}
+
+///|
+priv struct NestedAnimState {
+  spec : NestedAnimSpec
+  runtime : NestedAnimRuntime
+}
+
+///|
+priv struct NestedInstance {
+  spec : NestedSpec
+  board : Board
+  frame : Frame
+  nested : Array[NestedInstance]
+  nested_by_id : Map[Int32, Int32]
+  animations : Array[NestedAnimState]
+  mut cumulated_seconds : Double
+}
+
+///|
+fn extract_nested(
+  objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
+  warnings : Set[String],
+) -> Array[NestedSpec] {
+  let specs : Array[NestedSpec] = []
+  for id in 1..<objects.length() {
+    let obj = objects[id]
+    if obj.kind != 92 {
+      continue
+    }
+    if obj.props.contains(582) {
+      warnings.insert("DataBind")
+    }
+    if number(obj.props.get(1014), 0) != 0 {
+      warnings.insert("StatefulNestedArtboard")
+    }
+    let blend = int_field(obj, 23, 3)
+    if blend != 3 {
+      warnings.insert("NestedBlendMode")
+    }
+    let artboard_id = int_field(obj, 197, -1)
+    let mut origin_override = -1
+    let animations : Array[NestedAnimSpec] = []
+    for child_id in children[id] {
+      let child = objects[child_id]
+      match child.kind {
+        1039 => if origin_override < 0 { origin_override = child_id }
+        95 => {
+          let inputs : Array[NestedInputSpec] = []
+          for sub_id in children[child_id] {
+            let sub = objects[sub_id]
+            match sub.kind {
+              123 =>
+                inputs.push({
+                  id: sub_id,
+                  kind: 123,
+                  input_id: int_field(sub, 237, -1),
+                  prop: 238,
+                })
+              124 =>
+                inputs.push({
+                  id: sub_id,
+                  kind: 124,
+                  input_id: int_field(sub, 237, -1),
+                  prop: 239,
+                })
+              122 => warnings.insert("NestedTrigger")
+              _ => ()
+            }
+          }
+          animations.push({
+            id: child_id,
+            kind: StateMachine,
+            animation_id: int_field(child, 198, -1),
+            inputs,
+          })
+        }
+        96 =>
+          animations.push({
+            id: child_id,
+            kind: Simple,
+            animation_id: int_field(child, 198, -1),
+            inputs: [],
+          })
+        98 =>
+          animations.push({
+            id: child_id,
+            kind: Remap,
+            animation_id: int_field(child, 198, -1),
+            inputs: [],
+          })
+        _ => ()
+      }
+    }
+    specs.push({ id, artboard_id, origin_override, animations, })
+  }
+  specs
+}
+
+///|
+/// Validate nested artboard references across all artboards in a movie before
+/// allocating any runtime instances. Rejects out-of-range artboard indices,
+/// cycles, excessive nesting depth, and excessive total expanded instance count.
+/// Memoizes both subtree instance count and subtree height so bottom-up and
+/// top-down artboard orders enforce the exact same depth limit.
+fn validate_nesting(
+  boards : Array[Board],
+) -> (Array[Bool], Array[Array[String]]) raise {
+  let count = boards.length()
+  let visiting : Array[Bool] = Array::make(count, false)
+  let memo : Array[(Int32, Int32)?] = Array::make(count, None)
+  let animated : Array[Bool?] = Array::make(count, None)
+  let extra_warnings : Array[Array[String]] = Array::makei(count, fn(_) { [] })
+  fn dfs(board_idx : Int32, depth : Int32) -> (Int32, Int32) raise {
+    guard depth <= MAX_NESTED_DEPTH else {
+      fail("nested artboard depth limit exceeded")
+    }
+    guard !visiting[board_idx] else { fail("nested artboard cycle detected") }
+    if memo[board_idx] is Some((cached_total, cached_height)) {
+      guard depth + cached_height <= MAX_NESTED_DEPTH else {
+        fail("nested artboard depth limit exceeded")
+      }
+      return (cached_total, cached_height)
+    }
+    visiting[board_idx] = true
+    let mut total = 0
+    let mut height = 0
+    for spec in boards[board_idx].nested {
+      let target = spec.artboard_id
+      guard target >= 0 && target < count else {
+        fail("nested artboard reference out of range")
+      }
+      guard !visiting[target] else { fail("nested artboard cycle detected") }
+      let (sub_total, sub_height) = dfs(target, depth + 1)
+      let branch_height = 1 + sub_height
+      if branch_height > height {
+        height = branch_height
+      }
+      guard depth + height <= MAX_NESTED_DEPTH else {
+        fail("nested artboard depth limit exceeded")
+      }
+      guard sub_total < MAX_NESTED_INSTANCES &&
+        total <= MAX_NESTED_INSTANCES - 1 - sub_total else {
+        fail("nested artboard instance limit exceeded")
+      }
+      total += 1 + sub_total
+    }
+    visiting[board_idx] = false
+    memo[board_idx] = Some((total, height))
+    (total, height)
+  }
+  for i in 0..<count {
+    ignore(dfs(i, 0))
+  }
+  for i in 0..<count {
+    let host = boards[i]
+    for spec in host.nested {
+      let target_board = boards[spec.artboard_id]
+      for anim in spec.animations {
+        match anim.kind {
+          StateMachine =>
+            match target_board.machines.get(anim.animation_id) {
+              Some(m) if m.unsupported == "" =>
+                for inp in anim.inputs {
+                  match m.inputs.get(inp.input_id) {
+                    Some(info) => {
+                      let ok = (inp.kind == 123 && info.kind == "boolean") ||
+                        (inp.kind == 124 && info.kind == "number")
+                      if !ok {
+                        extra_warnings[i].push("NestedInput")
+                      }
+                    }
+                    None => extra_warnings[i].push("NestedInput")
+                  }
+                }
+              Some(m) => extra_warnings[i].push(m.unsupported)
+              None => extra_warnings[i].push("NestedStateMachine")
+            }
+          Simple | Remap =>
+            if target_board.clips.get(anim.animation_id) is None {
+              extra_warnings[i].push("NestedAnimation")
+            }
+        }
+      }
+    }
+  }
+  fn check_animated(board_idx : Int32) -> Bool {
+    if animated[board_idx] is Some(v) {
+      return v
+    }
+    let board = boards[board_idx]
+    let mut has_anim = false
+    for spec in board.nested {
+      let target_board = boards[spec.artboard_id]
+      for anim in spec.animations {
+        match anim.kind {
+          StateMachine =>
+            if target_board.machines.get(anim.animation_id) is Some(m) &&
+              m.unsupported == "" {
+              has_anim = true
+            }
+          Simple =>
+            if target_board.clips.get(anim.animation_id) is Some(_) &&
+              number(board.frame.objects[anim.id].props.get(201), 0) != 0 {
+              has_anim = true
+            }
+          Remap => ()
+        }
+      }
+      if check_animated(spec.artboard_id) {
+        has_anim = true
+      }
+    }
+    animated[board_idx] = Some(has_anim)
+    has_anim
+  }
+  (Array::makei(count, fn(i) { check_animated(i) }), extra_warnings)
+}
+
+///|
+fn build_nested_instances(
+  boards : Array[Board],
+  host_board : Board,
+  depth : Int32,
+  budget : Ref[Int32],
+) -> (Array[NestedInstance], Map[Int32, Int32]) raise {
+  let instances : Array[NestedInstance] = []
+  let by_id : Map[Int32, Int32] = Map([])
+  for spec in host_board.nested {
+    guard depth < MAX_NESTED_DEPTH else {
+      fail("nested artboard depth limit exceeded")
+    }
+    guard budget.val < MAX_NESTED_INSTANCES else {
+      fail("nested artboard instance limit exceeded")
+    }
+    budget.val += 1
+    guard boards.get(spec.artboard_id) is Some(target_board) else {
+      fail("nested artboard reference out of range")
+    }
+    let frame : Frame = { ..target_board.frame, pose: {}, }
+    let (children, children_by_id) = build_nested_instances(
+      boards,
+      target_board,
+      depth + 1,
+      budget,
+    )
+    // One child artboard instance per NestedArtboard host; nested animations
+    // share this child frame and descendant tree instead of cloning it.
+    let animations : Array[NestedAnimState] = []
+    for anim_spec in spec.animations {
+      let runtime = match anim_spec.kind {
+        StateMachine =>
+          match target_board.machines.get(anim_spec.animation_id) {
+            Some(m) if m.unsupported == "" =>
+              Machine({
+                machine: m,
+                cursors: m.layers.map(layer => Cursor::new(layer)),
+                values: m.inputs.map(input => input.initial),
+              })
+            _ => Inactive
+          }
+        Simple =>
+          if target_board.clips.get(anim_spec.animation_id) is Some(_) {
+            Simple({
+              clip_index: anim_spec.animation_id,
+              time: 0.0,
+              direction: 1,
+              initialized: false,
+            })
+          } else {
+            Inactive
+          }
+        Remap =>
+          if target_board.clips.get(anim_spec.animation_id) is Some(_) {
+            Remap(anim_spec.animation_id)
+          } else {
+            Inactive
+          }
+      }
+      animations.push({ spec: anim_spec, runtime, })
+    }
+    let idx = instances.length()
+    instances.push({
+      spec,
+      board: target_board,
+      frame,
+      nested: children,
+      nested_by_id: children_by_id,
+      animations,
+      cumulated_seconds: 0.0,
+    })
+    by_id[spec.id] = idx
+  }
+  (instances, by_id)
+}
+
+///|
+fn positive_mod(value : Double, range : Double) -> Double {
+  if range <= 0.0 {
+    return 0.0
+  }
+  let m = value % range
+  if m < 0.0 {
+    m + range
+  } else {
+    m
+  }
+}
+
+///|
+fn clip_start_seconds(clip : @rive.Clip) -> Double {
+  clip.start_frame.to_double() / clip.fps.to_double()
+}
+
+///|
+fn clip_end_seconds(clip : @rive.Clip) -> Double {
+  clip.end_frame.to_double() / clip.fps.to_double()
+}
+
+///|
+fn global_to_local_seconds(clip : @rive.Clip, seconds : Double) -> Double {
+  let start_sec = clip_start_seconds(clip)
+  let end_sec = clip_end_seconds(clip)
+  let span = (end_sec - start_sec).abs()
+  if span <= 0.0 {
+    return start_sec
+  }
+  match clip.loop_mode {
+    1 => positive_mod(seconds, span) + start_sec
+    2 => {
+      let local_time = positive_mod(seconds, span)
+      let turns = (seconds / span).floor().to_int()
+      if turns % 2 == 0 {
+        local_time + start_sec
+      } else {
+        end_sec - local_time
+      }
+    }
+    _ => seconds + start_sec
+  }
+}
+
+///|
+fn advance_simple_state(
+  state : NestedSimpleState,
+  clip : @rive.Clip,
+  delta : Double,
+) -> Double {
+  let fps = clip.fps.to_double()
+  let start = clip.start_frame.to_double()
+  let end = clip.end_frame.to_double()
+  let range = end - start
+  let mut frames = if !state.initialized {
+    let initial = if clip.speed >= 0.0 { start } else { end }
+    state.time = initial / fps
+    state.direction = 1
+    state.initialized = true
+    initial
+  } else {
+    state.time * fps
+  }
+  if range <= 0.0 {
+    return start
+  }
+  let step = delta * clip.speed * state.direction.to_double()
+  if step != 0.0 {
+    state.time += step
+    frames = state.time * fps
+    let direction = if step < 0.0 { -1 } else { 1 }
+    match clip.loop_mode {
+      0 =>
+        if direction == 1 && frames > end {
+          frames = end
+        } else if direction == -1 && frames < start {
+          frames = start
+        }
+      1 =>
+        if direction == 1 && frames >= end {
+          frames = start + (frames - start) % range
+        } else if direction == -1 && frames <= start {
+          frames = end - (start - frames) % range
+        }
+      2 => {
+        // Closed-form mirror fold matching LinearAnimationInstance::advance's
+        // ping-pong reflection loop in O(1) for arbitrarily large time steps.
+        let period = range * 2.0
+        if direction == 1 && frames >= end {
+          let r = (frames - start) % period
+          if r == 0.0 {
+            frames = start
+            state.direction = -state.direction
+          } else if r >= range {
+            frames = start + (period - r)
+            state.direction = -state.direction
+          } else {
+            frames = start + r
+          }
+        } else if direction == -1 && frames < start {
+          let r = (start - frames) % period
+          if r == 0.0 {
+            frames = start
+          } else if r >= range {
+            frames = start + (period - r)
+          } else {
+            frames = start + r
+            state.direction = -state.direction
+          }
+        }
+        frames = frames.clamp(min=start, max=end)
+      }
+      _ => frames = frames.clamp(min=start, max=end)
+    }
+    state.time = frames / fps
+  }
+  if clip.quantize {
+    frames.floor()
+  } else {
+    frames
+  }
+}
+
+///|
+fn sync_nested_inputs(
+  parent_frame : Frame,
+  spec : NestedAnimSpec,
+  sm : NestedMachineState,
+) -> Unit {
+  for inp in spec.inputs {
+    guard sm.machine.inputs.get(inp.input_id) is Some(info) else { continue }
+    let matches = (inp.kind == 123 && info.kind == "boolean") ||
+      (inp.kind == 124 && info.kind == "number")
+    if !matches {
+      continue
+    }
+    let val = parent_frame.num(inp.id, inp.prop, 0.0)
+    sm.values[inp.input_id] = if inp.kind == 123 {
+      if val != 0.0 {
+        1.0
+      } else {
+        0.0
+      }
+    } else {
+      val
+    }
+  }
+}
+
+///|
+fn evaluate_nested_machine(
+  board : Board,
+  frame : Frame,
+  sm : NestedMachineState,
+  tick : Double?,
+  scrubbing : Bool,
+) -> Unit {
+  evaluate_machine_pose(
+    board,
+    frame,
+    sm.machine,
+    sm.cursors,
+    sm.values,
+    scrubbing,
+    tick,
+    None,
+    None,
+    None,
+  )
+  if tick is Some(_) {
+    for i, input in sm.machine.inputs {
+      if input.kind == "trigger" {
+        sm.values[i] = 0.0
+      }
+    }
+  }
+}
+
+///|
+fn NestedInstance::calculate_local_dt(
+  self : NestedInstance,
+  parent_frame : Frame,
+  dt : Double,
+) -> (Double, Bool) {
+  let host_speed = parent_frame.num(self.spec.id, 907, 1.0)
+  let mult = if host_speed >= 0.0 { host_speed } else { 1.0 }
+  let mut local_dt = dt * mult
+  let quantize = parent_frame.num(self.spec.id, 908, -1.0)
+  if quantize >= 0.0 {
+    self.cumulated_seconds += local_dt
+    let quantized_seconds = 1.0 / quantize
+    if self.cumulated_seconds > quantized_seconds {
+      local_dt = (self.cumulated_seconds / quantized_seconds).floor() *
+        quantized_seconds
+      self.cumulated_seconds -= local_dt
+    } else {
+      local_dt = 0.0
+    }
+    if local_dt == 0.0 {
+      return (0.0, true)
+    }
+  }
+  (local_dt, false)
+}
+
+///|
+fn apply_nested_simple(
+  board : Board,
+  frame : Frame,
+  parent_frame : Frame,
+  spec : NestedAnimSpec,
+  simple : NestedSimpleState,
+  local_dt : Double,
+) -> Unit {
+  if board.clips.get(simple.clip_index) is Some(clip) {
+    let is_playing = parent_frame.num(spec.id, 201, 0.0) != 0.0
+    let anim_speed = parent_frame.num(spec.id, 199, 1.0)
+    let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
+    let delta = if is_playing { local_dt * anim_speed } else { 0.0 }
+    let at = advance_simple_state(simple, clip, delta)
+    if mix > 0.0 {
+      frame.apply_clip(clip, at, mix)
+    }
+  }
+}
+
+///|
+fn apply_nested_remap(
+  board : Board,
+  frame : Frame,
+  parent_frame : Frame,
+  spec : NestedAnimSpec,
+  clip_index : Int32,
+) -> Unit {
+  if board.clips.get(clip_index) is Some(clip) {
+    let remap_time = parent_frame.num(spec.id, 202, 0.0)
+    let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
+    if mix > 0.0 {
+      let duration_sec = clip.duration_seconds()
+      let local_sec = global_to_local_seconds(clip, duration_sec * remap_time)
+      let raw_frame = local_sec * clip.fps.to_double()
+      let at = if clip.quantize { raw_frame.floor() } else { raw_frame }
+      frame.apply_clip(clip, at, mix)
+    }
+  }
+}
+
+///|
+/// Mirror StateMachineInstance::advanceAndApply's non-NewFrame settle pass:
+/// advance nested state machines only when a state transition is ready (such as
+/// leaving Entry on frame 0 even when quantization suppressed the NewFrame pass).
+fn NestedInstance::settle(self : NestedInstance, parent_frame : Frame) -> Unit {
+  if parent_frame.num(self.spec.id, 895, 0.0) != 0.0 {
+    return
+  }
+  for anim in self.animations {
+    if anim.runtime is Machine(sm) {
+      sync_nested_inputs(parent_frame, anim.spec, sm)
+      if machine_can_transition(
+          sm.machine,
+          sm.cursors,
+          sm.values,
+          self.board.clips,
+        ) {
+        evaluate_nested_machine(self.board, self.frame, sm, Some(0.0), false)
+      }
+    }
+  }
+  for child in self.nested {
+    child.settle(self.frame)
+  }
+}
+
+///|
+fn NestedInstance::advance(
+  self : NestedInstance,
+  parent_frame : Frame,
+  dt : Double,
+  settle : Bool,
+) -> Unit {
+  let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
+  if is_paused {
+    return
+  }
+  let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
+  if !quantized_skip {
+    let mut has_machine = false
+    for anim in self.animations {
+      match anim.runtime {
+        Machine(sm) => {
+          has_machine = true
+          sync_nested_inputs(parent_frame, anim.spec, sm)
+          evaluate_nested_machine(
+            self.board,
+            self.frame,
+            sm,
+            Some(local_dt),
+            false,
+          )
+        }
+        Simple(simple) =>
+          apply_nested_simple(
+            self.board,
+            self.frame,
+            parent_frame,
+            anim.spec,
+            simple,
+            local_dt,
+          )
+        Remap(clip_index) =>
+          apply_nested_remap(
+            self.board,
+            self.frame,
+            parent_frame,
+            anim.spec,
+            clip_index,
+          )
+        Inactive => ()
+      }
+    }
+    for child in self.nested {
+      child.advance(self.frame, local_dt, has_machine)
+    }
+  }
+  if settle {
+    self.settle(parent_frame)
+  }
+}
+
+///|
+fn NestedInstance::reset(self : NestedInstance) -> Unit {
+  self.frame.pose.clear()
+  self.cumulated_seconds = 0.0
+  for anim in self.animations {
+    match anim.runtime {
+      Machine(sm) => {
+        for i, layer in sm.machine.layers {
+          sm.cursors[i] = Cursor::new(layer)
+        }
+        for i, inp in sm.machine.inputs {
+          sm.values[i] = inp.initial
+        }
+      }
+      Simple(simple) => {
+        simple.time = 0.0
+        simple.direction = 1
+        simple.initialized = false
+      }
+      Remap(_) | Inactive => ()
+    }
+  }
+  for child in self.nested {
+    child.reset()
+  }
+}
+
+///|
+/// Repeatable seek for nested artboards: reset to a clean baseline and evaluate
+/// deterministically at `seconds`, preserving the quantization remainder in
+/// `cumulated_seconds` so subsequent `advance` calls resume seamlessly.
+fn NestedInstance::seek(
+  self : NestedInstance,
+  parent_frame : Frame,
+  seconds : Double,
+  settle : Bool,
+) -> Unit {
+  self.reset()
+  let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
+  if is_paused {
+    return
+  }
+  let host_speed = parent_frame.num(self.spec.id, 907, 1.0)
+  let mult = if host_speed >= 0.0 { host_speed } else { 1.0 }
+  let raw_sec = seconds * mult
+  let mut local_sec = raw_sec
+  let mut quantized_skip = false
+  let quantize = parent_frame.num(self.spec.id, 908, -1.0)
+  if quantize > 0.0 {
+    let step = 1.0 / quantize
+    if raw_sec > step {
+      local_sec = (raw_sec / step).floor() * step
+      self.cumulated_seconds = raw_sec - local_sec
+    } else {
+      local_sec = 0.0
+      self.cumulated_seconds = raw_sec
+      quantized_skip = true
+    }
+  } else if quantize == 0.0 {
+    local_sec = 0.0
+    self.cumulated_seconds = raw_sec
+    quantized_skip = true
+  }
+  if !quantized_skip {
+    let mut has_machine = false
+    for anim in self.animations {
+      match anim.runtime {
+        Machine(sm) => {
+          has_machine = true
+          sync_nested_inputs(parent_frame, anim.spec, sm)
+          // Resolve entry transitions at t=0, then position active states at local_sec.
+          evaluate_nested_machine(self.board, self.frame, sm, Some(0.0), false)
+          if local_sec > 0.0 {
+            evaluate_nested_machine(
+              self.board,
+              self.frame,
+              sm,
+              Some(local_sec),
+              false,
+            )
+          }
+        }
+        Simple(simple) =>
+          apply_nested_simple(
+            self.board,
+            self.frame,
+            parent_frame,
+            anim.spec,
+            simple,
+            local_sec,
+          )
+        Remap(clip_index) =>
+          apply_nested_remap(
+            self.board,
+            self.frame,
+            parent_frame,
+            anim.spec,
+            clip_index,
+          )
+        Inactive => ()
+      }
+    }
+    for child in self.nested {
+      child.seek(self.frame, local_sec, has_machine)
+    }
+  }
+  if settle {
+    self.settle(parent_frame)
+  }
+}
+
+///|
+fn transform_contour(c : Contour, m : Matrix) -> Contour {
+  let segments : Array[Array[Double]] = []
+  for seg in c.segments {
+    if seg.length() == 2 {
+      let p = m.apply(pt(seg[0], seg[1]))
+      segments.push([p.x, p.y])
+    } else if seg.length() == 6 {
+      let p1 = m.apply(pt(seg[0], seg[1]))
+      let p2 = m.apply(pt(seg[2], seg[3]))
+      let p3 = m.apply(pt(seg[4], seg[5]))
+      segments.push([p1.x, p1.y, p2.x, p2.y, p3.x, p3.y])
+    }
+  }
+  { segments, closed: c.closed, }
+}
+
+///|
+fn clip_rect(w : Double, h : Double, m : Matrix) -> ClipPath {
+  let rect : Contour = {
+    segments: [[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]],
+    closed: true,
+  }
+  { paths: [transform_contour(rect, m)], evenodd: false, }
+}
+
+///|
+fn collect_masks(
+  f : Frame,
+  id : Int32,
+  offset : Matrix,
+  inherited : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+) -> Array[ClipPath] {
+  let masks : Array[ClipPath] = inherited.copy()
+  for child in f.children[id] {
+    if f.objects[child].kind == 42 {
+      let source = int_field(f.objects[child], 92, -1)
+      if f.num(child, 94, 1) != 0 &&
+        f.objects.get(source) is Some(obj) &&
+        obj.kind == 3 {
+        let (matrix, _) = f.world_with(source, offset, overrides)
+        masks.push({
+          paths: f.outline(source, matrix, offset, overrides),
+          evenodd: f.num(child, 93, 0) == 1,
+        })
+      }
+    }
+  }
+  masks
+}
+
+///|
+fn display_artboard(
+  f : Frame,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  parent_transform : Matrix,
+  parent_alpha : Double,
+  parent_masks : Array[ClipPath],
+  is_root : Bool,
+  origin_override : (Double, Double)?,
+  out : Array[Draw],
+) -> Unit {
+  let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
+  if board_alpha <= 0.0 {
+    return
+  }
+  let w = f.num(0, 7, 0)
+  let h = f.num(0, 8, 0)
+  let (ox, oy) = match origin_override {
+    Some(pair) => pair
+    None => (f.num(0, 11, 0), f.num(0, 12, 0))
+  }
+  let bg_transform = if is_root {
+    parent_transform
+  } else {
+    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
+  }
+  let content_transform = if is_root {
+    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
+  } else {
+    parent_transform
+  }
+  let overrides = f.solve_iks()
+  let effective_masks = parent_masks.copy()
+  if !is_root && f.num(0, 196, 1) != 0 {
+    effective_masks.push(clip_rect(w, h, bg_transform))
+  }
+  if f.draw_with(
+      0, bg_transform, board_alpha, effective_masks, is_root, overrides,
+    )
+    is Some(bg) {
+    out.push(bg)
+  }
+  for id = f.objects.length() - 1; id >= 1; id = id - 1 {
+    let kind = f.objects[id].kind
+    if kind == 3 {
+      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
+        continue
+      }
+      if f.draw_with(
+          id, content_transform, board_alpha, effective_masks, is_root, overrides,
+        )
+        is Some(draw) {
+        out.push(draw)
+      }
+    } else if kind == 92 {
+      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
+        continue
+      }
+      guard nested_by_id.get(id) is Some(idx) else { continue }
+      let inst = nested[idx]
+      let (nested_world, nested_alpha) = f.world_with(
+        id, content_transform, overrides,
+      )
+      let combined_alpha = board_alpha * nested_alpha
+      if combined_alpha <= 0.0 {
+        continue
+      }
+      let child_masks = collect_masks(
+        f, id, content_transform, effective_masks, overrides,
+      )
+      let child_origin = if inst.spec.origin_override >= 0 {
+        let oid = inst.spec.origin_override
+        Some((f.num(oid, 1040, 0), f.num(oid, 1041, 0)))
+      } else {
+        None
+      }
+      display_artboard(
+        inst.frame,
+        inst.nested,
+        inst.nested_by_id,
+        nested_world,
+        combined_alpha,
+        child_masks,
+        false,
+        child_origin,
+        out,
+      )
+    }
+  }
+}

@@ -272,7 +272,7 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   rig_near(vs[2].outgoing.y, 20.0, 1.0e-6)
 
   // Draw cancels Shape's (50, 40) transform so draw.transform * local_pt lands back at world (20, 5).
-  let draw = f.draw(5, identity(), {}).unwrap()
+  let draw = f.draw_with(5, identity(), 1.0, [], true, {}).unwrap()
   let start = draw.paths[0].segments[0]
   let world_start = draw.transform.apply(pt(start[0], start[1]))
   rig_near(world_start.x, 20.0, 1.0e-6)
@@ -510,7 +510,8 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   rig_near(tip.y, 0.0, 1.0e-5)
 
   // Skin runs after IK inside display(): vertex at bone 2 bind tip (70,0) lands at IK tip (50,0).
-  let draws = f.display()
+  let draws : Array[Draw] = []
+  display_artboard(f, [], {}, identity(), 1.0, [], true, None, draws)
   assert_eq(draws.length(), 1)
   let seg0 = draws[0].paths[0].segments[0]
   rig_near(seg0[0], 50.0, 1.0e-5)

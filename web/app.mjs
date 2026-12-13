@@ -110,7 +110,9 @@ function applySelection(what, picture) {
   board.timelines.forEach((t, i) =>
     ui.tracks.append(option((t.name || "动画 " + (i + 1)) + " · 时间线", "c" + i))
   );
-  if (!board.timelines.length) ui.tracks.append(option("静态画板", "static"));
+  if (!board.timelines.length) {
+    ui.tracks.append(option(board.nested_playing ? "嵌套画板" : "静态画板", "static"));
+  }
   ui.tracks.value = what;
   ui.tracks.disabled = ui.tracks.length < 2;
   ui.size.textContent = Math.round(board.width) + " × " + Math.round(board.height);
@@ -138,8 +140,11 @@ function applySelection(what, picture) {
   buildInputs();
   sizeCanvas();
   show(picture);
-  setPlaying(!reduced && what !== "static");
+  setPlaying(!reduced && canPlay());
   announce("");
+}
+function canPlay() {
+  return mode !== "static" || !!board?.nested_playing;
 }
 function buildInputs() {
   ui.inputs.replaceChildren();
@@ -240,11 +245,11 @@ ui.canvas.onpointercancel = () => {
   pressed = -1;
 };
 function setPlaying(run) {
-  playing = run && mode !== "static";
+  playing = run && canPlay();
   lastTime = 0;
   ui.toggleIcon.setAttribute("href", playing ? "#pause" : "#play");
   ui.toggle.setAttribute("aria-label", playing ? "暂停" : "播放");
-  ui.toggle.disabled = mode === "static";
+  ui.toggle.disabled = !canPlay();
 }
 function sizeCanvas() {
   const { width, height } = ui.stage.getBoundingClientRect();
@@ -288,7 +293,11 @@ function show(picture) {
   ui.time.value = String(visibleFrame);
   ui.played.style.width = total ? (secs / total * 100) + "%" : "0";
   ui.stamp.innerHTML = secs.toFixed(2) + " <span>/ " + total.toFixed(2) + " s</span>";
-  ui.frame.textContent = track ? visibleFrame + " / " + track.end_frame + " 帧" : "静态";
+  ui.frame.textContent = track
+    ? visibleFrame + " / " + track.end_frame + " 帧"
+    : board.nested_playing
+    ? "嵌套"
+    : "静态";
   picture.inputs.forEach((n, i) => {
     const ctl = get("param-" + i);
     if (ctl?.type === "checkbox") ctl.checked = !!n;
@@ -356,7 +365,7 @@ function loop(now) {
   }
 }
 function ended() {
-  return !movie.machine && track?.loop_mode === 0 &&
+  return !movie.machine && !board?.nested_playing && track?.loop_mode === 0 &&
     (track.speed < 0
       ? activePicture.frames[0] <= track.start_frame
       : activePicture.frames[0] >= track.end_frame);

@@ -240,13 +240,17 @@ fn Frame::world_with(
 }
 
 ///|
-fn Frame::draw(
+fn Frame::draw_with(
   f : Frame,
   id : Int32,
   offset : Matrix,
+  parent_alpha : Double,
+  inherited_masks : Array[ClipPath],
+  is_root : Bool,
   overrides : Map[Int32, Matrix],
 ) -> Draw? {
-  let (local_world, opacity) = f.world_with(id, identity(), overrides)
+  let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
+  let opacity = own_alpha * parent_alpha
   if opacity <= 0 {
     return None
   }
@@ -261,7 +265,7 @@ fn Frame::draw(
     return None
   }
   let paints : Array[Paint] = []
-  let masks : Array[ClipPath] = []
+  let masks : Array[ClipPath] = inherited_masks.copy()
   for child in f.children[id] {
     match f.objects[child].kind {
       20 | 24 =>
@@ -288,30 +292,6 @@ fn Frame::draw(
   if paints.is_empty() {
     return None
   }
-  Some({ id, transform, opacity, paths, paints, masks, })
-}
-
-///|
-fn Frame::display(f : Frame) -> Array[Draw] {
-  let overrides = f.solve_iks()
-  let commands = []
-  if f.draw(0, identity(), overrides) is Some(bg) {
-    commands.push(bg)
-  }
-  let offset = {
-    ..identity(),
-    x: f.num(0, 11, 0) * f.num(0, 7, 0),
-    y: f.num(0, 12, 0) * f.num(0, 8, 0),
-  }
-  // Rive's ordinary draw order starts at the last drawable. Component
-  // indices remain in import order so that animation and parent IDs hold.
-  for id = f.objects.length() - 1; id >= 1; id = id - 1 {
-    if f.objects[id].kind != 3 {
-      continue
-    }
-    if f.draw(id, offset, overrides) is Some(draw) {
-      commands.push(draw)
-    }
-  }
-  commands
+  let out_id = if is_root { id } else { -1 }
+  Some({ id: out_id, transform, opacity, paths, paints, masks, })
 }

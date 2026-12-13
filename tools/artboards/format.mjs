@@ -4,8 +4,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 
 const strings = new Set([4, 55, 138]);
 const colors = new Set([37, 38, 88]);
-const unsigned = new Set([5, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 67, 68,
-  69, 62, 92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 141, 149, 151, 152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 196, 224, 225, 227, 228, 236, 298, 376, 536]);
+const unsigned = new Set([5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69, 92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 129, 141, 149, 151, 152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 181, 196, 197, 198, 201, 224, 225, 227, 228, 236, 237, 238, 298, 376, 536, 895]);
+const boolProps = new Set([201, 238, 895]);
 
 function encode(objects) {
   const data = [82, 73, 86, 69, 7, 0, 0, 0];
@@ -45,8 +45,8 @@ export const rgb = (hex) => Number.parseInt(hex.length === 6 ? "ff" + hex : hex,
 
 export class Board {
   records = [[23, {}]];
-  constructor(name, width, height) {
-    this.add(1, {4:name, 7:width, 8:height, 236:0});
+  constructor(name, width, height, props={}) {
+    this.add(1, {4:name, 7:width, 8:height, 236:0, ...props});
   }
   add(type, props={}) {
     this.records.push([type, props]);
@@ -112,8 +112,10 @@ export class Board {
       for(const [prop,keys]of entries){
         this.add(26,{53:prop});
         const color=prop===37||prop===38;
+        const flag=boolProps.has(prop);
         for(const [frame,value,mode=1,curve]of keys){
-          this.add(color?37:30,{67:frame,68:mode,69:curve,[color?88:70]:value});
+          if (flag) this.add(84,{67:frame,181:value?1:0});
+          else this.add(color?37:30,{67:frame,68:mode,69:curve,[color?88:70]:value});
         }
       }
     }
@@ -123,4 +125,12 @@ export class Board {
     mkdirSync(new URL("../../examples/", import.meta.url), { recursive: true });
     writeFileSync(new URL("../../examples/"+name+".riv",import.meta.url),this.bytes());
   }
+}
+
+export function packBoards(boards) {
+  const combined = [[23, {}]];
+  for (const board of boards) {
+    combined.push(...board.records.slice(1));
+  }
+  return encode(combined);
 }

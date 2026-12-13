@@ -42,6 +42,7 @@ pub struct BoardInfo {
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
   default_machine : Int32
+  nested_playing : Bool
   warnings : Array[String]
 }
 
@@ -50,6 +51,7 @@ priv struct Board {
   frame : Frame
   clips : Array[@rive.Clip]
   machines : Array[Machine]
+  nested : Array[NestedSpec]
   info : BoardInfo
 }
 
@@ -142,9 +144,16 @@ fn board_from(
         | 51
         | 52
         | 81
+        | 92
+        | 95
+        | 96
+        | 98
+        | 123
+        | 124
         | 138
         | 163
-        | 420 => ()
+        | 420
+        | 1039 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(
@@ -169,10 +178,12 @@ fn board_from(
     guard parent < objects.length() else { fail("missing parent component") }
     if objects[i].kind == 42 {
       let source = int_field(objects[i], 92, -1)
-      if objects[parent].kind != 3 ||
+      if (objects[parent].kind != 3 && objects[parent].kind != 92) ||
         !(objects.get(source) is Some(s) && s.kind == 3) {
         warnings.insert("GroupClip")
       }
+    } else if objects[i].kind == 1039 && objects[parent].kind != 92 {
+      warnings.insert("ComponentOrigin")
     }
     children[parent].push(i)
     // Parents may appear later in a .riv stream. Validate the entire chain
@@ -239,6 +250,7 @@ fn board_from(
       tracks,
     })
   }
+  let nested = extract_nested(objects, children, warnings)
   let info : BoardInfo = {
     name: text(objects[0], 4),
     width,
@@ -257,9 +269,10 @@ fn board_from(
           unsupported: m.unsupported,
         } : MachineInfo)
     }),
+    nested_playing: false,
     warnings: warnings.to_array(),
   }
-  { frame, clips, machines, info, }
+  { frame, clips, machines, nested, info, }
 }
 
 ///|
@@ -291,6 +304,22 @@ pub fn load(data : Bytes) -> Movie raise {
   let boards : Array[Board] = []
   for i, records in groups {
     boards.push(board_from(records, all[i]))
+  }
+  let (nested_flags, extra_warnings) = validate_nesting(boards)
+  for i in 0..<boards.length() {
+    let b = boards[i]
+    let merged : Set[String] = Set::from_array(b.info.warnings)
+    for w in extra_warnings[i] {
+      merged.insert(w)
+    }
+    boards[i] = {
+      ..b,
+      info: {
+        ..b.info,
+        nested_playing: nested_flags[i],
+        warnings: merged.to_array(),
+      },
+    }
   }
   let info : Info = {
     version: source.major.to_string() + "." + source.minor.to_string(),

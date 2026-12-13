@@ -28,7 +28,7 @@ const scenarios = {
       input: [3, 100],
     }, { dt: .18, input: [0, 1] }],
   }],
-  ball_test: [{ board: 1, clip: 0 }, { board: 2, clip: 0 }],
+  ball_test: [{ board: 0, clip: 0 }, { board: 1, clip: 0 }, { board: 2, clip: 0 }, { board: 3, clip: 0 }],
   blend_test: [{ clip: 1 }, { clip: 2 }, { clip: 3 }, {
     machine: 0,
     steps: sweep([null, 0, 35, 60, 80, 35, 40, 85]),
@@ -38,6 +38,13 @@ const scenarios = {
   fix_rectangle: [{ clip: 0 }],
   light_switch: [{ machine: 0 }],
   multiple_state_machines: [{ machine: 0 }, { machine: 1 }],
+  nested_artboard_opacity: [{ steps: [{}] }],
+  nested_artboard_origin_override_test: [{ board: 0, machine: 0 }],
+  nested_artboard_quantize_and_speed: [{
+    board: 2,
+    machine: 0,
+    steps: [{}, { dt: .086 }, { dt: .086 }, { dt: .16 }, { dt: .25 }, { dt: .4 }],
+  }],
   oneshotblend: [{ clip: 0 }, { clip: 1 }, {
     machine: 0,
     steps: sweep([null, null, 0, 23, 50, 95, 100, 130, -20]),

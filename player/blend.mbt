@@ -120,14 +120,19 @@ fn State::weights(self : State, values : Array[Double]) -> Array[Double] {
 ///|
 /// A reset state restores the first source's first keys. Other keyed
 /// properties retain their values at entry, not the values on the last tick.
-fn Player::enter_state(self : Player, state : State, cur : Cursor) -> Unit {
+fn enter_state_pose(
+  board : Board,
+  frame : Frame,
+  state : State,
+  cur : Cursor,
+) -> Unit {
   cur.last_reset = cur.reset_pose
   cur.reset_pose = Map([])
   if !state.reset {
     return
   }
   for i, src in state.sources {
-    for track in self.board.clips[src.clip].tracks {
+    for track in board.clips[src.clip].tracks {
       let key = (track.target, track.property)
       if cur.reset_pose.contains(key) {
         continue
@@ -135,7 +140,7 @@ fn Player::enter_state(self : Player, state : State, cur : Cursor) -> Unit {
       if i == 0 && track.keys.get(0) is Some(first) {
         cur.reset_pose[key] = first.value
       } else {
-        cur.reset_pose[key] = self.frame.value(track.target, track.property)
+        cur.reset_pose[key] = frame.value(track.target, track.property)
       }
     }
   }
@@ -163,43 +168,170 @@ fn Frame::value(self : Frame, id : Int32, prop : Int32) -> @rive.RivValue {
 }
 
 ///|
-fn Player::paint_state(
-  self : Player,
+fn paint_state_pose(
+  board : Board,
+  frame : Frame,
+  values : Array[Double],
+  scrubbing : Bool,
   state : State,
   time : Double,
   mix : Double,
   layer : Int32,
   base : Map[(Int32, Int32), @rive.RivValue],
+  contributions : Array[Contribution]?,
 ) -> (Int32, Double) {
-  let clips = self.board.clips
+  let clips = board.clips
   if state.sources.is_empty() {
     guard clips.get(state.clip) is Some(c) else { return (-1, 0) }
-    let at = frame_time(time, c, self.scrubbing, state.speed)
+    let at = frame_time(time, c, scrubbing, state.speed)
     if mix > 0 {
-      self.frame.apply_clip(c, at, mix)
+      frame.apply_clip(c, at, mix)
     }
     return (state.clip, at)
   }
-  let weights = state.weights(self.values)
+  let weights = state.weights(values)
   if state.reset && mix > 0 {
     for k, v in base {
-      self.frame.pose[k] = v
+      frame.pose[k] = v
     }
   }
   let mut best = -1.0
   let mut selected = (-1, 0.0)
   for i, child in state.sources {
     let clip = clips[child.clip]
-    let at = frame_time(time, clip, self.scrubbing, state.speed)
+    let at = frame_time(time, clip, scrubbing, state.speed)
     let weight = weights[i] * mix
     if weight > 0 {
-      self.frame.apply_clip(clip, at, weight)
+      frame.apply_clip(clip, at, weight)
     }
-    self.contributions.push({ layer, clip: child.clip, weight, frame: at, })
+    if contributions is Some(list) {
+      list.push({ layer, clip: child.clip, weight, frame: at, })
+    }
     if weights[i] > best {
       best = weights[i]
       selected = (child.clip, at)
     }
   }
   selected
+}
+
+///|
+fn evaluate_layer_pose(
+  board : Board,
+  frame : Frame,
+  values : Array[Double],
+  scrubbing : Bool,
+  layer : Layer,
+  cur : Cursor,
+  i : Int32,
+  contributions : Array[Contribution]?,
+) -> (Int32, Double) {
+  let mut mix = 1.0
+  if layer.states.get(cur.previous) is Some(prev) && cur.duration > 0 {
+    ignore(
+      paint_state_pose(
+        board,
+        frame,
+        values,
+        scrubbing,
+        prev,
+        cur.previous_time,
+        1.0,
+        i,
+        cur.last_reset,
+        contributions,
+      ),
+    )
+    mix = (cur.progress / cur.duration).clamp(min=0, max=1)
+  }
+  paint_state_pose(
+    board,
+    frame,
+    values,
+    scrubbing,
+    layer.states[cur.selected],
+    cur.elapsed,
+    mix,
+    i,
+    cur.reset_pose,
+    contributions,
+  )
+}
+
+///|
+fn evaluate_machine_pose(
+  board : Board,
+  frame : Frame,
+  m : Machine,
+  cursors : Array[Cursor],
+  values : Array[Double],
+  scrubbing : Bool,
+  tick : Double?,
+  active_clips : Array[Int32]?,
+  active_frames : Array[Double]?,
+  contributions : Array[Contribution]?,
+) -> Unit {
+  for i, layer in m.layers {
+    let cur = cursors[i]
+    let before = match contributions {
+      Some(list) => list.length()
+      None => 0
+    }
+    if tick is Some(dt) {
+      cur.advance(dt)
+    }
+    // The departing state applies once at its last frame. The new state
+    // can depend on that pose even for a zero-duration transition.
+    let mut result = evaluate_layer_pose(
+      board, frame, values, scrubbing, layer, cur, i, contributions,
+    )
+    if tick is Some(_) {
+      // Some exporters route Entry through an empty blend. Resolve only
+      // bounded pass-through edges, never a graph cycle in an event loop.
+      for _ in 0..<16 {
+        if !cur.transition(layer, values, board.clips) {
+          break
+        }
+        if contributions is Some(list) {
+          list.truncate(before)
+        }
+        let state = layer.states[cur.selected]
+        enter_state_pose(board, frame, state, cur)
+        result = evaluate_layer_pose(
+          board, frame, values, scrubbing, layer, cur, i, contributions,
+        )
+        if (state.kind != 73 && state.kind != 76) ||
+          !state.sources.is_empty() ||
+          cur.duration > 0 {
+          break
+        }
+      }
+    }
+    let (id, at) = result
+    if active_clips is Some(clips_out) {
+      clips_out.push(id)
+    }
+    if active_frames is Some(frames_out) {
+      frames_out.push(at)
+    }
+  }
+}
+
+///|
+fn machine_can_transition(
+  m : Machine,
+  cursors : Array[Cursor],
+  values : Array[Double],
+  clips : Array[@rive.Clip],
+) -> Bool {
+  for i, layer in m.layers {
+    let cur = cursors[i]
+    let state = layer.states[cur.selected]
+    if cur.next(layer, values, state, clips) is Some(arc) {
+      if cur.previous < 0 || (arc.flags & 32) != 0 {
+        return true
+      }
+    }
+  }
+  false
 }
