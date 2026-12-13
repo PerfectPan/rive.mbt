@@ -376,3 +376,99 @@ test("transition 349=4 resolves ElasticInterpolator with visible overshoot, bad 
   assert.equal(unknown.info.boards[0].machines[0].unsupported, "transition interpolation");
   unknown.dispose();
 });
+
+test("keyframes distinguish omitted curves from missing or foreign references", async () => {
+  // Visible scene: 320x120 artboard painted on slot 0, moving "box" (slot 3, design x=100,
+  // keyed 60 -> 180) and sibling "peer" (slot 7, design x=60, keyed 60 -> 180 linearly).
+  // An unrelated file-level ElasticInterpolator sits right after Backboard so bad #69
+  // references (0 or 99) can be tested against accidental cross-scope lookup.
+  function buildKfScene({ interpType, interpolatorId }) {
+    return encodeRiv([
+      [23, {}],
+      // Unrelated file-level ElasticInterpolator (must NEVER be hit by artboard keyframe #69!)
+      [174, { 405: 1, 406: 1.8, 407: 0.3 }],
+      // Artboard 0 (320x120)
+      [1, { 4: "KfElastic4", 7: 320, 8: 120 }],
+      // Slot 1..2: Artboard background fill
+      [20, { 5: 0 }],
+      [18, { 5: 1, 37: 0xff0f172a }],
+      // Slot 3..6: "box" (design x=100, y=35)
+      [3, { 4: "box", 5: 0, 13: 100, 14: 35 }],
+      [7, { 5: 3, 20: 32, 21: 32 }],
+      [20, { 5: 3 }],
+      [18, { 5: 5, 37: 0xff38bdf8 }],
+      // Slot 7..10: sibling "peer" (design x=60, y=85) — must keep animating even when "box" drops
+      [3, { 4: "peer", 5: 0, 13: 60, 14: 85 }],
+      [7, { 5: 7, 20: 32, 21: 32 }],
+      [20, { 5: 7 }],
+      [18, { 5: 9, 37: 0xff22c55e }],
+      // Slot 11: Artboard ElasticInterpolator (easeOut=1, amplitude=1.4, period=0.35)
+      [174, { 5: 0, 405: 1, 406: 1.4, 407: 0.35 }],
+      // Clip 0: Slide (60fps, 60 frames, oneShot)
+      [31, { 55: "Slide", 56: 60, 57: 60, 59: 0 }],
+      // KeyedObject 0: "box" (slot 3) with tested (#68, #69)
+      [25, { 51: 3 }],
+      [26, { 53: 14 }],
+      [30, { 67: 0, 68: 1, 70: 27 }],
+      [26, { 53: 13 }],
+      [30, { 67: 0, 68: interpType, ...(interpolatorId !== undefined ? { 69: interpolatorId } : {}), 70: 60 }],
+      [30, { 67: 60, 68: 1, 70: 180 }],
+      [26, { 53: 18 }],
+      [30, { 67: 0, 68: 1, 70: 0.75 }],
+      // KeyedObject 1: "peer" (slot 7) valid linear 60 -> 180
+      [25, { 51: 7 }],
+      [26, { 53: 13 }],
+      [30, { 67: 0, 68: 1, 70: 60 }],
+      [30, { 67: 60, 68: 1, 70: 180 }],
+    ]);
+  }
+
+  const steps = [{ dt: 0.1 }, { dt: 0.15 }, { dt: 0.2 }, { dt: 0.3 }]; // t = 0.1, 0.25, 0.45, 0.75
+
+  // 1. #68=4, #69=11 (valid artboard ElasticInterpolator): real elastic curve + official pixel match
+  {
+    const bytes = buildKfScene({ interpType: 4, interpolatorId: 11 });
+    const metrics = await compare(bytes, { clip: 0, steps });
+    for (const [i, r] of metrics.entries()) {
+      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: "valid-68=4-#69=11", i, ...r }));
+    }
+  }
+
+  // 2. #68=4, #68=2, #68=3 with omitted #69: official linear x = 72, 90, 114, 150
+  for (const interpType of [4, 2, 3]) {
+    const bytes = buildKfScene({ interpType, interpolatorId: undefined });
+    const m = new Movie(bytes);
+    m.select(0, 0);
+    const want = [72, 90, 114, 150];
+    for (const [i, { dt }] of steps.entries()) {
+      const box = m.picture(dt).draws.find((d) => d.id === 3);
+      assert.ok(Math.abs(box.transform.x - want[i]) < 1e-3, `#68=${interpType} omitted #69 step ${i}: got ${box.transform.x}, want ${want[i]}`);
+    }
+    m.dispose();
+    const metrics = await compare(bytes, { clip: 0, steps });
+    for (const [i, r] of metrics.entries()) {
+      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: `omitted-#69-type=${interpType}`, i, ...r }));
+    }
+  }
+
+  // 3. #68=4 with invalid #69 (0 = Artboard, 99 = OOB): drops only damaged KeyedObject,
+  //    so "box" retains design x=100 while sibling "peer" animates linearly 72, 90, 114, 150!
+  for (const badId of [0, 99]) {
+    const bytes = buildKfScene({ interpType: 4, interpolatorId: badId });
+    const m = new Movie(bytes);
+    m.select(0, 0);
+    const wantPeer = [72, 90, 114, 150];
+    for (const [i, { dt }] of steps.entries()) {
+      const pic = m.picture(dt);
+      const box = pic.draws.find((d) => d.id === 3);
+      const peer = pic.draws.find((d) => d.id === 7);
+      assert.ok(Math.abs(box.transform.x - 100) < 1e-3, `bad #69=${badId} step ${i}: expected design x=100, got ${box.transform.x}`);
+      assert.ok(Math.abs(peer.transform.x - wantPeer[i]) < 1e-3, `bad #69=${badId} step ${i}: peer x=${peer.transform.x}`);
+    }
+    m.dispose();
+    const metrics = await compare(bytes, { clip: 0, steps });
+    for (const [i, r] of metrics.entries()) {
+      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: `invalid-#69=${badId}`, i, ...r }));
+    }
+  }
+});

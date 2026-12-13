@@ -45,6 +45,9 @@ const TYPE_KEYFRAME_CALLBACK : Int32 = 171
 const TYPE_ELASTIC_INTERPOLATOR : Int32 = 174
 
 ///|
+const TYPE_SCRIPTED_INTERPOLATOR : Int32 = 972
+
+///|
 const TYPE_KEYFRAME_UINT : Int32 = 450
 
 ///|
@@ -190,7 +193,7 @@ fn parse_interpolation(raw : Int32) -> Interpolation {
   match raw {
     1 => Linear
     2 => Cubic
-    3 => Elastic
+    3 | 4 => Elastic
     _ => Hold
   }
 }
@@ -298,6 +301,38 @@ fn sort_keys_by_frame(keys : Array[Key]) -> Unit {
 }
 
 ///|
+/// A present slot with no curve denotes a scripted interpolator. It is a
+/// valid reference, but scripts are never executed when sampling a track.
+fn read_track_key(
+  obj : RivObject,
+  value : RivValue,
+  curves : Map[Int32, Interpolator?],
+) -> Key? {
+  let interpolator : Interpolator? = match
+    obj.props.get(PROP_KEYFRAME_INTERPOLATOR_ID) {
+    None | Some(Uint(0xFFFF_FFFFU)) => None
+    Some(Uint(slot)) =>
+      match curves.get(slot.reinterpret_as_int()) {
+        Some(curve) => curve
+        None => return None
+      }
+    _ => return None
+  }
+  let mode = prop_int(obj, PROP_KEYFRAME_INTERPOLATION_TYPE, 0)
+  let interpolation = if mode != 0 && interpolator is None {
+    Linear
+  } else {
+    parse_interpolation(mode)
+  }
+  Some({
+    frame: prop_int(obj, PROP_KEYFRAME_FRAME, 0),
+    value,
+    interpolation,
+    interpolator,
+  })
+}
+
+///|
 /// Extract all linear animation clips across all artboards in a decoded file.
 ///
 /// Tracks are reconstructed from the official `.riv` stream hierarchy:
@@ -305,14 +340,14 @@ fn sort_keys_by_frame(keys : Array[Key]) -> Unit {
 /// Interpolators are resolved by artboard component slot index.
 pub fn animations(file : RivFile) -> Array[Clip] {
   let clips : Array[Clip] = []
-  let file_interpolators : Array[Interpolator] = []
   let mut artboard_index = -1
   let mut in_artboard_components = false
   let mut artboard_slot = 0
-  let mut artboard_interpolators : Map[Int32, Interpolator] = Map([])
+  let mut artboard_interpolators : Map[Int32, Interpolator?] = Map([])
   let mut current_clip : Clip? = None
   let mut current_target : Int32? = None
   let mut current_track : Track? = None
+  let mut current_object_track_start = 0
 
   for obj in file.objects {
     match obj.kind {
@@ -363,8 +398,10 @@ pub fn animations(file : RivFile) -> Array[Clip] {
         in_artboard_components = false
         current_track = None
         match current_clip {
-          Some(_) =>
+          Some(clip) => {
             current_target = Some(prop_int(obj, PROP_KEYED_OBJECT_ID, 0))
+            current_object_track_start = clip.tracks.length()
+          }
           None => current_target = None
         }
       }
@@ -383,45 +420,31 @@ pub fn animations(file : RivFile) -> Array[Clip] {
       _ =>
         match parse_keyframe_value(obj) {
           Some(value) =>
-            match current_track {
-              Some(track) => {
-                let frame = prop_int(obj, PROP_KEYFRAME_FRAME, 0)
-                let interpolation = parse_interpolation(
-                  prop_int(obj, PROP_KEYFRAME_INTERPOLATION_TYPE, 0),
-                )
-                let interpolator : Interpolator? = match
-                  obj.props.get(PROP_KEYFRAME_INTERPOLATOR_ID) {
-                  Some(Uint(id_u)) => {
-                    let id = id_u.reinterpret_as_int()
-                    match artboard_interpolators.get(id) {
-                      Some(interp) => Some(interp)
-                      None =>
-                        if id >= 0 && id < file_interpolators.length() {
-                          Some(file_interpolators[id])
-                        } else {
-                          None
-                        }
-                    }
-                  }
-                  _ => None
+            if current_track is Some(track) && current_clip is Some(clip) {
+              match read_track_key(obj, value, artboard_interpolators) {
+                Some(key) => track.keys.push(key)
+                None => {
+                  // A broken reference invalidates this KeyedObject, including
+                  // any preceding properties, until the next target begins.
+                  clip.tracks.truncate(current_object_track_start)
+                  current_track = None
+                  current_target = None
                 }
-                track.keys.push({ frame, value, interpolation, interpolator, })
               }
-              None => ()
             }
           None =>
-            if artboard_index < 0 {
-              match parse_interpolator(obj) {
-                Some(interp) => file_interpolators.push(interp)
-                None => ()
-              }
-            } else if in_artboard_components {
+            if artboard_index >= 0 && in_artboard_components {
               if obj.kind != TYPE_DATA_BIND &&
                 obj.kind != TYPE_DATA_BIND_CONTEXT &&
                 obj.kind != TYPE_DATA_BIND_PATH {
-                match parse_interpolator(obj) {
-                  Some(interp) => artboard_interpolators[artboard_slot] = interp
-                  None => ()
+                if obj.kind == TYPE_SCRIPTED_INTERPOLATOR {
+                  artboard_interpolators[artboard_slot] = None
+                } else {
+                  match parse_interpolator(obj) {
+                    Some(interp) =>
+                      artboard_interpolators[artboard_slot] = Some(interp)
+                    None => ()
+                  }
                 }
                 artboard_slot += 1
               }

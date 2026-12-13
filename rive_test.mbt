@@ -771,3 +771,104 @@ test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, d
   }
   assert_close(expect_float(@rive.sample(dup_frames, 15.0)), 150.0)
 }
+
+///|
+test "resolve keyframe curves per artboard and discard only damaged keyed objects" {
+  let b = BinBuilder::new()
+  b.write_header(7, 0, 0UL, [])
+  b.write_varuint(23)
+  b.write_varuint(0)
+  // File-level ElasticInterpolator (must be ignored by artboard keyframes)
+  b.write_varuint(174)
+  b.write_varuint(405)
+  b.write_varuint(1)
+  b.write_varuint(406)
+  b.write_f32_le(2.0)
+  b.write_varuint(407)
+  b.write_f32_le(0.3)
+  b.write_varuint(0)
+
+  // Artboard (slot 0)
+  b.write_varuint(1)
+  b.write_varuint(7)
+  b.write_f32_le(320.0)
+  b.write_varuint(8)
+  b.write_f32_le(120.0)
+  b.write_varuint(0)
+  // Slots 1..4: Shapes
+  for _ in 0..<4 {
+    b.write_varuint(3)
+    b.write_varuint(5)
+    b.write_varuint(0)
+    b.write_varuint(0)
+  }
+  // Slot 5: Artboard ElasticInterpolator
+  b.write_varuint(174)
+  b.write_varuint(5)
+  b.write_varuint(0)
+  b.write_varuint(405)
+  b.write_varuint(1)
+  b.write_varuint(406)
+  b.write_f32_le(1.4)
+  b.write_varuint(407)
+  b.write_f32_le(0.35)
+  b.write_varuint(0)
+  // Slot 6: ScriptedInterpolator (972)
+  b.write_varuint(972)
+  b.write_varuint(5)
+  b.write_varuint(0)
+  b.write_varuint(0)
+
+  // Clip 0 (60fps, 60 frames)
+  b.write_varuint(31)
+  b.write_varuint(55)
+  b.write_string("Slide")
+  b.write_varuint(56)
+  b.write_varuint(60)
+  b.write_varuint(57)
+  b.write_varuint(60)
+  b.write_varuint(0)
+
+  for target, curve in [None, Some(0), Some(5), Some(6)] {
+    for word in [25, 51, target + 1, 0, 26, 53, 13, 0, 30, 67, 0, 68, 4] {
+      b.write_varuint(word)
+    }
+    if curve is Some(id) {
+      b.write_varuint(69)
+      b.write_varuint(id)
+    }
+    b.write_varuint(70)
+    b.write_f32_le(60.0)
+    for word in [0, 30, 67, 60, 68, 1, 70] {
+      b.write_varuint(word)
+    }
+    b.write_f32_le(180.0)
+    b.write_varuint(0)
+  }
+
+  let file = @rive.decode(b.to_bytes())
+  // Raw decode objects stay untouched (all 4 KeyedObjects still present in file.objects).
+  let mut keyed_count = 0
+  for obj in file.objects {
+    if obj.kind == 25 {
+      keyed_count += 1
+    }
+  }
+  assert_eq(keyed_count, 4)
+
+  let clips = @rive.animations(file)
+  assert_eq(clips.length(), 1)
+  // Target 2 dropped; targets 1, 3, 4 survive cleanly.
+  assert_eq(clips[0].tracks.map(fn(t) { t.target }), [1, 3, 4])
+  // Target 1 (#68=4 omitted #69) -> exact linear 90.0 at frame 15
+  assert_true(clips[0].tracks[0].keys[0].interpolation == Linear)
+  assert_close(expect_float(@rive.sample(clips[0].tracks[0], 15.0)), 90.0)
+  // Target 3 (#68=4, #69=5 Elastic) -> real elastic curve (differs from linear 90.0)
+  assert_true(clips[0].tracks[1].keys[0].interpolation == Elastic)
+  assert_true(
+    (expect_float(@rive.sample(clips[0].tracks[1], 15.0)) - 90.0).abs() > 10.0,
+  )
+  // Target 4 (#68=4, #69=6 ScriptedInterpolator) -> safe linear, no script execution
+  assert_true(clips[0].tracks[2].keys[0].interpolation == Linear)
+  assert_close(expect_float(@rive.sample(clips[0].tracks[2], 15.0)), 90.0)
+}
