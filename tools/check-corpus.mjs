@@ -1,6 +1,7 @@
-// Exercise the public host adapter on every pinned .riv. This is a load and
-// frame smoke test, independent of reference pixels and C++ assertion ports.
+// Check import behavior against the native reference, then exercise every
+// artboard and playback mode. Rendering comparisons run separately.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { corpus, revision } from "../test/upstream/snapshot.mjs";
 import { Movie } from "../web/runtime.mjs";
@@ -8,65 +9,126 @@ import { Movie } from "../web/runtime.mjs";
 const reference = JSON.parse(readFileSync(new URL("../test/upstream/native-catalog.json", import.meta.url)));
 assert.equal(reference.revision, revision, "Reference and fixtures must use the same revision");
 
-function checkFrame(picture) {
+function describe(board) {
+  const animations = board.timelines.map((t) => t.name);
+  const machines = board.machines.map((m) => m.name);
+  // File::import synthesizes a machine for static boards. Preserve the raw
+  // authored lists in the public API and normalize only for this comparison.
+  if (!animations.length && !machines.length) machines.push("Auto Generated State Machine");
+  return [board.name, Math.fround(board.width), Math.fround(board.height), animations, machines];
+}
+
+function checkPaths(paths) {
+  for (const path of paths) {
+    for (const segment of path.segments) {
+      assert.ok(segment.every(Number.isFinite), "Invalid path coordinate");
+    }
+  }
+}
+
+function checkFrame(picture, clipCount) {
+  const validClip = (n) => Number.isInteger(n) && n >= 0 && n < clipCount;
+  assert.ok(picture.clips.every((n) => n === -1 || validClip(n)), "Invalid active clip");
+  for (const values of [picture.frames, picture.rates, picture.inputs]) {
+    assert.ok(values.every(Number.isFinite), "Invalid playback value");
+  }
+  for (const c of picture.contributions) {
+    assert.ok(validClip(c.clip) && Number.isFinite(c.weight) && Number.isFinite(c.frame), "Invalid blend source");
+  }
   for (const draw of picture.draws) {
     const { a, b, c, d, x, y } = draw.transform;
-    assert.ok([a, b, c, d, x, y, draw.opacity].every(Number.isFinite), "Nonfinite transform or opacity");
-    for (const path of draw.paths) {
-      for (const segment of path.segments) {
-        assert.ok(segment.every(Number.isFinite), "Nonfinite path coordinate");
-      }
+    assert.ok([a, b, c, d, x, y, draw.opacity].every(Number.isFinite), "Invalid transform or opacity");
+    checkPaths(draw.paths);
+    for (const mask of draw.masks) checkPaths(mask.paths);
+    for (const paint of draw.paints) {
+      if (paint.paths) checkPaths(paint.paths);
+      assert.ok([paint.width, paint.opacity, ...paint.axis].every(Number.isFinite), "Invalid paint");
+    }
+    const mesh = draw.image?.mesh;
+    if (mesh) {
+      assert.equal(mesh.positions.length, mesh.uvs.length);
+      assert.equal(mesh.triangles.length % 3, 0);
+      for (const point of mesh.positions) assert.ok(point.every(Number.isFinite), "Invalid mesh vertex");
+      for (const uv of mesh.uvs) assert.ok(uv.every(Number.isFinite), "Invalid texture coordinate");
+      assert.ok(mesh.triangles.every((v) => Number.isInteger(v) && v >= 0 && v < mesh.positions.length));
     }
   }
   for (const bone of picture.bones) {
-    assert.ok([bone.x, bone.y, bone.tip_x, bone.tip_y].every(Number.isFinite), "Nonfinite bone");
+    assert.ok([bone.x, bone.y, bone.tip_x, bone.tip_y].every(Number.isFinite), "Invalid bone");
+  }
+  for (const box of picture.layouts) {
+    assert.ok([box.x, box.y, box.width, box.height].every(Number.isFinite), "Invalid layout box");
   }
 }
 
 function inspect(doc) {
   const boards = doc.info.boards;
   const warnings = new Set();
-  let machines = 0, supportedMachines = 0;
-  for (const b of boards) {
-    for (const warning of b.warnings) warnings.add(warning);
-    for (const machine of b.machines) {
+  let machines = 0, supportedMachines = 0, timelines = 0, frames = 0, firstDraws = 0;
+  for (const [index, board] of boards.entries()) {
+    for (const warning of board.warnings) warnings.add(warning);
+    const initial = board.machines.findIndex((m) => !m.unsupported);
+    function testMode(clip, machine) {
+      try {
+        doc.select(index, clip, machine);
+        // Observation, a zero-duration state transition and a timed advance
+        // take distinct paths through the runtime.
+        for (const dt of [undefined, 0, 0.123]) {
+          const frame = doc.picture(dt);
+          checkFrame(frame, board.timelines.length);
+          frames++;
+          if (index === 0 && dt === undefined && machine === initial &&
+              clip === (initial < 0 && board.timelines.length ? 0 : -1)) {
+            firstDraws = frame.draws.length;
+          }
+        }
+      } catch (e) {
+        throw new Error(`board ${index}, clip ${clip}, machine ${machine}: ${e.message}`, { cause: e });
+      }
+    }
+    testMode(-1, -1);
+    for (const clip of board.timelines.keys()) {
+      testMode(clip, -1);
+      timelines++;
+    }
+    for (const [i, machine] of board.machines.entries()) {
       machines++;
-      if (machine.unsupported) warnings.add("SM:" + machine.unsupported);
-      else supportedMachines++;
+      if (machine.unsupported) {
+        warnings.add("SM:" + machine.unsupported);
+        assert.throws(() => doc.select(index, -1, i), /unsupported state machine/);
+        assert.equal(doc.board, board);
+      } else {
+        testMode(-1, i);
+        supportedMachines++;
+      }
     }
   }
-  const board = boards[0];
-  const index = board.machines.findIndex((m) => !m.unsupported);
-  doc.select(0, index < 0 && board.timelines.length ? 0 : -1, index);
-  // No external resource loading, script execution or URL event handling.
-  const first = doc.picture();
-  const second = doc.picture(.123);
-  checkFrame(first);
-  checkFrame(second);
   return {
-    status: "loaded",
-    boards: boards.length,
-    machines,
-    supportedMachines,
-    firstDraws: first.draws.length,
-    warnings: [...warnings].sort(),
+    status: "loaded", boards: boards.length, timelines, machines, supportedMachines,
+    frames, firstDraws, warnings: [...warnings].sort(),
   };
 }
 
+const directory = new URL("../_build/reports/", import.meta.url);
+mkdirSync(directory, { recursive: true });
 const results = [];
 const failures = [];
 for (const suite of corpus()) {
+  const expected = reference.suites[suite.name];
+  const catalog = [];
   const rows = [];
   for (const file of suite.files) {
     try {
       const bytes = suite.read(file);
-      if (reference.suites[suite.name].malformed.includes(file)) {
+      if (expected.malformed.includes(file)) {
         assert.throws(() => new Movie(bytes), /invalid blend mode/i, "Expected a malformed file rejection");
+        catalog.push([file, null]);
         rows.push({ file, status: "rejected-as-expected" });
         continue;
       }
       const doc = new Movie(bytes);
       try {
+        catalog.push([file, doc.info.boards.map(describe)]);
         rows.push({ file, ...inspect(doc) });
       } finally {
         doc.dispose();
@@ -76,11 +138,22 @@ for (const suite of corpus()) {
       failures.push(suite.name + "/" + file + " " + error.message);
     }
   }
+  const json = JSON.stringify(catalog);
+  writeFileSync(new URL("moonbit-" + suite.name + ".json", directory), json);
+  const matches = createHash("sha256").update(json).digest("hex") === expected.sha256;
+  if (!matches) failures.push(suite.name + " import metadata differs from the native catalog");
   const count = (pred) => rows.filter(pred).length;
+  const sum = (field) => rows.reduce((n, row) => n + (row[field] ?? 0), 0);
   const summary = {
     files: rows.length,
     loaded: count((x) => x.status === "loaded"),
     rejectedAsExpected: count((x) => x.status === "rejected-as-expected"),
+    metadataMatches: matches,
+    boards: sum("boards"),
+    timelines: sum("timelines"),
+    supportedMachines: sum("supportedMachines"),
+    unsupportedMachines: sum("machines") - sum("supportedMachines"),
+    frames: sum("frames"),
     withInitialDraws: count((x) => x.firstDraws > 0),
     withoutWarnings: count((x) => x.warnings?.length === 0),
     errors: count((x) => x.status === "unexpected-error"),
@@ -88,7 +161,5 @@ for (const suite of corpus()) {
   console.log(suite.name, JSON.stringify(summary));
   results.push({ suite: suite.name, summary, rows });
 }
-const directory = new URL("../_build/reports/", import.meta.url);
-mkdirSync(directory, { recursive: true });
 writeFileSync(new URL("corpus.json", directory), JSON.stringify({ revision, results }, null, 2) + "\n");
 if (failures.length) throw Error(failures.join("\n"));

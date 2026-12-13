@@ -34,3 +34,12 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 ```
 
 如有差异，逐项查看 `_build/reports/native-unit_tests.json` 和 `_build/reports/native-web_scripting.json`，确认版本、编译选项和预期变化。生成器不会覆盖已审核的基准。原生读取器不渲染帧，也不验证脚本执行结果。
+
+## 验收范围
+
+- `npm test` 检查固定输入和参考端，运行 JS 目标的 MoonBit 测试、离线构建和 Node 集成测试。[行为用例](../../test/official.test.mjs)按上游断言检查时钟、骨骼、事件、绘制、布局和数据绑定。修改行为时先复现失败，再验证修复及相邻的无效输入。
+- `npm run test:corpus` 逐个核对导入结果，比较整个目录的元数据摘要。它为每个有效画板选择静态模式、每条时间线和每个可用状态机，分别检查初始读取、推进 0 秒与推进 0.123 秒。暂不支持的状态机会单独计数，并验证选择它们会返回错误。文件中的脚本不执行。
+- `npm run test:upstream` 对照[官方 Canvas 和测试场景](../../tools/check-upstream.mjs)。检查每个样本帧的 RGBA 通道平均绝对误差，以及任一通道差值超过 8 的像素比例。测试要求参考画面有可见像素。几何、事件或文本断言通过不能代替图像对照。
+- `npm run verify` 组合上述检查并增加格式、Wasm-GC 和 Native 测试。浏览器交互仍需在构建后的 `index.html` 中验证。
+
+`_build/reports/corpus.json` 记录每份文件的状态和警告。没有首帧绘制命令可能源于空白画板、非视觉测试或功能缺失。排查元数据差异时，对比同目录下的 `native-*.json` 与 `moonbit-*.json`。
