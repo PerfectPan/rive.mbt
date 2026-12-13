@@ -21,4 +21,4 @@ test("official fixtures: unassigned artboard slots preserve the containing file"
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));
 test("official fixtures: row, column, wrapping, alignment and nested layout grids", () => layout(load));
 test("official fixtures: path following and solo visibility", () => path(load));
-test("official fixtures: large files and artboard counts", () => limits(load));
+test("official fixtures: large files, many artboards and zero-sized library assets", () => limits(load));

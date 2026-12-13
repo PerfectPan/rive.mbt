@@ -3,7 +3,11 @@ import { drawImageNode, hitImageNode, resolveStore } from "./images.mjs";
 
 function fitBoard(ctx, board) {
   const { width, height } = ctx.canvas;
+  if (!(board?.width > 0 && board?.height > 0) || !(width > 0 && height > 0)) {
+    return 0;
+  }
   const scale = Math.min(width / board.width, height / board.height);
+  if (!Number.isFinite(scale) || scale <= 0) return 0;
   ctx.translate((width - board.width * scale) / 2, (height - board.height * scale) / 2);
   ctx.scale(scale, scale);
   ctx.beginPath();
@@ -20,7 +24,10 @@ export function drawFrame(ctx, board, picture, fonts) {
   const store = resolveStore(picture);
   ctx.clearRect(0, 0, width, height);
   ctx.save();
-  fitBoard(ctx, board);
+  if (!fitBoard(ctx, board)) {
+    ctx.restore();
+    return;
+  }
   for (const shape of picture.draws) {
     const { a, b, c, d, x, y } = shape.transform;
     ctx.save();
@@ -61,6 +68,10 @@ export function drawBones(ctx, board, bones) {
   const { width, height } = ctx.canvas;
   ctx.save();
   const scale = fitBoard(ctx, board);
+  if (!scale) {
+    ctx.restore();
+    return;
+  }
   const unit = Math.max(1, Math.min(width, height) / 520) / Math.max(scale, 1e-6);
   ctx.globalCompositeOperation = "source-over";
   ctx.globalAlpha = 1;
@@ -156,6 +167,7 @@ const blendModes = {
 // Ignore higher layers without listeners so decorations do not hide a button.
 export function hit(ctx, picture, targets, x, y, images) {
   const store = resolveStore(picture, images);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return -1;
   for (let i = picture.draws.length - 1; i >= 0; i--) {
     const shape = picture.draws[i];
     if (!targets.has(shape.id) || shape.id === 0) continue;

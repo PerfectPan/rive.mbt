@@ -276,9 +276,22 @@ fn board_from(
     bone_ids,
     has_solo,
   }
+  let raw_w = objects[0].props.get(7)
+  let raw_h = objects[0].props.get(8)
+  if raw_w is Some(@rive.Float32(v)) && !v.is_finite() {
+    fail("invalid artboard size")
+  }
+  if raw_h is Some(@rive.Float32(v)) && !v.is_finite() {
+    fail("invalid artboard size")
+  }
   let width = frame.num(0, 7, 0)
   let height = frame.num(0, 8, 0)
-  guard width > 0 && height > 0 && width <= 65536 && height <= 65536 else {
+  guard width.is_finite() &&
+    height.is_finite() &&
+    width >= 0.0 &&
+    height >= 0.0 &&
+    width <= 65536.0 &&
+    height <= 65536.0 else {
     fail("invalid artboard size")
   }
   for m in machines {

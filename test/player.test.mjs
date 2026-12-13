@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../web/runtime.mjs";
+import { drawBones, drawFrame, hit } from "../web/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { hit } from "../web/canvas.mjs";
 import { compare } from "./reference.mjs";
 
 function example(id) {
@@ -91,6 +91,28 @@ test("the JS adapter selects the last allowed artboard and rejects an extra boar
 
   const boards513=[...boards512,new Board("B512",16,16)];
   assert.throws(()=>new Movie(packBoards(boards513)),/artboard count/);
+});
+
+test("zero-sized artboards support nesting and canvas operations",()=>{
+  // Zero-sized asset artboard (0x0) loads, nests cleanly and renders without NaN/div0.
+  const host=new Board("Host",120,80);
+  host.add(92,{5:0,13:10,14:10,197:1});
+  const asset=new Board("AssetZero",0,0);
+  asset.rect(0,5,5,20,20,0,"ff0000");
+  const zm=new Movie(packBoards([host,asset]));
+  assert.equal(zm.info.boards[1].width,0);
+  assert.equal(zm.info.boards[1].height,0);
+  zm.select(0);
+  assert.equal(zm.picture(0).draws.length,1);
+  zm.select(1);
+  const zp=zm.picture(0);
+  const canvas=createCanvas(64,64);
+  const ctx=canvas.getContext("2d");
+  drawFrame(ctx,zm.board,zp);
+  drawBones(ctx,zm.board,zp.bones);
+  assert.equal(hit(ctx,zp,new Set([1]),0,0),1);
+  assert.equal(hit(ctx,zp,new Set([1]),100,100),-1);
+  assert.equal(hit(ctx,zp,new Set([0,1]),NaN,0),-1);
 });
 
 test("cyclic parents and out-of-bounds animation IDs are rejected",()=>{

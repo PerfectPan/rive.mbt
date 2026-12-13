@@ -298,8 +298,11 @@ function setInput(i, value) {
 }
 function targetAt(e) {
   if (!movie?.machine?.listeners.length) return -1;
+  if (!(board?.width > 0 && board?.height > 0)) return -1;
   const bounds = ui.canvas.getBoundingClientRect();
+  if (!(bounds.width > 0 && bounds.height > 0)) return -1;
   const k = Math.min(bounds.width / board.width, bounds.height / board.height);
+  if (!Number.isFinite(k) || k <= 0) return -1;
   const x = (e.clientX - bounds.left - bounds.width * .5) / k + board.width * .5;
   const y = (e.clientY - bounds.top - bounds.height * .5) / k + board.height * .5;
   if (x < 0 || x > board.width || y < 0 || y > board.height) return -1;
@@ -341,6 +344,11 @@ function setPlaying(run) {
 }
 function sizeCanvas() {
   const { width, height } = ui.stage.getBoundingClientRect();
+  if (!(board?.width > 0 && board?.height > 0) || !(width > 0 && height > 0)) {
+    ui.canvas.width = Math.max(1, Math.min(2800, Math.round(width || 300)));
+    ui.canvas.height = Math.max(1, Math.min(2800, Math.round(height || 150)));
+    return;
+  }
   const ratio = Math.min(width / board.width, height / board.height);
   const scale = Math.min(
     ratio * Math.min(devicePixelRatio, 2),

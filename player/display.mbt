@@ -295,7 +295,9 @@ fn Frame::outline(
   if id == 0 {
     let w = f.num(0, 7, 0)
     let h = f.num(0, 8, 0)
-    paths.push({ segments: [[0, 0], [w, 0], [w, h], [0, h]], closed: true, })
+    if w > 0.0 && h > 0.0 {
+      paths.push({ segments: [[0, 0], [w, 0], [w, h], [0, h]], closed: true, })
+    }
   }
   paths
 }

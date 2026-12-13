@@ -1320,7 +1320,7 @@ fn display_artboard(
     }
   }
   let effective_masks = parent_masks.copy()
-  if !is_root && f.num(0, 196, 1) != 0 {
+  if !is_root && w > 0.0 && h > 0.0 && f.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
   let bg_draw = if size_override is Some(_) {
