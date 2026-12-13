@@ -567,3 +567,134 @@ test "NestedTrigger 122 fires from parent timeline callback and parent listener"
   assert_eq(evs[0].artboard, "Child")
   assert_eq(evs[0].source_path, "Sub")
 }
+
+///|
+test "chained instant transitions settle in one step, triggers do not rebounce, and zero-layer machines load safely" {
+  // Layer 0: Entry -> State 0 (Clip 0, x=10) --(bool flag==0, dur=0)--> State 1 (Clip 1, x=80)
+  //          Must settle directly to State 1 (x=80) on the very first step without lagging a tick!
+  // Layer 1: Entry -> State 0 (Clip 0) --(trigger T, dur=0)--> State 1 (Clip 1) --(trigger T, dur=0)--> State 0
+  //          One pulse of T must land on State 1 (never bounce back to State 0 in the same tick).
+  // Layer 2: Same trigger T on a second layer must ALSO see T on the same tick!
+  // Machine 1: Valid zero-layer Library state machine declaration (no fake layers/clips).
+  let buf : Array[Byte] = []
+  riv_header(buf)
+  ev_emit_artboard_named(buf, "Chain", 100.0, 100.0)
+  emit_rect(buf, 0U, 10.0, 50.0, 20.0, 20.0, 0xff2563ebU, 1U)
+  emit_linear_slide_clip(buf, 1U, 10.0, 10.0, 60U, 0U) // Clip 0
+  emit_linear_slide_clip(buf, 1U, 80.0, 80.0, 60U, 0U) // Clip 1
+
+  // Machine 0
+  write_varuint(buf, 53U)
+  ev_write_str(buf, 55U, "SM")
+  write_varuint(buf, 0U)
+  // Input 0: bool "flag" = false
+  write_varuint(buf, 59U)
+  ev_write_str(buf, 138U, "flag")
+  write_varuint(buf, 141U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 0U)
+  // Input 1: trigger "T"
+  write_varuint(buf, 58U)
+  ev_write_str(buf, 138U, "T")
+  write_varuint(buf, 0U)
+
+  // Layer 0: Entry -> 0 --(flag==false, dur=0)--> 1
+  write_varuint(buf, 57U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 61U)
+  write_varuint(buf, 149U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 65U)
+  write_varuint(buf, 151U)
+  write_varuint(buf, 1U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 71U)
+  write_varuint(buf, 155U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 156U)
+  write_varuint(buf, 1U) // false
+  write_varuint(buf, 0U)
+  write_varuint(buf, 61U)
+  write_varuint(buf, 149U)
+  write_varuint(buf, 1U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 62U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 63U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 65U)
+  write_varuint(buf, 151U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 0U)
+  write_varuint(buf, 64U)
+  write_varuint(buf, 0U)
+
+  // Layers 1 & 2: trigger toggle 0 <-> 1 (dur=0)
+  for _ in 0..<2 {
+    write_varuint(buf, 57U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 61U)
+    write_varuint(buf, 149U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 65U)
+    write_varuint(buf, 151U)
+    write_varuint(buf, 1U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 68U)
+    write_varuint(buf, 155U)
+    write_varuint(buf, 1U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 61U)
+    write_varuint(buf, 149U)
+    write_varuint(buf, 1U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 65U)
+    write_varuint(buf, 151U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 68U)
+    write_varuint(buf, 155U)
+    write_varuint(buf, 1U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 62U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 63U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 65U)
+    write_varuint(buf, 151U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 64U)
+    write_varuint(buf, 0U)
+  }
+
+  // Machine 1: valid zero-layer empty state machine declaration
+  write_varuint(buf, 53U)
+  ev_write_str(buf, 55U, "EmptyLibrarySM")
+  write_varuint(buf, 0U)
+
+  let movie = @player.load(Bytes::from_array(buf))
+  assert_eq(movie.info.boards[0].machines[0].unsupported, "")
+  assert_eq(movie.info.boards[0].machines[1].unsupported, "")
+  assert_eq(movie.info.boards[0].machines[1].layers, 0)
+
+  // Zero-layer machine plays cleanly with no fake clips/layers.
+  let empty_p = movie.play(machine=1)
+  assert_eq(empty_p.picture().clips.length(), 0)
+  empty_p.advance(0.1)
+  assert_eq(empty_p.picture().clips.length(), 0)
+
+  // Machine 0: Layer 0 must settle Entry -> 0 -> 1 immediately on play()!
+  let p = movie.play(machine=0)
+  assert_eq(p.picture().clips, [1, 0, 0])
+
+  // Firing trigger T once toggles BOTH Layer 1 and Layer 2 to 1 without bouncing back to 0!
+  p.input(1, 1.0)
+  assert_eq(p.picture().clips, [1, 1, 1])
+
+  // Firing trigger T again toggles BOTH Layer 1 and Layer 2 back to 0!
+  p.input(1, 1.0)
+  assert_eq(p.picture().clips, [1, 0, 0])
+}

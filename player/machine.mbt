@@ -552,10 +552,6 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
   if !m.unsupported.is_empty() {
     return
   }
-  if m.layers.is_empty() {
-    m.unsupported = "no layers"
-    return
-  }
   for layer in m.layers {
     if layer.entry < 0 {
       m.unsupported = "missing entry"
@@ -593,10 +589,14 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
 }
 
 ///|
-fn Condition::matches(c : Condition, values : Array[Double]) -> Bool {
+fn Condition::matches(
+  c : Condition,
+  values : Array[Double],
+  used_triggers : Set[Int32],
+) -> Bool {
   let v = values[c.input]
   if c.kind == 68 {
-    return v != 0
+    return v != 0 && !used_triggers.contains(c.input)
   }
   if c.kind == 71 {
     return if c.op == 0 { v != 0 } else { v == 0 }
@@ -667,6 +667,7 @@ fn Cursor::next(
   clips : Array[@rive.Clip],
   store : VmStore,
   vm_context : Array[Int32],
+  used_triggers~ : Set[Int32] = Set([]),
 ) -> (Arc, Array[(Int32, Int32, UInt64)])? {
   for source in [layer.any, c.selected] {
     if source < 0 {
@@ -685,7 +686,7 @@ fn Cursor::next(
         ) {
         continue
       }
-      if !arc.conditions.iter().all(cond => cond.matches(values)) {
+      if !arc.conditions.iter().all(cond => cond.matches(values, used_triggers)) {
         continue
       }
       let all_touched : Array[(Int32, Int32, UInt64)] = []
@@ -743,15 +744,31 @@ fn Cursor::transition(
   clips : Array[@rive.Clip],
   store : VmStore,
   vm_context : Array[Int32],
+  used_triggers~ : Set[Int32] = Set([]),
 ) -> (Int32, Arc)? {
   let old_selected = c.selected
   let state = layer.states[old_selected]
-  guard c.next(board, frame, layer, values, state, clips, store, vm_context)
+  guard c.next(
+      board,
+      frame,
+      layer,
+      values,
+      state,
+      clips,
+      store,
+      vm_context,
+      used_triggers~,
+    )
     is Some((arc, touched)) else {
     return None
   }
   if c.previous >= 0 && (arc.flags & 32) == 0 {
     return None
+  }
+  for cond in arc.conditions {
+    if cond.kind == 68 {
+      used_triggers.insert(cond.input)
+    }
   }
   for t in touched {
     c.vm_consumed[(t.0, t.1)] = t.2

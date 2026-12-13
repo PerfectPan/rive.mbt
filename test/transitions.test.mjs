@@ -146,3 +146,58 @@ test("BlendState1DViewModel (528) and direct VM blend (77 source=2) match offici
     assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
   }
 });
+
+test("chained instant transitions settle on the very first step and match official pixels", async () => {
+  const records = [
+    [23, {}],
+    [1, { 4: "ChainBoard", 7: 160, 8: 100, 236: 0 }],
+    [3, { 5: 0, 13: 80, 14: 50 }],
+    [7, { 5: 1, 20: 160, 21: 100 }],
+    [20, { 5: 0 }],
+    [18, { 5: 3, 37: 0xff0f172a }],
+    [3, { 4: "dot", 5: 0, 13: 30, 14: 50 }],
+    [7, { 5: 5, 20: 32, 21: 32 }],
+    [20, { 5: 5 }],
+    [18, { 5: 7, 37: 0xff22c55e }],
+    // Clip 0: x=30, Clip 1: x=130
+    [31, { 55: "Init", 56: 60, 57: 60, 59: 0 }],
+    [25, { 51: 5 }],
+    [26, { 53: 13 }],
+    [30, { 67: 0, 68: 0, 70: 30 }],
+    [31, { 55: "Target", 56: 60, 57: 60, 59: 0 }],
+    [25, { 51: 5 }],
+    [26, { 53: 13 }],
+    [30, { 67: 0, 68: 0, 70: 130 }],
+    // SM 0: Entry -> State 0 (Clip 0) --(bool off==false, dur=0)--> State 1 (Clip 1)
+    [53, { 55: "SM" }],
+    [59, { 138: "off", 141: 0 }],
+    [57, {}],
+    [61, { 149: 0 }],
+    [65, { 151: 1 }],
+    [71, { 155: 0, 156: 1 }],
+    [61, { 149: 1 }],
+    [62, {}],
+    [63, {}],
+    [65, { 151: 0 }],
+    [64, {}],
+  ];
+  const target = records.findIndex(([kind, props]) => kind === 61 && props[149] === 1);
+  const chain = Array.from({ length: 32 }, (_, i) => [
+    [61, { 149: 0 }], [65, { 151: i + 2 }],
+  ]).flat();
+  for (const extra of [[], chain]) {
+    const bytes = encodeRiv([...records.slice(0, target), ...extra, ...records.slice(target)]);
+    const movie = new Movie(bytes);
+    movie.select(0, -1, 0);
+    assert.deepEqual(movie.picture().clips, [1]);
+    assert.equal(movie.picture().draws.at(-1).transform.x, 130);
+    movie.dispose();
+    const metrics = await compare(bytes, {
+      machine: 0,
+      steps: [0.173, 0.057, 0.231].map((dt) => ({ dt })),
+    });
+    for (const [i, r] of metrics.entries()) {
+      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
+    }
+  }
+});

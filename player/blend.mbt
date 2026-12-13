@@ -402,9 +402,10 @@ fn evaluate_machine_pose(
       board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
     )
     if tick is Some(_) {
-      // Some exporters route Entry through an empty blend. Resolve only
-      // bounded pass-through edges, never a graph cycle in an event loop.
-      for _ in 0..<16 {
+      // The reference layer checks its zero-based iteration counter after
+      // applying a transition. Stop after index 100 even for a cyclic graph.
+      let used_triggers : Set[Int32] = Set([])
+      for _ in 0..<101 {
         guard cur.transition(
             board,
             frame,
@@ -413,6 +414,7 @@ fn evaluate_machine_pose(
             board.clips,
             store,
             vm_context,
+            used_triggers~,
           )
           is Some((from_idx, arc)) else {
           break
@@ -497,9 +499,7 @@ fn evaluate_machine_pose(
         result = evaluate_layer_pose(
           board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
         )
-        if (state.kind != 73 && state.kind != 76) ||
-          !state.sources.is_empty() ||
-          cur.duration > 0 {
+        if cur.duration > 0.0 {
           break
         }
       }
