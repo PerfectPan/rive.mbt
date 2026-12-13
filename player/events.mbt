@@ -72,6 +72,7 @@ priv struct FireAction {
   kind : Int32
   occurs : Int32
   event_id : Int32
+  vm_path : Array[Int32]
 }
 
 ///|
@@ -82,6 +83,8 @@ priv struct ListenerActionSpec {
   nested_input : Int32
   value : Double
   event_id : Int32
+  bindable : BindableSpec?
+  input_value : Int32
 }
 
 ///|
@@ -89,6 +92,7 @@ priv struct ListenerTrigger {
   kind : Int32
   event_id : Int32
   button : Int32
+  vm_path : Array[Int32]
 }
 
 ///|
@@ -383,6 +387,9 @@ fn execute_listener_action(
   nested : Array[NestedInstance],
   source_path : String,
   action : ListenerActionSpec,
+  store : VmStore,
+  vm_context : Array[Int32],
+  pointer_pos : Point?,
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
@@ -401,6 +408,18 @@ fn execute_listener_action(
       )
       true
     }
+    487 =>
+      match action.bindable {
+        Some(b) =>
+          execute_vm_listener_change(
+            b,
+            action.input_value,
+            store,
+            vm_context,
+            pointer_pos,
+          )
+        None => false
+      }
     115 | 117 | 118 =>
       if action.nested_input >= 0 {
         apply_nested_input_action(frame, nested, action)
@@ -450,6 +469,8 @@ fn execute_fire_actions(
   occurs : Int32,
   fire_actions : Array[FireAction],
   listener_actions : Array[ListenerActionSpec],
+  store : VmStore,
+  vm_context : Array[Int32],
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
@@ -469,6 +490,11 @@ fn execute_fire_actions(
         local_pending,
         bubble_out,
       )
+    } else if fa.kind == 614 && !fa.vm_path.is_empty() {
+      if store.resolve_id_path(vm_context, fa.vm_path)
+        is Some((inst_id, prop_idx)) {
+        store.fire_trigger_cell(inst_id, prop_idx)
+      }
     }
   }
   for act in listener_actions {
@@ -477,7 +503,18 @@ fn execute_fire_actions(
     }
     ignore(
       execute_listener_action(
-        board, frame, machine, values, nested, source_path, act, queue, local_pending,
+        board,
+        frame,
+        machine,
+        values,
+        nested,
+        source_path,
+        act,
+        store,
+        vm_context,
+        None,
+        queue,
+        local_pending,
         bubble_out,
       ),
     )
@@ -837,6 +874,8 @@ fn notify_event_listeners(
   source_path : String,
   batch : Array[EventRecord],
   source_nested_id : Int32,
+  store : VmStore,
+  vm_context : Array[Int32],
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
@@ -850,7 +889,18 @@ fn notify_event_listeners(
       if listener_matches_event(listener, ev.event_id, source_nested_id, board) {
         for act in listener.actions {
           if execute_listener_action(
-              board, frame, machine, values, nested, source_path, act, queue, local_pending,
+              board,
+              frame,
+              machine,
+              values,
+              nested,
+              source_path,
+              act,
+              store,
+              vm_context,
+              None,
+              queue,
+              local_pending,
               bubble_out,
             ) {
             changed = true
@@ -872,6 +922,8 @@ fn apply_local_events(
   values : Array[Double],
   nested : Array[NestedInstance],
   source_path : String,
+  store : VmStore,
+  vm_context : Array[Int32],
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
@@ -882,8 +934,8 @@ fn apply_local_events(
     let batch = local_pending.copy()
     local_pending.clear()
     if notify_event_listeners(
-        board, frame, machine, values, nested, source_path, batch, -1, queue, local_pending,
-        bubble_out,
+        board, frame, machine, values, nested, source_path, batch, -1, store, vm_context,
+        queue, local_pending, bubble_out,
       ) {
       any_changed = true
     }
@@ -1187,6 +1239,9 @@ fn fire_pointer_listeners(
   target : Int32,
   event_type : Int32,
   button : Int32,
+  store : VmStore,
+  vm_context : Array[Int32],
+  pointer_pos : Point?,
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
@@ -1197,8 +1252,8 @@ fn fire_pointer_listeners(
       listener_matches_pointer(listener, event_type, button) {
       for act in listener.actions {
         if execute_listener_action(
-            board, frame, machine, values, nested, source_path, act, queue, local_pending,
-            bubble_out,
+            board, frame, machine, values, nested, source_path, act, store, vm_context,
+            pointer_pos, queue, local_pending, bubble_out,
           ) {
           fired = true
         }
@@ -1225,6 +1280,8 @@ fn dispatch_pointer_artboard(
   world_pt : Point,
   action_kind : Int32,
   button : Int32,
+  store : VmStore,
+  vm_context : Array[Int32],
   queue : EventQueue,
 ) -> (Bool, Bool, Array[EventRecord]) {
   // Returns (any_hit, any_fired, bubble_events_to_parent).
@@ -1298,6 +1355,7 @@ fn dispatch_pointer_artboard(
           break
         }
       }
+      let child_ctx = inst.effective_vm_context(store, vm_context)
       let (c_hit, c_fired, c_bubble) = dispatch_pointer_artboard(
         inst.board,
         inst.frame,
@@ -1314,6 +1372,8 @@ fn dispatch_pointer_artboard(
         world_pt,
         action_kind,
         button,
+        store,
+        child_ctx,
         queue,
       )
       if c_hit {
@@ -1333,6 +1393,8 @@ fn dispatch_pointer_artboard(
             source_path,
             c_bubble,
             inst.spec.id,
+            store,
+            vm_context,
             queue,
             local_pending,
             bubble_out,
@@ -1344,8 +1406,8 @@ fn dispatch_pointer_artboard(
   }
 
   // Check artboard bounds for target 0 listeners and nested bounds hits.
+  let bg_p = bg_transform.invert_or_identity().apply(world_pt)
   if action_kind != 1 && point_in_masks(world_pt, effective_masks) {
-    let bg_p = bg_transform.invert_or_identity().apply(world_pt)
     if bg_p.x >= 0.0 && bg_p.x <= w && bg_p.y >= 0.0 && bg_p.y <= h {
       any_hit = true
       if listener_targets.contains(0) {
@@ -1361,8 +1423,21 @@ fn dispatch_pointer_artboard(
         for prev in pointer_state.hovered {
           if !hit_targets.contains(prev) {
             if fire_pointer_listeners(
-                board, frame, m, values, nested, source_path, prev, 1, button, queue,
-                local_pending, bubble_out,
+                board,
+                frame,
+                m,
+                values,
+                nested,
+                source_path,
+                prev,
+                1,
+                button,
+                store,
+                vm_context,
+                Some(bg_p),
+                queue,
+                local_pending,
+                bubble_out,
               ) {
               any_fired = true
             }
@@ -1371,15 +1446,41 @@ fn dispatch_pointer_artboard(
         for cur in hit_targets {
           if !pointer_state.hovered.contains(cur) {
             if fire_pointer_listeners(
-                board, frame, m, values, nested, source_path, cur, 0, button, queue,
-                local_pending, bubble_out,
+                board,
+                frame,
+                m,
+                values,
+                nested,
+                source_path,
+                cur,
+                0,
+                button,
+                store,
+                vm_context,
+                Some(bg_p),
+                queue,
+                local_pending,
+                bubble_out,
               ) {
               any_fired = true
             }
           }
           if fire_pointer_listeners(
-              board, frame, m, values, nested, source_path, cur, 4, button, queue,
-              local_pending, bubble_out,
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              cur,
+              4,
+              button,
+              store,
+              vm_context,
+              Some(bg_p),
+              queue,
+              local_pending,
+              bubble_out,
             ) {
             any_fired = true
           }
@@ -1393,8 +1494,21 @@ fn dispatch_pointer_artboard(
       1 => {
         for prev in pointer_state.hovered {
           if fire_pointer_listeners(
-              board, frame, m, values, nested, source_path, prev, 1, button, queue,
-              local_pending, bubble_out,
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              prev,
+              1,
+              button,
+              store,
+              vm_context,
+              Some(bg_p),
+              queue,
+              local_pending,
+              bubble_out,
             ) {
             any_fired = true
           }
@@ -1407,8 +1521,21 @@ fn dispatch_pointer_artboard(
         for cur in hit_targets {
           pressed_set.insert(cur)
           if fire_pointer_listeners(
-              board, frame, m, values, nested, source_path, cur, 2, button, queue,
-              local_pending, bubble_out,
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              cur,
+              2,
+              button,
+              store,
+              vm_context,
+              Some(bg_p),
+              queue,
+              local_pending,
+              bubble_out,
             ) {
             any_fired = true
           }
@@ -1421,15 +1548,41 @@ fn dispatch_pointer_artboard(
         pointer_state.pressed.remove(button)
         for cur in hit_targets {
           if fire_pointer_listeners(
-              board, frame, m, values, nested, source_path, cur, 3, button, queue,
-              local_pending, bubble_out,
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              cur,
+              3,
+              button,
+              store,
+              vm_context,
+              Some(bg_p),
+              queue,
+              local_pending,
+              bubble_out,
             ) {
             any_fired = true
           }
           if was_pressed is Some(ps) && ps.contains(cur) {
             if fire_pointer_listeners(
-                board, frame, m, values, nested, source_path, cur, 6, button, queue,
-                local_pending, bubble_out,
+                board,
+                frame,
+                m,
+                values,
+                nested,
+                source_path,
+                cur,
+                6,
+                button,
+                store,
+                vm_context,
+                Some(bg_p),
+                queue,
+                local_pending,
+                bubble_out,
               ) {
               any_fired = true
             }
@@ -1439,7 +1592,8 @@ fn dispatch_pointer_artboard(
       _ => ()
     }
     if apply_local_events(
-        board, frame, m, values, nested, source_path, queue, local_pending, bubble_out,
+        board, frame, m, values, nested, source_path, store, vm_context, queue, local_pending,
+        bubble_out,
       ) {
       any_fired = true
     }

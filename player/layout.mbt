@@ -317,18 +317,23 @@ fn mark_subtree_hidden(f : Frame, id : Int32, hidden : Set[Int32]) -> Unit {
 
 ///|
 /// Collect direct layout providers under `container_id`, descending through
-/// transparent `Node (2)` wrappers just like Rive's `forEachLayoutProvider`.
+/// transparent `Node (2)` and active `Solo (147)` wrappers while skipping
+/// collapsed subtrees, matching Rive's `forEachLayoutProvider`.
 fn collect_layout_children(
   f : Frame,
   container_id : Int32,
+  collapsed : Array[Bool],
   out : Array[Int32],
 ) -> Unit {
   for child in f.children[container_id] {
+    if is_collapsed(collapsed, child) {
+      continue
+    }
     let k = f.objects[child].kind
     if is_layout_provider_kind(k) {
       out.push(child)
-    } else if k == 2 {
-      collect_layout_children(f, child, out)
+    } else if k == 2 || k == 147 {
+      collect_layout_children(f, child, collapsed, out)
     }
   }
 }
@@ -733,6 +738,7 @@ fn measure_container_hug(
   parent_is_ltr : Bool,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
   sol : LayoutSolution,
   depth : Int32,
 ) -> (Double, Double) {
@@ -761,7 +767,7 @@ fn measure_container_hug(
     resolve_unit(style.bor_t, style.bor_t_units, avail_h) +
     resolve_unit(style.bor_b, style.bor_b_units, avail_h)
   let child_ids : Array[Int32] = []
-  collect_layout_children(f, id, child_ids)
+  collect_layout_children(f, id, collapsed, child_ids)
   if child_ids.is_empty() {
     let (lw, lh) = measure_leaf_intrinsic(f, id)
     let res = (lw + pad_h, lh + pad_v)
@@ -791,6 +797,7 @@ fn measure_container_hug(
       inner_h,
       nested,
       nested_by_id,
+      collapsed,
       sol,
       depth + 1,
     )
@@ -832,6 +839,7 @@ fn resolve_child_base_size(
   parent_inner_h : Double,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
   sol : LayoutSolution,
   depth : Int32,
 ) -> (Double, Double) {
@@ -863,6 +871,7 @@ fn resolve_child_base_size(
       spec.is_ltr,
       nested,
       nested_by_id,
+      collapsed,
       sol,
       depth + 1,
     )
@@ -940,6 +949,7 @@ fn solve_container_layout(
   parent_is_ltr : Bool,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
   sol : LayoutSolution,
   depth : Int32,
 ) -> Unit {
@@ -982,6 +992,9 @@ fn solve_container_layout(
   // act as content-sizing barriers, and root Artboard (0) never overrides free shapes.
   if id != 0 {
     for child in f.children[id] {
+      if is_collapsed(collapsed, child) {
+        continue
+      }
       let ck = f.objects[child].kind
       if ck == 134 {
         sol.text_slots[child] = (inner_w, inner_h, style.w_scale, style.h_scale)
@@ -997,7 +1010,7 @@ fn solve_container_layout(
   }
 
   let child_ids : Array[Int32] = []
-  collect_layout_children(f, id, child_ids)
+  collect_layout_children(f, id, collapsed, child_ids)
   if child_ids.is_empty() {
     return
   }
@@ -1039,6 +1052,7 @@ fn solve_container_layout(
       inner_h,
       nested,
       nested_by_id,
+      collapsed,
       sol,
       depth + 1,
     )
@@ -1341,6 +1355,7 @@ fn solve_container_layout(
         is_ltr,
         nested,
         nested_by_id,
+        collapsed,
         sol,
         depth + 1,
       )
@@ -1362,6 +1377,7 @@ fn solve_container_layout(
       pad_box_h,
       nested,
       nested_by_id,
+      collapsed,
       sol,
       depth + 1,
     )
@@ -1421,6 +1437,7 @@ fn solve_container_layout(
       is_ltr,
       nested,
       nested_by_id,
+      collapsed,
       sol,
       depth + 1,
     )
@@ -1438,6 +1455,7 @@ fn place_layout_child(
   parent_is_ltr : Bool,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
   sol : LayoutSolution,
   depth : Int32,
 ) -> Unit {
@@ -1472,7 +1490,7 @@ fn place_layout_child(
       y,
     })
     solve_container_layout(
-      f, id, w, h, parent_is_ltr, nested, nested_by_id, sol, depth,
+      f, id, w, h, parent_is_ltr, nested, nested_by_id, collapsed, sol, depth,
     )
   }
 }
@@ -1486,6 +1504,7 @@ fn Frame::solve_layout(
   board_h : Double,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  collapsed~ : Array[Bool] = [],
 ) -> LayoutSolution {
   if !has_layout_nodes(f.objects) {
     return empty_layout_solution()
@@ -1493,7 +1512,7 @@ fn Frame::solve_layout(
   let sol = empty_layout_solution()
   sol.boxes[0] = (0.0, 0.0, board_w, board_h)
   solve_container_layout(
-    f, 0, board_w, board_h, true, nested, nested_by_id, sol, 0,
+    f, 0, board_w, board_h, true, nested, nested_by_id, collapsed, sol, 0,
   )
   sol
 }

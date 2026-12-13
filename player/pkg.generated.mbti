@@ -2,6 +2,7 @@
 package "PerfectPan/rive/player"
 
 import {
+  "PerfectPan/rive",
   "moonbitlang/core/json",
 }
 
@@ -35,6 +36,7 @@ pub struct BoardInfo {
   machines : Array[MachineInfo]
   events : Array[EventInfo]
   default_machine : Int32
+  view_model_id : Int32
   nested_playing : Bool
   warnings : Array[String]
 }
@@ -128,6 +130,7 @@ pub struct Info {
   fonts : Array[FontAssetInfo]
   boards : Array[BoardInfo]
   assets : Array[AssetInfo]
+  view_models : Array[ViewModelInfo]
 }
 
 #derive(@json.ToJson)
@@ -222,6 +225,8 @@ pub struct Player {
   // private fields
 }
 pub fn Player::advance(Self, Double) -> Unit raise
+pub fn Player::component_prop_json(Self, String, Int32, path? : String) -> @json.Json
+pub fn Player::component_value(Self, String, Int32, path? : String) -> @rive.RivValue?
 pub fn Player::events(Self) -> Array[ReportedEvent]
 pub fn Player::fire_nested_trigger(Self, String, String) -> Unit raise
 pub fn Player::input(Self, Int32, Double) -> Unit raise
@@ -232,6 +237,7 @@ pub fn Player::pointer_down(Self, Double, Double, button? : Int32) -> Bool
 pub fn Player::pointer_exit(Self, Double, Double) -> Bool
 pub fn Player::pointer_move(Self, Double, Double) -> Bool
 pub fn Player::pointer_up(Self, Double, Double, button? : Int32) -> Bool
+pub fn Player::reset_view_model(Self, name? : String, blank? : Bool) -> Unit raise
 pub fn Player::seek(Self, Double) -> Unit raise
 pub fn Player::set_nested_input(Self, String, String, Double) -> Unit raise
 pub fn Player::set_text_run(Self, String, String, path? : Array[String]) -> Bool
@@ -239,6 +245,15 @@ pub fn Player::set_text_run_by_id(Self, Int32, String) -> Bool
 pub fn Player::take_events(Self) -> Array[ReportedEvent]
 pub fn Player::text_run(Self, String, path? : Array[String]) -> String?
 pub fn Player::text_run_by_id(Self, Int32) -> String?
+pub fn Player::vm_get(Self, String) -> VmValue?
+pub fn Player::vm_properties(Self, path? : String) -> Array[VmPropertyEntry]
+pub fn Player::vm_set_boolean(Self, String, Bool) -> Unit raise
+pub fn Player::vm_set_color(Self, String, UInt32) -> Unit raise
+pub fn Player::vm_set_enum(Self, String, Int32) -> Unit raise
+pub fn Player::vm_set_enum_name(Self, String, String) -> Unit raise
+pub fn Player::vm_set_number(Self, String, Double) -> Unit raise
+pub fn Player::vm_set_string(Self, String, String) -> Unit raise
+pub fn Player::vm_trigger(Self, String) -> Unit raise
 
 #derive(@json.ToJson)
 pub struct ReportedEvent {
@@ -343,6 +358,40 @@ pub struct TrackInfo {
   property : Int32
   label : String
   frames : Array[Int32]
+}
+
+#derive(@json.ToJson)
+pub struct ViewModelInfo {
+  name : String
+  properties : Array[ViewModelPropInfo]
+  instances : Array[String]
+}
+
+#derive(@json.ToJson)
+pub struct ViewModelPropInfo {
+  name : String
+  kind : String
+  enum_values : Array[String]
+  ref_view_model : Int32
+}
+
+#derive(@json.ToJson)
+pub struct VmPropertyEntry {
+  name : String
+  kind : String
+  value : VmValue
+}
+
+#derive(@json.ToJson)
+pub struct VmValue {
+  kind : String
+  number : Double
+  text : String
+  boolean : Bool
+  color : UInt32
+  enum_index : Int32
+  enum_value : String
+  trigger_count : UInt32
 }
 
 // Type aliases

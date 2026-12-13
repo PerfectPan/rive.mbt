@@ -1,0 +1,1371 @@
+///|
+const MAX_CONVERTER_DEPTH : Int32 = 16
+
+///|
+priv enum DataVal {
+  Number(Double)
+  Text(String)
+  Boolean(Bool)
+  Color(UInt32)
+  EnumVal(Int32, Int32)
+  Trigger(UInt32)
+  UintVal(UInt32)
+  VmRef(Int32)
+  Empty
+}
+
+///|
+priv struct ComponentBindSpec {
+  target : Int32
+  property : Int32
+  flags : Int32
+  converter_id : Int32
+  source_path : Array[Int32]
+}
+
+///|
+priv struct BindableSpec {
+  kind : Int32
+  number : Double
+  text : String
+  boolean : Bool
+  color : UInt32
+  uint_val : UInt32
+  mut to_target_path : Array[Int32]
+  mut to_target_conv : Int32
+  mut to_target_flags : Int32
+  mut to_source_path : Array[Int32]
+  mut to_source_conv : Int32
+  mut to_source_flags : Int32
+}
+
+///|
+priv enum VmComparatorSpec {
+  PropertyViewModel(BindableSpec)
+  ValueNumber(Double)
+  ValueBoolean(Bool)
+  ValueString(String)
+  ValueColor(UInt32)
+  ValueEnum(UInt32)
+  ValueTrigger(UInt32)
+  SelfChanged
+  PropertyComponent(Int32, Int32)
+  PropertyArtboard(Int32)
+  Unsupported
+}
+
+///|
+priv struct VmConditionSpec {
+  op : Int32
+  mut left : VmComparatorSpec
+  mut right : VmComparatorSpec
+  mut has_left : Bool
+  mut has_right : Bool
+}
+
+///|
+fn is_bindable_property_kind(kind : Int32) -> Bool {
+  kind == 471 ||
+  kind == 472 ||
+  kind == 473 ||
+  kind == 474 ||
+  kind == 475 ||
+  kind == 503 ||
+  kind == 567 ||
+  kind == 588 ||
+  kind == 596 ||
+  kind == 597 ||
+  kind == 662
+}
+
+///|
+fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec {
+  let color : UInt32 = match obj.props.get(638) {
+    Some(@rive.Color(c)) => c
+    Some(@rive.Uint(c)) => c
+    _ => 0xFF000000U
+  }
+  let uint_val : UInt32 = match obj.kind {
+    474 => int_field(obj, 637, 0).reinterpret_as_uint()
+    567 => int_field(obj, 686, 0).reinterpret_as_uint()
+    596 => int_field(obj, 823, 0).reinterpret_as_uint()
+    _ => 0U
+  }
+  {
+    kind: obj.kind,
+    number: number(obj.props.get(636), 0.0),
+    text: text(obj, 635),
+    boolean: number(obj.props.get(634), 0.0) != 0.0,
+    color,
+    uint_val,
+    to_target_path: [],
+    to_target_conv: -1,
+    to_target_flags: 0,
+    to_source_path: [],
+    to_source_conv: -1,
+    to_source_flags: 0,
+  }
+}
+
+///|
+fn attach_bind_to_bindable(b : BindableSpec, obj : @rive.RivObject) -> Unit {
+  let flags = int_field(obj, 587, 0)
+  let conv = int_field(obj, 660, -1)
+  let path = prop_path_bytes(obj, 588)
+  if (flags & 1) == 1 {
+    b.to_source_path = path
+    b.to_source_conv = conv
+    b.to_source_flags = flags
+  } else {
+    b.to_target_path = path
+    b.to_target_conv = conv
+    b.to_target_flags = flags
+  }
+}
+
+///|
+fn read_cell_data_val(cell : VmCell) -> DataVal {
+  match cell.kind {
+    "number" => Number(cell.number)
+    "string" => Text(cell.text)
+    "boolean" => Boolean(cell.boolean)
+    "color" => Color(cell.color)
+    "enum" => EnumVal(cell.enum_index, cell.enum_id)
+    "trigger" => Trigger(cell.trigger_count)
+    "viewModel" => VmRef(cell.ref_inst)
+    _ => Empty
+  }
+}
+
+///|
+fn write_cell_data_val(
+  store : VmStore,
+  inst_id : Int32,
+  prop_idx : Int32,
+  val : DataVal,
+) -> Unit {
+  guard store.instances.get(inst_id) is Some(inst) &&
+    inst.cells.get(prop_idx) is Some(cell) else {
+    return
+  }
+  match (cell.kind, val) {
+    ("number", Number(v)) =>
+      if v.is_finite() && cell.number != v {
+        cell.number = v
+        cell.changed_seq = store.next_seq()
+      }
+    ("number", UintVal(u)) => {
+      let v = u.to_double()
+      if cell.number != v {
+        cell.number = v
+        cell.changed_seq = store.next_seq()
+      }
+    }
+    ("string", Text(s)) =>
+      if cell.text != s {
+        cell.text = s
+        cell.changed_seq = store.next_seq()
+      }
+    ("boolean", Boolean(b)) =>
+      if cell.boolean != b {
+        cell.boolean = b
+        cell.changed_seq = store.next_seq()
+      }
+    ("color", Color(c)) =>
+      if cell.color != c {
+        cell.color = c
+        cell.changed_seq = store.next_seq()
+      }
+    ("enum", EnumVal(idx, _)) =>
+      if cell.enum_index != idx {
+        cell.enum_index = idx
+        cell.changed_seq = store.next_seq()
+      }
+    ("enum", UintVal(u)) => {
+      let idx = u.reinterpret_as_int()
+      if cell.enum_index != idx {
+        cell.enum_index = idx
+        cell.changed_seq = store.next_seq()
+      }
+    }
+    ("trigger", _) => store.fire_trigger_cell(inst_id, prop_idx)
+    ("viewModel", VmRef(rid)) =>
+      if cell.ref_inst != rid {
+        cell.ref_inst = rid
+        cell.changed_seq = store.next_seq()
+      }
+    _ => ()
+  }
+}
+
+///|
+fn apply_arith_op(op : Int32, input : Double, operand : Double) -> Double {
+  match op {
+    0 => input + operand
+    1 => input - operand
+    2 => input * operand
+    3 => if operand == 0.0 { 0.0 } else { input / operand }
+    4 => positive_mod(input, operand)
+    5 => if input >= 0.0 { input.sqrt() } else { 0.0 }
+    6 => @math.pow(input, operand)
+    7 => @math.exp(input)
+    8 => if input > 0.0 { @math.ln(input) } else { 0.0 }
+    9 => @math.cos(input)
+    10 => @math.sin(input)
+    11 => @math.tan(input)
+    12 => @math.acos(input)
+    13 => @math.asin(input)
+    14 => @math.atan(input)
+    15 => @math.atan2(input, operand)
+    16 => input.round()
+    17 => input.floor()
+    18 => input.ceil()
+    _ => input
+  }
+}
+
+///|
+fn reverse_arith_op(op : Int32, input : Double, operand : Double) -> Double {
+  match op {
+    0 => input - operand
+    1 => input + operand
+    2 => if operand == 0.0 { 0.0 } else { input / operand }
+    3 => input * operand
+    5 => input * input
+    6 => if operand == 0.0 { input } else { @math.pow(input, 1.0 / operand) }
+    7 => if input > 0.0 { @math.ln(input) } else { 0.0 }
+    8 => @math.exp(input)
+    9 => @math.acos(input)
+    10 => @math.asin(input)
+    11 => @math.atan(input)
+    12 => @math.cos(input)
+    13 => @math.sin(input)
+    14 => @math.tan(input)
+    _ => input
+  }
+}
+
+///|
+fn remove_trailing_zeros_str(s : String) -> String {
+  let len = s.length()
+  let mut dot = -1
+  for i in 0..<len {
+    if s[i] == '.' {
+      dot = i
+      break
+    }
+  }
+  if dot < 0 {
+    return s
+  }
+  let mut end = len
+  while end > dot + 1 && s[end - 1] == '0' {
+    end -= 1
+  }
+  if end == dot + 1 {
+    end = dot
+  }
+  s[:end].to_owned()
+}
+
+///|
+fn format_with_commas(s : String) -> String {
+  let len = s.length()
+  let start = if len > 0 && (s[0] == '-' || s[0] == '+') { 1 } else { 0 }
+  let mut dot = len
+  for i in start..<len {
+    if s[i] == '.' {
+      dot = i
+      break
+    }
+  }
+  let int_len = dot - start
+  if int_len <= 3 {
+    return s
+  }
+  let buf = StringBuilder()
+  if start == 1 {
+    buf.write_char(s[0].to_int().unsafe_to_char())
+  }
+  for i in 0..<int_len {
+    if i > 0 && (int_len - i) % 3 == 0 {
+      buf.write_char(',')
+    }
+    buf.write_char(s[start + i].to_int().unsafe_to_char())
+  }
+  if dot < len {
+    for i in dot..<len {
+      buf.write_char(s[i].to_int().unsafe_to_char())
+    }
+  }
+  buf.to_string()
+}
+
+///|
+fn format_fixed_decimals(value : Double, decimals : Int32) -> String {
+  let d = if decimals < 0 { 0 } else if decimals > 12 { 12 } else { decimals }
+  if !value.is_finite() {
+    return "0"
+  }
+  let neg = value < 0.0
+  let abs_v = value.abs()
+  let scale = @math.pow(10.0, d.to_double())
+  // Match C printf("%.*f") half-away/nearest rounding on standard floats.
+  let scaled = (abs_v * scale + 0.5).floor().to_int64()
+  let scale_i = scale.round().to_int64()
+  let int_part = if d == 0 { scaled } else { scaled / scale_i }
+  let frac_part = if d == 0 { 0L } else { scaled % scale_i }
+  let buf = StringBuilder()
+  if neg && (int_part != 0L || frac_part != 0L) {
+    buf.write_char('-')
+  }
+  buf.write_string(int_part.to_string())
+  if d > 0 {
+    buf.write_char('.')
+    let frac_str = frac_part.to_string()
+    for _ in 0..<(d - frac_str.length()) {
+      buf.write_char('0')
+    }
+    buf.write_string(frac_str)
+  }
+  buf.to_string()
+}
+
+///|
+fn hex_byte_upper(v : Int32) -> String {
+  let digits = "0123456789ABCDEF"
+  let hi = (v >> 4) & 0xF
+  let lo = v & 0xF
+  let buf = StringBuilder()
+  buf.write_char(digits[hi].to_int().unsafe_to_char())
+  buf.write_char(digits[lo].to_int().unsafe_to_char())
+  buf.to_string()
+}
+
+///|
+fn color_to_hsl_ints(argb : UInt32) -> (Int32, Int32, Int32) {
+  let r = ((argb >> 16) & 0xFFU).to_double() / 255.0
+  let g = ((argb >> 8) & 0xFFU).to_double() / 255.0
+  let b = (argb & 0xFFU).to_double() / 255.0
+  let max_c = r.max(g).max(b)
+  let min_c = r.min(g).min(b)
+  let delta = max_c - min_c
+  let mut hue = 0.0
+  if delta != 0.0 {
+    if max_c == r {
+      hue = (g - b) / delta % 6.0
+    } else if max_c == g {
+      hue = (b - r) / delta + 2.0
+    } else {
+      hue = (r - g) / delta + 4.0
+    }
+  }
+  let mut h = (hue * 60.0).round().to_int()
+  if h < 0 {
+    h += 360
+  }
+  let lum = (max_c + min_c) / 2.0
+  let sat = if delta == 0.0 {
+    0.0
+  } else {
+    delta / (1.0 - (2.0 * lum - 1.0).abs())
+  }
+  let l = (lum * 100.0).round().to_int()
+  let s = (sat * 100.0).round().to_int()
+  (h, l, s)
+}
+
+///|
+fn format_color_string(argb : UInt32, fmt : String) -> String {
+  if fmt == "" {
+    return argb.reinterpret_as_int().to_string()
+  }
+  let a = ((argb >> 24) & 0xFFU).reinterpret_as_int()
+  let r = ((argb >> 16) & 0xFFU).reinterpret_as_int()
+  let g = ((argb >> 8) & 0xFFU).reinterpret_as_int()
+  let b = (argb & 0xFFU).reinterpret_as_int()
+  let (h, l, s) = color_to_hsl_ints(argb)
+  let out = StringBuilder()
+  let mut escaped = false
+  let mut marker = false
+  for i in 0..<fmt.length() {
+    let ch = fmt[i].to_int().unsafe_to_char()
+    if escaped {
+      out.write_char(ch)
+      escaped = false
+    } else if ch == '\\' {
+      if marker {
+        out.write_char('%')
+        marker = false
+      }
+      escaped = true
+    } else if ch == '%' {
+      if marker {
+        out.write_char('%')
+      }
+      marker = true
+    } else if marker {
+      match ch {
+        'r' => out.write_string(r.to_string())
+        'g' => out.write_string(g.to_string())
+        'b' => out.write_string(b.to_string())
+        'a' => out.write_string(a.to_string())
+        'R' => out.write_string(hex_byte_upper(r))
+        'G' => out.write_string(hex_byte_upper(g))
+        'B' => out.write_string(hex_byte_upper(b))
+        'A' => out.write_string(hex_byte_upper(a))
+        'h' => out.write_string(h.to_string())
+        'l' => out.write_string(l.to_string())
+        's' => out.write_string(s.to_string())
+        _ => {
+          out.write_char('%')
+          out.write_char(ch)
+        }
+      }
+      marker = false
+    } else {
+      out.write_char(ch)
+    }
+  }
+  out.to_string()
+}
+
+///|
+fn is_ascii_space(code : UInt16) -> Bool {
+  code == ' ' ||
+  code == '\t' ||
+  code == '\n' ||
+  code == '\r' ||
+  code == 11 ||
+  code == 12
+}
+
+///|
+fn trim_string(s : String, trim_type : Int32) -> String {
+  let len = s.length()
+  let mut start = 0
+  let mut end = len
+  if trim_type == 1 || trim_type == 3 {
+    while start < end && is_ascii_space(s[start]) {
+      start += 1
+    }
+  }
+  if trim_type == 2 || trim_type == 3 {
+    while end > start && is_ascii_space(s[end - 1]) {
+      end -= 1
+    }
+  }
+  s[start:end].to_owned()
+}
+
+///|
+fn pad_string(
+  s : String,
+  target_len : Int32,
+  pattern : String,
+  pad_type : Int32,
+) -> String {
+  let len = s.length()
+  if len >= target_len || pattern == "" {
+    return s
+  }
+  let needed = target_len - len
+  let pat_len = pattern.length()
+  let pad_buf = StringBuilder()
+  let mut remain = needed
+  while remain > 0 {
+    let take = if remain > pat_len { pat_len } else { remain }
+    pad_buf.write_string(pattern[:take].to_owned())
+    remain -= take
+  }
+  let pad_str = pad_buf.to_string()
+  if pad_type == 1 {
+    s + pad_str
+  } else {
+    pad_str + s
+  }
+}
+
+///|
+fn parse_double_simple(raw : String) -> Double {
+  let s = trim_string(raw, 3)
+  let len = s.length()
+  if len == 0 {
+    return 0.0
+  }
+  let mut i = 0
+  let mut sign = 1.0
+  if s[0] == '-' {
+    sign = -1.0
+    i = 1
+  } else if s[0] == '+' {
+    i = 1
+  }
+  let mut int_part = 0.0
+  let mut frac_part = 0.0
+  let mut frac_scale = 1.0
+  let mut seen_dot = false
+  let mut seen_digit = false
+  while i < len {
+    let ch = s[i]
+    if ch >= '0' && ch <= '9' {
+      let d = (ch.to_int() - 48).to_double()
+      seen_digit = true
+      if seen_dot {
+        frac_scale *= 10.0
+        frac_part = frac_part * 10.0 + d
+      } else {
+        int_part = int_part * 10.0 + d
+      }
+    } else if ch == '.' && !seen_dot {
+      seen_dot = true
+    } else {
+      return 0.0
+    }
+    i += 1
+  }
+  if !seen_digit {
+    return 0.0
+  }
+  sign * (int_part + frac_part / frac_scale)
+}
+
+///|
+fn apply_converter(
+  store : VmStore,
+  context : Array[Int32],
+  conv_id : Int32,
+  input : DataVal,
+  bind_flags : Int32,
+  depth : Int32,
+) -> DataVal {
+  if conv_id < 0 || depth > MAX_CONVERTER_DEPTH {
+    return input
+  }
+  guard store.catalog.converters.get(conv_id) is Some(conv) else {
+    return input
+  }
+  match conv.kind {
+    499 => {
+      let mut cur = input
+      for item_id in conv.group_items {
+        cur = apply_converter(
+          store,
+          context,
+          item_id,
+          cur,
+          bind_flags,
+          depth + 1,
+        )
+      }
+      cur
+    }
+    500 | 516 | 517 => {
+      let operand = if conv.kind == 517 {
+        match store.resolve_id_path(context, conv.source_path) {
+          Some((iid, pid)) => store.instances[iid].cells[pid].number
+          None => conv.op_value
+        }
+      } else {
+        conv.op_value
+      }
+      match input {
+        Number(v) => Number(apply_arith_op(conv.op_type, v, operand))
+        UintVal(u) =>
+          Number(apply_arith_op(conv.op_type, u.to_double(), operand))
+        _ => Number(0.0)
+      }
+    }
+    514 | 515 =>
+      match input {
+        Number(v) =>
+          if (bind_flags & 1) == 1 {
+            Number(reverse_arith_op(conv.op_type, v, conv.op_value))
+          } else {
+            Number(apply_arith_op(conv.op_type, v, conv.op_value))
+          }
+        _ => input
+      }
+    489 =>
+      match input {
+        Number(v) => {
+          let scale = @math.pow(10.0, conv.decimals.to_double())
+          Number((v * scale).round() / scale)
+        }
+        _ => Number(0.0)
+      }
+    490 =>
+      match input {
+        Number(v) => {
+          let mut out = if (conv.flags & 1) != 0 {
+            format_fixed_decimals(v, conv.decimals)
+          } else {
+            format_fixed_decimals(v, 6)
+          }
+          if (conv.flags & 2) != 0 {
+            out = remove_trailing_zeros_str(out)
+          }
+          if (conv.flags & 4) != 0 {
+            out = format_with_commas(out)
+          }
+          Text(out)
+        }
+        EnumVal(idx, eid) => Text(store.enum_value_name(eid, idx))
+        Text(s) => Text(s)
+        Color(c) => Text(format_color_string(c, conv.color_format))
+        Boolean(b) => Text(if b { "1" } else { "0" })
+        Trigger(t) => Text(t.to_string())
+        UintVal(u) => Text(u.to_string())
+        _ => Text("")
+      }
+    530 =>
+      match input {
+        Text(s) =>
+          Text(pad_string(s, conv.pad_length, conv.pad_text, conv.pad_type))
+        _ => Text("")
+      }
+    531 =>
+      match input {
+        Text(s) => Text(remove_trailing_zeros_str(s))
+        _ => Text("")
+      }
+    532 =>
+      match input {
+        Text(s) => Text(trim_string(s, conv.trim_type))
+        _ => Text("")
+      }
+    535 =>
+      match input {
+        Boolean(b) => Boolean(!b)
+        _ => Boolean(false)
+      }
+    519 =>
+      match input {
+        Number(v) => {
+          let in_span = conv.max_in - conv.min_in
+          let out_span = conv.max_out - conv.min_out
+          if in_span == 0.0 {
+            Number(conv.min_out)
+          } else {
+            let mut norm = (v - conv.min_in) / in_span
+            // flags bit 0 = clamp, bit 1 = modulo
+            if (conv.flags & 1) != 0 {
+              norm = norm.clamp(min=0.0, max=1.0)
+            } else if (conv.flags & 2) != 0 {
+              norm = positive_mod(norm, 1.0)
+            }
+            Number(conv.min_out + norm * out_span)
+          }
+        }
+        _ => Number(0.0)
+      }
+    617 =>
+      match input {
+        Text(s) => Number(parse_double_simple(s))
+        Boolean(b) => Number(if b { 1.0 } else { 0.0 })
+        Number(v) => Number(v)
+        UintVal(u) => Number(u.to_double())
+        _ => Number(0.0)
+      }
+    _ => input
+  }
+}
+
+///|
+fn reverse_converter(
+  store : VmStore,
+  context : Array[Int32],
+  conv_id : Int32,
+  input : DataVal,
+  bind_flags : Int32,
+  depth : Int32,
+) -> DataVal {
+  if conv_id < 0 || depth > MAX_CONVERTER_DEPTH {
+    return input
+  }
+  guard store.catalog.converters.get(conv_id) is Some(conv) else {
+    return input
+  }
+  match conv.kind {
+    499 => {
+      let mut cur = input
+      for i = conv.group_items.length() - 1; i >= 0; i = i - 1 {
+        cur = reverse_converter(
+          store,
+          context,
+          conv.group_items[i],
+          cur,
+          bind_flags,
+          depth + 1,
+        )
+      }
+      cur
+    }
+    500 | 516 | 517 => {
+      let operand = if conv.kind == 517 {
+        match store.resolve_id_path(context, conv.source_path) {
+          Some((iid, pid)) => store.instances[iid].cells[pid].number
+          None => conv.op_value
+        }
+      } else {
+        conv.op_value
+      }
+      match input {
+        Number(v) => Number(reverse_arith_op(conv.op_type, v, operand))
+        _ => input
+      }
+    }
+    514 | 515 =>
+      match input {
+        Number(v) =>
+          if (bind_flags & 1) == 0 {
+            Number(apply_arith_op(conv.op_type, v, conv.op_value))
+          } else {
+            Number(reverse_arith_op(conv.op_type, v, conv.op_value))
+          }
+        _ => input
+      }
+    535 =>
+      match input {
+        Boolean(b) => Boolean(!b)
+        _ => Boolean(false)
+      }
+    519 =>
+      match input {
+        Number(v) => {
+          let out_span = conv.max_out - conv.min_out
+          let in_span = conv.max_in - conv.min_in
+          if out_span == 0.0 {
+            Number(conv.min_in)
+          } else {
+            let norm = (v - conv.min_out) / out_span
+            Number(conv.min_in + norm * in_span)
+          }
+        }
+        _ => Number(0.0)
+      }
+    _ => input
+  }
+}
+
+///|
+fn data_val_to_riv_value(val : DataVal) -> @rive.RivValue? {
+  match val {
+    Number(v) => if v.is_finite() { Some(@rive.Float32(v)) } else { None }
+    Text(s) => Some(@rive.Text(s))
+    Boolean(b) => Some(@rive.Flag(b))
+    Color(c) => Some(@rive.Color(c))
+    EnumVal(idx, _) => Some(@rive.Uint(idx.reinterpret_as_uint()))
+    Trigger(t) => Some(@rive.Uint(t))
+    UintVal(u) => Some(@rive.Uint(u))
+    _ => None
+  }
+}
+
+///|
+fn riv_value_to_data_val(val : @rive.RivValue, target_kind : String) -> DataVal {
+  match (target_kind, val) {
+    ("number", @rive.Float32(v)) => Number(v)
+    ("number", @rive.Uint(u)) => Number(u.to_double())
+    ("string", @rive.Text(s)) => Text(s)
+    ("boolean", @rive.Flag(b)) => Boolean(b)
+    ("boolean", @rive.Uint(u)) => Boolean(u != 0U)
+    ("color", @rive.Color(c)) => Color(c)
+    ("color", @rive.Uint(c)) => Color(c)
+    ("enum", @rive.Uint(u)) => EnumVal(u.reinterpret_as_int(), -1)
+    _ => Empty
+  }
+}
+
+///|
+fn VmStore::find_enum_index(
+  self : VmStore,
+  enum_id : Int32,
+  name : String,
+) -> Int32 {
+  if self.catalog.enums.get(enum_id) is Some(e) {
+    for i, v in e.values {
+      if v == name {
+        return i
+      }
+    }
+  }
+  -1
+}
+
+///|
+fn apply_bind_to_target(
+  frame : Frame,
+  store : VmStore,
+  context : Array[Int32],
+  bind : ComponentBindSpec,
+  cell : VmCell,
+) -> Unit {
+  if bind.target < 0 || bind.target >= frame.objects.length() {
+    return
+  }
+  let raw = read_cell_data_val(cell)
+  let converted = apply_converter(
+    store,
+    context,
+    bind.converter_id,
+    raw,
+    bind.flags,
+    0,
+  )
+  // Solo (147) property 296 (activeComponentId) expects a component ID, while
+  // data binding drives it by 0-based option index (number) or option name (string/enum).
+  if frame.objects[bind.target].kind == 147 && bind.property == 296 {
+    match converted {
+      Number(v) =>
+        if v.is_finite() {
+          let r = v.round()
+          if r >= 0.0 && r <= 2147483647.0 {
+            frame.solo_update_by_index(bind.target, r.to_int())
+          }
+        }
+      UintVal(u) =>
+        if u <= 2147483647U {
+          frame.solo_update_by_index(bind.target, u.reinterpret_as_int())
+        }
+      Text(s) => frame.solo_update_by_name(bind.target, s)
+      EnumVal(idx, eid) => {
+        let name = store.enum_value_name(eid, idx)
+        if name != "" {
+          frame.solo_update_by_name(bind.target, name)
+        }
+      }
+      _ => ()
+    }
+    return
+  }
+  if data_val_to_riv_value(converted) is Some(rv) {
+    frame.pose[(bind.target, bind.property)] = rv
+  }
+}
+
+///|
+fn apply_bind_to_source(
+  frame : Frame,
+  store : VmStore,
+  context : Array[Int32],
+  bind : ComponentBindSpec,
+  inst_id : Int32,
+  prop_idx : Int32,
+  cell : VmCell,
+) -> Unit {
+  if bind.target < 0 || bind.target >= frame.objects.length() {
+    return
+  }
+  if frame.objects[bind.target].kind == 147 && bind.property == 296 {
+    let cur_dv : DataVal = match cell.kind {
+      "number" => Number(frame.solo_active_child_index(bind.target).to_double())
+      "string" => Text(frame.solo_active_child_name(bind.target))
+      "enum" => {
+        let name = frame.solo_active_child_name(bind.target)
+        let eidx = store.find_enum_index(cell.enum_id, name)
+        if eidx >= 0 {
+          EnumVal(eidx, cell.enum_id)
+        } else {
+          Empty
+        }
+      }
+      _ => Empty
+    }
+    if cur_dv is Empty {
+      return
+    }
+    let rev = reverse_converter(
+      store,
+      context,
+      bind.converter_id,
+      cur_dv,
+      bind.flags,
+      0,
+    )
+    write_cell_data_val(store, inst_id, prop_idx, rev)
+    return
+  }
+  let cur_rv = frame.value(bind.target, bind.property)
+  let cur_dv = riv_value_to_data_val(cur_rv, cell.kind)
+  let rev = reverse_converter(
+    store,
+    context,
+    bind.converter_id,
+    cur_dv,
+    bind.flags,
+    0,
+  )
+  write_cell_data_val(store, inst_id, prop_idx, rev)
+}
+
+///|
+fn apply_board_bindings(
+  board : Board,
+  frame : Frame,
+  store : VmStore,
+  context : Array[Int32],
+  applied_once : Set[Int32],
+  bind_sync : Map[Int32, (UInt64, @rive.RivValue)],
+) -> Unit {
+  if context.is_empty() || board.bindings.is_empty() {
+    return
+  }
+  for pass in 0..<2 {
+    let seq_before = store.seq
+    for idx, bind in board.bindings {
+      let once = (bind.flags & 4) != 0
+      if once && applied_once.contains(idx) {
+        continue
+      }
+      guard store.resolve_id_path(context, bind.source_path)
+        is Some((inst_id, prop_idx)) else {
+        continue
+      }
+      let cell = store.instances[inst_id].cells[prop_idx]
+      let to_target = (bind.flags & 1) == 0 || (bind.flags & 2) != 0
+      let to_source = (bind.flags & 1) == 1 || (bind.flags & 2) != 0
+      if to_target && to_source {
+        let cur_val = if bind.target >= 0 &&
+          bind.target < frame.objects.length() {
+          frame.value(bind.target, bind.property)
+        } else {
+          @rive.Uint(0U)
+        }
+        match bind_sync.get(idx) {
+          None => {
+            let src_first = (bind.flags & 8) != 0 || (bind.flags & 1) == 0
+            if src_first {
+              apply_bind_to_target(frame, store, context, bind, cell)
+            } else {
+              apply_bind_to_source(
+                frame, store, context, bind, inst_id, prop_idx, cell,
+              )
+            }
+          }
+          Some((last_seq, last_val)) =>
+            if cell.changed_seq != last_seq {
+              apply_bind_to_target(frame, store, context, bind, cell)
+            } else if cur_val != last_val {
+              apply_bind_to_source(
+                frame, store, context, bind, inst_id, prop_idx, cell,
+              )
+            }
+        }
+        let after_val = if bind.target >= 0 &&
+          bind.target < frame.objects.length() {
+          frame.value(bind.target, bind.property)
+        } else {
+          @rive.Uint(0U)
+        }
+        bind_sync[idx] = (cell.changed_seq, after_val)
+      } else if to_target {
+        apply_bind_to_target(frame, store, context, bind, cell)
+      } else if to_source {
+        apply_bind_to_source(
+          frame, store, context, bind, inst_id, prop_idx, cell,
+        )
+      }
+      if once {
+        applied_once.insert(idx)
+      }
+    }
+    if pass == 0 && store.seq == seq_before {
+      break
+    }
+  }
+}
+
+///|
+fn eval_bindable_val(
+  b : BindableSpec,
+  store : VmStore,
+  context : Array[Int32],
+  layer_consumed : Map[(Int32, Int32), UInt64],
+) -> (DataVal, (Int32, Int32, UInt64)?) {
+  if !b.to_target_path.is_empty() {
+    if store.resolve_id_path(context, b.to_target_path)
+      is Some((inst_id, prop_idx)) {
+      let cell = store.instances[inst_id].cells[prop_idx]
+      let trigger_info : (Int32, Int32, UInt64)? = if b.kind == 503 ||
+        cell.kind == "trigger" {
+        Some((inst_id, prop_idx, cell.changed_seq))
+      } else {
+        None
+      }
+      if b.kind == 503 {
+        let prev = match layer_consumed.get((inst_id, prop_idx)) {
+          Some(s) => s
+          None => 0UL
+        }
+        let fired : UInt32 = if cell.changed_seq > prev { 1U } else { 0U }
+        return (Trigger(fired), trigger_info)
+      }
+      let raw = read_cell_data_val(cell)
+      let conv = apply_converter(
+        store,
+        context,
+        b.to_target_conv,
+        raw,
+        b.to_target_flags,
+        0,
+      )
+      return (conv, trigger_info)
+    }
+  }
+  let literal : DataVal = match b.kind {
+    473 => Number(b.number)
+    471 => Text(b.text)
+    472 => Boolean(b.boolean)
+    475 => Color(b.color)
+    474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
+    567 | 596 => UintVal(b.uint_val)
+    503 => Trigger(0U)
+    _ => Empty
+  }
+  (literal, None)
+}
+
+///|
+fn eval_comparator(
+  comp : VmComparatorSpec,
+  board : Board,
+  frame : Frame,
+  store : VmStore,
+  context : Array[Int32],
+  layer_consumed : Map[(Int32, Int32), UInt64],
+) -> (DataVal, (Int32, Int32, UInt64)?) {
+  match comp {
+    PropertyViewModel(b) => eval_bindable_val(b, store, context, layer_consumed)
+    ValueNumber(v) => (Number(v), None)
+    ValueBoolean(v) => (Boolean(v), None)
+    ValueString(s) => (Text(s), None)
+    ValueColor(c) => (Color(c), None)
+    ValueEnum(u) => (UintVal(u), None)
+    ValueTrigger(u) => (Trigger(u), None)
+    PropertyArtboard(prop_type) => {
+      let v = if prop_type == 0 {
+        frame.num(0, 7, board.info.width)
+      } else {
+        frame.num(0, 8, board.info.height)
+      }
+      (Number(v), None)
+    }
+    PropertyComponent(obj_id, prop_key) =>
+      if obj_id >= 0 && obj_id < frame.objects.length() {
+        let rv = frame.value(obj_id, prop_key)
+        match rv {
+          @rive.Float32(v) => (Number(v), None)
+          @rive.Flag(b) => (Boolean(b), None)
+          @rive.Text(s) => (Text(s), None)
+          @rive.Color(c) => (Color(c), None)
+          @rive.Uint(u) => (UintVal(u), None)
+          _ => (Empty, None)
+        }
+      } else {
+        (Empty, None)
+      }
+    SelfChanged | Unsupported => (Empty, None)
+  }
+}
+
+///|
+fn compare_num_op(op : Int32, l : Double, r : Double) -> Bool {
+  match op {
+    0 => l == r
+    1 => l != r
+    2 => l <= r
+    3 => l >= r
+    4 => l < r
+    5 => l > r
+    _ => false
+  }
+}
+
+///|
+fn compare_uint_op(op : Int32, l : UInt32, r : UInt32) -> Bool {
+  match op {
+    0 => l == r
+    1 => l != r
+    2 => l <= r
+    3 => l >= r
+    4 => l < r
+    5 => l > r
+    _ => false
+  }
+}
+
+///|
+fn eval_vm_condition(
+  cond : VmConditionSpec,
+  board : Board,
+  frame : Frame,
+  store : VmStore,
+  context : Array[Int32],
+  layer_consumed : Map[(Int32, Int32), UInt64],
+) -> (Bool, Array[(Int32, Int32, UInt64)]) {
+  let touched : Array[(Int32, Int32, UInt64)] = []
+  if !cond.has_left || !cond.has_right {
+    return (false, touched)
+  }
+  // SelfChanged or VM Trigger compared against ValueTrigger: checks if source changed since last consumed.
+  match (cond.left, cond.right) {
+    (PropertyViewModel(lb), SelfChanged) => {
+      if store.resolve_id_path(context, lb.to_target_path)
+        is Some((inst_id, prop_idx)) {
+        let cell = store.instances[inst_id].cells[prop_idx]
+        let prev = match layer_consumed.get((inst_id, prop_idx)) {
+          Some(s) => s
+          None => 0UL
+        }
+        if cell.changed_seq > prev {
+          touched.push((inst_id, prop_idx, cell.changed_seq))
+          return (true, touched)
+        }
+      }
+      return (false, touched)
+    }
+    (PropertyViewModel(lb), ValueTrigger(_)) if lb.kind == 503 => {
+      if store.resolve_id_path(context, lb.to_target_path)
+        is Some((inst_id, prop_idx)) {
+        let cell = store.instances[inst_id].cells[prop_idx]
+        let prev = match layer_consumed.get((inst_id, prop_idx)) {
+          Some(s) => s
+          None => 0UL
+        }
+        if cell.changed_seq > prev {
+          touched.push((inst_id, prop_idx, cell.changed_seq))
+          return (true, touched)
+        }
+      }
+      return (false, touched)
+    }
+    _ => ()
+  }
+  let (lv, lt) = eval_comparator(
+    cond.left,
+    board,
+    frame,
+    store,
+    context,
+    layer_consumed,
+  )
+  let (rv, rt) = eval_comparator(
+    cond.right,
+    board,
+    frame,
+    store,
+    context,
+    layer_consumed,
+  )
+  if lt is Some(t) {
+    touched.push(t)
+  }
+  if rt is Some(t) {
+    touched.push(t)
+  }
+  let matched = match (lv, rv) {
+    (Number(a), Number(b)) => compare_num_op(cond.op, a, b)
+    (Number(a), UintVal(b)) => compare_num_op(cond.op, a, b.to_double())
+    (UintVal(a), Number(b)) => compare_num_op(cond.op, a.to_double(), b)
+    (Boolean(a), Boolean(b)) =>
+      match cond.op {
+        0 => a == b
+        1 => a != b
+        _ => false
+      }
+    (Text(a), Text(b)) =>
+      match cond.op {
+        0 => a == b
+        1 => a != b
+        _ => false
+      }
+    (Color(a), Color(b)) =>
+      match cond.op {
+        0 => a == b
+        1 => a != b
+        _ => false
+      }
+    (EnumVal(a, _), UintVal(b)) =>
+      compare_uint_op(cond.op, a.reinterpret_as_uint(), b)
+    (EnumVal(a, _), EnumVal(b, _)) =>
+      compare_uint_op(cond.op, a.reinterpret_as_uint(), b.reinterpret_as_uint())
+    (UintVal(a), UintVal(b)) => compare_uint_op(cond.op, a, b)
+    (Trigger(a), Trigger(b)) => compare_uint_op(cond.op, a, b)
+    (VmRef(a), VmRef(b)) =>
+      match cond.op {
+        0 => a == b
+        1 => a != b
+        _ => false
+      }
+    _ => false
+  }
+  (matched, touched)
+}
+
+///|
+fn execute_vm_listener_change(
+  b : BindableSpec,
+  input_value : Int32,
+  store : VmStore,
+  context : Array[Int32],
+  pointer_pos : Point?,
+) -> Bool {
+  guard !b.to_source_path.is_empty() else { return false }
+  guard store.resolve_id_path(context, b.to_source_path)
+    is Some((dst_inst, dst_prop)) else {
+    return false
+  }
+  if b.kind == 503 {
+    store.fire_trigger_cell(dst_inst, dst_prop)
+    return true
+  }
+  let mut val : DataVal = Empty
+  if input_value != 0 {
+    match (input_value, pointer_pos) {
+      (1, Some(p)) => val = Number(p.x)
+      (2, Some(p)) => val = Number(p.y)
+      _ => return false
+    }
+  } else if !b.to_target_path.is_empty() {
+    if b.to_target_path.length() == 1 && b.kind == 662 {
+      if !context.is_empty() {
+        val = VmRef(context[0])
+      }
+    } else if store.resolve_id_path(context, b.to_target_path)
+      is Some((src_inst, src_prop)) {
+      let src_cell = store.instances[src_inst].cells[src_prop]
+      let raw = read_cell_data_val(src_cell)
+      val = apply_converter(
+        store,
+        context,
+        b.to_target_conv,
+        raw,
+        b.to_target_flags,
+        0,
+      )
+    } else {
+      return false
+    }
+  } else {
+    val = match b.kind {
+      473 => Number(b.number)
+      471 => Text(b.text)
+      472 => Boolean(b.boolean)
+      475 => Color(b.color)
+      474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
+      567 | 596 => UintVal(b.uint_val)
+      _ => Empty
+    }
+  }
+  let converted = reverse_converter(
+    store,
+    context,
+    b.to_source_conv,
+    val,
+    b.to_source_flags,
+    0,
+  )
+  write_cell_data_val(store, dst_inst, dst_prop, converted)
+  true
+}
+
+///|
+fn check_vm_listeners(
+  board : Board,
+  frame : Frame,
+  machine : Machine,
+  values : Array[Double],
+  nested : Array[NestedInstance],
+  source_path : String,
+  store : VmStore,
+  context : Array[Int32],
+  vm_listener_consumed : Map[(Int32, Int32), UInt64],
+  queue : EventQueue,
+  local_pending : Array[EventRecord],
+  bubble_out : Array[EventRecord],
+) -> Bool {
+  if context.is_empty() {
+    return false
+  }
+  let mut fired = false
+  for listener in machine.listener_defs {
+    let mut matched = false
+    for tr in listener.triggers {
+      if tr.kind == 11 && !tr.vm_path.is_empty() {
+        if store.resolve_id_path(context, tr.vm_path)
+          is Some((inst_id, prop_idx)) {
+          let cell = store.instances[inst_id].cells[prop_idx]
+          let prev = match vm_listener_consumed.get((inst_id, prop_idx)) {
+            Some(s) => s
+            None => 0UL
+          }
+          if cell.changed_seq > prev {
+            vm_listener_consumed[(inst_id, prop_idx)] = cell.changed_seq
+            matched = true
+            break
+          }
+        }
+      }
+    }
+    if matched {
+      for act in listener.actions {
+        if execute_listener_action(
+            board,
+            frame,
+            machine,
+            values,
+            nested,
+            source_path,
+            act,
+            store,
+            context,
+            None,
+            queue,
+            local_pending,
+            bubble_out,
+          ) {
+          fired = true
+        }
+      }
+    }
+  }
+  fired
+}
+
+///|
+fn find_component_prop(
+  frame : Frame,
+  name : String,
+  prop_key : Int32,
+) -> @rive.RivValue? {
+  for id in 0..<frame.objects.length() {
+    let obj = frame.objects[id]
+    if text(obj, 4) == name {
+      if frame.pose.get((id, prop_key)) is Some(v) {
+        return Some(v)
+      }
+      if obj.props.get(prop_key) is Some(v) {
+        return Some(v)
+      }
+      // For empty-name components (e.g. FollowPathConstraint), only match if
+      // the object actually owns the requested property or is that component type.
+      if name != "" {
+        return Some(frame.value(id, prop_key))
+      }
+    }
+  }
+  None
+}
+
+///|
+fn riv_value_to_json(v : @rive.RivValue?) -> Json {
+  match v {
+    Some(@rive.Float32(d)) => Json::number(d)
+    Some(@rive.Text(s)) => Json::string(s)
+    Some(@rive.Flag(b)) => Json::boolean(b)
+    Some(@rive.Color(c)) => Json::number(c.to_double())
+    Some(@rive.Uint(u)) => Json::number(u.to_double())
+    _ => Json::null()
+  }
+}

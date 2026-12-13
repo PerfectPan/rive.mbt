@@ -4,6 +4,8 @@ package "PerfectPan/rive/bridge"
 // Values
 pub fn asset_bytes(Handle, Int32) -> Bytes
 
+pub fn component_prop(Handle, String, Int32, String) -> String
+
 pub fn current(Handle) -> String
 
 pub fn describe(Handle) -> String
@@ -30,6 +32,8 @@ pub fn pointer_up(Handle, Double, Double, Int32) -> Bool
 
 pub fn render(Handle, Double, Bool) -> String
 
+pub fn reset_view_model(Handle, String, Bool) -> String
+
 pub fn select_player(Handle, Int32, Int32, Int32) -> String
 
 pub fn set_nested_input(Handle, String, String, Double) -> String
@@ -43,6 +47,24 @@ pub fn set_value(Handle, Int32, Double) -> String
 pub fn take_events(Handle) -> String
 
 pub fn text_run(Handle, String, String) -> String
+
+pub fn vm_get(Handle, String) -> String
+
+pub fn vm_properties(Handle, String) -> String
+
+pub fn vm_set_boolean(Handle, String, Bool) -> String
+
+pub fn vm_set_color(Handle, String, UInt32) -> String
+
+pub fn vm_set_enum(Handle, String, Int32) -> String
+
+pub fn vm_set_enum_name(Handle, String, String) -> String
+
+pub fn vm_set_number(Handle, String, Double) -> String
+
+pub fn vm_set_string(Handle, String, String) -> String
+
+pub fn vm_trigger(Handle, String) -> String
 
 // Errors
 

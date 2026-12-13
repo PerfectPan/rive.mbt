@@ -1,5 +1,6 @@
 import {
   assetBytesRive,
+  componentPropRive,
   currentRive,
   describeRive,
   eventsRive,
@@ -14,12 +15,22 @@ import {
   pointerMoveRive,
   pointerRive,
   pointerUpRive,
+  resetViewModelRive,
   selectRive,
   setNestedInputRive,
   takeEventsRive,
   setTextRunByIdRive,
   setTextRunRive,
   textRunRive,
+  vmGetRive,
+  vmPropertiesRive,
+  vmSetBooleanRive,
+  vmSetColorRive,
+  vmSetEnumNameRive,
+  vmSetEnumRive,
+  vmSetNumberRive,
+  vmSetStringRive,
+  vmTriggerRive,
 } from "../_build/js/release/build/bridge/bridge.js";
 import { attachStore, ImageStore } from "./images.mjs";
 
@@ -119,6 +130,46 @@ export class Movie {
   fireNestedTrigger(path, name) {
     const error = fireNestedTriggerRive(this.#handle, path, name);
     if (error) throw Error(error);
+  }
+  vmProperties(path = "") {
+    return decodeResult(vmPropertiesRive(this.#handle, path));
+  }
+  vmGet(path) {
+    return decodeResult(vmGetRive(this.#handle, path)).value;
+  }
+  vmSetNumber(path, value) {
+    const error = vmSetNumberRive(this.#handle, path, value);
+    if (error) throw Error(error);
+  }
+  vmSetString(path, value) {
+    const error = vmSetStringRive(this.#handle, path, value);
+    if (error) throw Error(error);
+  }
+  vmSetBoolean(path, value) {
+    const error = vmSetBooleanRive(this.#handle, path, !!value);
+    if (error) throw Error(error);
+  }
+  vmSetColor(path, argb) {
+    const error = vmSetColorRive(this.#handle, path, argb >>> 0);
+    if (error) throw Error(error);
+  }
+  vmSetEnum(path, indexOrName) {
+    const error =
+      typeof indexOrName === "string"
+        ? vmSetEnumNameRive(this.#handle, path, indexOrName)
+        : vmSetEnumRive(this.#handle, path, indexOrName);
+    if (error) throw Error(error);
+  }
+  vmTrigger(path) {
+    const error = vmTriggerRive(this.#handle, path);
+    if (error) throw Error(error);
+  }
+  resetViewModel({ name = "", blank = false } = {}) {
+    const error = resetViewModelRive(this.#handle, name, !!blank);
+    if (error) throw Error(error);
+  }
+  componentProp(name, property, path = "") {
+    return decodeResult(componentPropRive(this.#handle, name, property, path)).value;
   }
   fontBytes(index) {
     return fontBytesRive(this.#handle, index);

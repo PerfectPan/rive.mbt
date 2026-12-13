@@ -43,6 +43,7 @@ priv struct NestedSpec {
   id : Int32
   artboard_id : Int32
   origin_override : Int32
+  data_bind_path : Array[Int32]
   animations : Array[NestedAnimSpec]
 }
 
@@ -51,6 +52,7 @@ priv struct NestedMachineState {
   machine : Machine
   cursors : Array[Cursor]
   values : Array[Double]
+  vm_listener_consumed : Map[(Int32, Int32), UInt64]
 }
 
 ///|
@@ -86,6 +88,9 @@ priv struct NestedInstance {
   nested : Array[NestedInstance]
   nested_by_id : Map[Int32, Int32]
   animations : Array[NestedAnimState]
+  mut vm_inst_id : Int32
+  applied_once : Set[Int32]
+  bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
   mut cumulated_seconds : Double
 }
 
@@ -93,6 +98,7 @@ priv struct NestedInstance {
 fn extract_nested(
   objects : Array[@rive.RivObject],
   children : Array[Array[Int32]],
+  nested_paths : Map[Int32, Array[Int32]],
   warnings : Set[String],
 ) -> Array[NestedSpec] {
   let specs : Array[NestedSpec] = []
@@ -101,8 +107,9 @@ fn extract_nested(
     if obj.kind != 92 && obj.kind != 451 && obj.kind != 452 {
       continue
     }
-    if obj.props.contains(582) {
-      warnings.insert("DataBind")
+    let data_bind_path = match nested_paths.get(id) {
+      Some(p) => p
+      None => prop_path_bytes(obj, 582)
     }
     if number(obj.props.get(1014), 0) != 0 {
       warnings.insert("StatefulNestedArtboard")
@@ -177,7 +184,7 @@ fn extract_nested(
         _ => ()
       }
     }
-    specs.push({ id, artboard_id, origin_override, animations, })
+    specs.push({ id, artboard_id, origin_override, data_bind_path, animations, })
   }
   specs
 }
@@ -485,6 +492,7 @@ fn build_nested_instances(
                 machine: m,
                 cursors: m.layers.map(layer => Cursor::new(layer)),
                 values: m.inputs.map(input => input.initial),
+                vm_listener_consumed: Map([]),
               })
             _ => Inactive
           }
@@ -519,6 +527,9 @@ fn build_nested_instances(
       nested: children,
       nested_by_id: children_by_id,
       animations,
+      vm_inst_id: -1,
+      applied_once: Set([]),
+      bind_sync: Map([]),
       cumulated_seconds: 0.0,
     })
     by_id[spec.id] = idx
@@ -678,6 +689,47 @@ fn sync_nested_inputs(
 }
 
 ///|
+fn NestedInstance::effective_vm_context(
+  self : NestedInstance,
+  store : VmStore,
+  parent_ctx : Array[Int32],
+) -> Array[Int32] {
+  let ctx : Array[Int32] = []
+  if !self.spec.data_bind_path.is_empty() {
+    if store.resolve_id_path(parent_ctx, self.spec.data_bind_path)
+      is Some((iid, pid)) {
+      let cell = store.instances[iid].cells[pid]
+      if cell.kind == "viewModel" && cell.ref_inst >= 0 {
+        ctx.push(cell.ref_inst)
+      }
+    }
+  } else if self.board.view_model_id >= 0 {
+    let mut parent_has = false
+    for cid in parent_ctx {
+      if store.instances.get(cid) is Some(ci) &&
+        ci.vm_id == self.board.view_model_id {
+        parent_has = true
+        break
+      }
+    }
+    if !parent_has {
+      if self.vm_inst_id < 0 {
+        self.vm_inst_id = store.instantiate_default(self.board.view_model_id)
+      }
+      if self.vm_inst_id >= 0 {
+        ctx.push(self.vm_inst_id)
+      }
+    }
+  }
+  for cid in parent_ctx {
+    if !ctx.contains(cid) {
+      ctx.push(cid)
+    }
+  }
+  ctx
+}
+
+///|
 fn evaluate_nested_machine(
   board : Board,
   frame : Frame,
@@ -686,10 +738,32 @@ fn evaluate_nested_machine(
   source_path : String,
   tick : Double?,
   scrubbing : Bool,
+  store : VmStore,
+  vm_context : Array[Int32],
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
 ) -> Unit {
+  if tick is Some(_) && !scrubbing {
+    if queue is Some(q) {
+      ignore(
+        check_vm_listeners(
+          board,
+          frame,
+          sm.machine,
+          sm.values,
+          nested,
+          source_path,
+          store,
+          vm_context,
+          sm.vm_listener_consumed,
+          q,
+          local_pending,
+          bubble_out,
+        ),
+      )
+    }
+  }
   evaluate_machine_pose(
     board,
     frame,
@@ -703,6 +777,8 @@ fn evaluate_nested_machine(
     None,
     None,
     None,
+    store,
+    vm_context,
     queue,
     local_pending,
     bubble_out,
@@ -717,6 +793,8 @@ fn evaluate_nested_machine(
           sm.values,
           nested,
           source_path,
+          store,
+          vm_context,
           q,
           local_pending,
           bubble_out,
@@ -830,12 +908,23 @@ fn NestedInstance::settle(
   self : NestedInstance,
   parent_frame : Frame,
   parent_path : String,
+  store : VmStore,
+  parent_ctx : Array[Int32],
   queue : EventQueue?,
 ) -> Array[EventRecord] {
   let bubble_out : Array[EventRecord] = []
   if parent_frame.num(self.spec.id, 895, 0.0) != 0.0 {
     return bubble_out
   }
+  let child_ctx = self.effective_vm_context(store, parent_ctx)
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    child_ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   let my_path = join_source_path(parent_path, nested_path_label(self))
   let local_pending : Array[EventRecord] = []
   let mut active_sm : NestedMachineState? = None
@@ -844,10 +933,14 @@ fn NestedInstance::settle(
       active_sm = Some(sm)
       sync_nested_inputs(parent_frame, anim.spec, sm)
       if machine_can_transition(
+          self.board,
+          self.frame,
           sm.machine,
           sm.cursors,
           sm.values,
           self.board.clips,
+          store,
+          child_ctx,
         ) {
         evaluate_nested_machine(
           self.board,
@@ -857,6 +950,8 @@ fn NestedInstance::settle(
           my_path,
           Some(0.0),
           false,
+          store,
+          child_ctx,
           queue,
           local_pending,
           bubble_out,
@@ -869,7 +964,13 @@ fn NestedInstance::settle(
     if is_collapsed(own_collapsed, child.spec.id) {
       continue
     }
-    let child_bubble = child.settle(self.frame, my_path, queue)
+    let child_bubble = child.settle(
+      self.frame,
+      my_path,
+      store,
+      child_ctx,
+      queue,
+    )
     if !child_bubble.is_empty() {
       if active_sm is Some(sm) && queue is Some(q) {
         if notify_event_listeners(
@@ -881,6 +982,8 @@ fn NestedInstance::settle(
             my_path,
             child_bubble,
             child.spec.id,
+            store,
+            child_ctx,
             q,
             local_pending,
             bubble_out,
@@ -893,6 +996,8 @@ fn NestedInstance::settle(
               sm.values,
               self.nested,
               my_path,
+              store,
+              child_ctx,
               q,
               local_pending,
               bubble_out,
@@ -902,6 +1007,14 @@ fn NestedInstance::settle(
       }
     }
   }
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    child_ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   bubble_out
 }
 
@@ -912,6 +1025,8 @@ fn NestedInstance::advance(
   parent_path : String,
   dt : Double,
   settle : Bool,
+  store : VmStore,
+  parent_ctx : Array[Int32],
   queue : EventQueue?,
 ) -> Array[EventRecord] {
   let bubble_out : Array[EventRecord] = []
@@ -919,6 +1034,15 @@ fn NestedInstance::advance(
   if is_paused {
     return bubble_out
   }
+  let child_ctx = self.effective_vm_context(store, parent_ctx)
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    child_ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   let my_path = join_source_path(parent_path, nested_path_label(self))
   let local_pending : Array[EventRecord] = []
   let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
@@ -939,6 +1063,8 @@ fn NestedInstance::advance(
             my_path,
             Some(local_dt),
             false,
+            store,
+            child_ctx,
             queue,
             local_pending,
             bubble_out,
@@ -979,6 +1105,8 @@ fn NestedInstance::advance(
         my_path,
         local_dt,
         has_machine,
+        store,
+        child_ctx,
         queue,
       )
       if !child_bubble.is_empty() {
@@ -992,6 +1120,8 @@ fn NestedInstance::advance(
               my_path,
               child_bubble,
               child.spec.id,
+              store,
+              child_ctx,
               q,
               local_pending,
               bubble_out,
@@ -1004,6 +1134,8 @@ fn NestedInstance::advance(
                 sm.values,
                 self.nested,
                 my_path,
+                store,
+                child_ctx,
                 q,
                 local_pending,
                 bubble_out,
@@ -1014,8 +1146,18 @@ fn NestedInstance::advance(
       }
     }
   }
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    child_ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   if settle {
-    let settled = self.settle(parent_frame, parent_path, queue)
+    let settled = self.settle(
+      parent_frame, parent_path, store, parent_ctx, queue,
+    )
     for ev in settled {
       bubble_out.push(ev)
     }
@@ -1027,6 +1169,8 @@ fn NestedInstance::advance(
 fn NestedInstance::reset(self : NestedInstance) -> Unit {
   self.frame.pose.clear()
   self.pointer_state.clear()
+  self.applied_once.clear()
+  self.bind_sync.clear()
   self.cumulated_seconds = 0.0
   for anim in self.animations {
     match anim.runtime {
@@ -1037,6 +1181,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
         for i, inp in sm.machine.inputs {
           sm.values[i] = inp.initial
         }
+        sm.vm_listener_consumed.clear()
       }
       Simple(simple) => {
         simple.time = 0.0
@@ -1062,6 +1207,8 @@ fn NestedInstance::seek(
   seconds : Double,
   settle : Bool,
   parent_collapsed : Array[Bool],
+  store : VmStore,
+  parent_ctx : Array[Int32],
 ) -> Unit {
   self.reset()
   if is_collapsed(parent_collapsed, self.spec.id) {
@@ -1071,6 +1218,15 @@ fn NestedInstance::seek(
   if is_paused {
     return
   }
+  let child_ctx = self.effective_vm_context(store, parent_ctx)
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    child_ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   let host_speed = parent_frame.num(self.spec.id, 907, 1.0)
   let mult = if host_speed >= 0.0 { host_speed } else { 1.0 }
   let raw_sec = seconds * mult
@@ -1110,6 +1266,8 @@ fn NestedInstance::seek(
             "",
             Some(0.0),
             true,
+            store,
+            child_ctx,
             None,
             empty_pending,
             empty_bubble,
@@ -1123,6 +1281,8 @@ fn NestedInstance::seek(
               "",
               Some(local_sec),
               true,
+              store,
+              child_ctx,
               None,
               empty_pending,
               empty_bubble,
@@ -1156,11 +1316,26 @@ fn NestedInstance::seek(
     }
     let own_collapsed = self.frame.compute_collapsed()
     for child in self.nested {
-      child.seek(self.frame, local_sec, has_machine, own_collapsed)
+      child.seek(
+        self.frame,
+        local_sec,
+        has_machine,
+        own_collapsed,
+        store,
+        child_ctx,
+      )
     }
   }
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    child_ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   if settle {
-    ignore(self.settle(parent_frame, "", None))
+    ignore(self.settle(parent_frame, "", store, parent_ctx, None))
   }
 }
 
@@ -1321,8 +1496,8 @@ fn display_artboard(
   } else {
     parent_transform
   }
-  let layout = f.solve_layout(w, h, nested, nested_by_id)
   let collapsed = f.compute_collapsed()
+  let layout = f.solve_layout(w, h, nested, nested_by_id, collapsed~)
   let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
   f.collect_bones(
     content_transform, board_alpha, overrides, collapsed, bones_out,

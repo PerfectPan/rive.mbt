@@ -1,0 +1,954 @@
+///|
+/// Maximum nesting depth when resolving ViewModel paths or cloning instances.
+const MAX_VM_DEPTH : Int32 = 16
+
+///|
+/// Maximum ViewModel instances allocated in a single player's store.
+const MAX_VM_INSTANCES : Int32 = 512
+
+///|
+#derive(ToJson)
+pub struct ViewModelPropInfo {
+  name : String
+  kind : String
+  enum_values : Array[String]
+  ref_view_model : Int32
+}
+
+///|
+#derive(ToJson)
+pub struct ViewModelInfo {
+  name : String
+  properties : Array[ViewModelPropInfo]
+  instances : Array[String]
+}
+
+///|
+#derive(ToJson)
+pub struct VmValue {
+  kind : String
+  number : Double
+  text : String
+  boolean : Bool
+  color : UInt32
+  enum_index : Int32
+  enum_value : String
+  trigger_count : UInt32
+}
+
+///|
+#derive(ToJson)
+pub struct VmPropertyEntry {
+  name : String
+  kind : String
+  value : VmValue
+}
+
+///|
+priv struct VmEnumDef {
+  values : Array[String]
+}
+
+///|
+priv struct VmConverterDef {
+  kind : Int32
+  op_type : Int32
+  op_value : Double
+  flags : Int32
+  decimals : Int32
+  color_format : String
+  trim_type : Int32
+  pad_length : Int32
+  pad_text : String
+  pad_type : Int32
+  min_in : Double
+  max_in : Double
+  min_out : Double
+  max_out : Double
+  group_items : Array[Int32]
+  source_path : Array[Int32]
+}
+
+///|
+priv struct VmPropDef {
+  name : String
+  kind : Int32
+  enum_id : Int32
+  ref_vm : Int32
+}
+
+///|
+priv struct VmTemplateVal {
+  prop_id : Int32
+  kind : Int32
+  number : Double
+  text : String
+  boolean : Bool
+  color : UInt32
+  uint_val : UInt32
+}
+
+///|
+priv struct VmInstanceTemplate {
+  name : String
+  values : Array[VmTemplateVal]
+}
+
+///|
+priv struct VmModelDef {
+  name : String
+  properties : Array[VmPropDef]
+  instances : Array[VmInstanceTemplate]
+}
+
+///|
+priv struct VmCatalog {
+  enums : Array[VmEnumDef]
+  converters : Array[VmConverterDef]
+  models : Array[VmModelDef]
+}
+
+///|
+priv struct VmCell {
+  name : String
+  kind : String
+  enum_id : Int32
+  ref_vm : Int32
+  mut number : Double
+  mut text : String
+  mut boolean : Bool
+  mut color : UInt32
+  mut enum_index : Int32
+  mut trigger_count : UInt32
+  mut ref_inst : Int32
+  mut changed_seq : UInt64
+}
+
+///|
+priv struct VmInstanceRuntime {
+  vm_id : Int32
+  cells : Array[VmCell]
+}
+
+///|
+priv struct VmStore {
+  catalog : VmCatalog
+  instances : Array[VmInstanceRuntime]
+  mut seq : UInt64
+}
+
+///|
+fn empty_vm_catalog() -> VmCatalog {
+  { enums: [], converters: [], models: [], }
+}
+
+///|
+/// Decode a packed sequence of varuint32 IDs stored in a `Blob` property
+/// (`sourcePathIds=588`, `dataBindPathIds=582`, `viewModelPathIds=871/963`, `path=920`).
+fn decode_varuint_path(bytes : Bytes) -> Array[Int32] {
+  let out : Array[Int32] = []
+  let len = bytes.length()
+  let mut pos = 0
+  while pos < len && out.length() < 64 {
+    let mut val : UInt64 = 0UL
+    let mut shift = 0
+    let mut ok = false
+    while pos < len && shift < 35 {
+      let b = bytes[pos].to_int().to_uint64()
+      pos += 1
+      val = val | ((b & 0x7FUL) << shift)
+      if (b & 0x80UL) == 0UL {
+        ok = true
+        break
+      }
+      shift += 7
+    }
+    if !ok || val > 2147483647UL {
+      break
+    }
+    out.push(val.to_int())
+  }
+  out
+}
+
+///|
+fn prop_path_bytes(obj : @rive.RivObject, key : Int32) -> Array[Int32] {
+  match obj.props.get(key) {
+    Some(@rive.Blob(bytes)) => decode_varuint_path(bytes)
+    _ => []
+  }
+}
+
+///|
+fn vm_prop_kind_label(kind : Int32) -> String {
+  match kind {
+    431 => "number"
+    443 => "string"
+    448 => "boolean"
+    440 => "color"
+    439 | 509 | 511 => "enum"
+    502 => "trigger"
+    436 => "viewModel"
+    434 => "list"
+    563 | 564 => "symbol"
+    584 | 585 | 1034 | 1043 => "asset"
+    598 => "artboard"
+    _ => "unknown"
+  }
+}
+
+///|
+fn is_vm_property_kind(kind : Int32) -> Bool {
+  kind == 430 ||
+  kind == 431 ||
+  kind == 434 ||
+  kind == 436 ||
+  kind == 439 ||
+  kind == 440 ||
+  kind == 443 ||
+  kind == 448 ||
+  kind == 502 ||
+  kind == 509 ||
+  kind == 511 ||
+  kind == 563 ||
+  kind == 564 ||
+  kind == 584 ||
+  kind == 585 ||
+  kind == 598 ||
+  kind == 1034 ||
+  kind == 1043
+}
+
+///|
+fn is_vm_instance_value_kind(kind : Int32) -> Bool {
+  kind == 426 ||
+  kind == 427 ||
+  kind == 428 ||
+  kind == 432 ||
+  kind == 433 ||
+  kind == 441 ||
+  kind == 442 ||
+  kind == 444 ||
+  kind == 449 ||
+  kind == 501 ||
+  kind == 565 ||
+  kind == 566 ||
+  kind == 586 ||
+  kind == 587 ||
+  kind == 599 ||
+  kind == 1035 ||
+  kind == 1044
+}
+
+///|
+fn is_data_converter_kind(kind : Int32) -> Bool {
+  kind == 177 ||
+  kind == 488 ||
+  kind == 489 ||
+  kind == 490 ||
+  kind == 499 ||
+  kind == 500 ||
+  kind == 504 ||
+  kind == 514 ||
+  kind == 515 ||
+  kind == 516 ||
+  kind == 517 ||
+  kind == 519 ||
+  kind == 530 ||
+  kind == 531 ||
+  kind == 532 ||
+  kind == 534 ||
+  kind == 535 ||
+  kind == 536 ||
+  kind == 568 ||
+  kind == 591 ||
+  kind == 617 ||
+  kind == 629
+}
+
+///|
+fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
+  let default_op_type = match obj.kind {
+    514 => 2 // multiply
+    515 => 3 // divide
+    _ => 0
+  }
+  let default_op_val = match obj.kind {
+    514 => @math.PI / 180.0
+    515 => 100.0
+    _ => 1.0
+  }
+  {
+    kind: obj.kind,
+    op_type: int_field(obj, 682, default_op_type),
+    op_value: number(obj.props.get(681), default_op_val),
+    flags: int_field(obj, 764, int_field(obj, 715, 0)),
+    decimals: int_field(obj, 765, int_field(obj, 669, 0)),
+    color_format: text(obj, 766),
+    trim_type: int_field(obj, 746, 1),
+    pad_length: int_field(obj, 743, 1),
+    pad_text: text(obj, 744),
+    pad_type: int_field(obj, 745, 0),
+    min_in: number(obj.props.get(716), 1.0),
+    max_in: number(obj.props.get(717), 1.0),
+    min_out: number(obj.props.get(718), 1.0),
+    max_out: number(obj.props.get(719), 1.0),
+    group_items: [],
+    source_path: prop_path_bytes(obj, 711),
+  }
+}
+
+///|
+fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
+  let enums : Array[VmEnumDef] = []
+  let converters : Array[VmConverterDef] = []
+  let models : Array[VmModelDef] = []
+  let mut cur_enum : VmEnumDef? = None
+  let mut cur_group : VmConverterDef? = None
+  let mut cur_model : VmModelDef? = None
+  let mut cur_inst : VmInstanceTemplate? = None
+  let mut in_artboard = false
+
+  for obj in objects {
+    let kind = obj.kind
+    if kind == 1 {
+      in_artboard = true
+      cur_enum = None
+      cur_model = None
+      cur_inst = None
+      continue
+    }
+    if is_data_converter_kind(kind) {
+      let conv = parse_converter(obj)
+      converters.push(conv)
+      if kind == 499 {
+        cur_group = Some(conv)
+      } else {
+        cur_group = None
+      }
+      continue
+    }
+    if kind == 498 {
+      if cur_group is Some(g) {
+        g.group_items.push(int_field(obj, 679, -1))
+      }
+      continue
+    }
+    if kind == 438 {
+      in_artboard = false
+      let def : VmEnumDef = { values: [], }
+      enums.push(def)
+      cur_enum = Some(def)
+      cur_model = None
+      cur_inst = None
+      continue
+    }
+    if kind == 445 {
+      if cur_enum is Some(e) {
+        let v = text(obj, 579)
+        let k = text(obj, 578)
+        e.values.push(if v != "" { v } else { k })
+      }
+      continue
+    }
+    if kind == 435 {
+      in_artboard = false
+      let def : VmModelDef = {
+        name: text(obj, 557),
+        properties: [],
+        instances: [],
+      }
+      models.push(def)
+      cur_model = Some(def)
+      cur_inst = None
+      cur_enum = None
+      continue
+    }
+    if !in_artboard {
+      if is_vm_property_kind(kind) {
+        if cur_model is Some(m) {
+          m.properties.push({
+            name: text(obj, 557),
+            kind,
+            enum_id: int_field(obj, 574, -1),
+            ref_vm: int_field(obj, 565, -1),
+          })
+        }
+        continue
+      }
+      if kind == 437 {
+        let vm_id = int_field(obj, 566, models.length() - 1)
+        let inst : VmInstanceTemplate = { name: text(obj, 4), values: [], }
+        if models.get(vm_id) is Some(m) {
+          m.instances.push(inst)
+          cur_inst = Some(inst)
+        } else if cur_model is Some(m) {
+          m.instances.push(inst)
+          cur_inst = Some(inst)
+        } else {
+          cur_inst = None
+        }
+        continue
+      }
+      if is_vm_instance_value_kind(kind) {
+        if cur_inst is Some(inst) {
+          let prop_id = int_field(obj, 554, -1)
+          let num_v = match kind {
+            442 => number(obj.props.get(575), 0.0)
+            _ => 0.0
+          }
+          let str_v = match kind {
+            433 => text(obj, 561)
+            _ => ""
+          }
+          let bool_v = match kind {
+            449 => number(obj.props.get(593), 0.0) != 0.0
+            _ => false
+          }
+          let col_v : UInt32 = match kind {
+            426 =>
+              match obj.props.get(555) {
+                Some(@rive.Color(c)) => c
+                Some(@rive.Uint(c)) => c
+                _ => 0xFF000000U
+              }
+            _ => 0xFF000000U
+          }
+          let u_v : UInt32 = match kind {
+            432 => int_field(obj, 560, 0).reinterpret_as_uint()
+            444 => int_field(obj, 577, 0).reinterpret_as_uint()
+            501 => int_field(obj, 687, 0).reinterpret_as_uint()
+            _ => 0U
+          }
+          inst.values.push({
+            prop_id,
+            kind,
+            number: num_v,
+            text: str_v,
+            boolean: bool_v,
+            color: col_v,
+            uint_val: u_v,
+          })
+        }
+        continue
+      }
+    }
+  }
+  { enums, converters, models, }
+}
+
+///|
+fn VmCatalog::to_info(self : VmCatalog) -> Array[ViewModelInfo] {
+  self.models.map(fn(m) {
+    {
+      name: m.name,
+      properties: m.properties.map(fn(p) {
+        let enum_values = if p.enum_id >= 0 && p.enum_id < self.enums.length() {
+          self.enums[p.enum_id].values.copy()
+        } else {
+          []
+        }
+        {
+          name: p.name,
+          kind: vm_prop_kind_label(p.kind),
+          enum_values,
+          ref_view_model: p.ref_vm,
+        }
+      }),
+      instances: m.instances.map(fn(inst) { inst.name }),
+    }
+  })
+}
+
+///|
+fn VmStore::new(catalog : VmCatalog) -> VmStore {
+  { catalog, instances: [], seq: 0UL, }
+}
+
+///|
+fn VmStore::next_seq(self : VmStore) -> UInt64 {
+  self.seq += 1UL
+  self.seq
+}
+
+///|
+fn VmStore::enum_value_name(
+  self : VmStore,
+  enum_id : Int32,
+  index : Int32,
+) -> String {
+  if self.catalog.enums.get(enum_id) is Some(e) {
+    match e.values.get(index) {
+      Some(s) => s
+      None => ""
+    }
+  } else {
+    ""
+  }
+}
+
+///|
+fn VmStore::cell_to_value(self : VmStore, cell : VmCell) -> VmValue {
+  {
+    kind: cell.kind,
+    number: cell.number,
+    text: cell.text,
+    boolean: cell.boolean,
+    color: cell.color,
+    enum_index: cell.enum_index,
+    enum_value: if cell.kind == "enum" {
+      self.enum_value_name(cell.enum_id, cell.enum_index)
+    } else {
+      ""
+    },
+    trigger_count: cell.trigger_count,
+  }
+}
+
+///|
+fn VmStore::make_blank_cells(model : VmModelDef) -> Array[VmCell] {
+  model.properties.map(fn(p) {
+    {
+      name: p.name,
+      kind: vm_prop_kind_label(p.kind),
+      enum_id: p.enum_id,
+      ref_vm: p.ref_vm,
+      number: 0.0,
+      text: "",
+      boolean: false,
+      color: 0xFF000000U,
+      enum_index: 0,
+      trigger_count: 0U,
+      ref_inst: -1,
+      changed_seq: 0UL,
+    }
+  })
+}
+
+///|
+fn VmStore::instantiate_blank_inner(
+  self : VmStore,
+  vm_id : Int32,
+  depth : Int32,
+) -> Int32 {
+  if depth > MAX_VM_DEPTH || self.instances.length() >= MAX_VM_INSTANCES {
+    return -1
+  }
+  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  let cells = VmStore::make_blank_cells(model)
+  let inst_id = self.instances.length()
+  self.instances.push({ vm_id, cells, })
+  for cell in cells {
+    if cell.kind == "viewModel" && cell.ref_vm >= 0 {
+      cell.ref_inst = self.instantiate_blank_inner(cell.ref_vm, depth + 1)
+    }
+  }
+  inst_id
+}
+
+///|
+fn VmStore::instantiate_template_inner(
+  self : VmStore,
+  vm_id : Int32,
+  inst_idx : Int32,
+  depth : Int32,
+  memo : Map[(Int32, Int32), Int32],
+) -> Int32 {
+  if depth > MAX_VM_DEPTH || self.instances.length() >= MAX_VM_INSTANCES {
+    return -1
+  }
+  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  let key = (vm_id, inst_idx)
+  if memo.get(key) is Some(existing) {
+    return existing
+  }
+  let cells = VmStore::make_blank_cells(model)
+  let runtime_id = self.instances.length()
+  self.instances.push({ vm_id, cells, })
+  memo[key] = runtime_id
+  if model.instances.get(inst_idx) is Some(tmpl) {
+    for tv in tmpl.values {
+      guard cells.get(tv.prop_id) is Some(cell) else { continue }
+      match tv.kind {
+        442 => cell.number = tv.number
+        433 => cell.text = tv.text
+        449 => cell.boolean = tv.boolean
+        426 => cell.color = tv.color
+        432 => cell.enum_index = tv.uint_val.reinterpret_as_int()
+        501 => cell.trigger_count = tv.uint_val
+        444 =>
+          if cell.ref_vm >= 0 {
+            let ref_idx = tv.uint_val.reinterpret_as_int()
+            cell.ref_inst = self.instantiate_template_inner(
+              cell.ref_vm,
+              ref_idx,
+              depth + 1,
+              memo,
+            )
+          }
+        _ => ()
+      }
+    }
+  }
+  // Any unset nested ViewModel property falls back to its default instance if present.
+  for cell in cells {
+    if cell.kind == "viewModel" && cell.ref_inst < 0 && cell.ref_vm >= 0 {
+      if self.catalog.models.get(cell.ref_vm) is Some(ref_model) &&
+        !ref_model.instances.is_empty() {
+        cell.ref_inst = self.instantiate_template_inner(
+          cell.ref_vm,
+          0,
+          depth + 1,
+          memo,
+        )
+      } else {
+        cell.ref_inst = self.instantiate_blank_inner(cell.ref_vm, depth + 1)
+      }
+    }
+  }
+  runtime_id
+}
+
+///|
+fn VmStore::instantiate_default(self : VmStore, vm_id : Int32) -> Int32 {
+  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  if model.instances.is_empty() {
+    self.instantiate_blank_inner(vm_id, 0)
+  } else {
+    let memo : Map[(Int32, Int32), Int32] = Map([])
+    self.instantiate_template_inner(vm_id, 0, 0, memo)
+  }
+}
+
+///|
+fn VmStore::instantiate_named(
+  self : VmStore,
+  vm_id : Int32,
+  name : String,
+) -> Int32 {
+  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  for i, inst in model.instances {
+    if inst.name == name {
+      let memo : Map[(Int32, Int32), Int32] = Map([])
+      return self.instantiate_template_inner(vm_id, i, 0, memo)
+    }
+  }
+  -1
+}
+
+///|
+fn VmStore::instantiate_blank(self : VmStore, vm_id : Int32) -> Int32 {
+  self.instantiate_blank_inner(vm_id, 0)
+}
+
+///|
+/// Resolve a binary ViewModel path `[vmId, prop0, ..., propN]` against a
+/// context stack of runtime instances (closest first, matching `DataContext`).
+fn VmStore::resolve_id_path(
+  self : VmStore,
+  context : Array[Int32],
+  path : Array[Int32],
+) -> (Int32, Int32)? {
+  if path.length() < 2 {
+    return None
+  }
+  let target_vm_id = path[0]
+  for root_id in context {
+    guard self.instances.get(root_id) is Some(root_inst) else { continue }
+    if root_inst.vm_id != target_vm_id {
+      continue
+    }
+    let mut cur_id = root_id
+    let mut ok = true
+    let last_idx = path.length() - 1
+    for i in 1..<last_idx {
+      if i > MAX_VM_DEPTH {
+        ok = false
+        break
+      }
+      guard self.instances.get(cur_id) is Some(cur) else {
+        ok = false
+        break
+      }
+      guard cur.cells.get(path[i]) is Some(cell) else {
+        ok = false
+        break
+      }
+      if cell.kind != "viewModel" || cell.ref_inst < 0 {
+        ok = false
+        break
+      }
+      cur_id = cell.ref_inst
+    }
+    if ok {
+      let prop_idx = path[last_idx]
+      if self.instances.get(cur_id) is Some(final_inst) &&
+        prop_idx >= 0 &&
+        prop_idx < final_inst.cells.length() {
+        return Some((cur_id, prop_idx))
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Resolve a slash-separated property name path (e.g. `"width"` or `"child1/label"`).
+fn VmStore::resolve_name_path(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+) -> (Int32, Int32)? {
+  if root_inst_id < 0 || path == "" {
+    return None
+  }
+  let parts : Array[String] = []
+  for seg in path.split("/") {
+    parts.push(seg.to_owned())
+  }
+  if parts.is_empty() || parts.length() > MAX_VM_DEPTH {
+    return None
+  }
+  let mut cur_id = root_inst_id
+  for i in 0..<(parts.length() - 1) {
+    guard self.instances.get(cur_id) is Some(cur) else { return None }
+    let seg = parts[i]
+    let mut next_id = -1
+    for cell in cur.cells {
+      if cell.name == seg && cell.kind == "viewModel" {
+        next_id = cell.ref_inst
+        break
+      }
+    }
+    if next_id < 0 {
+      return None
+    }
+    cur_id = next_id
+  }
+  guard self.instances.get(cur_id) is Some(final_inst) else { return None }
+  let leaf = parts[parts.length() - 1]
+  for idx, cell in final_inst.cells {
+    if cell.name == leaf {
+      return Some((cur_id, idx))
+    }
+  }
+  None
+}
+
+///|
+fn VmStore::resolve_instance_path(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+) -> Int32 {
+  if root_inst_id < 0 {
+    return -1
+  }
+  if path == "" {
+    return root_inst_id
+  }
+  match self.resolve_name_path(root_inst_id, path) {
+    Some((inst_id, prop_idx)) =>
+      match self.instances.get(inst_id) {
+        Some(inst) =>
+          match inst.cells.get(prop_idx) {
+            Some(cell) if cell.kind == "viewModel" => cell.ref_inst
+            _ => -1
+          }
+        None => -1
+      }
+    None => -1
+  }
+}
+
+///|
+fn VmStore::list_properties(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+) -> Array[VmPropertyEntry] {
+  let target_id = self.resolve_instance_path(root_inst_id, path)
+  guard self.instances.get(target_id) is Some(inst) else { return [] }
+  inst.cells.map(fn(cell) {
+    { name: cell.name, kind: cell.kind, value: self.cell_to_value(cell), }
+  })
+}
+
+///|
+fn VmStore::get_value(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+) -> VmValue? {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    return None
+  }
+  Some(self.cell_to_value(self.instances[inst_id].cells[prop_idx]))
+}
+
+///|
+fn VmStore::set_number(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  value : Double,
+) -> Unit raise {
+  guard value.is_finite() else { fail("invalid view model number") }
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "number" else {
+    fail("view model property is not a number: " + path)
+  }
+  if cell.number != value {
+    cell.number = value
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::set_string(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  value : String,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "string" else {
+    fail("view model property is not a string: " + path)
+  }
+  if cell.text != value {
+    cell.text = value
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::set_boolean(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  value : Bool,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "boolean" else {
+    fail("view model property is not a boolean: " + path)
+  }
+  if cell.boolean != value {
+    cell.boolean = value
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::set_color(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  argb : UInt32,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "color" else {
+    fail("view model property is not a color: " + path)
+  }
+  if cell.color != argb {
+    cell.color = argb
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::set_enum_index(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  index : Int32,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "enum" else {
+    fail("view model property is not an enum: " + path)
+  }
+  if self.catalog.enums.get(cell.enum_id) is Some(e) {
+    guard index >= 0 && index < e.values.length() else {
+      fail("enum index out of range")
+    }
+  } else {
+    guard index >= 0 else { fail("enum index out of range") }
+  }
+  if cell.enum_index != index {
+    cell.enum_index = index
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::set_enum_name(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  name : String,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "enum" else {
+    fail("view model property is not an enum: " + path)
+  }
+  guard self.catalog.enums.get(cell.enum_id) is Some(e) else {
+    fail("missing enum definition")
+  }
+  for i, v in e.values {
+    if v == name {
+      if cell.enum_index != i {
+        cell.enum_index = i
+        cell.changed_seq = self.next_seq()
+      }
+      return
+    }
+  }
+  fail("unknown enum value: " + name)
+}
+
+///|
+fn VmStore::fire_trigger_cell(
+  self : VmStore,
+  inst_id : Int32,
+  prop_idx : Int32,
+) -> Unit {
+  if self.instances.get(inst_id) is Some(inst) &&
+    inst.cells.get(prop_idx) is Some(cell) &&
+    cell.kind == "trigger" {
+    cell.trigger_count += 1U
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::fire_trigger(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "trigger" else {
+    fail("view model property is not a trigger: " + path)
+  }
+  self.fire_trigger_cell(inst_id, prop_idx)
+}

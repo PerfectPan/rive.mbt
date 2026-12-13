@@ -308,6 +308,8 @@ fn evaluate_machine_pose(
   active_clips : Array[Int32]?,
   active_frames : Array[Double]?,
   contributions : Array[Contribution]?,
+  store : VmStore,
+  vm_context : Array[Int32],
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
@@ -331,6 +333,8 @@ fn evaluate_machine_pose(
             1,
             done_arc.fire_actions,
             done_arc.actions,
+            store,
+            vm_context,
             q,
             local_pending,
             bubble_out,
@@ -367,7 +371,15 @@ fn evaluate_machine_pose(
       // Some exporters route Entry through an empty blend. Resolve only
       // bounded pass-through edges, never a graph cycle in an event loop.
       for _ in 0..<16 {
-        guard cur.transition(layer, values, board.clips)
+        guard cur.transition(
+            board,
+            frame,
+            layer,
+            values,
+            board.clips,
+            store,
+            vm_context,
+          )
           is Some((from_idx, arc)) else {
           break
         }
@@ -385,6 +397,8 @@ fn evaluate_machine_pose(
               1,
               from_state.fire_actions,
               from_state.actions,
+              store,
+              vm_context,
               q,
               local_pending,
               bubble_out,
@@ -399,6 +413,8 @@ fn evaluate_machine_pose(
               0,
               to_state.fire_actions,
               to_state.actions,
+              store,
+              vm_context,
               q,
               local_pending,
               bubble_out,
@@ -413,6 +429,8 @@ fn evaluate_machine_pose(
               0,
               arc.fire_actions,
               arc.actions,
+              store,
+              vm_context,
               q,
               local_pending,
               bubble_out,
@@ -428,6 +446,8 @@ fn evaluate_machine_pose(
                 1,
                 arc.fire_actions,
                 arc.actions,
+                store,
+                vm_context,
                 q,
                 local_pending,
                 bubble_out,
@@ -462,15 +482,20 @@ fn evaluate_machine_pose(
 
 ///|
 fn machine_can_transition(
+  board : Board,
+  frame : Frame,
   m : Machine,
   cursors : Array[Cursor],
   values : Array[Double],
   clips : Array[@rive.Clip],
+  store : VmStore,
+  vm_context : Array[Int32],
 ) -> Bool {
   for i, layer in m.layers {
     let cur = cursors[i]
     let state = layer.states[cur.selected]
-    if cur.next(layer, values, state, clips) is Some(arc) {
+    if cur.next(board, frame, layer, values, state, clips, store, vm_context)
+      is Some((arc, _)) {
       if cur.previous < 0 || (arc.flags & 32) != 0 {
         return true
       }

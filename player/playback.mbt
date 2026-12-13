@@ -31,6 +31,11 @@ pub struct Player {
   priv nested_by_id : Map[Int32, Int32]
   priv events : EventQueue
   priv pointer_state : PointerState
+  priv vm_store : VmStore
+  priv mut vm_root : Int32
+  priv applied_once : Set[Int32]
+  priv bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
+  priv vm_listener_consumed : Map[(Int32, Int32), UInt64]
   priv mut in_tick : Bool
 }
 
@@ -77,6 +82,12 @@ pub fn Movie::play(
   let frame = { ..b.frame, pose: {}, text_overrides: {}, }
   let budget : Ref[Int32] = Ref(0)
   let (nested, nested_by_id) = build_nested_instances(self.boards, b, 0, budget)
+  let vm_store = VmStore::new(self.vm_catalog)
+  let vm_root = if b.view_model_id >= 0 {
+    vm_store.instantiate_default(b.view_model_id)
+  } else {
+    -1
+  }
   let player : Player = {
     board: b,
     frame,
@@ -94,10 +105,24 @@ pub fn Movie::play(
     nested_by_id,
     events: EventQueue::new(),
     pointer_state: PointerState::new(),
+    vm_store,
+    vm_root,
+    applied_once: Set([]),
+    bind_sync: Map([]),
+    vm_listener_consumed: Map([]),
     in_tick: false,
   }
   player.tick(0.0)
   player
+}
+
+///|
+fn Player::vm_context(self : Player) -> Array[Int32] {
+  if self.vm_root >= 0 {
+    [self.vm_root]
+  } else {
+    []
+  }
 }
 
 ///|
@@ -189,8 +214,9 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   self.evaluate(None)
   let settle = self.machine is Some(_)
   let collapsed = self.frame.compute_collapsed()
+  let ctx = self.vm_context()
   for inst in self.nested {
-    inst.seek(self.frame, seconds, settle, collapsed)
+    inst.seek(self.frame, seconds, settle, collapsed, self.vm_store, ctx)
   }
 }
 
@@ -312,6 +338,15 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   self.active_clips.clear()
   self.active_frames.clear()
   self.contributions.clear()
+  let ctx = self.vm_context()
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    self.vm_store,
+    ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
   let emit_queue : EventQueue? = if tick is Some(_) && !self.scrubbing {
     Some(self.events)
   } else {
@@ -321,6 +356,24 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   let bubble_out : Array[EventRecord] = []
   let mut events_mutated = false
   if self.machine is Some(m) {
+    if emit_queue is Some(q) {
+      if check_vm_listeners(
+          self.board,
+          self.frame,
+          m,
+          self.values,
+          self.nested,
+          "",
+          self.vm_store,
+          ctx,
+          self.vm_listener_consumed,
+          q,
+          local_pending,
+          bubble_out,
+        ) {
+        events_mutated = true
+      }
+    }
     evaluate_machine_pose(
       self.board,
       self.frame,
@@ -334,6 +387,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
       Some(self.active_clips),
       Some(self.active_frames),
       Some(self.contributions),
+      self.vm_store,
+      ctx,
       emit_queue,
       local_pending,
       bubble_out,
@@ -346,6 +401,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
           self.values,
           self.nested,
           "",
+          self.vm_store,
+          ctx,
           q,
           local_pending,
           bubble_out,
@@ -380,11 +437,20 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   if tick is Some(dt) {
     let settle = self.machine is Some(_)
     let collapsed = self.frame.compute_collapsed()
+    let seq_before_nested = self.vm_store.seq
     for inst in self.nested {
       if is_collapsed(collapsed, inst.spec.id) {
         continue
       }
-      let child_bubble = inst.advance(self.frame, "", dt, settle, emit_queue)
+      let child_bubble = inst.advance(
+        self.frame,
+        "",
+        dt,
+        settle,
+        self.vm_store,
+        ctx,
+        emit_queue,
+      )
       if !child_bubble.is_empty() {
         if self.machine is Some(m) && emit_queue is Some(q) {
           if notify_event_listeners(
@@ -396,6 +462,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
               "",
               child_bubble,
               inst.spec.id,
+              self.vm_store,
+              ctx,
               q,
               local_pending,
               bubble_out,
@@ -409,6 +477,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
                 self.values,
                 self.nested,
                 "",
+                self.vm_store,
+                ctx,
                 q,
                 local_pending,
                 bubble_out,
@@ -418,37 +488,71 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
         }
       }
     }
-    // If event listeners updated inputs during this tick, settle state machines
-    // with bounded passes so chained transitions take effect without cycles.
-    if events_mutated && self.machine is Some(m) && emit_queue is Some(q) {
+    // If a nested machine mutated a shared ViewModel property/trigger during
+    // advance (e.g. sibling trigger relay), run one settle pass across nested
+    // instances so siblings ordered earlier see the change in the same frame.
+    if self.vm_store.seq != seq_before_nested {
+      for inst in self.nested {
+        ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
+      }
+    }
+    // If event or VM listeners updated inputs/triggers during this tick, settle
+    // state machines with bounded passes so chained transitions take effect.
+    if self.machine is Some(m) && emit_queue is Some(q) {
       let mut pass = 0
-      while pass < MAX_SETTLE_PASSES &&
-            machine_can_transition(
-              m,
-              self.cursors,
-              self.values,
-              self.board.clips,
-            ) {
-        self.active_clips.clear()
-        self.active_frames.clear()
-        self.contributions.clear()
-        evaluate_machine_pose(
+      while pass < MAX_SETTLE_PASSES {
+        let vm_fired = check_vm_listeners(
           self.board,
           self.frame,
           m,
-          self.cursors,
           self.values,
           self.nested,
           "",
-          false,
-          Some(0.0),
-          Some(self.active_clips),
-          Some(self.active_frames),
-          Some(self.contributions),
-          Some(q),
+          self.vm_store,
+          ctx,
+          self.vm_listener_consumed,
+          q,
           local_pending,
           bubble_out,
         )
+        let can_step = (events_mutated || vm_fired) &&
+          machine_can_transition(
+            self.board,
+            self.frame,
+            m,
+            self.cursors,
+            self.values,
+            self.board.clips,
+            self.vm_store,
+            ctx,
+          )
+        if !can_step && !vm_fired {
+          break
+        }
+        if can_step {
+          self.active_clips.clear()
+          self.active_frames.clear()
+          self.contributions.clear()
+          evaluate_machine_pose(
+            self.board,
+            self.frame,
+            m,
+            self.cursors,
+            self.values,
+            self.nested,
+            "",
+            false,
+            Some(0.0),
+            Some(self.active_clips),
+            Some(self.active_frames),
+            Some(self.contributions),
+            self.vm_store,
+            ctx,
+            Some(q),
+            local_pending,
+            bubble_out,
+          )
+        }
         ignore(
           apply_local_events(
             self.board,
@@ -457,6 +561,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
             self.values,
             self.nested,
             "",
+            self.vm_store,
+            ctx,
             q,
             local_pending,
             bubble_out,
@@ -467,7 +573,13 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
           if is_collapsed(settled_collapsed, inst.spec.id) {
             continue
           }
-          let settled_bubble = inst.settle(self.frame, "", Some(q))
+          let settled_bubble = inst.settle(
+            self.frame,
+            "",
+            self.vm_store,
+            ctx,
+            Some(q),
+          )
           if !settled_bubble.is_empty() {
             if notify_event_listeners(
                 self.board,
@@ -478,6 +590,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
                 "",
                 settled_bubble,
                 inst.spec.id,
+                self.vm_store,
+                ctx,
                 q,
                 local_pending,
                 bubble_out,
@@ -490,6 +604,8 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
                   self.values,
                   self.nested,
                   "",
+                  self.vm_store,
+                  ctx,
                   q,
                   local_pending,
                   bubble_out,
@@ -503,6 +619,14 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
       }
     }
   }
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    self.vm_store,
+    ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
 }
 
 ///|
@@ -557,6 +681,7 @@ pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
   if self.in_tick {
     return false
   }
+  let ctx = self.vm_context()
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   let fired = fire_pointer_listeners(
@@ -569,6 +694,9 @@ pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
     target,
     event,
     0,
+    self.vm_store,
+    ctx,
+    None,
     self.events,
     local_pending,
     bubble_out,
@@ -582,6 +710,8 @@ pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
         self.values,
         self.nested,
         "",
+        self.vm_store,
+        ctx,
         self.events,
         local_pending,
         bubble_out,
@@ -603,6 +733,7 @@ fn Player::dispatch_pointer_xy(
   if !x.is_finite() || !y.is_finite() || self.in_tick {
     return false
   }
+  let ctx = self.vm_context()
   let (_, fired, _) = dispatch_pointer_artboard(
     self.board,
     self.frame,
@@ -619,6 +750,8 @@ fn Player::dispatch_pointer_xy(
     pt(x, y),
     action_kind,
     button,
+    self.vm_store,
+    ctx,
     self.events,
   )
   if fired {
@@ -744,4 +877,153 @@ pub fn Player::fire_nested_trigger(
     }
   }
   fail("unknown nested trigger")
+}
+
+///|
+/// Enumerate ViewModel properties on the root instance or a nested VM path.
+/// Read-only: never triggers events or mutates playback state.
+pub fn Player::vm_properties(
+  self : Player,
+  path~ : String = "",
+) -> Array[VmPropertyEntry] {
+  self.vm_store.list_properties(self.vm_root, path)
+}
+
+///|
+/// Read a ViewModel property by name or slash-separated path (e.g. `"child1/label"`).
+/// Read-only: never triggers events or mutates playback state.
+pub fn Player::vm_get(self : Player, path : String) -> VmValue? {
+  self.vm_store.get_value(self.vm_root, path)
+}
+
+///|
+pub fn Player::vm_set_number(
+  self : Player,
+  path : String,
+  value : Double,
+) -> Unit raise {
+  self.vm_store.set_number(self.vm_root, path, value)
+}
+
+///|
+pub fn Player::vm_set_string(
+  self : Player,
+  path : String,
+  value : String,
+) -> Unit raise {
+  self.vm_store.set_string(self.vm_root, path, value)
+}
+
+///|
+pub fn Player::vm_set_boolean(
+  self : Player,
+  path : String,
+  value : Bool,
+) -> Unit raise {
+  self.vm_store.set_boolean(self.vm_root, path, value)
+}
+
+///|
+pub fn Player::vm_set_color(
+  self : Player,
+  path : String,
+  argb : UInt32,
+) -> Unit raise {
+  self.vm_store.set_color(self.vm_root, path, argb)
+}
+
+///|
+pub fn Player::vm_set_enum(
+  self : Player,
+  path : String,
+  index : Int32,
+) -> Unit raise {
+  self.vm_store.set_enum_index(self.vm_root, path, index)
+}
+
+///|
+pub fn Player::vm_set_enum_name(
+  self : Player,
+  path : String,
+  name : String,
+) -> Unit raise {
+  self.vm_store.set_enum_name(self.vm_root, path, name)
+}
+
+///|
+/// Fire a ViewModel trigger property by path. The underlying counter increments
+/// monotonically and is never reset by advance().
+pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
+  self.vm_store.fire_trigger(self.vm_root, path)
+}
+
+///|
+/// Rebind the active artboard to its default, named, or blank ViewModel instance.
+pub fn Player::reset_view_model(
+  self : Player,
+  name~ : String = "",
+  blank~ : Bool = false,
+) -> Unit raise {
+  guard self.board.view_model_id >= 0 else {
+    fail("artboard has no view model")
+  }
+  let next = if blank {
+    self.vm_store.instantiate_blank(self.board.view_model_id)
+  } else if name != "" {
+    let id = self.vm_store.instantiate_named(self.board.view_model_id, name)
+    guard id >= 0 else { fail("unknown view model instance: " + name) }
+    id
+  } else {
+    self.vm_store.instantiate_default(self.board.view_model_id)
+  }
+  guard next >= 0 else { fail("failed to instantiate view model") }
+  self.vm_root = next
+  self.applied_once.clear()
+  self.bind_sync.clear()
+  self.vm_listener_consumed.clear()
+  for cur in self.cursors {
+    cur.vm_consumed.clear()
+  }
+  for inst in self.nested {
+    inst.applied_once.clear()
+    inst.bind_sync.clear()
+  }
+  let ctx = self.vm_context()
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    self.vm_store,
+    ctx,
+    self.applied_once,
+    self.bind_sync,
+  )
+}
+
+///|
+/// Read a live component property value (such as `TextValueRun::text` key 268
+/// or `CustomProperty*` keys 243/245/246) on the root artboard or a nested path.
+pub fn Player::component_value(
+  self : Player,
+  name : String,
+  property : Int32,
+  path~ : String = "",
+) -> @rive.RivValue? {
+  if path == "" {
+    find_component_prop(self.frame, name, property)
+  } else {
+    match resolve_nested_path(self.frame, self.nested, path) {
+      Some((_, inst)) => find_component_prop(inst.frame, name, property)
+      None => None
+    }
+  }
+}
+
+///|
+pub fn Player::component_prop_json(
+  self : Player,
+  name : String,
+  property : Int32,
+  path~ : String = "",
+) -> Json {
+  riv_value_to_json(self.component_value(name, property, path~))
 }

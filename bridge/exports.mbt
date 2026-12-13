@@ -245,3 +245,112 @@ pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
   guard h.active is Some(p) else { return false }
   p.set_text_run_by_id(id, value)
 }
+
+///|
+#export_name("vmPropertiesRive")
+pub fn vm_properties(h : Handle, path : String) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  @json.to_json(p.vm_properties(path~)).stringify()
+}
+
+///|
+#export_name("vmGetRive")
+pub fn vm_get(h : Handle, path : String) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  match p.vm_get(path) {
+    Some(v) => ({ "value": @json.to_json(v) } : Json).stringify()
+    None => ({ "value": Json::null() } : Json).stringify()
+  }
+}
+
+///|
+#export_name("vmSetNumberRive")
+pub fn vm_set_number(h : Handle, path : String, value : Double) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_number(path, value) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("vmSetStringRive")
+pub fn vm_set_string(h : Handle, path : String, value : String) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_string(path, value) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("vmSetBooleanRive")
+pub fn vm_set_boolean(h : Handle, path : String, value : Bool) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_boolean(path, value) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("vmSetColorRive")
+pub fn vm_set_color(h : Handle, path : String, argb : UInt32) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_color(path, argb) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("vmSetEnumRive")
+pub fn vm_set_enum(h : Handle, path : String, index : Int32) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_enum(path, index) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("vmSetEnumNameRive")
+pub fn vm_set_enum_name(h : Handle, path : String, name : String) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_enum_name(path, name) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("vmTriggerRive")
+pub fn vm_trigger(h : Handle, path : String) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_trigger(path) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("resetViewModelRive")
+pub fn reset_view_model(h : Handle, name : String, blank : Bool) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.reset_view_model(name~, blank~) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("componentPropRive")
+pub fn component_prop(
+  h : Handle,
+  name : String,
+  property : Int32,
+  path : String,
+) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  ({ "value": p.component_prop_json(name, property, path~) } : Json).stringify()
+}

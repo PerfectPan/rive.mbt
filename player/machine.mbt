@@ -23,6 +23,7 @@ priv struct Arc {
   exit_time : Double
   exit_source : Int32
   conditions : Array[Condition]
+  vm_conditions : Array[VmConditionSpec]
   fire_actions : Array[FireAction]
   actions : Array[ListenerActionSpec]
 }
@@ -68,6 +69,10 @@ priv struct Machine {
   mut event : Int32
   mut target : Int32
   mut cur_listener : ListenerDef?
+  mut cur_bindable : BindableSpec?
+  mut cur_vm_cond : VmConditionSpec?
+  mut cur_fire_action : FireAction?
+  mut cur_vm_trigger : ListenerTrigger?
   mut last_component : Int32
   mut unsupported_listener : Bool
   mut has_fire_trigger : Bool
@@ -85,6 +90,10 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     event: -1,
     target: -1,
     cur_listener: None,
+    cur_bindable: None,
+    cur_vm_cond: None,
+    cur_fire_action: None,
+    cur_vm_trigger: None,
     last_component: 0,
     unsupported_listener: false,
     has_fire_trigger: false,
@@ -99,12 +108,32 @@ fn is_supported_listener_type(kind : Int32) -> Bool {
   kind == 3 ||
   kind == 4 ||
   kind == 5 ||
-  kind == 6
+  kind == 6 ||
+  kind == 11
+}
+
+///|
+fn attach_vm_comparator(m : Machine, comp : VmComparatorSpec) -> Unit {
+  if m.cur_vm_cond is Some(vc) {
+    if !vc.has_left {
+      vc.left = comp
+      vc.has_left = true
+    } else if !vc.has_right {
+      vc.right = comp
+      vc.has_right = true
+    }
+  }
 }
 
 ///|
 fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
   let kind = obj.kind
+  if is_bindable_property_kind(kind) {
+    m.cur_bindable = Some(parse_bindable_spec(obj))
+    m.cur_fire_action = None
+    m.cur_vm_trigger = None
+    return
+  }
   match kind {
     56 | 58 | 59 => {
       let tag = match kind {
@@ -123,6 +152,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.layers.push({ states: [], entry: -1, any: -1, })
       m.last_component = 0
       m.cur_listener = None
+      m.cur_bindable = None
+      m.cur_vm_cond = None
     }
     61 | 62 | 63 | 64 | 73 | 76 => {
       guard m.layers.last() is Some(layer) else {
@@ -157,6 +188,9 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       })
       m.last_component = 1
       m.cur_listener = None
+      m.cur_bindable = None
+      m.cur_vm_cond = None
+      m.cur_fire_action = None
     }
     75 | 77 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
@@ -205,11 +239,15 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         exit_time: number(obj.props.get(160), 0),
         exit_source: int_field(obj, 171, -1),
         conditions: [],
+        vm_conditions: [],
         fire_actions: [],
         actions: [],
       })
       m.last_component = 2
       m.cur_listener = None
+      m.cur_bindable = None
+      m.cur_vm_cond = None
+      m.cur_fire_action = None
     }
     68 | 70 | 71 => {
       guard m.layers.last() is Some(layer) &&
@@ -223,8 +261,83 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         op: int_field(obj, 156, 0),
         target: number(obj.props.get(157), 0),
       })
+      m.cur_vm_cond = None
+    }
+    482 | 497 => {
+      guard m.layers.last() is Some(layer) &&
+        layer.states.last() is Some(state) &&
+        state.edges.last() is Some(edge) else {
+        fail("condition without transition")
+      }
+      let vc : VmConditionSpec = {
+        op: int_field(obj, 650, 0),
+        left: Unsupported,
+        right: Unsupported,
+        has_left: false,
+        has_right: false,
+      }
+      edge.vm_conditions.push(vc)
+      m.cur_vm_cond = Some(vc)
+      m.cur_bindable = None
+    }
+    479 =>
+      match m.cur_bindable {
+        Some(b) => attach_vm_comparator(m, PropertyViewModel(b))
+        None => attach_vm_comparator(m, Unsupported)
+      }
+    484 => attach_vm_comparator(m, ValueNumber(number(obj.props.get(652), 0.0)))
+    481 =>
+      attach_vm_comparator(
+        m,
+        ValueBoolean(number(obj.props.get(647), 0.0) != 0.0),
+      )
+    486 => attach_vm_comparator(m, ValueString(text(obj, 654)))
+    483 => {
+      let c : UInt32 = match obj.props.get(651) {
+        Some(@rive.Color(v)) => v
+        Some(@rive.Uint(v)) => v
+        _ => 0xFF000000U
+      }
+      attach_vm_comparator(m, ValueColor(c))
+    }
+    485 =>
+      attach_vm_comparator(
+        m,
+        ValueEnum(int_field(obj, 653, 0).reinterpret_as_uint()),
+      )
+    505 =>
+      attach_vm_comparator(
+        m,
+        ValueTrigger(int_field(obj, 689, 0).reinterpret_as_uint()),
+      )
+    593 => attach_vm_comparator(m, SelfChanged)
+    667 =>
+      attach_vm_comparator(
+        m,
+        PropertyComponent(int_field(obj, 977, -1), int_field(obj, 978, 0)),
+      )
+    496 => attach_vm_comparator(m, PropertyArtboard(int_field(obj, 677, 0)))
+    601 | 602 | 630 => attach_vm_comparator(m, Unsupported)
+    446 | 447 =>
+      if m.cur_bindable is Some(b) {
+        attach_bind_to_bindable(b, obj)
+      }
+    643 => {
+      let p = prop_path_bytes(obj, 920)
+      if !p.is_empty() {
+        if m.cur_fire_action is Some(fa) && fa.vm_path.is_empty() {
+          for v in p {
+            fa.vm_path.push(v)
+          }
+        } else if m.cur_vm_trigger is Some(tr) && tr.vm_path.is_empty() {
+          for v in p {
+            tr.vm_path.push(v)
+          }
+        }
+      }
     }
     169 | 614 => {
+      let vm_path = if kind == 614 { prop_path_bytes(obj, 871) } else { [] }
       let fa : FireAction = {
         kind,
         occurs: int_field(obj, 393, 0),
@@ -233,10 +346,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         } else {
           -1
         },
+        vm_path,
       }
-      if kind == 614 {
+      if kind == 614 && vm_path.is_empty() {
         m.has_fire_trigger = true
       }
+      m.cur_fire_action = Some(fa)
+      m.cur_vm_trigger = None
       if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
         if m.last_component == 2 && state.edges.last() is Some(edge) {
           edge.fire_actions.push(fa)
@@ -250,23 +366,22 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       let tgt = int_field(obj, 224, -1)
       let phase = int_field(obj, 535, 0)
       let event_id = int_field(obj, 399, -1)
+      let vm_path = prop_path_bytes(obj, 868)
       m.event = ev
       m.target = tgt
-      if !is_supported_listener_type(ev) ||
-        tgt < 0 ||
-        phase != 0 ||
-        obj.props.contains(868) {
+      m.cur_bindable = None
+      m.cur_fire_action = None
+      if !is_supported_listener_type(ev) || tgt < 0 || phase != 0 {
         m.unsupported_listener = true
         m.event = -1
         m.cur_listener = None
+        m.cur_vm_trigger = None
       } else {
-        let def : ListenerDef = {
-          target: tgt,
-          triggers: [{ kind: ev, event_id, button: 0, }],
-          actions: [],
-        }
+        let tr : ListenerTrigger = { kind: ev, event_id, button: 0, vm_path, }
+        let def : ListenerDef = { target: tgt, triggers: [tr], actions: [], }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
+        m.cur_vm_trigger = if ev == 11 { Some(tr) } else { None }
       }
     }
     654 => {
@@ -274,6 +389,9 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       let phase = int_field(obj, 535, 0)
       m.event = -1
       m.target = tgt
+      m.cur_bindable = None
+      m.cur_fire_action = None
+      m.cur_vm_trigger = None
       if tgt < 0 || phase != 0 {
         m.unsupported_listener = true
         m.cur_listener = None
@@ -283,7 +401,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         m.cur_listener = Some(def)
       }
     }
-    658 | 155 | 659 =>
+    658 | 155 | 659 | 660 =>
       match m.cur_listener {
         Some(def) =>
           if kind == 659 {
@@ -291,20 +409,32 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               kind: 5,
               event_id: int_field(obj, 962, -1),
               button: 0,
+              vm_path: [],
             })
+            m.cur_vm_trigger = None
+          } else if kind == 660 {
+            let tr : ListenerTrigger = {
+              kind: 11,
+              event_id: -1,
+              button: 0,
+              vm_path: prop_path_bytes(obj, 963),
+            }
+            def.triggers.push(tr)
+            m.cur_vm_trigger = Some(tr)
           } else {
             let ev = int_field(obj, 965, 0)
             let button = if kind == 155 { int_field(obj, 468, 0) } else { 0 }
             if is_supported_listener_type(ev) {
-              def.triggers.push({ kind: ev, event_id: -1, button, })
+              def.triggers.push({ kind: ev, event_id: -1, button, vm_path: [], })
             } else {
               m.unsupported_listener = true
             }
+            m.cur_vm_trigger = None
           }
         None => m.unsupported_listener = true
       }
-    660 | 665 | 666 | 669 | 973 => m.unsupported_listener = true
-    115 | 117 | 118 | 168 => {
+    665 | 666 | 669 | 973 => m.unsupported_listener = true
+    115 | 117 | 118 | 168 | 487 => {
       let flags = int_field(obj, 980, 0)
       let parent_kind = (flags >> 1) & 3
       let occurs = flags & 1
@@ -316,6 +446,21 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           nested_input: -1,
           value: 0.0,
           event_id: int_field(obj, 389, -1),
+          bindable: None,
+          input_value: 0,
+        }
+      } else if kind == 487 {
+        let b = m.cur_bindable
+        m.cur_bindable = None
+        {
+          kind: 487,
+          occurs,
+          input: -1,
+          nested_input: -1,
+          value: 0.0,
+          event_id: -1,
+          bindable: b,
+          input_value: int_field(obj, 453, 0),
         }
       } else {
         let input = int_field(obj, 227, -1)
@@ -325,7 +470,16 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           117 => number(obj.props.get(228), 1)
           _ => number(obj.props.get(229), 0)
         }
-        { kind, occurs, input, nested_input, value, event_id: -1, }
+        {
+          kind,
+          occurs,
+          input,
+          nested_input,
+          value,
+          event_id: -1,
+          bindable: None,
+          input_value: 0,
+        }
       }
       if parent_kind == 1 {
         if m.layers.last() is Some(layer) &&
@@ -340,7 +494,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         match m.cur_listener {
           Some(def) =>
-            if kind == 168 {
+            if kind == 168 || kind == 487 {
               def.actions.push(action)
             } else if action.nested_input >= 0 {
               def.actions.push(action)
@@ -369,7 +523,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
       }
     }
-    126 | 487 | 646 => m.unsupported_listener = true
+    126 | 646 => m.unsupported_listener = true
     _ =>
       if m.unsupported.is_empty() {
         let label = @rive.type_name(kind)
@@ -458,6 +612,7 @@ priv struct Cursor {
   mut active_transition : Arc?
   mut transition_completed : Bool
   clip_clock : ClipClock
+  vm_consumed : Map[(Int32, Int32), UInt64]
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
 }
@@ -475,6 +630,7 @@ fn Cursor::new(layer : Layer) -> Cursor {
     active_transition: None,
     transition_completed: true,
     clip_clock: ClipClock::new(),
+    vm_consumed: Map([]),
     reset_pose: Map([]),
     last_reset: Map([]),
   }
@@ -492,11 +648,15 @@ fn arc_time(value : Double, relative : Bool, length : Double) -> Double {
 ///|
 fn Cursor::next(
   c : Cursor,
+  board : Board,
+  frame : Frame,
   layer : Layer,
   values : Array[Double],
   state : State,
   clips : Array[@rive.Clip],
-) -> Arc? {
+  store : VmStore,
+  vm_context : Array[Int32],
+) -> (Arc, Array[(Int32, Int32, UInt64)])? {
   for source in [layer.any, c.selected] {
     if source < 0 {
       continue
@@ -514,8 +674,30 @@ fn Cursor::next(
         ) {
         continue
       }
-      if arc.conditions.iter().all(cond => cond.matches(values)) {
-        return Some(arc)
+      if !arc.conditions.iter().all(cond => cond.matches(values)) {
+        continue
+      }
+      let all_touched : Array[(Int32, Int32, UInt64)] = []
+      let mut vm_ok = true
+      for vc in arc.vm_conditions {
+        let (ok, touched) = eval_vm_condition(
+          vc,
+          board,
+          frame,
+          store,
+          vm_context,
+          c.vm_consumed,
+        )
+        if !ok {
+          vm_ok = false
+          break
+        }
+        for t in touched {
+          all_touched.push(t)
+        }
+      }
+      if vm_ok {
+        return Some((arc, all_touched))
       }
     }
   }
@@ -543,15 +725,25 @@ fn Cursor::advance(c : Cursor, dt : Double) -> Arc? {
 ///|
 fn Cursor::transition(
   c : Cursor,
+  board : Board,
+  frame : Frame,
   layer : Layer,
   values : Array[Double],
   clips : Array[@rive.Clip],
+  store : VmStore,
+  vm_context : Array[Int32],
 ) -> (Int32, Arc)? {
   let old_selected = c.selected
   let state = layer.states[old_selected]
-  guard c.next(layer, values, state, clips) is Some(arc) else { return None }
+  guard c.next(board, frame, layer, values, state, clips, store, vm_context)
+    is Some((arc, touched)) else {
+    return None
+  }
   if c.previous >= 0 && (arc.flags & 32) == 0 {
     return None
+  }
+  for t in touched {
+    c.vm_consumed[(t.0, t.1)] = t.2
   }
   c.duration = arc_time(
     arc.duration,

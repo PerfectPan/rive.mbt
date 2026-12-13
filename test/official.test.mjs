@@ -11,6 +11,8 @@ import { verify as layout } from "./upstream/layout.mjs";
 import { verify as path } from "./upstream/path.mjs";
 import { verify as limits } from "./upstream/limits.mjs";
 import { verify as nullable } from "./upstream/nullable.mjs";
+import { verify as viewmodel } from "./upstream/viewmodel.mjs";
+import { verify as soloBinding } from "./upstream/solo-binding.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -24,3 +26,5 @@ test("official fixtures: row, column, wrapping, alignment and nested layout grid
 test("official fixtures: path following and solo visibility", () => path(load));
 test("official fixtures: large files, many artboards and zero-sized library assets", () => limits(load));
 test("official fixtures: empty blend sources and unresolved library references", () => nullable(load));
+test("official fixtures: view models, triggers, bound properties and conditions", () => viewmodel(load));
+test("official fixtures: Solo, nested layout and two-way binding", () => soloBinding(load));

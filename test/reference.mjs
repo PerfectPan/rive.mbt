@@ -6,7 +6,7 @@ import { official, flushOfficialImages } from "./official-runtime.mjs";
 
 export { official };
 
-export async function compare(bytes, { board = 0, clip = -1, machine = -1, steps = [{ dt: 0 }] } = {}) {
+export async function compare(bytes, { board = 0, clip = -1, machine = -1, bind = false, steps = [{ dt: 0 }] } = {}) {
   const R = await official();
   const source = await R.load(bytes, undefined, false);
   assert.ok(source);
@@ -29,10 +29,18 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, steps
   const state = machine >= 0 ? new R.StateMachineInstance(art.stateMachineByIndex(machine), art) : null;
   const anim = clip >= 0 ? new R.LinearAnimationInstance(art.animationByIndex(clip), art) : null;
   const metrics = [];
+  let vm;
   try {
+    if (bind) {
+      assert.ok(state, "View model comparison needs a state machine");
+      vm = source.defaultArtboardViewModel(art)?.defaultInstance();
+      assert.ok(vm, "Missing default view model");
+      state.bindViewModelInstance(vm);
+    }
     if (state) state.advanceAndApply(0);
     else art.advance(0);
-    for (const { dt = 0, input } of steps) {
+    for (const { dt = 0, input, update } of steps) {
+      if (update) update(vm, actual);
       if (input) {
         const [idx, v] = input;
         const action = state.input(idx);
@@ -84,6 +92,7 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, steps
   } finally {
     actual.dispose();
     state?.delete();
+    vm?.delete();
     anim?.delete();
     renderer.delete();
     art.delete();

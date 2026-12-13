@@ -21,9 +21,97 @@ fn is_solo_property_child(kind : Int32) -> Bool {
     | 520
     | 521
     | 522
-    | 625 => true
+    | 625
+    | 653
+    | 668 => true
     _ => false
   }
+}
+
+///|
+fn Frame::solo_update_by_index(
+  f : Frame,
+  solo_id : Int32,
+  index : Int32,
+) -> Unit {
+  if index < 0 || solo_id < 0 || solo_id >= f.objects.length() {
+    return
+  }
+  let mut solo_idx = 0
+  for child in f.children[solo_id] {
+    if is_solo_property_child(f.objects[child].kind) {
+      continue
+    }
+    if solo_idx == index {
+      f.pose[(solo_id, 296)] = @rive.Uint(child.reinterpret_as_uint())
+      return
+    }
+    solo_idx += 1
+  }
+}
+
+///|
+fn Frame::solo_update_by_name(
+  f : Frame,
+  solo_id : Int32,
+  name : String,
+) -> Unit {
+  if solo_id < 0 || solo_id >= f.objects.length() {
+    return
+  }
+  for child in f.children[solo_id] {
+    if is_solo_property_child(f.objects[child].kind) {
+      continue
+    }
+    if text(f.objects[child], 4) == name {
+      f.pose[(solo_id, 296)] = @rive.Uint(child.reinterpret_as_uint())
+      return
+    }
+  }
+}
+
+///|
+fn Frame::solo_active_child_index(f : Frame, solo_id : Int32) -> Int32 {
+  if solo_id < 0 || solo_id >= f.objects.length() {
+    return -1
+  }
+  let raw = f.uint(solo_id, 296, 0U)
+  if raw > 2147483647U {
+    return -1
+  }
+  let active_id = raw.reinterpret_as_int()
+  let mut solo_idx = 0
+  for child in f.children[solo_id] {
+    if is_solo_property_child(f.objects[child].kind) {
+      continue
+    }
+    if child == active_id {
+      return solo_idx
+    }
+    solo_idx += 1
+  }
+  -1
+}
+
+///|
+fn Frame::solo_active_child_name(f : Frame, solo_id : Int32) -> String {
+  if solo_id < 0 || solo_id >= f.objects.length() {
+    return ""
+  }
+  let raw = f.uint(solo_id, 296, 0U)
+  if raw > 2147483647U {
+    return ""
+  }
+  let active_id = raw.reinterpret_as_int()
+  for child in f.children[solo_id] {
+    if is_solo_property_child(f.objects[child].kind) {
+      continue
+    }
+    if child == active_id {
+      return text(f.objects[child], 4)
+    }
+  }
+  ""
 }
 
 ///|

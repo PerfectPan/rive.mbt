@@ -46,6 +46,7 @@ pub struct BoardInfo {
   machines : Array[MachineInfo]
   events : Array[EventInfo]
   default_machine : Int32
+  view_model_id : Int32
   nested_playing : Bool
   warnings : Array[String]
 }
@@ -60,6 +61,8 @@ priv struct Board {
   events : Map[Int32, EventSpec]
   media : Media
   order : DrawOrderPlan
+  bindings : Array[ComponentBindSpec]
+  view_model_id : Int32
   info : BoardInfo
 }
 
@@ -71,6 +74,7 @@ pub struct Info {
   fonts : Array[FontAssetInfo]
   boards : Array[BoardInfo]
   assets : Array[AssetInfo]
+  view_models : Array[ViewModelInfo]
 }
 
 ///|
@@ -79,7 +83,26 @@ pub struct Info {
 pub struct Movie {
   priv boards : Array[Board]
   priv font_assets : Map[Int32, FontAssetData]
+  priv vm_catalog : VmCatalog
   info : Info
+}
+
+///|
+fn is_supported_converter_kind(kind : Int32) -> Bool {
+  kind == 489 ||
+  kind == 490 ||
+  kind == 499 ||
+  kind == 500 ||
+  kind == 514 ||
+  kind == 515 ||
+  kind == 516 ||
+  kind == 517 ||
+  kind == 519 ||
+  kind == 530 ||
+  kind == 531 ||
+  kind == 532 ||
+  kind == 535 ||
+  kind == 617
 }
 
 ///|
@@ -88,10 +111,13 @@ fn board_from(
   clips : Array[@rive.Clip],
   callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
   assets~ : Array[FileAsset] = [],
+  vm_catalog~ : VmCatalog = empty_vm_catalog(),
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
   let bone_ids : Array[Int32] = []
   let machines : Array[Machine] = []
+  let bindings : Array[ComponentBindSpec] = []
+  let nested_paths : Map[Int32, Array[Int32]] = Map([])
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
   let mut has_solo = false
@@ -112,9 +138,38 @@ fn board_from(
       }
     } else if components {
       // Data binding directives attach to the previous object. They do not
-      // take component slots, even when the binding itself cannot run.
-      if obj.kind == 446 || obj.kind == 447 || obj.kind == 643 {
-        warnings.insert("DataBind")
+      // take component slots.
+      if obj.kind == 446 || obj.kind == 447 {
+        let target = objects.length() - 1
+        let property = int_field(obj, 586, -1)
+        let flags = int_field(obj, 587, 0)
+        let converter_id = int_field(obj, 660, -1)
+        let source_path = prop_path_bytes(obj, 588)
+        if target >= 0 &&
+          property >= 0 &&
+          !source_path.is_empty() &&
+          (flags & 16) == 0 {
+          bindings.push({ target, property, flags, converter_id, source_path, })
+          if converter_id >= 0 {
+            match vm_catalog.converters.get(converter_id) {
+              Some(c) if is_supported_converter_kind(c.kind) => ()
+              _ => warnings.insert("DataConverter")
+            }
+          }
+        } else {
+          warnings.insert("DataBind")
+        }
+        continue
+      }
+      if obj.kind == 643 {
+        let target = objects.length() - 1
+        let p = prop_path_bytes(obj, 920)
+        if target >= 0 &&
+          objects.get(target) is Some(prev) &&
+          prev.kind == 92 &&
+          !p.is_empty() {
+          nested_paths[target] = p
+        }
         continue
       }
       objects.push(obj)
@@ -204,6 +259,7 @@ fn board_from(
         | 452
         | 506
         | 507
+        | 548
         | 573
         | 1039 => ()
         v => {
@@ -344,15 +400,17 @@ fn board_from(
   }
   let meshes = mesh_plans(frame, assets, warnings)
   let order = build_draw_order(objects, children, warnings)
-  let nested = extract_nested(objects, children, warnings)
+  let nested = extract_nested(objects, children, nested_paths, warnings)
   let (events, event_infos) = extract_events(objects, children)
   let (texts, text_styles, text_runs) = collect_text_runs(objects)
+  let view_model_id = int_field(objects[0], 583, -1)
   let info : BoardInfo = {
     name: text(objects[0], 4),
     width,
     height,
     components: objects.length(),
     default_machine: int_field(objects[0], 236, -1),
+    view_model_id,
     shapes: shape_count,
     texts,
     text_styles,
@@ -379,6 +437,8 @@ fn board_from(
     machines,
     nested,
     events,
+    bindings,
+    view_model_id,
     media: { assets, meshes, },
     order,
     info,
@@ -403,14 +463,25 @@ pub fn load(data : Bytes) -> Movie raise {
   let source = @rive.decode(data)
   let assets = collect_assets(source.objects)
   let (font_list, font_assets) = extract_font_assets(assets)
+  let vm_catalog = extract_vm_catalog(source.objects)
   let groups : Array[Array[@rive.RivObject]] = []
+  let mut in_board = false
   for obj in source.objects {
     if obj.kind == 1 {
       groups.push([])
+      in_board = true
+    } else if obj.kind == 435 ||
+      obj.kind == 438 ||
+      is_data_converter_kind(obj.kind) ||
+      obj.kind == 498 {
+      in_board = false
+      continue
     }
     // File assets and their contents belong to the file, not to an artboard,
     // and never claim a component slot.
-    if groups.last() is Some(records) && !is_file_asset_record(obj.kind) {
+    if in_board &&
+      groups.last() is Some(records) &&
+      !is_file_asset_record(obj.kind) {
       records.push(obj)
     }
   }
@@ -439,7 +510,13 @@ pub fn load(data : Bytes) -> Movie raise {
   let boards : Array[Board] = []
   let mut total_components = 0
   for i, records in groups {
-    let b = board_from(records, all[i], assets~, callbacks=all_callbacks[i])
+    let b = board_from(
+      records,
+      all[i],
+      assets~,
+      vm_catalog~,
+      callbacks=all_callbacks[i],
+    )
     total_components += b.info.components
     guard total_components <= MAX_TOTAL_COMPONENTS else {
       fail("invalid total component count")
@@ -467,9 +544,10 @@ pub fn load(data : Bytes) -> Movie raise {
     objects: source.objects.length(),
     fonts: font_list.map(f => f.info),
     boards: boards.map(b => b.info),
+    view_models: vm_catalog.to_info(),
     assets: assets.map(a => a.info),
   }
-  { boards, font_assets, info, }
+  { boards, font_assets, vm_catalog, info, }
 }
 
 ///|
