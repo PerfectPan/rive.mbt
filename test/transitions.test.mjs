@@ -268,3 +268,111 @@ test("chained instant transitions settle on the very first step and match offici
     }
   }
 });
+
+test("transition 349=4 resolves ElasticInterpolator with visible overshoot, bad #350 falls back to linear, and 349=5 stays unsupported", async () => {
+  // Artboard (320x100) paints its own background (Fill on slot 0), so the moving
+  // cyan square (slot 3, 36x36) is always visible and stays inside [0, 320] even
+  // during elastic overshoot past x=180!
+  function buildScene({ interpType, interpolatorId, withFileInterp = false }) {
+    const records = [[23, {}]];
+    if (withFileInterp) {
+      // Unrelated file-level elastic interpolator: bad #350 must NEVER hit this!
+      records.push([174, { 405: 1, 406: 2.0, 407: 0.3 }]);
+    }
+    records.push(
+      [1, { 4: "Elastic349", 7: 320, 8: 100, 236: 0 }],
+      // Slot 1..2: Artboard background paint (behind all shapes)
+      [20, { 5: 0 }],
+      [18, { 5: 1, 37: 0xff0f172a }],
+      // Slot 3..6: Visible moving square ("box"), stays well inside [0, 320]
+      [3, { 4: "box", 5: 0, 13: 60, 14: 50 }],
+      [7, { 5: 3, 20: 36, 21: 36 }],
+      [20, { 5: 3 }],
+      [18, { 5: 5, 37: 0xff38bdf8 }],
+      // Slot 7: ElasticInterpolator (174, easeOut=1, amplitude=1.4, period=0.35 -> clear overshoot > 1.0)
+      [174, { 5: 0, 405: 1, 406: 1.4, 407: 0.35 }],
+      // Clip 0: x=60
+      [31, { 55: "Start", 56: 60, 57: 60, 59: 0 }],
+      [25, { 51: 3 }],
+      [26, { 53: 13 }],
+      [30, { 67: 0, 68: 0, 70: 60 }],
+      // Clip 1: x=180
+      [31, { 55: "End", 56: 60, 57: 60, 59: 0 }],
+      [25, { 51: 3 }],
+      [26, { 53: 13 }],
+      [30, { 67: 0, 68: 0, 70: 180 }],
+      // SM 0: bool "go" drives 600ms transition using interpType & interpolatorId
+      [53, { 55: "SM" }],
+      [59, { 138: "go", 141: 0 }],
+      [57, {}],
+      [61, { 149: 0 }],
+      [65, { 151: 1, 158: 600, 349: interpType, ...(interpolatorId !== undefined ? { 350: interpolatorId } : {}) }],
+      [71, { 155: 0, 156: 0 }],
+      [61, { 149: 1 }],
+      [62, {}],
+      [63, {}],
+      [65, { 151: 0 }],
+      [64, {}],
+    );
+    return encodeRiv(records);
+  }
+
+  // 1. 349=4 + #350=7 (ElasticInterpolator): real elastic overshoot past 180 while staying inside board, matching official pixels
+  const elasticBytes = buildScene({ interpType: 4, interpolatorId: 7 });
+  const m = new Movie(elasticBytes);
+  assert.deepEqual(m.info.boards[0].warnings, []);
+  assert.equal(m.info.boards[0].machines[0].unsupported, "");
+  m.select(0, -1, 0);
+  m.picture(0);
+  m.input(0, 1);
+  let maxX = 0;
+  for (let i = 0; i < 36; i++) {
+    const pic = m.picture(1 / 60);
+    const box = pic.draws.find((d) => d.id === 3);
+    assert.ok(box, "moving square must be visible above artboard fill");
+    assert.ok(box.transform.x > 20 && box.transform.x < 300, `box left artboard: x=${box.transform.x}`);
+    if (box.transform.x > maxX) maxX = box.transform.x;
+  }
+  assert.ok(maxX > 195, `expected elastic overshoot past 180, got maxX=${maxX}`);
+  m.dispose();
+
+  const elasticMetrics = await compare(elasticBytes, {
+    machine: 0,
+    steps: [
+      { dt: 0 },
+      { dt: 0.08, input: [0, 1] },
+      { dt: 0.08 },
+      { dt: 0.1 },
+      { dt: 0.12 },
+      { dt: 0.3 },
+    ],
+  });
+  for (const [i, r] of elasticMetrics.entries()) {
+    assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: "elastic-349=4", i, ...r }));
+  }
+
+  // 2. Bad #350 references (slot 0 artboard, slot 3 shape, slot 99 OOB) & omitted #350 with 349=4
+  //    must fall back to linear mixing and NEVER hit an unrelated file-level interpolator!
+  for (const badId of [undefined, 0, 3, 99]) {
+    const linearFallback = buildScene({
+      interpType: 4,
+      interpolatorId: badId,
+      withFileInterp: true,
+    });
+    const mf = new Movie(linearFallback);
+    assert.equal(mf.info.boards[0].machines[0].unsupported, "");
+    mf.select(0, -1, 0);
+    mf.input(0, 1);
+    const mid = mf.picture(0.3).draws.find((d) => d.id === 3);
+    assert.ok(Math.abs(mid.transform.x - 120) < 0.5, `badId=${badId}: expected linear midpoint 120, got ${mid.transform.x}`);
+    mf.dispose();
+  }
+
+  // 3. 349=5 (ScriptedInterpolator) and unknown 349=6 stay explicitly unsupported!
+  const scripted = new Movie(buildScene({ interpType: 5, interpolatorId: undefined }));
+  assert.equal(scripted.info.boards[0].machines[0].unsupported, "ScriptedInterpolator");
+  scripted.dispose();
+  const unknown = new Movie(buildScene({ interpType: 6, interpolatorId: undefined }));
+  assert.equal(unknown.info.boards[0].machines[0].unsupported, "transition interpolation");
+  unknown.dispose();
+});

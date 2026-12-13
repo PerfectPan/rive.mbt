@@ -269,10 +269,9 @@ fn snapshot_transition_reset(
 
 ///|
 fn transition_ease(arc : Arc, factor : Double) -> Double {
-  if arc.interpolator is Some(_) || arc.interpolation != @rive.Linear {
-    @rive.ease_factor(arc.interpolation, arc.interpolator, factor)
-  } else {
-    factor
+  match arc.interpolator {
+    Some(interp) => @rive.ease_factor(@rive.Linear, Some(interp), factor)
+    None => factor
   }
 }
 

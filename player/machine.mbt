@@ -22,7 +22,6 @@ priv struct Arc {
   duration : Double
   exit_time : Double
   exit_source : Int32
-  interpolation : @rive.Interpolation
   interpolator_id : Int32
   mut interpolator : @rive.Interpolator?
   conditions : Array[Condition]
@@ -244,15 +243,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         fail("transition without state")
       }
       let raw_interp = int_field(obj, 349, 1)
-      let interpolation : @rive.Interpolation = match raw_interp {
-        0 => @rive.Hold
-        1 => @rive.Linear
-        2 => @rive.Cubic
-        3 => @rive.Elastic
-        _ => {
-          m.unsupported = "transition interpolation"
-          @rive.Linear
-        }
+      if raw_interp == 5 {
+        m.unsupported = "ScriptedInterpolator"
+      } else if raw_interp < 0 || raw_interp > 4 {
+        m.unsupported = "transition interpolation"
       }
       let interpolator_id = int_field(obj, 350, -1)
       state.edges.push({
@@ -261,7 +255,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         duration: number(obj.props.get(158), 0),
         exit_time: number(obj.props.get(160), 0),
         exit_source: int_field(obj, 171, -1),
-        interpolation,
         interpolator_id,
         interpolator: None,
         conditions: [],
@@ -563,11 +556,14 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
 }
 
 ///|
+/// Resolve transition `#350` interpolator references strictly against the owning
+/// artboard's component table (matching `StateTransition::onAddedDirty`). Missing
+/// or non-interpolator IDs fall back to linear mixing without hitting unrelated
+/// objects; `ScriptedInterpolator (972)` stays explicitly unsupported.
 fn Machine::resolve_interpolators(
   m : Machine,
   objects : Array[@rive.RivObject],
   artboard_interpolators : Map[Int32, @rive.Interpolator],
-  file_interpolators : Array[@rive.Interpolator],
 ) -> Unit {
   if !m.unsupported.is_empty() {
     return
@@ -585,8 +581,6 @@ fn Machine::resolve_interpolators(
             if objects.get(id) is Some(obj) && obj.kind == 972 {
               m.unsupported = "ScriptedInterpolator"
               return
-            } else if id < file_interpolators.length() {
-              arc.interpolator = Some(file_interpolators[id])
             }
         }
       }
