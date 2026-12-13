@@ -29,7 +29,9 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
       children[parent].push(i)
     }
   }
-  { objects, children, pose: {}, }
+  let warnings : Set[String] = Set([])
+  let iks = build_iks(objects, children, warnings)
+  { objects, children, pose: {}, iks, }
 }
 
 ///|
@@ -82,7 +84,7 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   ])
 
   // RootBone world origin = Group(10 + 2*5, 20 + 1*3) = (20, 23).
-  let (m_root, a_root) = f.world(2, identity())
+  let (m_root, a_root) = f.world_with(2, identity(), {})
   rig_near(m_root.x, 20.0, 1.0e-6)
   rig_near(m_root.y, 23.0, 1.0e-6)
   rig_near(a_root, 0.4, 1.0e-6)
@@ -91,7 +93,7 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   // Rotation cancels back to 0, while Group's scaleX=2 rotates through +pi/2 then -pi/2:
   // M_group * R(pi/2) * T(40,0) * R(-pi/2):
   // linear = [[2,0],[0,1]] * [[0,-1],[1,0]] * [[0,1],[-1,0]] = [[2,0],[0,1]].
-  let (m_bone, a_bone) = f.world(3, identity())
+  let (m_bone, a_bone) = f.world_with(3, identity(), {})
   rig_near(m_bone.x, 20.0, 1.0e-6)
   rig_near(m_bone.y, 63.0, 1.0e-6)
   rig_near(m_bone.a, 2.0, 1.0e-6)
@@ -99,13 +101,13 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   rig_near(a_bone, 0.2, 1.0e-6)
 
   // Nested RootBone under Bone uses its own 90/91=(7,-4), not Bone's length 30.
-  let (m_nested_root, _) = f.world(4, identity())
+  let (m_nested_root, _) = f.world_with(4, identity(), {})
   rig_near(m_nested_root.x, 20.0 + 2.0 * 7.0, 1.0e-6)
   rig_near(m_nested_root.y, 63.0 - 4.0, 1.0e-6)
 
   // Animating parent RootBone length (key 89) via pose moves the child bone tip anchor.
   f.pose[(2, 89)] = @rive.Float32(75)
-  let (m_bone_anim, _) = f.world(3, identity())
+  let (m_bone_anim, _) = f.world_with(3, identity(), {})
   rig_near(m_bone_anim.x, 20.0, 1.0e-6)
   rig_near(m_bone_anim.y, 23.0 + 75.0, 1.0e-6)
 }
@@ -253,7 +255,7 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   f.pose[(4, 90)] = @rive.Float32(70)
   f.pose[(4, 91)] = @rive.Float32(20)
 
-  let vs = f.skinned_vertices(6, 7)
+  let vs = f.skinned_vertices(6, 7, {})
   assert_eq(vs.length(), 3)
   // v0: default Weight (255 on slot 1) => (10,0) + (10,5) = (20,5)
   rig_near(vs[0].p.x, 20.0, 1.0e-6)
@@ -270,7 +272,7 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   rig_near(vs[2].outgoing.y, 20.0, 1.0e-6)
 
   // Draw cancels Shape's (50, 40) transform so draw.transform * local_pt lands back at world (20, 5).
-  let draw = f.draw(5, identity()).unwrap()
+  let draw = f.draw(5, identity(), {}).unwrap()
   let start = draw.paths[0].segments[0]
   let world_start = draw.transform.apply(pt(start[0], start[1]))
   rig_near(world_start.x, 20.0, 1.0e-6)
@@ -326,11 +328,11 @@ test "bad bone/tendon/weight references, unweighted vertices and non-bone parent
     rig_obj(45, [(5, @rive.Uint(10U))]),
   ])
 
-  let (orphan_m, _) = f.world(1, identity())
+  let (orphan_m, _) = f.world_with(1, identity(), {})
   rig_near(orphan_m.x, 0.0, 1.0e-9)
   rig_near(orphan_m.y, 0.0, 1.0e-9)
 
-  let vs = f.skinned_vertices(3, 4)
+  let vs = f.skinned_vertices(3, 4, {})
   assert_eq(vs.length(), 3)
   // Unweighted straight vertex keeps original local coords (12, 34).
   rig_near(vs[0].p.x, 12.0, 1.0e-6)
@@ -377,4 +379,393 @@ test "board_from emits no warnings for bones/skin and keeps IKConstraint and Mes
   assert_true(with_unsupported.info.warnings.contains("Mesh"))
   assert_false(with_unsupported.info.warnings.contains("RootBone"))
   assert_false(with_unsupported.info.warnings.contains("Bone"))
+}
+
+///|
+test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortest arc and does not accumulate" {
+  // 0: Artboard
+  // 1: Group rotated by pi/2 at (10, 20)
+  // 2: RootBone under Group (x90=0, y91=0, length=40, rot=0)
+  // 3: Bone under RootBone (length=30, rot=3.0 rad near +pi)
+  // 4: Target node at world (10, 90) => relative to bone 3 origin (10, 60) is (0, +30)
+  //    In Group (rot=pi/2), world +Y is local +X, so target direction in bone 2 local space is angle 0!
+  //    Shortest arc from +3.0 to 0 is -3.0; if target angle is -3.0, shortest arc from +3.0 crosses pi!
+  // 5: IKConstraint on bone 3 (parentBoneCount=0, target=4, strength=1)
+  let half_pi = @math.PI / 2.0
+  let f = rig_frame([
+    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_obj(2, [
+      (5, @rive.Uint(0U)),
+      (13, @rive.Float32(10)),
+      (14, @rive.Float32(20)),
+      (15, @rive.Float32(half_pi)),
+    ]),
+    rig_obj(41, [(5, @rive.Uint(1U)), (89, @rive.Float32(40))]),
+    rig_obj(40, [
+      (5, @rive.Uint(2U)),
+      (89, @rive.Float32(30)),
+      (15, @rive.Float32(2.9)),
+    ]),
+    rig_obj(2, [
+      (5, @rive.Uint(0U)),
+      (13, @rive.Float32(10)),
+      (14, @rive.Float32(90)),
+    ]),
+    rig_obj(81, [
+      (5, @rive.Uint(3U)),
+      (173, @rive.Uint(4U)),
+      (175, @rive.Uint(0U)),
+    ]),
+  ])
+
+  let ov1 = f.solve_iks()
+  let (w3, _) = f.world_with(3, identity(), ov1)
+  let tip3 = w3.apply(pt(30.0, 0.0))
+  // Bone 3 origin is (10, 60); aiming straight at (10, 90) puts tip at (10, 90).
+  rig_near(tip3.x, 10.0, 1.0e-6)
+  rig_near(tip3.y, 90.0, 1.0e-6)
+
+  // Move target to angle -2.9 in bone 2's local space so shortest arc from +2.9 crosses +pi (not 0).
+  // In Group(rot=pi/2), local vector (cos(-2.9), sin(-2.9)) maps to world (-sin(-2.9), cos(-2.9)).
+  let tx = 10.0 - @math.sin(-2.9) * 30.0
+  let ty = 60.0 + @math.cos(-2.9) * 30.0
+  f.pose[(4, 13)] = @rive.Float32(tx)
+  f.pose[(4, 14)] = @rive.Float32(ty)
+  f.pose[(5, 172)] = @rive.Float32(0.5)
+
+  let ov_half_a = f.solve_iks()
+  let ov_half_b = f.solve_iks()
+  let (wa, _) = f.world_with(3, identity(), ov_half_a)
+  let (wb, _) = f.world_with(3, identity(), ov_half_b)
+  // Repeated solves must not accumulate rotation.
+  rig_near(wa.a, wb.a, 1.0e-12)
+  rig_near(wa.b, wb.b, 1.0e-12)
+  // Midpoint of shortest arc between +2.9 and -2.9 is pi; local (-1, 0) rotated by Group(pi/2) is world (0, -1).
+  let tip_half = wa.apply(pt(30.0, 0.0))
+  rig_near(tip_half.x, 10.0, 1.0e-5)
+  rig_near(tip_half.y, 30.0, 1.0e-5)
+
+  // Strength 0 preserves original FK rotation (2.9 rad).
+  f.pose[(5, 172)] = @rive.Float32(0.0)
+  let ov_zero = f.solve_iks()
+  let (w_zero, _) = f.world_with(3, identity(), ov_zero)
+  let (w_fk, _) = f.world_with(3, identity(), {})
+  rig_near(w_zero.a, w_fk.a, 1.0e-6)
+  rig_near(w_zero.b, w_fk.b, 1.0e-6)
+}
+
+///|
+test "2-bone IK solves both bend directions, clamps unreachable targets, handles zero length and feeds skin" {
+  // 0: Artboard
+  // 1: RootBone (length=30) at (0, 0)
+  // 2: Bone (length=40) under RootBone
+  // 3: Target at (50, 0) -> exact 30-40-50 right triangle!
+  // 4: IKConstraint on bone 2 (parentBoneCount=1, target=3)
+  // 5: Shape + 6: PointsPath + 7: Skin + 8: Tendon(bone 2, bind at (30,0)) + 9: Vertex(70,0) + 10: Weight(255/1)
+  let f = rig_frame([
+    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
+    rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(40))]),
+    rig_obj(2, [
+      (5, @rive.Uint(0U)),
+      (13, @rive.Float32(50)),
+      (14, @rive.Float32(0)),
+    ]),
+    rig_obj(81, [
+      (5, @rive.Uint(2U)),
+      (173, @rive.Uint(3U)),
+      (175, @rive.Uint(1U)),
+    ]),
+    rig_obj(3, [(5, @rive.Uint(0U))]),
+    rig_obj(16, [(5, @rive.Uint(5U)), (32, @rive.Flag(false))]),
+    rig_obj(43, [(5, @rive.Uint(6U))]),
+    rig_obj(44, [
+      (5, @rive.Uint(7U)),
+      (95, @rive.Uint(2U)),
+      (100, @rive.Float32(30)),
+    ]),
+    rig_obj(5, [
+      (5, @rive.Uint(6U)),
+      (24, @rive.Float32(70)),
+      (25, @rive.Float32(0)),
+    ]),
+    rig_obj(45, [(5, @rive.Uint(9U))]),
+    rig_obj(5, [
+      (5, @rive.Uint(6U)),
+      (24, @rive.Float32(30)),
+      (25, @rive.Float32(0)),
+    ]),
+    rig_obj(45, [(5, @rive.Uint(11U))]),
+    rig_obj(20, [(5, @rive.Uint(5U))]),
+    rig_obj(18, [(5, @rive.Uint(13U)), (37, @rive.Color(0xFF224466U))]),
+  ])
+
+  // Normal direction (invertDirection=false): elbow at (18, +24), tip at (50, 0).
+  let ov = f.solve_iks()
+  let (w2, _) = f.world_with(2, identity(), ov)
+  rig_near(w2.x, 18.0, 1.0e-5)
+  rig_near(w2.y, 24.0, 1.0e-5)
+  let tip = w2.apply(pt(40.0, 0.0))
+  rig_near(tip.x, 50.0, 1.0e-5)
+  rig_near(tip.y, 0.0, 1.0e-5)
+
+  // Skin runs after IK inside display(): vertex at bone 2 bind tip (70,0) lands at IK tip (50,0).
+  let draws = f.display()
+  assert_eq(draws.length(), 1)
+  let seg0 = draws[0].paths[0].segments[0]
+  rig_near(seg0[0], 50.0, 1.0e-5)
+  rig_near(seg0[1], 0.0, 1.0e-5)
+
+  // Invert direction (174=true): elbow flips to (18, -24), tip still hits (50, 0).
+  f.pose[(4, 174)] = @rive.Flag(true)
+  let ov_inv = f.solve_iks()
+  let (w2_inv, _) = f.world_with(2, identity(), ov_inv)
+  rig_near(w2_inv.x, 18.0, 1.0e-5)
+  rig_near(w2_inv.y, -24.0, 1.0e-5)
+  let tip_inv = w2_inv.apply(pt(40.0, 0.0))
+  rig_near(tip_inv.x, 50.0, 1.0e-5)
+  rig_near(tip_inv.y, 0.0, 1.0e-5)
+
+  // Target too far (120, 0) > 30 + 40: bones straighten to reach (70, 0).
+  f.pose[(3, 13)] = @rive.Float32(120)
+  let ov_far = f.solve_iks()
+  let (w2_far, _) = f.world_with(2, identity(), ov_far)
+  let tip_far = w2_far.apply(pt(40.0, 0.0))
+  rig_near(w2_far.x, 30.0, 1.0e-5)
+  rig_near(w2_far.y, 0.0, 1.0e-5)
+  rig_near(tip_far.x, 70.0, 1.0e-5)
+  rig_near(tip_far.y, 0.0, 1.0e-5)
+
+  // Target too close (2, 0) < |40 - 30|: folds back without NaN.
+  f.pose[(3, 13)] = @rive.Float32(2)
+  let ov_near = f.solve_iks()
+  let (w2_near, _) = f.world_with(2, identity(), ov_near)
+  let tip_near = w2_near.apply(pt(40.0, 0.0))
+  assert_true(tip_near.x.is_finite() && tip_near.y.is_finite())
+  // With a=40 > b=30, folded reach is at x = 40 - 30 = +10 (first bone points -X, second points +X).
+  rig_near(tip_near.x, 10.0, 1.0e-5)
+  rig_near(tip_near.y, 0.0, 1.0e-5)
+
+  // Zero-length bones and zero-distance target stay finite without NaN.
+  f.pose[(1, 89)] = @rive.Float32(0)
+  f.pose[(2, 89)] = @rive.Float32(0)
+  f.pose[(3, 13)] = @rive.Float32(0)
+  let ov_zero = f.solve_iks()
+  let (w2_zero, _) = f.world_with(2, identity(), ov_zero)
+  assert_true(
+    w2_zero.a.is_finite() &&
+    w2_zero.b.is_finite() &&
+    w2_zero.c.is_finite() &&
+    w2_zero.d.is_finite() &&
+    w2_zero.x.is_finite() &&
+    w2_zero.y.is_finite(),
+  )
+}
+
+///|
+test "chained independent IKs resolve in dependency order regardless of object order" {
+  // Chain B (index 2, declared FIRST) aims at target 5 which sits under Chain A's bone 4!
+  // 0: Artboard
+  // 1: RootBone B (x=0, y=50, length=20)
+  // 2: IK B on bone 1 targeting node 5 (declared before Chain A!)
+  // 3: RootBone A (x=0, y=0, length=50)
+  // 4: IK A on bone 3 targeting node 6 at (0, 50) -> rotates bone 3 down to +pi/2
+  // 5: Node under bone 3 at local (50, 0) -> after IK A lands at world (0, 50), offset (0, 0) from bone 1;
+  //    put node 5 at local (50, -30) -> after IK A (rot +pi/2), world is (30, 50) -> bone B aims +X!
+  // 6: Target A at (0, 50)
+  let f = rig_frame([
+    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_obj(41, [
+      (5, @rive.Uint(0U)),
+      (90, @rive.Float32(0)),
+      (91, @rive.Float32(50)),
+      (89, @rive.Float32(20)),
+      (15, @rive.Float32(1.0)),
+    ]),
+    rig_obj(81, [
+      (5, @rive.Uint(1U)),
+      (173, @rive.Uint(5U)),
+      (175, @rive.Uint(0U)),
+    ]),
+    rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(50))]),
+    rig_obj(81, [
+      (5, @rive.Uint(3U)),
+      (173, @rive.Uint(6U)),
+      (175, @rive.Uint(0U)),
+    ]),
+    rig_obj(2, [
+      (5, @rive.Uint(3U)),
+      (13, @rive.Float32(50)),
+      (14, @rive.Float32(-30)),
+    ]),
+    rig_obj(2, [
+      (5, @rive.Uint(0U)),
+      (13, @rive.Float32(0)),
+      (14, @rive.Float32(50)),
+    ]),
+  ])
+
+  let ov = f.solve_iks()
+  let (w_b, _) = f.world_with(1, identity(), ov)
+  let tip_b = w_b.apply(pt(20.0, 0.0))
+  // Node 5 lands at (30, 50); RootBone B at (0, 50) points straight along +X => tip at (20, 50).
+  rig_near(tip_b.x, 20.0, 1.0e-5)
+  rig_near(tip_b.y, 50.0, 1.0e-5)
+}
+
+///|
+test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed constraint) warn and do not pretend compatibility" {
+  // 1) Valid 2-bone IK -> zero warnings.
+  let valid = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
+      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
+      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(40))]),
+      rig_obj(81, [
+        (5, @rive.Uint(2U)),
+        (173, @rive.Uint(3U)),
+        (175, @rive.Uint(1U)),
+      ]),
+    ],
+    [],
+  )
+  assert_eq(valid.info.warnings, [])
+  assert_eq(valid.frame.iks.length(), 1)
+
+  // 2) 3-bone chain (parentBoneCount=2 with 3 bones) -> warns and skipped.
+  let long_chain = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
+      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
+      rig_obj(40, [(5, @rive.Uint(2U)), (89, @rive.Float32(20))]),
+      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(40))]),
+      rig_obj(81, [
+        (5, @rive.Uint(3U)),
+        (173, @rive.Uint(4U)),
+        (175, @rive.Uint(2U)),
+      ]),
+    ],
+    [],
+  )
+  assert_true(long_chain.info.warnings.contains("IKConstraint"))
+  assert_eq(long_chain.frame.iks.length(), 0)
+
+  // 3) Stacked IKs sharing a bone -> warns and both skipped.
+  let stacked = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
+      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
+      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(30))]),
+      rig_obj(81, [
+        (5, @rive.Uint(2U)),
+        (173, @rive.Uint(3U)),
+        (175, @rive.Uint(1U)),
+      ]),
+      rig_obj(81, [
+        (5, @rive.Uint(1U)),
+        (173, @rive.Uint(3U)),
+        (175, @rive.Uint(0U)),
+      ]),
+    ],
+    [],
+  )
+  assert_true(stacked.info.warnings.contains("IKConstraint"))
+  assert_eq(stacked.frame.iks.length(), 0)
+
+  // 4) Cyclic target (target parented under constrained bone) -> warns and skipped without recursion.
+  let cyclic = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
+      rig_obj(2, [(5, @rive.Uint(1U)), (13, @rive.Float32(10))]),
+      rig_obj(81, [
+        (5, @rive.Uint(1U)),
+        (173, @rive.Uint(2U)),
+        (175, @rive.Uint(0U)),
+      ]),
+    ],
+    [],
+  )
+  assert_true(cyclic.info.warnings.contains("IKConstraint"))
+  assert_eq(cyclic.frame.iks.length(), 0)
+
+  // 5) IK stacked with another unsupported constraint (RotationConstraint 89) -> warns both and skips IK.
+  let mixed = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
+      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(40))]),
+      rig_obj(81, [
+        (5, @rive.Uint(1U)),
+        (173, @rive.Uint(2U)),
+        (175, @rive.Uint(0U)),
+      ]),
+      rig_obj(89, [(5, @rive.Uint(1U))]),
+    ],
+    [],
+  )
+  assert_true(mixed.info.warnings.contains("IKConstraint"))
+  assert_true(mixed.info.warnings.contains("RotationConstraint"))
+  assert_eq(mixed.frame.iks.length(), 0)
+
+  // 6) Mutual inter-IK cycle (IK A targets under B, IK B targets under A) -> warns and skips both.
+  let mutual = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
+      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
+      rig_obj(2, [(5, @rive.Uint(2U)), (13, @rive.Float32(10))]),
+      rig_obj(2, [(5, @rive.Uint(1U)), (13, @rive.Float32(10))]),
+      rig_obj(81, [
+        (5, @rive.Uint(1U)),
+        (173, @rive.Uint(3U)),
+        (175, @rive.Uint(0U)),
+      ]),
+      rig_obj(81, [
+        (5, @rive.Uint(2U)),
+        (173, @rive.Uint(4U)),
+        (175, @rive.Uint(0U)),
+      ]),
+    ],
+    [],
+  )
+  assert_true(mutual.info.warnings.contains("IKConstraint"))
+  assert_eq(mutual.frame.iks.length(), 0)
+
+  // 7) Deep cross-skeleton target cascade (> MAX_IK_CASCADE_DEPTH) stays iterative, warns and caps safely.
+  let deep_objs : Array[@rive.RivObject] = [
+    rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+    rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(50))]),
+  ]
+  let mut prev_target : UInt32 = 1U
+  for i in 0..<70 {
+    let bone_id = deep_objs.length().reinterpret_as_uint()
+    deep_objs.push(
+      rig_obj(41, [
+        (5, @rive.Uint(0U)),
+        (90, @rive.Float32(i.to_double())),
+        (89, @rive.Float32(10)),
+      ]),
+    )
+    deep_objs.push(
+      rig_obj(81, [
+        (5, @rive.Uint(bone_id)),
+        (173, @rive.Uint(prev_target)),
+        (175, @rive.Uint(0U)),
+      ]),
+    )
+    let next_target = deep_objs.length().reinterpret_as_uint()
+    deep_objs.push(
+      rig_obj(2, [(5, @rive.Uint(bone_id)), (13, @rive.Float32(10))]),
+    )
+    prev_target = next_target
+  }
+  let deep = board_from(deep_objs, [])
+  assert_true(deep.info.warnings.contains("IKConstraint"))
+  assert_eq(deep.frame.iks.length(), MAX_IK_CASCADE_DEPTH)
+  let deep_ov = deep.frame.solve_iks()
+  assert_eq(deep_ov.length(), MAX_IK_CASCADE_DEPTH)
 }

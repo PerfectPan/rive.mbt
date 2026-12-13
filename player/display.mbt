@@ -138,6 +138,7 @@ fn Frame::collect_outline(
   id : Int32,
   shape_to_target : Matrix,
   world_to_target : Matrix,
+  overrides : Map[Int32, Matrix],
   paths : Array[Contour],
 ) -> Unit {
   for child in f.children[id] {
@@ -146,7 +147,7 @@ fn Frame::collect_outline(
       16 =>
         match f.path_skin(child) {
           Some(skin_id) => {
-            let vertices = f.skinned_vertices(child, skin_id)
+            let vertices = f.skinned_vertices(child, skin_id, overrides)
             let closed = f.num(child, 32, 0) != 0
             if vertices.length() > 1 {
               paths.push(contour(vertices, closed, world_to_target))
@@ -178,10 +179,15 @@ fn Frame::collect_outline(
       // cross into a nested Shape, which renders its own geometry.
       2 | 40 | 41 =>
         if id != 0 {
+          let local_m = match overrides.get(child) {
+            Some(m) => m
+            None => f.transform(child)
+          }
           f.collect_outline(
             child,
-            shape_to_target.concat(f.transform(child)),
+            shape_to_target.concat(local_m),
             world_to_target,
+            overrides,
             paths,
           )
         }
@@ -199,9 +205,10 @@ fn Frame::outline(
   id : Int32,
   shape_to_target : Matrix,
   world_to_target : Matrix,
+  overrides : Map[Int32, Matrix],
 ) -> Array[Contour] {
   let paths : Array[Contour] = []
-  f.collect_outline(id, shape_to_target, world_to_target, paths)
+  f.collect_outline(id, shape_to_target, world_to_target, overrides, paths)
   if id == 0 {
     let w = f.num(0, 7, 0)
     let h = f.num(0, 8, 0)
@@ -211,12 +218,21 @@ fn Frame::outline(
 }
 
 ///|
-fn Frame::world(f : Frame, id : Int32, offset : Matrix) -> (Matrix, Double) {
+fn Frame::world_with(
+  f : Frame,
+  id : Int32,
+  offset : Matrix,
+  overrides : Map[Int32, Matrix],
+) -> (Matrix, Double) {
   let mut matrix = identity()
   let mut alpha = 1.0
   let mut at = id
   while at > 0 {
-    matrix = f.transform(at).concat(matrix)
+    let local_m = match overrides.get(at) {
+      Some(m) => m
+      None => f.transform(at)
+    }
+    matrix = local_m.concat(matrix)
     alpha = alpha * f.num(at, 18, 1).clamp(min=0, max=1)
     at = int_field(f.objects[at], 5, 0)
   }
@@ -224,13 +240,23 @@ fn Frame::world(f : Frame, id : Int32, offset : Matrix) -> (Matrix, Double) {
 }
 
 ///|
-fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
-  let (local_world, opacity) = f.world(id, identity())
+fn Frame::draw(
+  f : Frame,
+  id : Int32,
+  offset : Matrix,
+  overrides : Map[Int32, Matrix],
+) -> Draw? {
+  let (local_world, opacity) = f.world_with(id, identity(), overrides)
   if opacity <= 0 {
     return None
   }
   let transform = offset.concat(local_world)
-  let paths = f.outline(id, identity(), local_world.invert_or_identity())
+  let paths = f.outline(
+    id,
+    identity(),
+    local_world.invert_or_identity(),
+    overrides,
+  )
   if paths.is_empty() {
     return None
   }
@@ -249,9 +275,9 @@ fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
         if f.num(child, 94, 1) != 0 &&
           f.objects.get(source) is Some(obj) &&
           obj.kind == 3 {
-          let (matrix, _) = f.world(source, offset)
+          let (matrix, _) = f.world_with(source, offset, overrides)
           masks.push({
-            paths: f.outline(source, matrix, offset),
+            paths: f.outline(source, matrix, offset, overrides),
             evenodd: f.num(child, 93, 0) == 1,
           })
         }
@@ -267,8 +293,9 @@ fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
 
 ///|
 fn Frame::display(f : Frame) -> Array[Draw] {
+  let overrides = f.solve_iks()
   let commands = []
-  if f.draw(0, identity()) is Some(bg) {
+  if f.draw(0, identity(), overrides) is Some(bg) {
     commands.push(bg)
   }
   let offset = {
@@ -282,7 +309,7 @@ fn Frame::display(f : Frame) -> Array[Draw] {
     if f.objects[id].kind != 3 {
       continue
     }
-    if f.draw(id, offset) is Some(draw) {
+    if f.draw(id, offset, overrides) is Some(draw) {
       commands.push(draw)
     }
   }

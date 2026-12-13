@@ -154,7 +154,7 @@ fn Frame::value(self : Frame, id : Int32, prop : Int32) -> @rive.RivValue {
   match prop {
     37 => @rive.Color(0xff747474U)
     38 => @rive.Color(0xffffffffU)
-    16 | 17 | 18 | 46 | 47 | 96 | 99 | 104 | 107 => @rive.Float32(1)
+    16 | 17 | 18 | 46 | 47 | 96 | 99 | 104 | 107 | 172 => @rive.Float32(1)
     123 | 124 | 127 => @rive.Float32(0.5)
     102 | 110 | 112 => @rive.Uint(255U)
     103 | 111 | 113 => @rive.Uint(1U)

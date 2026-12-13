@@ -141,6 +141,7 @@ fn board_from(
         | 46
         | 51
         | 52
+        | 81
         | 138
         | 163
         | 420 => ()
@@ -186,7 +187,8 @@ fn board_from(
       depth += 1
     }
   }
-  let frame : Frame = { objects, children, pose: {}, }
+  let iks = build_iks(objects, children, warnings)
+  let frame : Frame = { objects, children, pose: {}, iks, }
   let width = frame.num(0, 7, 0)
   let height = frame.num(0, 8, 0)
   guard width > 0 && height > 0 && width <= 65536 && height <= 65536 else {

@@ -230,6 +230,50 @@ fn Matrix::apply(m : Matrix, p : Point) -> Point {
 }
 
 ///|
+fn Matrix::apply_dir(m : Matrix, v : Point) -> Point {
+  pt(m.a * v.x + m.c * v.y, m.b * v.x + m.d * v.y)
+}
+
+///|
+priv struct Decomposed {
+  x : Double
+  y : Double
+  scale_x : Double
+  scale_y : Double
+  rotation : Double
+  skew : Double
+}
+
+///|
+fn Matrix::decompose(m : Matrix) -> Decomposed {
+  let rotation = @math.atan2(m.b, m.a)
+  let denom = m.a * m.a + m.b * m.b
+  let scale_x = denom.sqrt()
+  let scale_y = if scale_x == 0.0 {
+    0.0
+  } else {
+    (m.a * m.d - m.c * m.b) / scale_x
+  }
+  let skew = @math.atan2(m.a * m.c + m.b * m.d, denom)
+  { x: m.x, y: m.y, scale_x, scale_y, rotation, skew, }
+}
+
+///|
+fn compose_rotation(c : Decomposed, rotation : Double) -> Matrix {
+  let cos_r = @math.cos(rotation)
+  let sin_r = @math.sin(rotation)
+  let a = cos_r * c.scale_x
+  let b = sin_r * c.scale_x
+  let mut m_c = -sin_r * c.scale_y
+  let mut m_d = cos_r * c.scale_y
+  if c.skew != 0.0 {
+    m_c = a * c.skew + m_c
+    m_d = b * c.skew + m_d
+  }
+  { a, b, c: m_c, d: m_d, x: c.x, y: c.y, }
+}
+
+///|
 fn Matrix::invert_or_identity(m : Matrix) -> Matrix {
   let det = m.a * m.d - m.b * m.c
   if !det.is_finite() || det == 0.0 {

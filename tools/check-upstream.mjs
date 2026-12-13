@@ -34,6 +34,7 @@ const scenarios = {
     steps: sweep([null, 0, 35, 60, 80, 35, 40, 85]),
   }, { machine: 1, steps: sweep([null, 0, 35, 60, 80, 35, 40, 85, 0, 60, 90, 40, 5, 90]) }],
   circle_clips: [{ clip: 0 }],
+  complex_ik_dependency: [{}],
   fix_rectangle: [{ clip: 0 }],
   light_switch: [{ machine: 0 }],
   multiple_state_machines: [{ machine: 0 }, { machine: 1 }],
@@ -44,6 +45,7 @@ const scenarios = {
   shapetest: [{}],
   state_machine_transition: [{ clip: 0 }, { clip: 1 }],
   state_machine_triggers: [{ clip: 0 }],
+  two_bone_ik: [{ clip: 0 }],
 };
 const R = await official();
 let artboards = 0, frames = 0, worst = 0, largest = 0;

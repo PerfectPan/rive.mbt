@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+
+export function validPixels(results) {
+  for (const [i, sample] of results.entries()) {
+    assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ i, ...sample }));
+  }
+}
+
+// Pack up to 4 byte lanes into a uint32 matching Rive Weight/CubicWeight encoding.
+export function pack(a = 0, b = 0, c = 0, d = 0) {
+  return ((a & 0xff) | ((b & 0xff) << 8) | ((c & 0xff) << 16) | ((d & 0xff) << 24)) >>> 0;
+}
+
+export function mat(x = 0, y = 0, rot = 0, sx = 1, sy = 1) {
+  const c = Math.cos(rot), s = Math.sin(rot);
+  return [c * sx, s * sx, -s * sy, c * sy, x, y];
+}
+
+export function mul(m, n) {
+  return [
+    m[0] * n[0] + m[2] * n[1],
+    m[1] * n[0] + m[3] * n[1],
+    m[0] * n[2] + m[2] * n[3],
+    m[1] * n[2] + m[3] * n[3],
+    m[0] * n[4] + m[2] * n[5] + m[4],
+    m[1] * n[4] + m[3] * n[5] + m[5],
+  ];
+}
+
+// Rive property keys order xx, yx, xy, yy, tx, ty while Mat2D stores [xx, xy, yx, yy, tx, ty].
+export function skinProps(parent, m) {
+  return { 5: parent, 104: m[0], 105: m[2], 106: m[1], 107: m[3], 108: m[4], 109: m[5] };
+}
+
+export function tendonProps(skin, boneId, m) {
+  return { 5: skin, 95: boneId, 96: m[0], 97: m[2], 98: m[1], 99: m[3], 100: m[4], 101: m[5] };
+}

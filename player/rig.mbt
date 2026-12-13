@@ -36,17 +36,19 @@ fn Frame::path_skin(f : Frame, path_id : Int32) -> Int32? {
 /// Build the per-slot bone deformation table in artboard content space (before
 /// artboard origin offset): slot 0 is identity; slot i+1 is
 /// `bone.worldTransform * inverse(tendon.bindTransform)` for the i-th Tendon.
-fn Frame::skin_bones(f : Frame, skin_id : Int32) -> Array[Matrix] {
+fn Frame::skin_bones(
+  f : Frame,
+  skin_id : Int32,
+  overrides : Map[Int32, Matrix],
+) -> Array[Matrix] {
   let bones : Array[Matrix] = [identity()]
   for child in f.children[skin_id] {
     if f.objects[child].kind != 44 {
       continue
     }
     let bone_id = int_field(f.objects[child], 95, -1)
-    if bone_id > 0 &&
-      f.objects.get(bone_id) is Some(bone) &&
-      (bone.kind == 40 || bone.kind == 41) {
-      let (bone_world, _) = f.world(bone_id, identity())
+    if bone_id > 0 && f.objects.get(bone_id) is Some(bone) && is_bone(bone.kind) {
+      let (bone_world, _) = f.world_with(bone_id, identity(), overrides)
       let inv_bind = f
         .matrix_props(child, 96, 97, 98, 99, 100, 101)
         .invert_or_identity()
@@ -121,9 +123,10 @@ fn Frame::skinned_vertices(
   f : Frame,
   path_id : Int32,
   skin_id : Int32,
+  overrides : Map[Int32, Matrix],
 ) -> Array[Vertex] {
   let skin_world = f.matrix_props(skin_id, 104, 105, 106, 107, 108, 109)
-  let bones = f.skin_bones(skin_id)
+  let bones = f.skin_bones(skin_id, overrides)
   let nodes : Array[Vertex] = []
   for child in f.children[path_id] {
     let kind = f.objects[child].kind
