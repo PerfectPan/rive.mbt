@@ -134,10 +134,20 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       if kind == 62 {
         layer.any = layer.states.length()
       }
+      let driver = if kind == 76 {
+        match obj.props.get(167) {
+          None => -1
+          Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
+          Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
+          _ => fail("a blend must reference a numeric input")
+        }
+      } else {
+        int_field(obj, 167, -1)
+      }
       layer.states.push({
         kind,
         clip: int_field(obj, 149, -1),
-        driver: int_field(obj, 167, -1),
+        driver,
         speed: number(obj.props.get(292), 1),
         reset: (int_field(obj, 536, 0) & 2) != 0,
         sources: [],
@@ -173,7 +183,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         number(obj.props.get(297), 100)
       }
-      state.sources.push({ clip: int_field(obj, 165, -1), input, position, })
+      let clip = match obj.props.get(165) {
+        None => -1
+        Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
+        Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
+        _ => fail("invalid blend animation")
+      }
+      state.sources.push({ clip, input, position, })
     }
     65 | 78 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {

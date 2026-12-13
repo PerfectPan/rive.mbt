@@ -121,3 +121,79 @@ test("scrubbing respects each state's rate and reaches every quantized work-area
     );
   }
 });
+
+test("BlendState1D with empty source (omitted 165) matches official pixels across sweep and never plays wrong clip", async () => {
+  const b = new Board("NullableBlend", 200, 100);
+  const box = b.rect(0, 40, 50, 24, 24, 0, "E53935");
+  // Clip 0: moves box to x=160; Clip 1: moves box to y=20 (must NOT be played by empty source!)
+  b.clip("Right", 60, [[box.id, 13, [[0, 160], [60, 160]]]], 1);
+  b.clip("Up", 60, [[box.id, 14, [[0, 20], [60, 20]]]], 1);
+
+  b.add(53, { 55: "SM" });
+  b.add(56, { 138: "mix", 140: 0 });
+  b.add(57);
+  b.add(63);
+  b.add(65, { 151: 1 });
+  // BlendState1DInput (76) with reset flag (536: 2)
+  // Thresholds: 0 -> empty (omitted 165), 50 -> clip 0 (Right), 100 -> clip 1 (Up)
+  b.add(76, { 167: 0, 536: 2 });
+  b.add(75, { 166: 0 });           // omitted 165 = empty animation
+  b.add(75, { 165: 0, 166: 50 });  // Right
+  b.add(75, { 165: 1, 166: 100 }); // Up
+
+  const bytes = b.bytes();
+  validPixels(
+    await compare(bytes, {
+      machine: 0,
+      steps: [
+        { dt: 0, input: [0, 0] },
+        { dt: 0.1, input: [0, 25] },
+        { dt: 0.1, input: [0, 50] },
+        { dt: 0.1, input: [0, 75] },
+        { dt: 0.1, input: [0, 100] },
+      ],
+    }),
+  );
+
+  const m = new Movie(bytes);
+  assert.deepEqual(m.info.boards[0].machines[0].inputs[0].range, [0, 100]);
+  m.select(0, -1, 0);
+  // At mix=0: empty source holds weight 1 -> box stays at authored (40, 50), no negative clip in contributions.
+  const p0 = m.picture();
+  assert.ok(Math.abs(p0.draws[0].transform.x - 40) < 1e-4);
+  assert.ok(Math.abs(p0.draws[0].transform.y - 50) < 1e-4);
+  assert.ok(p0.contributions.every((c) => c.clip >= 0));
+  // At mix=25: 50% empty + 50% Right -> x = 100, y = 50.
+  m.input(0, 25);
+  const p25 = m.picture();
+  assert.ok(Math.abs(p25.draws[0].transform.x - 100) < 1e-4);
+  assert.ok(Math.abs(p25.draws[0].transform.y - 50) < 1e-4);
+  m.dispose();
+});
+
+test("BlendState1D with omitted driver (167) evaluates at 0 while explicit invalid 165/167 stay rejected", async () => {
+  // Omitted 167 on BlendState1DInput evaluates cleanly at value=0.0 (matching official runtime).
+  const ok = new Board("NoDriver", 120, 80);
+  const dot = ok.rect(0, 20, 40, 20, 20, 0, "1E88E5");
+  ok.clip("Shift", 60, [[dot.id, 13, [[0, 90], [60, 90]]]], 1);
+  ok.add(53, { 55: "SM" });
+  ok.add(57);
+  ok.add(63);
+  ok.add(65, { 151: 1 });
+  ok.add(76); // omitted 167 -> evaluates at 0.0
+  ok.add(75, { 165: 0, 166: 0 });
+  ok.add(75, { 166: 100 }); // empty source at 100
+  validPixels(await compare(ok.bytes(), { machine: 0, steps: [{}, { dt: 0.2 }] }));
+
+  // Explicit invalid animationId=5 still rejected.
+  const badClip = new Board("BadBlendClip", 60, 60);
+  badClip.clip("only", 60, []);
+  badClip.add(53);
+  badClip.add(56);
+  badClip.add(57);
+  badClip.add(63);
+  badClip.add(65, { 151: 1 });
+  badClip.add(76, { 167: 0 });
+  badClip.add(75, { 165: 5, 166: 0 });
+  assert.throws(() => new Movie(badClip.bytes()), /invalid blend animation/);
+});

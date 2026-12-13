@@ -7,7 +7,6 @@ import { Movie } from "../web/runtime.mjs";
 
 const unsupported = new Map([
   ["nested artboard reference out of range", ["library_with_text_and_image.riv"]],
-  ["invalid blend animation", ["joel_v3.riv", "rewards_demo.riv"]],
 ].flatMap(([reason, files]) => files.map((file) => [file, reason])));
 
 function checkFrame(picture) {

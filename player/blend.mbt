@@ -43,13 +43,21 @@ fn State::validate_blend(
     return
   }
   // An empty blend is a valid pass-through state, used by the exporter.
+  // A BlendAnimation with omitted 165 (clip == -1) stands for Rive's empty
+  // animation: it participates in weights without indexing a real clip.
+  // A BlendState1DInput with omitted 167 (driver == -1) evaluates at 0.0.
+  if self.kind == 76 && self.driver >= 0 {
+    guard inputs.get(self.driver) is Some(input) && input.kind == "number" else {
+      fail("a blend must reference a numeric input")
+    }
+  }
   for s in self.sources {
-    guard s.clip >= 0 && s.clip < nclips else {
+    guard s.clip == -1 || (s.clip >= 0 && s.clip < nclips) else {
       fail("invalid blend animation")
     }
-    if self.kind == 76 {
+    if self.kind == 76 && self.driver >= 0 {
       extend_range(inputs, self.driver, s.position)
-    } else if s.input >= 0 {
+    } else if self.kind == 73 && s.input >= 0 {
       extend_range(inputs, s.input, 0)
       extend_range(inputs, s.input, 100)
     }
@@ -76,13 +84,34 @@ fn State::length(
 /// Animation order is observable. Equal thresholds select every child at that
 /// threshold, so never sort or deduplicate the authored source list here.
 fn State::weights(self : State, values : Array[Double]) -> Array[Double] {
+  if self.sources.is_empty() {
+    return []
+  }
   if self.kind == 73 {
     return self.sources.map(s => {
-      let value = if s.input >= 0 { values[s.input] } else { s.position }
-      (value / 100.0).clamp(min=0, max=1)
+      let value = if s.input >= 0 {
+        match values.get(s.input) {
+          Some(v) if v.is_finite() => v
+          _ => 0.0
+        }
+      } else {
+        s.position
+      }
+      if value.is_finite() {
+        (value / 100.0).clamp(min=0, max=1)
+      } else {
+        0.0
+      }
     })
   }
-  let v = values[self.driver]
+  let v = if self.driver < 0 {
+    0.0
+  } else {
+    match values.get(self.driver) {
+      Some(x) if x.is_finite() => x
+      _ => return Array::make(self.sources.length(), 0.0)
+    }
+  }
   let mut low = 0
   let mut high = self.sources.length() - 1
   while low <= high {
@@ -101,8 +130,14 @@ fn State::weights(self : State, values : Array[Double]) -> Array[Double] {
   let left = self.sources.get(low - 1)
   let right = self.sources.get(low)
   let t = match (left, right) {
-    (Some(a), Some(b)) if a.position != b.position =>
-      ((v - a.position) / (b.position - a.position)).clamp(min=0, max=1)
+    (Some(a), Some(b)) if a.position != b.position => {
+      let raw = (v - a.position) / (b.position - a.position)
+      if raw.is_finite() {
+        raw.clamp(min=0, max=1)
+      } else {
+        0.0
+      }
+    }
     (Some(_), None) => 0.0
     _ => 1.0
   }
@@ -132,7 +167,8 @@ fn enter_state_pose(
     return
   }
   for i, src in state.sources {
-    for track in board.clips[src.clip].tracks {
+    guard board.clips.get(src.clip) is Some(clip) else { continue }
+    for track in clip.tracks {
       let key = (track.target, track.property)
       if cur.reset_pose.contains(key) {
         continue
@@ -198,7 +234,7 @@ fn paint_state_pose(
   let mut best = -1.0
   let mut selected = (-1, 0.0)
   for i, child in state.sources {
-    let clip = clips[child.clip]
+    guard clips.get(child.clip) is Some(clip) else { continue }
     let at = frame_time(time, clip, scrubbing, state.speed)
     let weight = weights[i] * mix
     if weight > 0 {
