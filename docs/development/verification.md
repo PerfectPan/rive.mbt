@@ -48,3 +48,9 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 - `npm run verify` 组合上述检查并增加格式、Wasm-GC 和 Native 测试。浏览器交互仍需在构建后的 `index.html` 中验证。
 
 `_build/reports/corpus.json` 记录每份文件的状态和警告。没有首帧绘制命令可能源于空白画板、非视觉测试或功能缺失。排查元数据差异时，对比同目录下的 `native-*.json` 与 `moonbit-*.json`。
+
+## 处理回归
+
+先在固定版本上复现失败，保留原文件名、画板、输入顺序和时间步。对照失败时先确认两侧使用相同的绑定实例和时钟。初始画板空白可能是正常结果，测试运动中的图形时还需确认它没有被前景遮挡。
+
+修复后用相同输入重跑，检查相邻的错误引用、边界值和可见状态。不要为单个样例修改像素容差。若已推送的变更必须回退，使用单独的回退提交，在干净检出中重新运行 `npm run verify`。
