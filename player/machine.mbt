@@ -23,6 +23,8 @@ priv struct Arc {
   exit_time : Double
   exit_source : Int32
   conditions : Array[Condition]
+  fire_actions : Array[FireAction]
+  actions : Array[ListenerActionSpec]
 }
 
 ///|
@@ -34,6 +36,8 @@ priv struct State {
   reset : Bool
   sources : Array[BlendSource]
   edges : Array[Arc]
+  fire_actions : Array[FireAction]
+  actions : Array[ListenerActionSpec]
 }
 
 ///|
@@ -60,9 +64,13 @@ priv struct Machine {
   layers : Array[Layer]
   mut unsupported : String
   listeners : Array[Listener]
+  listener_defs : Array[ListenerDef]
   mut event : Int32
   mut target : Int32
+  mut cur_listener : ListenerDef?
+  mut last_component : Int32
   mut unsupported_listener : Bool
+  mut has_fire_trigger : Bool
 }
 
 ///|
@@ -73,10 +81,25 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     layers: [],
     unsupported: "",
     listeners: [],
+    listener_defs: [],
     event: -1,
     target: -1,
+    cur_listener: None,
+    last_component: 0,
     unsupported_listener: false,
+    has_fire_trigger: false,
   }
+}
+
+///|
+fn is_supported_listener_type(kind : Int32) -> Bool {
+  kind == 0 ||
+  kind == 1 ||
+  kind == 2 ||
+  kind == 3 ||
+  kind == 4 ||
+  kind == 5 ||
+  kind == 6
 }
 
 ///|
@@ -96,7 +119,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       m.inputs.push({ name: text(obj, 138), kind: tag, initial, range: [], })
     }
-    57 => m.layers.push({ states: [], entry: -1, any: -1, })
+    57 => {
+      m.layers.push({ states: [], entry: -1, any: -1, })
+      m.last_component = 0
+      m.cur_listener = None
+    }
     61 | 62 | 63 | 64 | 73 | 76 => {
       guard m.layers.last() is Some(layer) else {
         fail("missing state machine layer")
@@ -115,7 +142,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         reset: (int_field(obj, 536, 0) & 2) != 0,
         sources: [],
         edges: [],
+        fire_actions: [],
+        actions: [],
       })
+      m.last_component = 1
+      m.cur_listener = None
     }
     75 | 77 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
@@ -158,7 +189,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         exit_time: number(obj.props.get(160), 0),
         exit_source: int_field(obj, 171, -1),
         conditions: [],
+        fire_actions: [],
+        actions: [],
       })
+      m.last_component = 2
+      m.cur_listener = None
     }
     68 | 70 | 71 => {
       guard m.layers.last() is Some(layer) &&
@@ -173,43 +208,152 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         target: number(obj.props.get(157), 0),
       })
     }
-    114 => {
-      m.event = int_field(obj, 225, 0)
-      m.target = int_field(obj, 224, -1)
-      if (m.event != 2 && m.event != 3 && m.event != 6) ||
-        m.target < 0 ||
-        int_field(obj, 535, 0) != 0 {
-        m.unsupported_listener = true
-        m.event = -1
+    169 | 614 => {
+      let fa : FireAction = {
+        kind,
+        occurs: int_field(obj, 393, 0),
+        event_id: if kind == 169 {
+          int_field(obj, 392, -1)
+        } else {
+          -1
+        },
+      }
+      if kind == 614 {
+        m.has_fire_trigger = true
+      }
+      if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
+        if m.last_component == 2 && state.edges.last() is Some(edge) {
+          edge.fire_actions.push(fa)
+        } else if m.last_component == 1 {
+          state.fire_actions.push(fa)
+        }
       }
     }
-    115 | 117 | 118 => {
-      let i = int_field(obj, 227, -1)
-      let expected = match kind {
-        115 => "trigger"
-        117 => "boolean"
-        _ => "number"
+    114 => {
+      let ev = int_field(obj, 225, 0)
+      let tgt = int_field(obj, 224, -1)
+      let phase = int_field(obj, 535, 0)
+      let event_id = int_field(obj, 399, -1)
+      m.event = ev
+      m.target = tgt
+      if !is_supported_listener_type(ev) ||
+        tgt < 0 ||
+        phase != 0 ||
+        obj.props.contains(868) {
+        m.unsupported_listener = true
+        m.event = -1
+        m.cur_listener = None
+      } else {
+        let def : ListenerDef = {
+          target: tgt,
+          triggers: [{ kind: ev, event_id, button: 0, }],
+          actions: [],
+        }
+        m.listener_defs.push(def)
+        m.cur_listener = Some(def)
       }
-      if m.event >= 0 &&
-        m.inputs.get(i) is Some(input) &&
-        input.kind == expected &&
-        !obj.props.contains(400) {
+    }
+    654 => {
+      let tgt = int_field(obj, 224, -1)
+      let phase = int_field(obj, 535, 0)
+      m.event = -1
+      m.target = tgt
+      if tgt < 0 || phase != 0 {
+        m.unsupported_listener = true
+        m.cur_listener = None
+      } else {
+        let def : ListenerDef = { target: tgt, triggers: [], actions: [], }
+        m.listener_defs.push(def)
+        m.cur_listener = Some(def)
+      }
+    }
+    658 | 155 | 659 =>
+      match m.cur_listener {
+        Some(def) =>
+          if kind == 659 {
+            def.triggers.push({
+              kind: 5,
+              event_id: int_field(obj, 962, -1),
+              button: 0,
+            })
+          } else {
+            let ev = int_field(obj, 965, 0)
+            let button = if kind == 155 { int_field(obj, 468, 0) } else { 0 }
+            if is_supported_listener_type(ev) {
+              def.triggers.push({ kind: ev, event_id: -1, button, })
+            } else {
+              m.unsupported_listener = true
+            }
+          }
+        None => m.unsupported_listener = true
+      }
+    660 | 665 | 666 | 669 | 973 => m.unsupported_listener = true
+    115 | 117 | 118 | 168 => {
+      let flags = int_field(obj, 980, 0)
+      let parent_kind = (flags >> 1) & 3
+      let occurs = flags & 1
+      let action : ListenerActionSpec = if kind == 168 {
+        {
+          kind: 168,
+          occurs,
+          input: -1,
+          nested_input: -1,
+          value: 0.0,
+          event_id: int_field(obj, 389, -1),
+        }
+      } else {
+        let input = int_field(obj, 227, -1)
+        let nested_input = int_field(obj, 400, -1)
         let value = match kind {
           115 => 1.0
           117 => number(obj.props.get(228), 1)
           _ => number(obj.props.get(229), 0)
         }
-        m.listeners.push({
-          target: m.target,
-          event: m.event,
-          input: i,
-          action: kind,
-          value,
-        })
+        { kind, occurs, input, nested_input, value, event_id: -1, }
+      }
+      if parent_kind == 1 {
+        if m.layers.last() is Some(layer) &&
+          layer.states.last() is Some(state) &&
+          state.edges.last() is Some(edge) {
+          edge.actions.push(action)
+        }
+      } else if parent_kind == 2 {
+        if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
+          state.actions.push(action)
+        }
       } else {
-        m.unsupported_listener = true
+        match m.cur_listener {
+          Some(def) =>
+            if kind == 168 {
+              def.actions.push(action)
+            } else if action.nested_input >= 0 {
+              def.actions.push(action)
+            } else {
+              let expected = match kind {
+                115 => "trigger"
+                117 => "boolean"
+                _ => "number"
+              }
+              if m.inputs.get(action.input) is Some(inp) && inp.kind == expected {
+                def.actions.push(action)
+                if m.event == 2 || m.event == 3 || m.event == 6 {
+                  m.listeners.push({
+                    target: m.target,
+                    event: m.event,
+                    input: action.input,
+                    action: kind,
+                    value: action.value,
+                  })
+                }
+              } else {
+                m.unsupported_listener = true
+              }
+            }
+          None => m.unsupported_listener = true
+        }
       }
     }
+    126 | 487 | 646 => m.unsupported_listener = true
     _ =>
       if m.unsupported.is_empty() {
         let label = @rive.type_name(kind)
@@ -295,6 +439,9 @@ priv struct Cursor {
   mut previous : Int32
   mut previous_time : Double
   mut hold : Bool
+  mut active_transition : Arc?
+  mut transition_completed : Bool
+  clip_clock : ClipClock
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
 }
@@ -309,6 +456,9 @@ fn Cursor::new(layer : Layer) -> Cursor {
     previous: -1,
     previous_time: 0,
     hold: false,
+    active_transition: None,
+    transition_completed: true,
+    clip_clock: ClipClock::new(),
     reset_pose: Map([]),
     last_reset: Map([]),
   }
@@ -357,15 +507,21 @@ fn Cursor::next(
 }
 
 ///|
-fn Cursor::advance(c : Cursor, dt : Double) -> Unit {
+fn Cursor::advance(c : Cursor, dt : Double) -> Arc? {
   c.elapsed += dt
   c.progress += dt
   if !c.hold {
     c.previous_time += dt
   }
+  let mut completed : Arc? = None
   if c.progress >= c.duration {
     c.previous = -1
+    if !c.transition_completed {
+      c.transition_completed = true
+      completed = c.active_transition
+    }
   }
+  completed
 }
 
 ///|
@@ -374,22 +530,26 @@ fn Cursor::transition(
   layer : Layer,
   values : Array[Double],
   clips : Array[@rive.Clip],
-) -> Bool {
-  let state = layer.states[c.selected]
-  guard c.next(layer, values, state, clips) is Some(arc) else { return false }
+) -> (Int32, Arc)? {
+  let old_selected = c.selected
+  let state = layer.states[old_selected]
+  guard c.next(layer, values, state, clips) is Some(arc) else { return None }
   if c.previous >= 0 && (arc.flags & 32) == 0 {
-    return false
+    return None
   }
   c.duration = arc_time(
     arc.duration,
     (arc.flags & 2) != 0,
     state.length(clips, arc.exit_source),
   )
-  c.previous = if c.duration > 0 { c.selected } else { -1 }
+  c.previous = if c.duration > 0 { old_selected } else { -1 }
   c.previous_time = c.elapsed
   c.progress = 0.0
   c.hold = (arc.flags & 16) != 0
+  c.active_transition = Some(arc)
+  c.transition_completed = c.duration <= 0.0
   c.elapsed = 0.0
+  c.clip_clock.reset()
   c.selected = arc.to
-  true
+  Some((old_selected, arc))
 }

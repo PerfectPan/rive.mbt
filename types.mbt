@@ -122,6 +122,17 @@ pub(all) struct Track {
 }
 
 ///|
+/// Callback keyframes (such as Event triggers or NestedTrigger fires) on a clip.
+#derive(Eq, Debug)
+pub(all) struct CallbackTrack {
+  artboard : Int32
+  clip : Int32
+  target : Int32
+  property : Int32
+  frames : Array[Int32]
+}
+
+///|
 /// A decoded linear animation timeline bound to a zero-based artboard index.
 #derive(Eq, Debug)
 pub(all) struct Clip {

@@ -265,11 +265,16 @@ fn evaluate_machine_pose(
   m : Machine,
   cursors : Array[Cursor],
   values : Array[Double],
+  nested : Array[NestedInstance],
+  source_path : String,
   scrubbing : Bool,
   tick : Double?,
   active_clips : Array[Int32]?,
   active_frames : Array[Double]?,
   contributions : Array[Contribution]?,
+  queue : EventQueue?,
+  local_pending : Array[EventRecord],
+  bubble_out : Array[EventRecord],
 ) -> Unit {
   for i, layer in m.layers {
     let cur = cursors[i]
@@ -278,7 +283,44 @@ fn evaluate_machine_pose(
       None => 0
     }
     if tick is Some(dt) {
-      cur.advance(dt)
+      if cur.advance(dt) is Some(done_arc) && !scrubbing {
+        if queue is Some(q) {
+          execute_fire_actions(
+            board,
+            frame,
+            m,
+            values,
+            nested,
+            source_path,
+            1,
+            done_arc.fire_actions,
+            done_arc.actions,
+            q,
+            local_pending,
+            bubble_out,
+          )
+        }
+      }
+      if dt > 0.0 && !scrubbing {
+        if queue is Some(q) {
+          let active_state = layer.states[cur.selected]
+          if active_state.sources.is_empty() && active_state.clip >= 0 {
+            advance_clip_clock_callbacks(
+              cur.clip_clock,
+              board,
+              frame,
+              nested,
+              source_path,
+              active_state.clip,
+              dt,
+              active_state.speed,
+              q,
+              local_pending,
+              bubble_out,
+            )
+          }
+        }
+      }
     }
     // The departing state applies once at its last frame. The new state
     // can depend on that pose even for a zero-duration transition.
@@ -289,8 +331,73 @@ fn evaluate_machine_pose(
       // Some exporters route Entry through an empty blend. Resolve only
       // bounded pass-through edges, never a graph cycle in an event loop.
       for _ in 0..<16 {
-        if !cur.transition(layer, values, board.clips) {
+        guard cur.transition(layer, values, board.clips)
+          is Some((from_idx, arc)) else {
           break
+        }
+        if !scrubbing {
+          if queue is Some(q) {
+            let from_state = layer.states[from_idx]
+            let to_state = layer.states[cur.selected]
+            execute_fire_actions(
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              1,
+              from_state.fire_actions,
+              from_state.actions,
+              q,
+              local_pending,
+              bubble_out,
+            )
+            execute_fire_actions(
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              0,
+              to_state.fire_actions,
+              to_state.actions,
+              q,
+              local_pending,
+              bubble_out,
+            )
+            execute_fire_actions(
+              board,
+              frame,
+              m,
+              values,
+              nested,
+              source_path,
+              0,
+              arc.fire_actions,
+              arc.actions,
+              q,
+              local_pending,
+              bubble_out,
+            )
+            if cur.transition_completed {
+              execute_fire_actions(
+                board,
+                frame,
+                m,
+                values,
+                nested,
+                source_path,
+                1,
+                arc.fire_actions,
+                arc.actions,
+                q,
+                local_pending,
+                bubble_out,
+              )
+            }
+          }
         }
         if contributions is Some(list) {
           list.truncate(before)

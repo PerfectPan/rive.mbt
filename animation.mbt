@@ -39,6 +39,9 @@ const TYPE_KEYFRAME_STRING : Int32 = 142
 const TYPE_CUBIC_INTERPOLATOR_COMPONENT : Int32 = 163
 
 ///|
+const TYPE_KEYFRAME_CALLBACK : Int32 = 171
+
+///|
 const TYPE_ELASTIC_INTERPOLATOR : Int32 = 174
 
 ///|
@@ -432,6 +435,89 @@ pub fn animations(file : RivFile) -> Array[Clip] {
     }
   }
   clips
+}
+
+///|
+/// Extract all callback keyframe tracks (`KeyFrameCallback`, type 171) across
+/// all artboards and linear animation clips in a decoded file.
+pub fn callbacks(file : RivFile) -> Array[CallbackTrack] {
+  let tracks : Array[CallbackTrack] = []
+  let mut artboard_index = -1
+  let mut clip_index = -1
+  let mut current_target : Int32? = None
+  let mut current_property : Int32? = None
+  let mut current_track : CallbackTrack? = None
+
+  for obj in file.objects {
+    match obj.kind {
+      TYPE_ARTBOARD => {
+        artboard_index += 1
+        clip_index = -1
+        current_target = None
+        current_property = None
+        current_track = None
+      }
+      TYPE_LINEAR_ANIMATION => {
+        if artboard_index >= 0 {
+          clip_index += 1
+        }
+        current_target = None
+        current_property = None
+        current_track = None
+      }
+      TYPE_STATE_MACHINE => {
+        current_target = None
+        current_property = None
+        current_track = None
+      }
+      TYPE_KEYED_OBJECT => {
+        current_property = None
+        current_track = None
+        if artboard_index >= 0 && clip_index >= 0 {
+          current_target = Some(prop_int(obj, PROP_KEYED_OBJECT_ID, 0))
+        } else {
+          current_target = None
+        }
+      }
+      TYPE_KEYED_PROPERTY => {
+        current_track = None
+        if artboard_index >= 0 && clip_index >= 0 && current_target is Some(_) {
+          current_property = Some(prop_int(obj, PROP_KEYED_PROPERTY_KEY, 0))
+        } else {
+          current_property = None
+        }
+      }
+      TYPE_KEYFRAME_CALLBACK =>
+        match (current_target, current_property) {
+          (Some(target), Some(property)) if artboard_index >= 0 &&
+            clip_index >= 0 => {
+            let track = match current_track {
+              Some(t) => t
+              None => {
+                let t : CallbackTrack = {
+                  artboard: artboard_index,
+                  clip: clip_index,
+                  target,
+                  property,
+                  frames: [],
+                }
+                tracks.push(t)
+                current_track = Some(t)
+                t
+              }
+            }
+            track.frames.push(prop_int(obj, PROP_KEYFRAME_FRAME, 0))
+          }
+          _ => ()
+        }
+      _ => ()
+    }
+  }
+
+  for track in tracks {
+    track.frames.sort_by((a, b) => a.compare(b))
+  }
+  tracks
 }
 
 ///|

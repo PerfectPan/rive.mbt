@@ -49,6 +49,7 @@ priv struct NestedSimpleState {
   mut time : Double
   mut direction : Int32
   mut initialized : Bool
+  clock : ClipClock
 }
 
 ///|
@@ -68,8 +69,10 @@ priv struct NestedAnimState {
 ///|
 priv struct NestedInstance {
   spec : NestedSpec
+  name : String
   board : Board
   frame : Frame
+  pointer_state : PointerState
   nested : Array[NestedInstance]
   nested_by_id : Map[Int32, Int32]
   animations : Array[NestedAnimState]
@@ -124,7 +127,13 @@ fn extract_nested(
                   input_id: int_field(sub, 237, -1),
                   prop: 239,
                 })
-              122 => warnings.insert("NestedTrigger")
+              122 =>
+                inputs.push({
+                  id: sub_id,
+                  kind: 122,
+                  input_id: int_field(sub, 237, -1),
+                  prop: 401,
+                })
               _ => ()
             }
           }
@@ -295,14 +304,24 @@ fn validate_nesting(
               Some(m) if m.unsupported == "" =>
                 for inp in anim.inputs {
                   match m.inputs.get(inp.input_id) {
-                    Some(info) => {
-                      let ok = (inp.kind == 123 && info.kind == "boolean") ||
-                        (inp.kind == 124 && info.kind == "number")
-                      if !ok {
+                    Some(info) =>
+                      if inp.kind == 122 {
+                        if info.kind != "trigger" {
+                          extra_warnings[i].push("NestedTrigger")
+                        }
+                      } else {
+                        let ok = (inp.kind == 123 && info.kind == "boolean") ||
+                          (inp.kind == 124 && info.kind == "number")
+                        if !ok {
+                          extra_warnings[i].push("NestedInput")
+                        }
+                      }
+                    None =>
+                      if inp.kind == 122 {
+                        extra_warnings[i].push("NestedTrigger")
+                      } else {
                         extra_warnings[i].push("NestedInput")
                       }
-                    }
-                    None => extra_warnings[i].push("NestedInput")
                   }
                 }
               Some(m) => extra_warnings[i].push(m.unsupported)
@@ -398,6 +417,7 @@ fn build_nested_instances(
               time: 0.0,
               direction: 1,
               initialized: false,
+              clock: ClipClock::new(),
             })
           } else {
             Inactive
@@ -414,8 +434,10 @@ fn build_nested_instances(
     let idx = instances.length()
     instances.push({
       spec,
+      name: text(host_board.frame.objects[spec.id], 4),
       board: target_board,
       frame,
+      pointer_state: PointerState::new(),
       nested: children,
       nested_by_id: children_by_id,
       animations,
@@ -582,8 +604,13 @@ fn evaluate_nested_machine(
   board : Board,
   frame : Frame,
   sm : NestedMachineState,
+  nested : Array[NestedInstance],
+  source_path : String,
   tick : Double?,
   scrubbing : Bool,
+  queue : EventQueue?,
+  local_pending : Array[EventRecord],
+  bubble_out : Array[EventRecord],
 ) -> Unit {
   evaluate_machine_pose(
     board,
@@ -591,13 +618,33 @@ fn evaluate_nested_machine(
     sm.machine,
     sm.cursors,
     sm.values,
+    nested,
+    source_path,
     scrubbing,
     tick,
     None,
     None,
     None,
+    queue,
+    local_pending,
+    bubble_out,
   )
   if tick is Some(_) {
+    if queue is Some(q) && !scrubbing {
+      ignore(
+        apply_local_events(
+          board,
+          frame,
+          sm.machine,
+          sm.values,
+          nested,
+          source_path,
+          q,
+          local_pending,
+          bubble_out,
+        ),
+      )
+    }
     for i, input in sm.machine.inputs {
       if input.kind == "trigger" {
         sm.values[i] = 0.0
@@ -638,15 +685,37 @@ fn apply_nested_simple(
   board : Board,
   frame : Frame,
   parent_frame : Frame,
+  nested : Array[NestedInstance],
+  source_path : String,
   spec : NestedAnimSpec,
   simple : NestedSimpleState,
   local_dt : Double,
+  queue : EventQueue?,
+  local_pending : Array[EventRecord],
+  bubble_out : Array[EventRecord],
 ) -> Unit {
   if board.clips.get(simple.clip_index) is Some(clip) {
     let is_playing = parent_frame.num(spec.id, 201, 0.0) != 0.0
     let anim_speed = parent_frame.num(spec.id, 199, 1.0)
     let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
     let delta = if is_playing { local_dt * anim_speed } else { 0.0 }
+    if is_playing && local_dt > 0.0 {
+      if queue is Some(q) {
+        advance_clip_clock_callbacks(
+          simple.clock,
+          board,
+          frame,
+          nested,
+          source_path,
+          simple.clip_index,
+          local_dt,
+          anim_speed,
+          q,
+          local_pending,
+          bubble_out,
+        )
+      }
+    }
     let at = advance_simple_state(simple, clip, delta)
     if mix > 0.0 {
       frame.apply_clip(clip, at, mix)
@@ -679,12 +748,22 @@ fn apply_nested_remap(
 /// Mirror StateMachineInstance::advanceAndApply's non-NewFrame settle pass:
 /// advance nested state machines only when a state transition is ready (such as
 /// leaving Entry on frame 0 even when quantization suppressed the NewFrame pass).
-fn NestedInstance::settle(self : NestedInstance, parent_frame : Frame) -> Unit {
+fn NestedInstance::settle(
+  self : NestedInstance,
+  parent_frame : Frame,
+  parent_path : String,
+  queue : EventQueue?,
+) -> Array[EventRecord] {
+  let bubble_out : Array[EventRecord] = []
   if parent_frame.num(self.spec.id, 895, 0.0) != 0.0 {
-    return
+    return bubble_out
   }
+  let my_path = join_source_path(parent_path, nested_path_label(self))
+  let local_pending : Array[EventRecord] = []
+  let mut active_sm : NestedMachineState? = None
   for anim in self.animations {
     if anim.runtime is Machine(sm) {
+      active_sm = Some(sm)
       sync_nested_inputs(parent_frame, anim.spec, sm)
       if machine_can_transition(
           sm.machine,
@@ -692,40 +771,95 @@ fn NestedInstance::settle(self : NestedInstance, parent_frame : Frame) -> Unit {
           sm.values,
           self.board.clips,
         ) {
-        evaluate_nested_machine(self.board, self.frame, sm, Some(0.0), false)
+        evaluate_nested_machine(
+          self.board,
+          self.frame,
+          sm,
+          self.nested,
+          my_path,
+          Some(0.0),
+          false,
+          queue,
+          local_pending,
+          bubble_out,
+        )
       }
     }
   }
   for child in self.nested {
-    child.settle(self.frame)
+    let child_bubble = child.settle(self.frame, my_path, queue)
+    if !child_bubble.is_empty() {
+      if active_sm is Some(sm) && queue is Some(q) {
+        if notify_event_listeners(
+            self.board,
+            self.frame,
+            sm.machine,
+            sm.values,
+            self.nested,
+            my_path,
+            child_bubble,
+            child.spec.id,
+            q,
+            local_pending,
+            bubble_out,
+          ) {
+          ignore(
+            apply_local_events(
+              self.board,
+              self.frame,
+              sm.machine,
+              sm.values,
+              self.nested,
+              my_path,
+              q,
+              local_pending,
+              bubble_out,
+            ),
+          )
+        }
+      }
+    }
   }
+  bubble_out
 }
 
 ///|
 fn NestedInstance::advance(
   self : NestedInstance,
   parent_frame : Frame,
+  parent_path : String,
   dt : Double,
   settle : Bool,
-) -> Unit {
+  queue : EventQueue?,
+) -> Array[EventRecord] {
+  let bubble_out : Array[EventRecord] = []
   let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
   if is_paused {
-    return
+    return bubble_out
   }
+  let my_path = join_source_path(parent_path, nested_path_label(self))
+  let local_pending : Array[EventRecord] = []
   let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
   if !quantized_skip {
     let mut has_machine = false
+    let mut active_sm : NestedMachineState? = None
     for anim in self.animations {
       match anim.runtime {
         Machine(sm) => {
           has_machine = true
+          active_sm = Some(sm)
           sync_nested_inputs(parent_frame, anim.spec, sm)
           evaluate_nested_machine(
             self.board,
             self.frame,
             sm,
+            self.nested,
+            my_path,
             Some(local_dt),
             false,
+            queue,
+            local_pending,
+            bubble_out,
           )
         }
         Simple(simple) =>
@@ -733,9 +867,14 @@ fn NestedInstance::advance(
             self.board,
             self.frame,
             parent_frame,
+            self.nested,
+            my_path,
             anim.spec,
             simple,
             local_dt,
+            queue,
+            local_pending,
+            bubble_out,
           )
         Remap(clip_index) =>
           apply_nested_remap(
@@ -749,17 +888,59 @@ fn NestedInstance::advance(
       }
     }
     for child in self.nested {
-      child.advance(self.frame, local_dt, has_machine)
+      let child_bubble = child.advance(
+        self.frame,
+        my_path,
+        local_dt,
+        has_machine,
+        queue,
+      )
+      if !child_bubble.is_empty() {
+        if active_sm is Some(sm) && queue is Some(q) {
+          if notify_event_listeners(
+              self.board,
+              self.frame,
+              sm.machine,
+              sm.values,
+              self.nested,
+              my_path,
+              child_bubble,
+              child.spec.id,
+              q,
+              local_pending,
+              bubble_out,
+            ) {
+            ignore(
+              apply_local_events(
+                self.board,
+                self.frame,
+                sm.machine,
+                sm.values,
+                self.nested,
+                my_path,
+                q,
+                local_pending,
+                bubble_out,
+              ),
+            )
+          }
+        }
+      }
     }
   }
   if settle {
-    self.settle(parent_frame)
+    let settled = self.settle(parent_frame, parent_path, queue)
+    for ev in settled {
+      bubble_out.push(ev)
+    }
   }
+  bubble_out
 }
 
 ///|
 fn NestedInstance::reset(self : NestedInstance) -> Unit {
   self.frame.pose.clear()
+  self.pointer_state.clear()
   self.cumulated_seconds = 0.0
   for anim in self.animations {
     match anim.runtime {
@@ -775,6 +956,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
         simple.time = 0.0
         simple.direction = 1
         simple.initialized = false
+        simple.clock.reset()
       }
       Remap(_) | Inactive => ()
     }
@@ -822,20 +1004,38 @@ fn NestedInstance::seek(
   }
   if !quantized_skip {
     let mut has_machine = false
+    let empty_pending : Array[EventRecord] = []
+    let empty_bubble : Array[EventRecord] = []
     for anim in self.animations {
       match anim.runtime {
         Machine(sm) => {
           has_machine = true
           sync_nested_inputs(parent_frame, anim.spec, sm)
           // Resolve entry transitions at t=0, then position active states at local_sec.
-          evaluate_nested_machine(self.board, self.frame, sm, Some(0.0), false)
+          evaluate_nested_machine(
+            self.board,
+            self.frame,
+            sm,
+            self.nested,
+            "",
+            Some(0.0),
+            true,
+            None,
+            empty_pending,
+            empty_bubble,
+          )
           if local_sec > 0.0 {
             evaluate_nested_machine(
               self.board,
               self.frame,
               sm,
+              self.nested,
+              "",
               Some(local_sec),
-              false,
+              true,
+              None,
+              empty_pending,
+              empty_bubble,
             )
           }
         }
@@ -844,9 +1044,14 @@ fn NestedInstance::seek(
             self.board,
             self.frame,
             parent_frame,
+            self.nested,
+            "",
             anim.spec,
             simple,
             local_sec,
+            None,
+            empty_pending,
+            empty_bubble,
           )
         Remap(clip_index) =>
           apply_nested_remap(
@@ -864,7 +1069,7 @@ fn NestedInstance::seek(
     }
   }
   if settle {
-    self.settle(parent_frame)
+    ignore(self.settle(parent_frame, "", None))
   }
 }
 

@@ -6,15 +6,33 @@ pub fn current(Handle) -> String
 
 pub fn describe(Handle) -> String
 
+pub fn events(Handle) -> String
+
+pub fn fire_nested_trigger(Handle, String, String) -> String
+
 pub fn load_rive(Bytes) -> Handle
 
+pub fn nested_input(Handle, String, String) -> String
+
 pub fn pointer(Handle, Int32, Int32) -> Bool
+
+pub fn pointer_down(Handle, Double, Double, Int32) -> Bool
+
+pub fn pointer_exit(Handle, Double, Double) -> Bool
+
+pub fn pointer_move(Handle, Double, Double) -> Bool
+
+pub fn pointer_up(Handle, Double, Double, Int32) -> Bool
 
 pub fn render(Handle, Double, Bool) -> String
 
 pub fn select_player(Handle, Int32, Int32, Int32) -> String
 
+pub fn set_nested_input(Handle, String, String, Double) -> String
+
 pub fn set_value(Handle, Int32, Double) -> String
+
+pub fn take_events(Handle) -> String
 
 // Errors
 

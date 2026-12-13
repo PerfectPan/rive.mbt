@@ -20,6 +20,7 @@ pub struct BoardInfo {
   shapes : Int32
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
+  events : Array[EventInfo]
   default_machine : Int32
   nested_playing : Bool
   warnings : Array[String]
@@ -61,6 +62,25 @@ pub struct Draw {
   opacity : Double
   paths : Array[Contour]
   paints : Array[Paint]
+}
+
+#derive(@json.ToJson)
+pub struct EventInfo {
+  id : Int32
+  name : String
+  kind : String
+  url : String
+  target : Int32
+  asset_id : Int32
+}
+
+#derive(@json.ToJson)
+pub struct EventProperty {
+  name : String
+  kind : String
+  number : Double
+  boolean : Bool
+  text : String
 }
 
 #derive(@json.ToJson)
@@ -141,10 +161,33 @@ pub struct Player {
   // private fields
 }
 pub fn Player::advance(Self, Double) -> Unit raise
+pub fn Player::events(Self) -> Array[ReportedEvent]
+pub fn Player::fire_nested_trigger(Self, String, String) -> Unit raise
 pub fn Player::input(Self, Int32, Double) -> Unit raise
+pub fn Player::nested_input(Self, String, String) -> Double?
 pub fn Player::picture(Self) -> Picture
 pub fn Player::pointer(Self, Int32, Int32) -> Bool
+pub fn Player::pointer_down(Self, Double, Double, button? : Int32) -> Bool
+pub fn Player::pointer_exit(Self, Double, Double) -> Bool
+pub fn Player::pointer_move(Self, Double, Double) -> Bool
+pub fn Player::pointer_up(Self, Double, Double, button? : Int32) -> Bool
 pub fn Player::seek(Self, Double) -> Unit raise
+pub fn Player::set_nested_input(Self, String, String, Double) -> Unit raise
+pub fn Player::take_events(Self) -> Array[ReportedEvent]
+
+#derive(@json.ToJson)
+pub struct ReportedEvent {
+  id : Int32
+  name : String
+  kind : String
+  artboard : String
+  source_path : String
+  delay : Double
+  url : String
+  target : Int32
+  asset_id : Int32
+  properties : Array[EventProperty]
+}
 
 #derive(@json.ToJson)
 pub struct Stop {

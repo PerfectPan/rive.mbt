@@ -89,3 +89,80 @@ pub fn current(h : Handle) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
   @json.to_json(p.picture()).stringify()
 }
+
+///|
+#export_name("eventsRive")
+pub fn events(h : Handle) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  @json.to_json(p.events()).stringify()
+}
+
+///|
+#export_name("takeEventsRive")
+pub fn take_events(h : Handle) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  @json.to_json(p.take_events()).stringify()
+}
+
+///|
+#export_name("pointerDownRive")
+pub fn pointer_down(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.pointer_down(x, y, button~)
+}
+
+///|
+#export_name("pointerUpRive")
+pub fn pointer_up(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.pointer_up(x, y, button~)
+}
+
+///|
+#export_name("pointerMoveRive")
+pub fn pointer_move(h : Handle, x : Double, y : Double) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.pointer_move(x, y)
+}
+
+///|
+#export_name("pointerExitRive")
+pub fn pointer_exit(h : Handle, x : Double, y : Double) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.pointer_exit(x, y)
+}
+
+///|
+#export_name("nestedInputRive")
+pub fn nested_input(h : Handle, path : String, name : String) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  match p.nested_input(path, name) {
+    Some(v) => ({ "value": v } : Json).stringify()
+    None => ({ "value": Json::null() } : Json).stringify()
+  }
+}
+
+///|
+#export_name("setNestedInputRive")
+pub fn set_nested_input(
+  h : Handle,
+  path : String,
+  name : String,
+  value : Double,
+) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.set_nested_input(path, name, value) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+#export_name("fireNestedTriggerRive")
+pub fn fire_nested_trigger(h : Handle, path : String, name : String) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.fire_nested_trigger(path, name) catch {
+    err => return err.to_string()
+  }
+  ""
+}

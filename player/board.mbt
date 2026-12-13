@@ -41,6 +41,7 @@ pub struct BoardInfo {
   shapes : Int32
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
+  events : Array[EventInfo]
   default_machine : Int32
   nested_playing : Bool
   warnings : Array[String]
@@ -50,8 +51,10 @@ pub struct BoardInfo {
 priv struct Board {
   frame : Frame
   clips : Array[@rive.Clip]
+  callbacks : Array[Array[@rive.CallbackTrack]]
   machines : Array[Machine]
   nested : Array[NestedSpec]
+  events : Map[Int32, EventSpec]
   info : BoardInfo
 }
 
@@ -75,6 +78,7 @@ pub struct Movie {
 fn board_from(
   records : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
+  callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
   let bone_ids : Array[Int32] = []
@@ -152,10 +156,17 @@ fn board_from(
         | 95
         | 96
         | 98
+        | 122
         | 123
         | 124
+        | 127
+        | 128
+        | 129
+        | 130
+        | 131
         | 138
         | 163
+        | 407
         | 420
         | 1039 => ()
         v => {
@@ -214,6 +225,9 @@ fn board_from(
     if m.unsupported_listener {
       warnings.insert("Listener")
     }
+    if m.has_fire_trigger {
+      warnings.insert("StateMachineFireTrigger")
+    }
   }
   let timelines : Array[TimelineInfo] = []
   for c in clips {
@@ -255,6 +269,7 @@ fn board_from(
     })
   }
   let nested = extract_nested(objects, children, warnings)
+  let (events, event_infos) = extract_events(objects, children)
   let info : BoardInfo = {
     name: text(objects[0], 4),
     width,
@@ -273,10 +288,11 @@ fn board_from(
           unsupported: m.unsupported,
         } : MachineInfo)
     }),
+    events: event_infos,
     nested_playing: false,
     warnings: warnings.to_array(),
   }
-  { frame, clips, machines, nested, info, }
+  { frame, clips, callbacks, machines, nested, events, info, }
 }
 
 ///|
@@ -305,9 +321,19 @@ pub fn load(data : Bytes) -> Movie raise {
     }
     clips.push(c)
   }
+  let all_callbacks : Array[Array[Array[@rive.CallbackTrack]]] = Array::makei(
+    groups.length(),
+    fn(i) { Array::makei(all[i].length(), fn(_) { [] }) },
+  )
+  for cb in @rive.callbacks(source) {
+    if all_callbacks.get(cb.artboard) is Some(board_cbs) &&
+      board_cbs.get(cb.clip) is Some(clip_cbs) {
+      clip_cbs.push(cb)
+    }
+  }
   let boards : Array[Board] = []
   for i, records in groups {
-    boards.push(board_from(records, all[i]))
+    boards.push(board_from(records, all[i], callbacks=all_callbacks[i]))
   }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   for i in 0..<boards.length() {

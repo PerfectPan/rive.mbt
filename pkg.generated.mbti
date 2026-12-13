@@ -8,6 +8,8 @@ import {
 // Values
 pub fn animations(RivFile) -> Array[Clip]
 
+pub fn callbacks(RivFile) -> Array[CallbackTrack]
+
 pub fn decode(Bytes) -> RivFile raise DecodeError
 
 pub fn property_name(Int32) -> String
@@ -31,6 +33,15 @@ pub suberror DecodeError {
 pub impl Show for DecodeError
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct CallbackTrack {
+  artboard : Int32
+  clip : Int32
+  target : Int32
+  property : Int32
+  frames : Array[Int32]
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Clip {
   artboard : Int32

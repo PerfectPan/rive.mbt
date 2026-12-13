@@ -21,12 +21,16 @@ pub struct Player {
   priv values : Array[Double]
   priv clip : Int32
   priv mut clock : Double
+  priv clip_clock : ClipClock
   priv mut scrubbing : Bool
   priv active_clips : Array[Int32]
   priv active_frames : Array[Double]
   priv contributions : Array[Contribution]
   priv nested : Array[NestedInstance]
   priv nested_by_id : Map[Int32, Int32]
+  priv events : EventQueue
+  priv pointer_state : PointerState
+  priv mut in_tick : Bool
 }
 
 ///|
@@ -80,20 +84,23 @@ pub fn Movie::play(
     values,
     clip: selected,
     clock: 0.0,
+    clip_clock: ClipClock::new(),
     scrubbing: false,
     active_clips: [],
     active_frames: [],
     contributions: [],
     nested,
     nested_by_id,
+    events: EventQueue::new(),
+    pointer_state: PointerState::new(),
+    in_tick: false,
   }
   player.tick(0.0)
   player
 }
 
 ///|
-fn Player::tick(self : Player, dt : Double) -> Unit {
-  self.evaluate(Some(dt))
+fn Player::clear_triggers(self : Player) -> Unit {
   if self.machine is Some(m) {
     for i, input in m.inputs {
       if input.kind == "trigger" {
@@ -104,15 +111,48 @@ fn Player::tick(self : Player, dt : Double) -> Unit {
 }
 
 ///|
+fn Player::tick(self : Player, dt : Double) -> Unit {
+  if self.in_tick {
+    return
+  }
+  self.in_tick = true
+  self.evaluate(Some(dt))
+  self.clear_triggers()
+  self.in_tick = false
+}
+
+///|
 /// Advance a relative time interval in seconds. Conditions run at tick boundaries.
+/// Clears events reported during the previous advance before evaluating this step.
 pub fn Player::advance(self : Player, dt : Double) -> Unit raise {
   guard dt.is_finite() && dt >= 0.0 && dt <= 86400.0 else {
     fail("invalid time step")
   }
+  if self.in_tick {
+    return
+  }
+  self.events.clear()
   if dt > 0 {
     self.scrubbing = false
   }
   self.tick(dt)
+}
+
+///|
+fn sync_clip_clock_silent(
+  clock : ClipClock,
+  clip : @rive.Clip,
+  seconds : Double,
+  speed_mult : Double,
+) -> Unit {
+  if clip.fps <= 0 {
+    clock.reset()
+    return
+  }
+  let at = frame_time(seconds, clip, true, speed_mult)
+  clock.time = at / clip.fps.to_double()
+  clock.direction = 1
+  clock.initialized = true
 }
 
 ///|
@@ -124,10 +164,25 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   }
   self.scrubbing = true
   self.clock = seconds
-  for c in self.cursors {
+  self.events.clear()
+  if self.board.clips.get(self.clip) is Some(c) {
+    sync_clip_clock_silent(self.clip_clock, c, seconds, 1.0)
+  } else {
+    self.clip_clock.reset()
+  }
+  for i, c in self.cursors {
     c.elapsed = seconds
     c.previous = -1
     c.progress = c.duration
+    c.transition_completed = true
+    if self.machine is Some(m) {
+      let state = m.layers[i].states[c.selected]
+      if self.board.clips.get(state.clip) is Some(clip) {
+        sync_clip_clock_silent(c.clip_clock, clip, seconds, state.speed)
+      } else {
+        c.clip_clock.reset()
+      }
+    }
   }
   self.frame.pose.clear()
   self.evaluate(None)
@@ -153,6 +208,21 @@ pub fn Player::input(
   }
   self.values[index] = value
   self.tick(0)
+}
+
+///|
+/// Read the ordered queue of events reported since the last clear/advance
+/// without consuming it. Repeated calls never re-trigger events.
+pub fn Player::events(self : Player) -> Array[ReportedEvent] {
+  self.events.items.copy()
+}
+
+///|
+/// Consume and return the ordered queue of reported events.
+pub fn Player::take_events(self : Player) -> Array[ReportedEvent] {
+  let out = self.events.items.copy()
+  self.events.clear()
+  out
 }
 
 ///|
@@ -240,6 +310,14 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   self.active_clips.clear()
   self.active_frames.clear()
   self.contributions.clear()
+  let emit_queue : EventQueue? = if tick is Some(_) && !self.scrubbing {
+    Some(self.events)
+  } else {
+    None
+  }
+  let local_pending : Array[EventRecord] = []
+  let bubble_out : Array[EventRecord] = []
+  let mut events_mutated = false
   if self.machine is Some(m) {
     evaluate_machine_pose(
       self.board,
@@ -247,14 +325,49 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
       m,
       self.cursors,
       self.values,
+      self.nested,
+      "",
       self.scrubbing,
       tick,
       Some(self.active_clips),
       Some(self.active_frames),
       Some(self.contributions),
+      emit_queue,
+      local_pending,
+      bubble_out,
     )
+    if emit_queue is Some(q) {
+      if apply_local_events(
+          self.board,
+          self.frame,
+          m,
+          self.values,
+          self.nested,
+          "",
+          q,
+          local_pending,
+          bubble_out,
+        ) {
+        events_mutated = true
+      }
+    }
   } else if self.board.clips.get(self.clip) is Some(c) {
     if tick is Some(dt) {
+      if dt > 0.0 && !self.scrubbing {
+        advance_clip_clock_callbacks(
+          self.clip_clock,
+          self.board,
+          self.frame,
+          self.nested,
+          "",
+          self.clip,
+          dt,
+          1.0,
+          self.events,
+          local_pending,
+          bubble_out,
+        )
+      }
       self.clock += dt
     }
     let t = frame_time(self.clock, c, self.scrubbing, 1)
@@ -265,7 +378,119 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   if tick is Some(dt) {
     let settle = self.machine is Some(_)
     for inst in self.nested {
-      inst.advance(self.frame, dt, settle)
+      let child_bubble = inst.advance(self.frame, "", dt, settle, emit_queue)
+      if !child_bubble.is_empty() {
+        if self.machine is Some(m) && emit_queue is Some(q) {
+          if notify_event_listeners(
+              self.board,
+              self.frame,
+              m,
+              self.values,
+              self.nested,
+              "",
+              child_bubble,
+              inst.spec.id,
+              q,
+              local_pending,
+              bubble_out,
+            ) {
+            events_mutated = true
+            ignore(
+              apply_local_events(
+                self.board,
+                self.frame,
+                m,
+                self.values,
+                self.nested,
+                "",
+                q,
+                local_pending,
+                bubble_out,
+              ),
+            )
+          }
+        }
+      }
+    }
+    // If event listeners updated inputs during this tick, settle state machines
+    // with bounded passes so chained transitions take effect without cycles.
+    if events_mutated && self.machine is Some(m) && emit_queue is Some(q) {
+      let mut pass = 0
+      while pass < MAX_SETTLE_PASSES &&
+            machine_can_transition(
+              m,
+              self.cursors,
+              self.values,
+              self.board.clips,
+            ) {
+        self.active_clips.clear()
+        self.active_frames.clear()
+        self.contributions.clear()
+        evaluate_machine_pose(
+          self.board,
+          self.frame,
+          m,
+          self.cursors,
+          self.values,
+          self.nested,
+          "",
+          false,
+          Some(0.0),
+          Some(self.active_clips),
+          Some(self.active_frames),
+          Some(self.contributions),
+          Some(q),
+          local_pending,
+          bubble_out,
+        )
+        ignore(
+          apply_local_events(
+            self.board,
+            self.frame,
+            m,
+            self.values,
+            self.nested,
+            "",
+            q,
+            local_pending,
+            bubble_out,
+          ),
+        )
+        for inst in self.nested {
+          let settled_bubble = inst.settle(self.frame, "", Some(q))
+          if !settled_bubble.is_empty() {
+            if notify_event_listeners(
+                self.board,
+                self.frame,
+                m,
+                self.values,
+                self.nested,
+                "",
+                settled_bubble,
+                inst.spec.id,
+                q,
+                local_pending,
+                bubble_out,
+              ) {
+              ignore(
+                apply_local_events(
+                  self.board,
+                  self.frame,
+                  m,
+                  self.values,
+                  self.nested,
+                  "",
+                  q,
+                  local_pending,
+                  bubble_out,
+                ),
+              )
+            }
+          }
+        }
+        self.clear_triggers()
+        pass += 1
+      }
     }
   }
 }
@@ -307,28 +532,198 @@ pub fn Player::picture(self : Player) -> Picture {
 
 ///|
 /// Apply all actions from a primary pointer hit together. The renderer
-/// supplies a hit-tested component ID and Rive's down (2), up (3) or click (6).
+/// supplies a hit-tested component ID and Rive's pointer event code
+/// (enter=0, exit=1, down=2, up=3, move=4, click=6).
 pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
   guard self.machine is Some(m) else { return false }
-  let mut fired = false
-  for listener in m.listeners {
-    if listener.target == target && listener.event == event {
-      let old = self.values[listener.input]
-      self.values[listener.input] = if listener.action == 117 &&
-        listener.value > 1 {
-        if old == 0.0 {
-          1.0
-        } else {
-          0.0
-        }
-      } else {
-        listener.value
-      }
-      fired = true
-    }
+  if self.in_tick {
+    return false
   }
+  let local_pending : Array[EventRecord] = []
+  let bubble_out : Array[EventRecord] = []
+  let fired = fire_pointer_listeners(
+    self.board,
+    self.frame,
+    m,
+    self.values,
+    self.nested,
+    "",
+    target,
+    event,
+    0,
+    self.events,
+    local_pending,
+    bubble_out,
+  )
   if fired {
-    self.tick(0)
+    ignore(
+      apply_local_events(
+        self.board,
+        self.frame,
+        m,
+        self.values,
+        self.nested,
+        "",
+        self.events,
+        local_pending,
+        bubble_out,
+      ),
+    )
+    self.tick(0.0)
   }
   fired
+}
+
+///|
+fn Player::dispatch_pointer_xy(
+  self : Player,
+  x : Double,
+  y : Double,
+  action_kind : Int32,
+  button : Int32,
+) -> Bool {
+  if !x.is_finite() || !y.is_finite() || self.in_tick {
+    return false
+  }
+  let (_, fired, _) = dispatch_pointer_artboard(
+    self.board,
+    self.frame,
+    self.machine,
+    self.values,
+    self.pointer_state,
+    self.nested,
+    self.nested_by_id,
+    identity(),
+    [],
+    true,
+    None,
+    "",
+    pt(x, y),
+    action_kind,
+    button,
+    self.events,
+  )
+  if fired {
+    self.tick(0.0)
+  }
+  fired
+}
+
+///|
+/// Dispatch a pointer-down event in root artboard coordinates.
+/// `button`: 0 = primary, 1 = secondary, 2 = middle.
+pub fn Player::pointer_down(
+  self : Player,
+  x : Double,
+  y : Double,
+  button~ : Int32 = 0,
+) -> Bool {
+  self.dispatch_pointer_xy(x, y, 2, button)
+}
+
+///|
+/// Dispatch a pointer-up (and matching click) event in root artboard coordinates.
+pub fn Player::pointer_up(
+  self : Player,
+  x : Double,
+  y : Double,
+  button~ : Int32 = 0,
+) -> Bool {
+  self.dispatch_pointer_xy(x, y, 3, button)
+}
+
+///|
+/// Dispatch a pointer-move (updating enter/exit hover transitions) in root artboard coordinates.
+pub fn Player::pointer_move(self : Player, x : Double, y : Double) -> Bool {
+  self.dispatch_pointer_xy(x, y, 4, 0)
+}
+
+///|
+/// Dispatch a pointer-exit event leaving the artboard surface.
+pub fn Player::pointer_exit(self : Player, x : Double, y : Double) -> Bool {
+  self.dispatch_pointer_xy(x, y, 1, 0)
+}
+
+///|
+/// Read the current value of an input on a nested artboard addressed by a
+/// slash-separated component name path (e.g. `"CircleOuter/CircleInner"`).
+pub fn Player::nested_input(
+  self : Player,
+  path : String,
+  name : String,
+) -> Double? {
+  guard resolve_nested_path(self.frame, self.nested, path) is Some((_, inst)) else {
+    return None
+  }
+  for anim in inst.animations {
+    if anim.runtime is Machine(sm) {
+      for i, info in sm.machine.inputs {
+        if info.name == name {
+          return Some(sm.values[i])
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Set a boolean (0/1) or numeric input on a nested artboard addressed by path.
+pub fn Player::set_nested_input(
+  self : Player,
+  path : String,
+  name : String,
+  value : Double,
+) -> Unit raise {
+  guard value.is_finite() else { fail("invalid input value") }
+  guard resolve_nested_path(self.frame, self.nested, path)
+    is Some((parent_frame, inst)) else {
+    fail("unknown nested artboard path")
+  }
+  for anim in inst.animations {
+    if anim.runtime is Machine(sm) {
+      for i, info in sm.machine.inputs {
+        if info.name == name {
+          if info.kind != "number" && value != 0.0 && value != 1.0 {
+            fail("input must be zero or one")
+          }
+          sm.values[i] = value
+          for inp in anim.spec.inputs {
+            if inp.input_id == i {
+              if inp.kind == 123 {
+                parent_frame.pose[(inp.id, 238)] = @rive.Flag(value != 0.0)
+              } else if inp.kind == 124 {
+                parent_frame.pose[(inp.id, 239)] = @rive.Float32(value)
+              }
+            }
+          }
+          return
+        }
+      }
+    }
+  }
+  fail("unknown nested input")
+}
+
+///|
+/// Fire a trigger input on a nested artboard addressed by path.
+pub fn Player::fire_nested_trigger(
+  self : Player,
+  path : String,
+  name : String,
+) -> Unit raise {
+  guard resolve_nested_path(self.frame, self.nested, path) is Some((_, inst)) else {
+    fail("unknown nested artboard path")
+  }
+  for anim in inst.animations {
+    if anim.runtime is Machine(sm) {
+      for i, info in sm.machine.inputs {
+        if info.name == name && info.kind == "trigger" {
+          sm.values[i] = 1.0
+          return
+        }
+      }
+    }
+  }
+  fail("unknown nested trigger")
 }

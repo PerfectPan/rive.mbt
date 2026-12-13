@@ -1,11 +1,20 @@
 import {
   currentRive,
   describeRive,
+  eventsRive,
+  fireNestedTriggerRive,
   frameRive,
   inputRive,
   loadRive,
+  nestedInputRive,
+  pointerDownRive,
+  pointerExitRive,
+  pointerMoveRive,
   pointerRive,
+  pointerUpRive,
   selectRive,
+  setNestedInputRive,
+  takeEventsRive,
 } from "../_build/js/release/build/bridge/bridge.js";
 
 function decodeResult(text) {
@@ -44,8 +53,38 @@ export class Movie {
   pointer(target, event) {
     return !!pointerRive(this.#handle, target, event);
   }
+  pointerDown(x, y, button = 0) {
+    return !!pointerDownRive(this.#handle, x, y, button);
+  }
+  pointerUp(x, y, button = 0) {
+    return !!pointerUpRive(this.#handle, x, y, button);
+  }
+  pointerMove(x, y) {
+    return !!pointerMoveRive(this.#handle, x, y);
+  }
+  pointerExit(x, y) {
+    return !!pointerExitRive(this.#handle, x, y);
+  }
+  events() {
+    return decodeResult(eventsRive(this.#handle));
+  }
+  takeEvents() {
+    return decodeResult(takeEventsRive(this.#handle));
+  }
   input(index, value) {
     const error = inputRive(this.#handle, index, value);
+    if (error) throw Error(error);
+  }
+  nestedInput(path, name) {
+    const result = decodeResult(nestedInputRive(this.#handle, path, name));
+    return result.value;
+  }
+  setNestedInput(path, name, value) {
+    const error = setNestedInputRive(this.#handle, path, name, value);
+    if (error) throw Error(error);
+  }
+  fireNestedTrigger(path, name) {
+    const error = fireNestedTriggerRive(this.#handle, path, name);
     if (error) throw Error(error);
   }
 }
