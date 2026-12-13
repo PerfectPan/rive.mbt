@@ -1,5 +1,5 @@
 import { Movie, seekSeconds } from "./runtime.mjs";
-import { drawFrame, hit } from "./canvas.mjs";
+import { drawBones, drawFrame, hit } from "./canvas.mjs";
 import airship from "../examples/airship.riv";
 import orbit from "../examples/orbit.riv";
 import radio from "../examples/radio.riv";
@@ -18,6 +18,19 @@ const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const choices = ui.samples.children;
 let file, movie, board, track, mode, activePicture, playing = false, requestNumber = 0;
 let lastTime = 0, autoClock = 0, selectedTrack = -2, trackRate = 0;
+let showBones = false, hasBones = false;
+
+function renderCanvas() {
+  drawFrame(ctx, board, activePicture);
+  if (showBones && activePicture.bones?.length) {
+    drawBones(ctx, board, activePicture.bones);
+  }
+}
+function syncBonesButton() {
+  ui.bonesToggle.hidden = !hasBones;
+  ui.bonesToggle.setAttribute("aria-pressed", String(showBones));
+  ui.bonesToggle.lastElementChild.textContent = showBones ? "隐藏骨骼" : "显示骨骼";
+}
 
 function announce(message) {
   ui.message.textContent = message;
@@ -89,6 +102,7 @@ function open(entry) {
   const picture = select(next, 0, first);
   movie = next;
   file = entry;
+  showBones = false;
   ui.fileName.textContent = entry.name;
   ui.version.textContent = "v" + movie.info.version;
   ui.boards.replaceChildren(...movie.info.boards.map((b, i) => option(b.name || "画板 " + (i + 1), i)));
@@ -137,6 +151,9 @@ function applySelection(what, picture) {
   ui.canvas.style.cursor = "";
   ui.canvas.setAttribute("aria-label", board.name || file.name);
   ui.mix.dataset.clips = "";
+  hasBones = !!picture.bones?.length;
+  if (!hasBones) showBones = false;
+  syncBonesButton();
   buildInputs();
   sizeCanvas();
   show(picture);
@@ -283,7 +300,11 @@ function updateTimeline(index, rate) {
 }
 function show(picture) {
   activePicture = picture;
-  drawFrame(ctx, board, picture);
+  if (!hasBones && picture.bones?.length) {
+    hasBones = true;
+    syncBonesButton();
+  }
+  renderCanvas();
   const lane = picture.clips.findIndex((i) => i >= 0);
   const at = picture.frames[lane] || 0;
   updateTimeline(picture.clips[lane] ?? -1, picture.rates[lane] ?? 0);
@@ -399,6 +420,16 @@ ui.enlarge.onclick = () => {
   const label = expanded ? "退出放大" : "放大预览";
   ui.enlarge.setAttribute("aria-label", label);
   ui.enlarge.title = label;
+  if (board && activePicture) {
+    sizeCanvas();
+    renderCanvas();
+  }
+};
+ui.bonesToggle.onclick = () => {
+  if (!hasBones) return;
+  showBones = !showBones;
+  syncBonesButton();
+  if (board && activePicture) renderCanvas();
 };
 ui.dismiss.onclick = () => announce("");
 ui.auto.onchange = () => {
@@ -459,7 +490,7 @@ window.addEventListener(
 new ResizeObserver(() => {
   if (board && activePicture) {
     sizeCanvas();
-    drawFrame(ctx, board, activePicture);
+    renderCanvas();
   }
 }).observe(ui.stage);
 document.addEventListener("visibilitychange", () => {

@@ -23,7 +23,11 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
   })
+  let bone_ids : Array[Int32] = []
   for i in 1..<objects.length() {
+    if objects[i].kind == 40 || objects[i].kind == 41 {
+      bone_ids.push(i)
+    }
     let parent = int_field(objects[i], 5, 0)
     if parent >= 0 && parent < objects.length() {
       children[parent].push(i)
@@ -31,7 +35,7 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
   }
   let warnings : Set[String] = Set([])
   let iks = build_iks(objects, children, warnings)
-  { objects, children, pose: {}, iks, }
+  { objects, children, pose: {}, iks, bone_ids, }
 }
 
 ///|
@@ -511,8 +515,19 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
 
   // Skin runs after IK inside display(): vertex at bone 2 bind tip (70,0) lands at IK tip (50,0).
   let draws : Array[Draw] = []
-  display_artboard(f, [], {}, identity(), 1.0, [], true, None, draws)
+  let bones : Array[Bone] = []
+  display_artboard(f, [], {}, identity(), 1.0, [], true, None, draws, bones)
   assert_eq(draws.length(), 1)
+  assert_eq(bones.length(), 2)
+  // Bone debug overlay reflects solved IK positions: root (0,0)->(18,24), child (18,24)->(50,0).
+  rig_near(bones[0].x, 0.0, 1.0e-5)
+  rig_near(bones[0].y, 0.0, 1.0e-5)
+  rig_near(bones[0].tip_x, 18.0, 1.0e-5)
+  rig_near(bones[0].tip_y, 24.0, 1.0e-5)
+  rig_near(bones[1].x, 18.0, 1.0e-5)
+  rig_near(bones[1].y, 24.0, 1.0e-5)
+  rig_near(bones[1].tip_x, 50.0, 1.0e-5)
+  rig_near(bones[1].tip_y, 0.0, 1.0e-5)
   let seg0 = draws[0].paths[0].segments[0]
   rig_near(seg0[0], 50.0, 1.0e-5)
   rig_near(seg0[1], 0.0, 1.0e-5)
@@ -769,4 +784,81 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
   assert_eq(deep.frame.iks.length(), MAX_IK_CASCADE_DEPTH)
   let deep_ov = deep.frame.solve_iks()
   assert_eq(deep_ov.length(), MAX_IK_CASCADE_DEPTH)
+}
+
+///|
+test "display_artboard collects bone endpoints with artboard origin, hidden opacity and empty skip" {
+  // Plain artboard with no bones keeps bone_ids empty and outputs zero bone lines.
+  let plain = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(3, [(5, @rive.Uint(0U))]),
+      rig_obj(7, [
+        (5, @rive.Uint(1U)),
+        (20, @rive.Float32(20)),
+        (21, @rive.Float32(20)),
+      ]),
+    ],
+    [],
+  )
+  assert_true(plain.frame.bone_ids.is_empty())
+  let plain_draws : Array[Draw] = []
+  let plain_bones : Array[Bone] = []
+  display_artboard(
+    plain.frame,
+    [],
+    {},
+    identity(),
+    1.0,
+    [],
+    true,
+    None,
+    plain_draws,
+    plain_bones,
+  )
+  assert_eq(plain_bones.length(), 0)
+
+  // Artboard with origin (0.5, 0.25) on 200x100 => offset (100, 25), visible root + hidden child.
+  let with_origin = board_from(
+    [
+      rig_obj(1, [
+        (7, @rive.Float32(200)),
+        (8, @rive.Float32(100)),
+        (11, @rive.Float32(0.5)),
+        (12, @rive.Float32(0.25)),
+      ]),
+      rig_obj(41, [
+        (5, @rive.Uint(0U)),
+        (90, @rive.Float32(10)),
+        (91, @rive.Float32(-5)),
+        (89, @rive.Float32(40)),
+      ]),
+      rig_obj(40, [
+        (5, @rive.Uint(1U)),
+        (89, @rive.Float32(20)),
+        (18, @rive.Float32(0.0)),
+      ]),
+    ],
+    [],
+  )
+  let draws : Array[Draw] = []
+  let bones : Array[Bone] = []
+  display_artboard(
+    with_origin.frame,
+    [],
+    {},
+    identity(),
+    1.0,
+    [],
+    true,
+    None,
+    draws,
+    bones,
+  )
+  // Only the visible root bone is emitted; zero-opacity child bone is omitted.
+  assert_eq(bones.length(), 1)
+  rig_near(bones[0].x, 110.0, 1.0e-6)
+  rig_near(bones[0].y, 20.0, 1.0e-6)
+  rig_near(bones[0].tip_x, 150.0, 1.0e-6)
+  rig_near(bones[0].tip_y, 20.0, 1.0e-6)
 }

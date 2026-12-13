@@ -26,6 +26,14 @@ pub struct BoardInfo {
 }
 
 #derive(@json.ToJson)
+pub struct Bone {
+  x : Double
+  y : Double
+  tip_x : Double
+  tip_y : Double
+}
+
+#derive(@json.ToJson)
 pub struct ClipPath {
   paths : Array[Contour]
   evenodd : Bool
@@ -121,6 +129,7 @@ pub struct Paint {
 #derive(@json.ToJson)
 pub struct Picture {
   draws : Array[Draw]
+  bones : Array[Bone]
   clips : Array[Int32]
   frames : Array[Double]
   rates : Array[Double]

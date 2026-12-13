@@ -43,6 +43,45 @@ pub struct Draw {
 }
 
 ///|
+#derive(ToJson)
+pub struct Bone {
+  x : Double
+  y : Double
+  tip_x : Double
+  tip_y : Double
+}
+
+///|
+/// Collect resolved bone endpoints in root artboard space for debug overlay.
+/// Artboards without bones skip immediately in O(1) without scanning objects.
+fn Frame::collect_bones(
+  f : Frame,
+  content_transform : Matrix,
+  board_alpha : Double,
+  overrides : Map[Int32, Matrix],
+  out : Array[Bone],
+) -> Unit {
+  if f.bone_ids.is_empty() {
+    return
+  }
+  for bone_id in f.bone_ids {
+    let (bone_world, bone_alpha) = f.world_with(
+      bone_id, content_transform, overrides,
+    )
+    if board_alpha * bone_alpha <= 0.0 {
+      continue
+    }
+    let tip = bone_world.apply(pt(f.num(bone_id, 89, 0), 0.0))
+    if bone_world.x.is_finite() &&
+      bone_world.y.is_finite() &&
+      tip.x.is_finite() &&
+      tip.y.is_finite() {
+      out.push({ x: bone_world.x, y: bone_world.y, tip_x: tip.x, tip_y: tip.y, })
+    }
+  }
+}
+
+///|
 fn Frame::paint(
   f : Frame,
   id : Int32,

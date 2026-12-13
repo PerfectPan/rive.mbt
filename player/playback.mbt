@@ -2,6 +2,7 @@
 #derive(ToJson)
 pub struct Picture {
   draws : Array[Draw]
+  bones : Array[Bone]
   /// Clip index per state-machine layer, or a single index for timeline playback.
   clips : Array[Int32]
   frames : Array[Double]
@@ -273,6 +274,7 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
 /// Produce a renderer-independent vector display list without advancing time.
 pub fn Player::picture(self : Player) -> Picture {
   let draws : Array[Draw] = []
+  let bones : Array[Bone] = []
   display_artboard(
     self.frame,
     self.nested,
@@ -283,9 +285,11 @@ pub fn Player::picture(self : Player) -> Picture {
     true,
     None,
     draws,
+    bones,
   )
   {
     draws,
+    bones,
     clips: self.active_clips.copy(),
     frames: self.active_frames.copy(),
     rates: self.active_clips.mapi(fn(i, clip) {

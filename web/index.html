@@ -24,6 +24,7 @@
     <symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5ZM14 3v5h5M8.5 12h7m-7 4H13"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2.2"/><circle cx="16" cy="17" r="2.2"/></symbol>
+    <symbol id="bone" viewBox="0 0 24 24"><circle cx="6.5" cy="17.5" r="2.6"/><circle cx="17.5" cy="6.5" r="2.6"/><path d="M8.5 15.5 15.5 8.5"/></symbol>
   </defs>
 </svg>
 <header>
@@ -48,6 +49,7 @@
       <svg><use href="#file"/></svg>
       <strong id="fileName"></strong><span class="meta" id="version"></span>
       <span class="stretch"></span>
+      <button class="bones-toggle" id="bonesToggle" type="button" aria-pressed="false" hidden><svg><use href="#bone"/></svg><span>显示骨骼</span></button>
       <span class="size" id="size"></span>
       <button class="icon" id="enlarge" aria-label="放大预览" title="放大预览"><svg><use href="#full"/></svg></button>
     </div>

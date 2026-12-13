@@ -859,6 +859,7 @@ fn display_artboard(
   is_root : Bool,
   origin_override : (Double, Double)?,
   out : Array[Draw],
+  bones_out : Array[Bone],
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
   if board_alpha <= 0.0 {
@@ -881,6 +882,7 @@ fn display_artboard(
     parent_transform
   }
   let overrides = f.solve_iks()
+  f.collect_bones(content_transform, board_alpha, overrides, bones_out)
   let effective_masks = parent_masks.copy()
   if !is_root && f.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
@@ -935,6 +937,7 @@ fn display_artboard(
         false,
         child_origin,
         out,
+        bones_out,
       )
     }
   }

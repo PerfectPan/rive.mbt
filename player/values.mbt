@@ -4,6 +4,7 @@ priv struct Frame {
   children : Array[Array[Int32]]
   pose : Map[(Int32, Int32), @rive.RivValue]
   iks : Array[IkPlan]
+  bone_ids : Array[Int32]
 }
 
 ///|

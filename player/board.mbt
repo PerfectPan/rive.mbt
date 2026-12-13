@@ -77,6 +77,7 @@ fn board_from(
   clips : Array[@rive.Clip],
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
+  let bone_ids : Array[Int32] = []
   let machines : Array[Machine] = []
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
@@ -103,6 +104,9 @@ fn board_from(
         continue
       }
       objects.push(obj)
+      if obj.kind == 40 || obj.kind == 41 {
+        bone_ids.push(objects.length() - 1)
+      }
       match obj.kind {
         3 => {
           shape_count += 1
@@ -199,7 +203,7 @@ fn board_from(
     }
   }
   let iks = build_iks(objects, children, warnings)
-  let frame : Frame = { objects, children, pose: {}, iks, }
+  let frame : Frame = { objects, children, pose: {}, iks, bone_ids, }
   let width = frame.num(0, 7, 0)
   let height = frame.num(0, 8, 0)
   guard width > 0 && height > 0 && width <= 65536 && height <= 65536 else {

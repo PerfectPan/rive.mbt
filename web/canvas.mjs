@@ -1,14 +1,20 @@
-// Paths, draw order, colors and transforms come from the MoonBit display list.
-export function drawFrame(ctx, board, picture) {
+function fitBoard(ctx, board) {
   const { width, height } = ctx.canvas;
-  ctx.clearRect(0, 0, width, height);
-  ctx.save();
   const scale = Math.min(width / board.width, height / board.height);
   ctx.translate((width - board.width * scale) / 2, (height - board.height * scale) / 2);
   ctx.scale(scale, scale);
   ctx.beginPath();
   ctx.rect(0, 0, board.width, board.height);
   ctx.clip();
+  return scale;
+}
+
+// Paths, draw order, colors and transforms come from the MoonBit display list.
+export function drawFrame(ctx, board, picture) {
+  const { width, height } = ctx.canvas;
+  ctx.clearRect(0, 0, width, height);
+  ctx.save();
+  fitBoard(ctx, board);
   for (const shape of picture.draws) {
     const { a, b, c, d, x, y } = shape.transform;
     ctx.save();
@@ -32,6 +38,57 @@ export function drawFrame(ctx, board, picture) {
       }
     }
     ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Optional debug overlay drawn separately from the formal render pass so
+// hiding bones leaves the frame pixels, thumbnails and hit testing untouched.
+export function drawBones(ctx, board, bones) {
+  if (!bones?.length) return;
+  const { width, height } = ctx.canvas;
+  ctx.save();
+  const scale = fitBoard(ctx, board);
+  const unit = Math.max(1, Math.min(width, height) / 520) / Math.max(scale, 1e-6);
+  ctx.globalCompositeOperation = "source-over";
+  ctx.globalAlpha = 1;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const traceSegments = () => {
+    ctx.beginPath();
+    for (const b of bones) {
+      if (Math.hypot(b.tip_x - b.x, b.tip_y - b.y) <= 1e-4) continue;
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.tip_x, b.tip_y);
+    }
+  };
+  // Dark outline + high-contrast cyan core stays legible on dark water, white and red.
+  traceSegments();
+  ctx.strokeStyle = "rgba(12, 18, 28, 0.92)";
+  ctx.lineWidth = 4.6 * unit;
+  ctx.stroke();
+  ctx.strokeStyle = "#2ef2ff";
+  ctx.lineWidth = 2.2 * unit;
+  ctx.stroke();
+
+  const jointR = 3.6 * unit;
+  const tipR = 2.1 * unit;
+  ctx.lineWidth = 1.6 * unit;
+  ctx.strokeStyle = "rgba(12, 18, 28, 0.92)";
+  for (const b of bones) {
+    if (Math.hypot(b.tip_x - b.x, b.tip_y - b.y) > 1e-4) {
+      ctx.beginPath();
+      ctx.arc(b.tip_x, b.tip_y, tipR, 0, Math.PI * 2);
+      ctx.fillStyle = "#2ef2ff";
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, jointR, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffd166";
+    ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }
