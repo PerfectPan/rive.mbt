@@ -227,6 +227,22 @@ export async function verify(load) {
     assert.equal(m1.componentProp("text_run", 268, "child1"), "label-update");
     assert.equal(m1.componentProp("text_run", 268, "child2"), "label-update");
 
+    // Why: an exhausted store can still return a root with a missing child.
+    // Alternate separate blank children and a shared template on one handle.
+    for (let i = 0; i < 128; i++) {
+      m1.resetViewModel({ blank: true });
+      m1.vmSetString("child1/label", "one");
+      m1.picture(0);
+      assert.equal(m1.componentProp("text_run", 268, "child1"), "one");
+      assert.equal(m1.componentProp("text_run", 268, "child2"), "");
+
+      m1.resetViewModel();
+      m1.vmSetString("child1/label", "both");
+      m1.picture(0);
+      assert.equal(m1.componentProp("text_run", 268, "child2"), "both");
+    }
+    m1.dispose();
+
     const m2 = new Movie(sharedBytes);
     m2.select(boardIndex(m2, "main_2"), -1, 0);
     m2.picture(0);

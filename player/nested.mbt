@@ -1211,6 +1211,26 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
 }
 
 ///|
+// Why: a fresh store reuses instance IDs and change counters. Old bindings
+// could read another instance or suppress the first trigger after a rebind.
+fn NestedInstance::release_view_models(self : NestedInstance) -> Unit {
+  self.vm_inst_id = -1
+  self.applied_once.clear()
+  self.bind_sync.clear()
+  for anim in self.animations {
+    if anim.runtime is Machine(sm) {
+      sm.vm_listener_consumed.clear()
+      for c in sm.cursors {
+        c.vm_consumed.clear()
+      }
+    }
+  }
+  for child in self.nested {
+    child.release_view_models()
+  }
+}
+
+///|
 /// Repeatable seek for nested artboards: reset to a clean baseline and evaluate
 /// deterministically at `seconds`, preserving the quantization remainder in
 /// `cumulated_seconds` so subsequent `advance` calls resume seamlessly.

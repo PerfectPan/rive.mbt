@@ -291,3 +291,71 @@ test("Solo data binding resolves index/name/enum in both directions and relayout
   assert.equal(p2.layouts.find((b) => b.name === "Pane").width, 400);
   assert.equal(p2.layouts.find((b) => b.name === "Pane").height, 300);
 });
+
+test("rebinding refreshes deeply nested bindings without restarting the active machine", () => {
+  // Why: the leaf has its own instance, a one-shot title and a two-way status.
+  // Both templates start at sequence zero, so stale bookkeeping can hide the switch.
+  const pose = (x) => [[31, { 56: 60, 57: 60 }], [25, { 51: 4 }], [26, { 53: 13 }], [30, { 67: 0, 70: x }]];
+  const state = (clip, to) => [
+    [61, { 149: clip }], [65, { 151: to }], [482, { 650: 0 }], [503],
+    [447, { 586: 688, 588: [0, 1] }], [479], [593],
+  ];
+  const m = new Movie(encodeRiv([
+    [23],
+    [435, { 557: "Root" }], [443, { 557: "title" }], [502, { 557: "go" }], [443, { 557: "status" }],
+    [437, { 4: "A", 566: 0 }], [433, { 554: 0, 561: "initial" }], [433, { 554: 2, 561: "first" }],
+    [437, { 4: "B", 566: 0 }], [433, { 554: 0, 561: "next" }], [433, { 554: 2, 561: "second" }],
+    [435, { 557: "Local" }], [443, { 557: "tag" }],
+    [437, { 4: "C", 566: 1 }], [433, { 554: 0, 561: "local" }],
+    [1, { 4: "Host", 7: 100, 8: 100, 583: 0 }], [92, { 4: "Mid", 5: 0, 197: 1 }],
+    [31, { 56: 60, 57: 60 }], [53, { 55: "HostSM" }], [56, { 138: "level" }],
+    [57], [61, { 149: 0 }], [62], [63], [65, { 151: 0 }], [64],
+    [1, { 4: "Middle", 7: 100, 8: 100 }], [92, { 4: "Leaf", 5: 0, 197: 2 }],
+    [95, { 5: 1, 198: 0 }],
+    [1, { 4: "Child", 7: 100, 8: 100, 583: 1 }],
+    [130, { 4: "Own", 5: 0, 246: "missing" }], [447, { 586: 246, 588: [1, 0] }],
+    [130, { 4: "Once", 5: 0, 246: "missing" }], [447, { 586: 246, 587: 4, 588: [0, 0] }],
+    [128, { 5: 0, 4: "Ack" }],
+    [3, { 5: 0, 13: 10, 14: 10 }], [7, { 5: 4, 20: 10, 21: 10 }],
+    [20, { 5: 4 }], [18, { 5: 6, 37: 0xff112233 }],
+    [130, { 4: "Sync", 5: 0, 246: "missing" }], [447, { 586: 246, 587: 2, 588: [0, 2] }],
+    ...pose(10), ...pose(90),
+    [53, { 55: "Toggle" }], [57], ...state(0, 1), ...state(1, 0),
+    [62], [63], [65, { 151: 0 }], [64],
+    [654, { 224: 0 }], [660, { 963: [0, 1] }], [168, { 389: 3 }],
+    [471, { 635: "changed" }], [447, { 586: 635, 587: 1, 588: [1, 0] }], [487],
+  ]));
+  m.select(0, -1, 0);
+  m.input(0, 42);
+  const start = m.picture(0.25);
+  assert.equal(start.frames[0], 15);
+  const text = (name) => m.componentProp(name, 246, "Mid/Leaf");
+  const x = () => m.picture(0).draws[0].transform.x;
+  assert.equal(x(), 10);
+  assert.equal(text("Own"), "local");
+  assert.equal(text("Once"), "initial");
+  assert.equal(text("Sync"), "first");
+  m.vmSetString("title", "edited");
+  m.vmTrigger("go");
+  assert.equal(x(), 90);
+  assert.equal(text("Own"), "changed");
+  assert.equal(text("Once"), "initial");
+  assert.throws(() => m.resetViewModel({ name: "missing" }), /unknown view model instance/);
+  assert.equal(m.vmGet("title").text, "edited");
+  assert.equal(m.picture().draws[0].transform.x, 90);
+
+  m.resetViewModel({ name: "B" });
+  assert.deepEqual(m.picture().inputs, [42]);
+  assert.deepEqual(m.picture().frames, start.frames);
+  assert.deepEqual(m.takeEvents().map((e) => e.name), ["Ack"]);
+  assert.equal(x(), 90);
+  assert.deepEqual(m.events(), []);
+  assert.equal(text("Own"), "local");
+  assert.equal(text("Once"), "next");
+  assert.equal(text("Sync"), "second");
+  assert.equal(m.picture(1 / 60).frames[0], 16);
+  m.vmTrigger("go");
+  assert.equal(x(), 10);
+  assert.deepEqual(m.takeEvents().map((e) => e.name), ["Ack"]);
+  m.dispose();
+});

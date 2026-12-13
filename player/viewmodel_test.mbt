@@ -16,7 +16,7 @@ fn vm_write_blob_path(
 }
 
 ///|
-test "viewmodel definitions, instance isolation, converters, and live component bindings" {
+fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   let buf : Array[Byte] = []
   riv_header(buf)
 
@@ -122,6 +122,32 @@ test "viewmodel definitions, instance isolation, converters, and live component 
   write_varuint(buf, 5U)
   write_varuint(buf, 0U)
 
+  if with_alt {
+    // Named Instance 1 ("Alt")
+    write_varuint(buf, 437U)
+    ev_write_str(buf, 4U, "Alt")
+    write_varuint(buf, 566U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 442U)
+    write_varuint(buf, 554U)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 575U)
+    write_f32(buf, 40.0)
+    write_varuint(buf, 0U)
+    write_varuint(buf, 433U)
+    write_varuint(buf, 554U)
+    write_varuint(buf, 2U)
+    ev_write_str(buf, 561U, "alt")
+    write_varuint(buf, 0U)
+    write_varuint(buf, 449U)
+    write_varuint(buf, 554U)
+    write_varuint(buf, 3U)
+    write_varuint(buf, 593U)
+    write_varuint(buf, 1U)
+    write_varuint(buf, 0U)
+  }
+
   // Artboard 0 ("Main", viewModelId=0)
   write_varuint(buf, 1U)
   ev_write_str(buf, 4U, "Main")
@@ -203,7 +229,12 @@ test "viewmodel definitions, instance isolation, converters, and live component 
   vm_write_blob_path(buf, 588U, [0U, 3U])
   write_varuint(buf, 0U)
 
-  let movie = @player.load(Bytes::from_array(buf))
+  Bytes::from_array(buf)
+}
+
+///|
+test "viewmodel definitions, instance isolation, converters, and live component bindings" {
+  let movie = @player.load(vm_card_fixture())
   assert_eq(movie.info.view_models.length(), 1)
   assert_eq(movie.info.view_models[0].name, "Card")
   assert_eq(movie.info.boards[0].view_model_id, 0)
@@ -610,4 +641,65 @@ test "VM-bound Solo skips property children, preserves active on OOB, and relayo
   assert_eq(panes2.length(), 1)
   assert_eq(panes2[0].width, 400.0)
   assert_eq(panes2[0].height, 300.0)
+}
+
+///|
+test "reset_view_model spends the instance budget on the active graph only" {
+  let movie = @player.load(vm_card_fixture(with_alt=true))
+  let p = movie.play(board=0)
+  let other = movie.play(board=0)
+
+  // Each rebind must still work after the lifetime count passes the graph limit.
+  for i in 0..<520 {
+    let (x, tint, label, inv) = match i % 3 {
+      0 => {
+        p.reset_view_model()
+        (25.0, 0xffff0000U, "hello", true)
+      }
+      1 => {
+        p.reset_view_model(name="Alt")
+        (40.0, 0xff000000U, "alt", false)
+      }
+      _ => {
+        p.reset_view_model(blank=true)
+        (0.0, 0xff000000U, "", true)
+      }
+    }
+    assert_eq(p.vm_get("x").unwrap().number, x)
+    assert_eq(p.vm_get("tint").unwrap().color, tint)
+    assert_eq(p.vm_get("label").unwrap().text, label)
+    assert_eq(p.vm_get("ping").unwrap().trigger_count, 0U)
+    p.advance(0.0)
+    assert_eq(p.picture().draws[0].transform.x, x * 2.0)
+    assert_eq(p.picture().draws[0].paints[0].stops[0].argb, tint)
+    assert_true(p.component_value("Tag", 246) == Some(@rive.Text(label)))
+    assert_true(p.component_value("Inv", 245) == Some(@rive.Flag(inv)))
+    p.vm_trigger("ping")
+  }
+
+  p.reset_view_model()
+  p.vm_set_number("x", 60.0)
+  p.vm_set_string("label", "edited")
+  p.vm_trigger("ping")
+  p.advance(0.0)
+  let bad = try {
+    p.reset_view_model(name="Missing")
+    ""
+  } catch {
+    e => e.to_string()
+  }
+  assert_true(bad.contains("unknown view model instance: Missing"))
+  assert_eq(p.vm_get("x").unwrap().number, 60.0)
+  assert_eq(p.vm_get("label").unwrap().text, "edited")
+  assert_eq(p.vm_get("ping").unwrap().trigger_count, 1U)
+  assert_eq(p.picture().draws[0].transform.x, 120.0)
+  p.vm_set_number("x", 10.0)
+  p.advance(0.0)
+  assert_eq(p.picture().draws[0].transform.x, 20.0)
+
+  assert_eq(other.vm_get("label").unwrap().text, "hello")
+  assert_eq(other.picture().draws[0].transform.x, 50.0)
+  other.reset_view_model(name="Alt")
+  assert_eq(other.vm_get("label").unwrap().text, "alt")
+  assert_eq(p.vm_get("label").unwrap().text, "edited")
 }

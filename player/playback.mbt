@@ -35,7 +35,7 @@ pub struct Player {
   priv nested_by_id : Map[Int32, Int32]
   priv events : EventQueue
   priv pointer_state : PointerState
-  priv vm_store : VmStore
+  priv mut vm_store : VmStore
   priv mut vm_root : Int32
   priv applied_once : Set[Int32]
   priv bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
@@ -982,6 +982,8 @@ pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
 
 ///|
 /// Rebind the active artboard to its default, named, or blank ViewModel instance.
+/// A failed selection leaves the current binding intact. Playback time, machine
+/// inputs and queued events survive a rebind. Advance to refresh nested boards.
 pub fn Player::reset_view_model(
   self : Player,
   name~ : String = "",
@@ -990,16 +992,20 @@ pub fn Player::reset_view_model(
   guard self.board.view_model_id >= 0 else {
     fail("artboard has no view model")
   }
+  // Why: a replacement needs its own instance budget even when the current
+  // graph fills the store. Keep the live store until selection succeeds.
+  let store = VmStore::new(self.vm_store.catalog)
   let next = if blank {
-    self.vm_store.instantiate_blank(self.board.view_model_id)
+    store.instantiate_blank(self.board.view_model_id)
   } else if name != "" {
-    let id = self.vm_store.instantiate_named(self.board.view_model_id, name)
+    let id = store.instantiate_named(self.board.view_model_id, name)
     guard id >= 0 else { fail("unknown view model instance: " + name) }
     id
   } else {
-    self.vm_store.instantiate_default(self.board.view_model_id)
+    store.instantiate_default(self.board.view_model_id)
   }
   guard next >= 0 else { fail("failed to instantiate view model") }
+  self.vm_store = store
   self.vm_root = next
   self.applied_once.clear()
   self.bind_sync.clear()
@@ -1008,8 +1014,7 @@ pub fn Player::reset_view_model(
     cur.vm_consumed.clear()
   }
   for inst in self.nested {
-    inst.applied_once.clear()
-    inst.bind_sync.clear()
+    inst.release_view_models()
   }
   let ctx = self.vm_context()
   apply_board_bindings(
