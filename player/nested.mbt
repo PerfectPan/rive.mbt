@@ -160,17 +160,89 @@ fn extract_nested(
 ///|
 /// Validate nested artboard references across all artboards in a movie before
 /// allocating any runtime instances. Rejects out-of-range artboard indices,
-/// cycles, excessive nesting depth, and excessive total expanded instance count.
-/// Memoizes both subtree instance count and subtree height so bottom-up and
-/// top-down artboard orders enforce the exact same depth limit.
+/// isolates self-loops and mutual cycles by pruning edges inside each strongly
+/// connected component (with a warning) while keeping non-cyclic references
+/// intact, and enforces depth and total expanded instance count limits.
 fn validate_nesting(
   boards : Array[Board],
 ) -> (Array[Bool], Array[Array[String]]) raise {
   let count = boards.length()
+  let extra_warnings : Array[Array[String]] = Array::makei(count, fn(_) { [] })
+  // Reject out-of-range references before SCC cycle pruning.
+  for i in 0..<count {
+    for spec in boards[i].nested {
+      let target = spec.artboard_id
+      guard target >= 0 && target < count else {
+        fail("nested artboard reference out of range")
+      }
+    }
+  }
+  // Tarjan's SCC over artboard reference graph: an edge (u -> v) lies on a
+  // cycle (self-loop or mutual cycle) iff u and v belong to the same SCC.
+  let disc : Array[Int32] = Array::make(count, -1)
+  let low : Array[Int32] = Array::make(count, 0)
+  let on_stack : Array[Bool] = Array::make(count, false)
+  let stack : Array[Int32] = []
+  let scc : Array[Int32] = Array::make(count, -1)
+  let next_disc : Ref[Int32] = Ref(0)
+  let next_scc : Ref[Int32] = Ref(0)
+  fn strongconnect(v : Int32) -> Unit {
+    let idx = next_disc.val
+    next_disc.val += 1
+    disc[v] = idx
+    low[v] = idx
+    stack.push(v)
+    on_stack[v] = true
+    for spec in boards[v].nested {
+      let w = spec.artboard_id
+      if disc[w] < 0 {
+        strongconnect(w)
+        if low[w] < low[v] {
+          low[v] = low[w]
+        }
+      } else if on_stack[w] {
+        if disc[w] < low[v] {
+          low[v] = disc[w]
+        }
+      }
+    }
+    if low[v] == disc[v] {
+      let cid = next_scc.val
+      next_scc.val += 1
+      while true {
+        guard stack.pop() is Some(w) else { break }
+        on_stack[w] = false
+        scc[w] = cid
+        if w == v {
+          break
+        }
+      }
+    }
+  }
+  for i in 0..<count {
+    if disc[i] < 0 {
+      strongconnect(i)
+    }
+  }
+  for i in 0..<count {
+    let kept : Array[NestedSpec] = []
+    let mut pruned = false
+    for spec in boards[i].nested {
+      if scc[i] == scc[spec.artboard_id] {
+        pruned = true
+      } else {
+        kept.push(spec)
+      }
+    }
+    if pruned {
+      extra_warnings[i].push("NestedArtboardCycle")
+      boards[i] = { ..boards[i], nested: kept, }
+    }
+  }
+
   let visiting : Array[Bool] = Array::make(count, false)
   let memo : Array[(Int32, Int32)?] = Array::make(count, None)
   let animated : Array[Bool?] = Array::make(count, None)
-  let extra_warnings : Array[Array[String]] = Array::makei(count, fn(_) { [] })
   fn dfs(board_idx : Int32, depth : Int32) -> (Int32, Int32) raise {
     guard depth <= MAX_NESTED_DEPTH else {
       fail("nested artboard depth limit exceeded")

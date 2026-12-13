@@ -6,7 +6,6 @@ import { corpus, revision } from "../test/upstream/snapshot.mjs";
 import { Movie } from "../web/runtime.mjs";
 
 const unsupported = new Map([
-  ["nested artboard cycle detected", ["nested_artboard_cycle.riv"]],
   ["nested artboard reference out of range", [
     "bindable_artboard_nesty.riv",
     "data_binding_test_3.riv",

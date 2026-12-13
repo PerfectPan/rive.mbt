@@ -248,12 +248,36 @@ test("deep 3-level nesting with forward artboard references matches official pix
 });
 
 test("invalid nesting graphs are rejected safely and unsupported nested features emit warnings", () => {
-  // Cycle
+  // Mutual cycle: boards stay loadable, cyclic edges isolated with warning.
   const a = new Board("A", 50, 50);
   a.add(92, { 5: 0, 197: 1 });
   const b = new Board("B", 50, 50);
+  b.paint(0, "FF5544");
   b.add(92, { 5: 0, 197: 0 });
-  assert.throws(() => new Movie(packBoards([a, b])), /cycle/);
+  const mutual = new Movie(packBoards([a, b]));
+  assert.ok(mutual.info.boards[0].warnings.includes("NestedArtboardCycle"));
+  assert.ok(mutual.info.boards[1].warnings.includes("NestedArtboardCycle"));
+  mutual.select(0);
+  assert.equal(mutual.picture().draws.length, 0);
+  mutual.select(1);
+  assert.equal(mutual.picture().draws.length, 1);
+
+  // Self-loop with non-cyclic incoming edge: incoming edge renders, self-loop pruned.
+  const root = new Board("Root", 80, 80);
+  root.add(92, { 5: 0, 13: 10, 14: 10, 197: 1 });
+  const selfLoop = new Board("Self", 40, 40);
+  selfLoop.paint(0, "22AA66");
+  selfLoop.add(92, { 5: 0, 197: 1 });
+  const incoming = new Movie(packBoards([root, selfLoop]));
+  assert.ok(!incoming.info.boards[0].warnings.includes("NestedArtboardCycle"));
+  assert.ok(incoming.info.boards[1].warnings.includes("NestedArtboardCycle"));
+  incoming.select(0);
+  const d0 = incoming.picture().draws;
+  assert.equal(d0.length, 1);
+  assert.equal(d0[0].transform.x, 10);
+  assert.equal(d0[0].transform.y, 10);
+  incoming.select(1);
+  assert.equal(incoming.picture().draws.length, 1);
 
   // Out of bounds
   const bad = new Board("Bad", 50, 50);

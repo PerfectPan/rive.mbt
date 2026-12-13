@@ -269,34 +269,58 @@ test "nesting depth limit holds for both top-down and bottom-up artboard orders"
 }
 
 ///|
-test "cycles, out-of-range references and exponential expansion fail before allocation" {
-  // Self cycle: board 0 -> board 0
+test "cyclic nested references are isolated with warning while out-of-range and exponential expansion fail" {
+  // Self cycle: board 0 -> board 0 (kept loadable, cyclic edge pruned with warning)
   let self_cycle : Array[Byte] = []
   riv_header(self_cycle)
   emit_artboard(self_cycle, 100.0, 100.0)
+  emit_rect(self_cycle, 0U, 10.0, 10.0, 20.0, 20.0, 0xffff0000U, 1U)
   emit_nested(self_cycle, 0U, 0U, 0.0, 0.0, 1.0, -1.0, false)
-  let self_err = try {
-    ignore(@player.load(Bytes::from_array(self_cycle)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
-  assert_true(self_err.contains("cycle"))
+  let self_movie = @player.load(Bytes::from_array(self_cycle))
+  assert_true(
+    self_movie.info.boards[0].warnings.contains("NestedArtboardCycle"),
+  )
+  assert_eq(self_movie.play(board=0).picture().draws.length(), 1)
 
-  // Mutual cycle: board 0 -> board 1 -> board 0
+  // Mutual cycle: board 0 -> board 1 -> board 0 (both edges pruned; own shapes survive)
   let mutual : Array[Byte] = []
   riv_header(mutual)
   emit_artboard(mutual, 100.0, 100.0)
   emit_nested(mutual, 0U, 1U, 0.0, 0.0, 1.0, -1.0, false)
   emit_artboard(mutual, 100.0, 100.0)
+  emit_rect(mutual, 0U, 15.0, 15.0, 20.0, 20.0, 0xff00ff00U, 1U)
   emit_nested(mutual, 0U, 0U, 0.0, 0.0, 1.0, -1.0, false)
-  let mutual_err = try {
-    ignore(@player.load(Bytes::from_array(mutual)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
-  assert_true(mutual_err.contains("cycle"))
+  let mutual_movie = @player.load(Bytes::from_array(mutual))
+  assert_true(
+    mutual_movie.info.boards[0].warnings.contains("NestedArtboardCycle"),
+  )
+  assert_true(
+    mutual_movie.info.boards[1].warnings.contains("NestedArtboardCycle"),
+  )
+  assert_eq(mutual_movie.play(board=0).picture().draws.length(), 0)
+  assert_eq(mutual_movie.play(board=1).picture().draws.length(), 1)
+
+  // Non-cyclic incoming edge into a self-looping board: board 0 -> board 1 -> board 1
+  // Edge 0 -> 1 is preserved so board 0 renders board 1's shape; 1 -> 1 is pruned.
+  let incoming : Array[Byte] = []
+  riv_header(incoming)
+  emit_artboard(incoming, 100.0, 100.0)
+  emit_nested(incoming, 0U, 1U, 10.0, 20.0, 1.0, -1.0, false)
+  emit_artboard(incoming, 50.0, 50.0)
+  emit_rect(incoming, 0U, 5.0, 5.0, 10.0, 10.0, 0xff0000ffU, 1U)
+  emit_nested(incoming, 0U, 1U, 0.0, 0.0, 1.0, -1.0, false)
+  let incoming_movie = @player.load(Bytes::from_array(incoming))
+  assert_true(
+    !incoming_movie.info.boards[0].warnings.contains("NestedArtboardCycle"),
+  )
+  assert_true(
+    incoming_movie.info.boards[1].warnings.contains("NestedArtboardCycle"),
+  )
+  let p0_draws = incoming_movie.play(board=0).picture().draws
+  assert_eq(p0_draws.length(), 1)
+  assert_eq(p0_draws[0].transform.x, 15.0)
+  assert_eq(p0_draws[0].transform.y, 25.0)
+  assert_eq(incoming_movie.play(board=1).picture().draws.length(), 1)
 
   // Out-of-range artboardId
   let oob : Array[Byte] = []
