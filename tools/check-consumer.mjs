@@ -1,0 +1,50 @@
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { load } from "../test/upstream/snapshot.mjs";
+
+// Use a separate workspace so the consumer cannot access private symbols.
+// Inject verified inputs only into this disposable module. This also avoids
+// target-specific filesystem bindings in the test source.
+const root = fileURLToPath(new URL("../", import.meta.url));
+const dir = mkdtempSync(join(tmpdir(), "rive-consumer-"));
+const client = join(dir, "client");
+const run = (cmd, args) => execFileSync(cmd, args, { cwd: dir, stdio: "inherit" });
+try {
+  symlinkSync(root, join(dir, "rive.mbt"), process.platform === "win32" ? "junction" : "dir");
+  mkdirSync(client);
+  writeFileSync(join(dir, "moon.work"), 'members = ["./rive.mbt", "./client"]\n');
+  writeFileSync(join(client, "moon.mod"), `name = "downstream/check"
+version = "0.0.1"
+import {
+  "PerfectPan/rive@0.1.0",
+}
+`);
+  writeFileSync(join(client, "moon.pkg"), `import {
+  "PerfectPan/rive",
+  "PerfectPan/rive/player",
+  "moonbitlang/core/encoding/hex",
+} for "test"
+`);
+  copyFileSync(join(root, "test/consumer_test.mbt"), join(client, "consumer_test.mbt"));
+  const files = {
+    radio: readFileSync(join(root, "examples/radio.riv")),
+    light_switch: load("light_switch.riv"),
+    solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
+    two_bone_ik: load("two_bone_ik.riv"),
+    solar_system: load("solar-system.riv"),
+  };
+  const data = Object.entries(files).map(([id, bytes]) =>
+    `///|\nlet ${id} : String = "${bytes.toString("hex")}"\n`
+  );
+  writeFileSync(join(client, "data_test.mbt"), data.join("\n"));
+  for (const target of ["js", "wasm-gc", "native"]) {
+    console.log("Downstream package on", target);
+    if (target === "native") run(process.execPath, [join(root, "tools/test-native.mjs"), "client"]);
+    else run("moon", ["test", "client", "--target", target]);
+  }
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}

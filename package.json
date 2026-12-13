@@ -14,7 +14,8 @@
     "test:upstream": "npm run fixtures && npm run build && node tools/check-upstream.mjs",
     "samples": "node tools/artboards/airship.mjs && node tools/artboards/orbit.mjs && node tools/artboards/signal.mjs && node tools/artboards/radio.mjs && node tools/artboards/koi.mjs",
     "test:corpus": "npm run fixtures && npm run build && node tools/check-corpus.mjs",
-    "verify": "moon fmt --check && npm test && moon test --target wasm-gc && npm run test:native && node tools/check-upstream.mjs && node tools/check-corpus.mjs"
+    "verify": "moon fmt --check && npm test && moon test --target wasm-gc && npm run test:native && node tools/check-upstream.mjs && node tools/check-corpus.mjs && node tools/check-consumer.mjs",
+    "test:consumer": "npm run fixtures && npm run samples && node tools/check-consumer.mjs"
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",

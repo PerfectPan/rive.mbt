@@ -8,4 +8,4 @@ if (process.platform === "darwin" && !env.SDKROOT) {
     encoding: "utf8",
   }).trim();
 }
-execFileSync("moon", ["test", "--target", "native"], { env, stdio: "inherit" });
+execFileSync("moon", ["test", ...process.argv.slice(2), "--target", "native"], { env, stdio: "inherit" });
