@@ -1,33 +1,56 @@
 # rive.mbt
 
-A MoonBit runtime for interactive Rive files. The reference suite pins a Rive commit so new behavior can be checked against the same inputs on every machine.
+用 MoonBit 读取 Rive 7.x 文件，驱动动画和状态机，输出可以交给不同渲染器的帧数据。核心只依赖 MoonBit 标准库。仓库附带一个离线的 Canvas 2D 播放器，可以查看骨骼、拖动时间线、编辑绑定值和观察交互事件。
 
-## Offline preview
+![同一帧的锦鲤，左侧为原画，右侧叠加了 18 节骨骼](docs/reference/koi.webp)
 
-Use MoonBit 1.0.0-rc2, Node.js 20 or later, and Git. From this directory, run
+## 打开离线预览
+
+安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本。已验证的编译器版本为 `1.0.0-rc2+ca74ebe6d`。
 
 ```sh
 npm ci --ignore-scripts
 npm run build
 ```
 
-Open `index.html` in a browser. Select a sample, drag a local `.riv` onto the page, or change a state machine input. The build generates the original [samples](tools/artboards/) locally. The preview runs offline and does not bundle the official player.
+双击生成的 `index.html`。页面、播放器和五个原创示例在一个文件里，无需启动服务器。拖入本地 `.riv` 即可打开，文件上限为 16 MiB。页面不上传文件，也不会自动下载字体或图片。遇到坏文件时保留此前能播放的画面。
 
-## Run the reference tests
+| 示例 | 可以试的操作 |
+| --- | --- |
+| [锦鲤游弋](tools/artboards/koi.mjs) | 打开「显示骨骼」，观察三条鱼的独立时钟、关节和尾鳍。切换到子画板可单独查看一条鱼。 |
+| [调频电台](tools/artboards/radio.mjs) | 拖动频率到 93 MHz。88 和 98 MHz 两个姿态各占 50%，指针随权重变化。 |
+| [飞艇巡航](tools/artboards/airship.mjs) | 点击飞艇，观察昼夜切换时飞行层的时钟仍在推进。 |
+| [环星轨道](tools/artboards/orbit.mjs) | 暂停后拖动时间轴，或用左右方向键逐帧检查轨道。 |
+| [脉冲开关](tools/artboards/signal.mjs) | 关闭自动触发，单击开关并观察过渡。 |
 
-With the same tools installed, run
+## 在 MoonBit 中使用
 
-```sh
-npm test
-npm run test:upstream
+仓库名为 `rive.mbt`，本地模块名为 `PerfectPan/rive`。开发时将本检出和调用项目放在同一个 `moon.work` 中，在调用项目的 `moon.mod` 声明 `"PerfectPan/rive@0.1.0"`，在 `moon.pkg` 导入 `"PerfectPan/rive/player"`。可直接参考[独立调用方测试](test/consumer_test.mbt)及其[工作区配置](tools/check-consumer.mjs)。
+
+以下示例接收构建生成的 `examples/radio.riv` 字节，把频率设置为 93 MHz，然后推进一帧。
+
+```moonbit
+fn tune(data : Bytes) -> @player.Picture raise {
+  let movie = @player.load(data)
+  let player = movie.play(board=0, machine=0)
+  player.input(0, 93.0)
+  player.advance(1.0 / 60.0)
+  player.picture()
+}
 ```
 
-The first run checks out the pinned upstream revision outside the repository and verifies the Git tree. Subsequent runs reuse the checkout offline. To reuse your own checkout of the pinned revision, set `RIVE_RUNTIME_DIR` to its root. You can also use the registered submodule.
+`picture.draws` 是有序绘制指令，`picture.bones` 给出关节和骨骼端点，`picture.contributions` 记录混合权重。完整接口见[运行时说明](docs/reference/runtime.md)。
+
+## 验证兼容性
 
 ```sh
-git submodule update --init --depth 1 vendor/rive-runtime
+npm run verify
 ```
 
-[The reference tests](test/fixtures.test.mjs) verify the upstream corpus and exercise the official runtime. These checks establish expected behavior independently from the MoonBit implementation.
+需要 Git 和本地 C 编译器。首次运行会在仓库外获取固定版本的 [Rive 参考实现](https://github.com/rive-app/rive-runtime/tree/d3a30b84d72cb40da768504f835a9514f287bc18)。也可运行 `git submodule update --init --depth 1 vendor/rive-runtime`，或通过 `RIVE_RUNTIME_DIR` 指定相同版本的检出。后续测试可离线复跑。
 
-The repository contains a Git reference to the upstream sources and test assets. Their licenses and artifacts stay with [Rive's runtime](https://github.com/rive-app/rive-runtime).
+- **导入测试**按官方 C++ 的结果核对 641 份文件，其中 640 份应载入，1 份应拒绝。还会比较画板名称、尺寸以及时间线和状态机名单。
+- **行为测试**在 JS、Wasm-GC 和 Native 上验证核心和独立调用方。另有 JS 宿主检查遍历每个有效画板、每条时间线和每个已支持的状态机，单列仍不支持的功能。
+- **像素测试**使用官方 Web 运行时作对照，检查 18 份上游文件中的 180 个采样帧。其他场景分别验证几何、事件、数据或像素。参考运行时只用于测试。
+
+文件能载入并不保证每项特效都能还原。当前不执行文件内脚本，部分列表、滚动、交互与文字特效仍有限制。浏览器的字体回退和排版也可能影响结果。查看[验证方法与范围](docs/development/verification.md)、[贡献指南](CONTRIBUTING.md)和[第三方声明](THIRD_PARTY_NOTICES.md)。
