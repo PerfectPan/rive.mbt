@@ -35,6 +35,10 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 如有差异，逐项查看 `_build/reports/native-unit_tests.json` 和 `_build/reports/native-web_scripting.json`，确认版本、编译选项和预期变化。生成器不会覆盖已审核的基准。原生读取器不渲染帧，也不验证脚本执行结果。
 
+## 状态机覆盖
+
+[尚不支持的状态机](../../test/upstream/unsupported-machines.json)按目录、文件、画板索引、状态机索引及原因逐条记录，索引从 0 开始。这份清单仅描述本实现的已知缺口。每项都要验证选择时返回错误。新增缺口、原因变化或清单过期都会导致检查失败。补齐一种交互时，先用原文件验证输入和画面变化，再删除对应条目。
+
 ## 验收范围
 
 - `npm test` 检查固定输入和参考端，运行 JS 目标的 MoonBit 测试、离线构建和 Node 集成测试。[行为用例](../../test/official.test.mjs)按上游断言检查时钟、骨骼、事件、绘制、布局和数据绑定。修改行为时先复现失败，再验证修复及相邻的无效输入。

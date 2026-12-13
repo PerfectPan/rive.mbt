@@ -62,6 +62,7 @@ function checkFrame(picture, clipCount) {
 }
 
 function inspect(doc) {
+  const unavailable = [];
   const boards = doc.info.boards;
   const warnings = new Set();
   let machines = 0, supportedMachines = 0, timelines = 0, frames = 0, firstDraws = 0;
@@ -94,6 +95,7 @@ function inspect(doc) {
     for (const [i, machine] of board.machines.entries()) {
       machines++;
       if (machine.unsupported) {
+        unavailable.push([index, i, machine.unsupported]);
         warnings.add("SM:" + machine.unsupported);
         assert.throws(() => doc.select(index, -1, i), /unsupported state machine/);
         assert.equal(doc.board, board);
@@ -105,7 +107,7 @@ function inspect(doc) {
   }
   return {
     status: "loaded", boards: boards.length, timelines, machines, supportedMachines,
-    frames, firstDraws, warnings: [...warnings].sort(),
+    frames, firstDraws, unavailable, warnings: [...warnings].sort(),
   };
 }
 
@@ -163,3 +165,11 @@ for (const suite of corpus()) {
 }
 writeFileSync(new URL("corpus.json", directory), JSON.stringify({ revision, results }, null, 2) + "\n");
 if (failures.length) throw Error(failures.join("\n"));
+
+// A rejection must not silently remove a machine from the playback tests.
+// The list records limitations of this player, separate from native validity.
+const known = JSON.parse(readFileSync(new URL("../test/upstream/unsupported-machines.json", import.meta.url)));
+const observed = results.flatMap(({ suite, rows }) =>
+  rows.flatMap((row) => (row.unavailable ?? []).map((reason) => [suite, row.file, ...reason]))
+);
+assert.deepEqual(observed, known, "Unexpected change in state machine availability");
