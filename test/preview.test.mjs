@@ -9,6 +9,7 @@ import {
   clientToBoard,
   collectViewModelFields,
   createPointerBridge,
+  formatDisplayNumber,
   hexAndAlphaToArgb,
 } from "../web/preview-logic.mjs";
 
@@ -201,4 +202,22 @@ test("uneditable view-model branches cannot exhaust the inspector's traversal bu
   };
   assert.deepEqual(collectViewModelFields(movie), []);
   assert.ok(inspected <= 64, "expanded " + inspected + " nested models");
+});
+
+test("formatDisplayNumber shows shortest float32 round-trip while preserving full double precision", () => {
+  // float32-quantized values from .riv files
+  for (const n of [1.1, 0.1, 0.2, -0.3, 12.34, 0.005, 1 / 3, 100, 0]) {
+    const f32 = Math.fround(n);
+    const formatted = formatDisplayNumber(f32);
+    assert.equal(Math.fround(Number(formatted)), f32, `round-trip failed for ${n}`);
+  }
+  assert.equal(formatDisplayNumber(Math.fround(1.1)), "1.1");
+  assert.equal(formatDisplayNumber(Math.fround(0.1)), "0.1");
+  assert.equal(formatDisplayNumber(Math.fround(-0.3)), "-0.3");
+  assert.equal(formatDisplayNumber(-0), "0");
+
+  // User-entered double precision values that are not float32 must keep full precision
+  assert.equal(formatDisplayNumber(1.123456789012), "1.123456789012");
+  assert.equal(formatDisplayNumber(3.141592653589793), "3.141592653589793");
+  assert.equal(formatDisplayNumber(0.000123456789), "0.000123456789");
 });

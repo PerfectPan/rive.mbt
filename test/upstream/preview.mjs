@@ -10,6 +10,7 @@ import {
   argbToHexAndAlpha,
   collectViewModelFields,
   createPointerBridge,
+  formatDisplayNumber,
   hexAndAlphaToArgb,
 } from "../../web/preview-logic.mjs";
 
@@ -23,6 +24,9 @@ export async function verify(load) {
     const numField = fields.find((f) => f.path === "formula_input" && f.kind === "number");
     assert.ok(numField, "Expected formula_input number field");
     const initial = movie.vmGet("formula_input").number;
+    assert.equal(initial, Math.fround(1.1));
+    assert.equal(formatDisplayNumber(initial), "1.1");
+    assert.equal(Math.fround(Number(formatDisplayNumber(initial))), initial);
     assert.equal(applyViewModelEdit(movie, "number", "formula_input", 42.5), true);
     movie.picture(0);
     assert.ok(Math.abs(movie.vmGet("formula_input").number - 42.5) < 1e-4);

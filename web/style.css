@@ -136,7 +136,7 @@ select:disabled+svg {display:none}
 #bindings {display:grid;gap:8px;max-height:220px;overflow-y:auto}
 .vm-row {display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:32px;min-width:0}
 .vm-row label {font-size:12px;color:#53586c;min-width:0;overflow-wrap:anywhere;flex:1}
-.vm-row input[type=number] {width:92px;max-width:52%;border-radius:6px;padding:4px 7px;border:1px solid var(--edge);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.vm-row input[type=number] {width:min(124px,48%);min-width:0;flex-shrink:0;border-radius:6px;padding:4px 7px;border:1px solid var(--edge);font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
 .vm-row input[type=text] {width:56%;min-width:0;border-radius:6px;padding:4px 8px;border:1px solid var(--edge);font-size:13px}
 .vm-row select {width:56%;min-width:0;font-size:12px;padding:5px 24px 5px 8px}
 .vm-row .dropdown {width:56%;min-width:0}

@@ -7,6 +7,22 @@ const EDITABLE_VM_KINDS = new Set([
   "trigger",
 ]);
 
+// Show a compact decimal only if a float32 read recovers the same stored value.
+export function formatDisplayNumber(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return String(value);
+  if (n === 0) return "0";
+  const raw = String(n);
+  if (Math.fround(n) !== n) return raw;
+  for (let p = 1; p <= 9; p++) {
+    const candidate = String(Number(n.toPrecision(p)));
+    if (Math.fround(Number(candidate)) === n) {
+      return candidate.length < raw.length ? candidate : raw;
+    }
+  }
+  return raw;
+}
+
 export function argbToHexAndAlpha(argb) {
   const u = (Number(argb) >>> 0);
   const alpha = (u >>> 24) & 0xff;

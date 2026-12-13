@@ -7,6 +7,7 @@ import {
   argbToHexAndAlpha,
   collectViewModelFields,
   createPointerBridge,
+  formatDisplayNumber,
   hexAndAlphaToArgb,
 } from "./preview-logic.mjs";
 import koi from "../examples/koi.riv";
@@ -264,7 +265,7 @@ function buildBindings() {
       input.type = "number";
       input.step = "any";
       input.id = cid;
-      input.value = String(field.value?.number ?? 0);
+      input.value = formatDisplayNumber(field.value?.number ?? 0);
       input.addEventListener("input", guard(() => {
         if (input.value === "" || !Number.isFinite(input.valueAsNumber)) return;
         applyBindingChange("number", field.path, input.valueAsNumber);
@@ -373,7 +374,7 @@ function syncBindings(force = false) {
     }
     if (!val) continue;
     if (field.kind === "number") {
-      const next = String(val.number ?? 0);
+      const next = formatDisplayNumber(val.number ?? 0);
       if (control.value !== next) control.value = next;
     } else if (field.kind === "string") {
       const next = String(val.text ?? "");
