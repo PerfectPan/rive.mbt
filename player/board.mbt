@@ -94,6 +94,7 @@ fn board_from(
   let machines : Array[Machine] = []
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
+  let mut has_solo = false
   let mut components = true
   let mut reading_machine = false
   for obj in records {
@@ -119,6 +120,8 @@ fn board_from(
       objects.push(obj)
       if obj.kind == 40 || obj.kind == 41 {
         bone_ids.push(objects.length() - 1)
+      } else if obj.kind == 147 {
+        has_solo = true
       }
       match obj.kind {
         3 | 100 => {
@@ -190,8 +193,10 @@ fn board_from(
         | 137
         | 138
         | 144
+        | 147
         | 163
         | 164
+        | 165
         | 407
         | 409
         | 420
@@ -269,6 +274,7 @@ fn board_from(
     text_overrides: {},
     constraints,
     bone_ids,
+    has_solo,
   }
   let width = frame.num(0, 7, 0)
   let height = frame.num(0, 8, 0)

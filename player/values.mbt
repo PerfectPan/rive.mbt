@@ -6,6 +6,7 @@ priv struct Frame {
   text_overrides : Map[Int32, String]
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
+  has_solo : Bool
 }
 
 ///|

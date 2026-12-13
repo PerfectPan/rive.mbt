@@ -1069,6 +1069,7 @@ fn Frame::hit_shape(
   inherited_masks : Array[ClipPath],
   overrides : Map[Int32, Matrix],
   world_pt : Point,
+  collapsed : Array[Bool],
 ) -> Bool {
   let (local_world, _) = f.world_with(id, identity(), overrides)
   let draw_transform = content_transform.concat(local_world)
@@ -1077,6 +1078,7 @@ fn Frame::hit_shape(
     identity(),
     local_world.invert_or_identity(),
     overrides,
+    collapsed,
   )
   if paths.is_empty() {
     return false
@@ -1248,7 +1250,8 @@ fn dispatch_pointer_artboard(
   if !is_root && frame.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
-  let overrides = frame.solve_constraints()
+  let collapsed = frame.compute_collapsed()
+  let overrides = frame.solve_constraints(collapsed~)
   let listener_targets = collect_pointer_targets(machine)
   let hit_targets : Set[Int32] = Set([])
   let mut any_hit = false
@@ -1257,6 +1260,9 @@ fn dispatch_pointer_artboard(
   let drawables = frame.ordered_drawables(board.order)
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
+    if is_collapsed(collapsed, id) {
+      continue
+    }
     let kind = frame.objects[id].kind
     if (int_field(frame.objects[id], 129, 0) & 1) != 0 {
       continue
@@ -1264,7 +1270,7 @@ fn dispatch_pointer_artboard(
     if kind == 3 {
       if action_kind != 1 &&
         frame.hit_shape(
-          id, content_transform, effective_masks, overrides, world_pt,
+          id, content_transform, effective_masks, overrides, world_pt, collapsed,
         ) {
         any_hit = true
         record_hit_ancestors(frame, id, listener_targets, hit_targets)

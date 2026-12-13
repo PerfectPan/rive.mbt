@@ -528,8 +528,9 @@ test("invalid constraint inputs, cycles, singular parents and FollowPathConstrai
   // Mutual cycle between n1 and n2
   b.add(87, { 5: n1.id, 173: n2.id });
   b.add(89, { 5: n2.id, 173: n1.id });
-  // Unsupported FollowPathConstraint still warns
+  // Missing required target on FollowPathConstraint and unsupported ListFollowPathConstraint warn safely.
   b.add(165, { 5: n2.id });
+  b.add(625, { 5: n2.id });
 
   const m = new Movie(bytesOf(b));
   const w = m.info.boards[0].warnings;
@@ -539,6 +540,7 @@ test("invalid constraint inputs, cycles, singular parents and FollowPathConstrai
   assert.ok(w.includes("TranslationConstraint"));
   assert.ok(w.includes("RotationConstraint"));
   assert.ok(w.includes("FollowPathConstraint"));
+  assert.ok(w.includes("ListFollowPathConstraint"));
 
   m.select();
   const pic = m.picture();

@@ -486,7 +486,7 @@ priv struct ConstraintStep {
 ///|
 fn is_supported_constraint(kind : Int32) -> Bool {
   match kind {
-    81 | 82 | 83 | 87 | 88 | 89 => true
+    81 | 82 | 83 | 87 | 88 | 89 | 165 => true
     _ => false
   }
 }
@@ -494,7 +494,7 @@ fn is_supported_constraint(kind : Int32) -> Bool {
 ///|
 fn constraint_requires_target(kind : Int32) -> Bool {
   match kind {
-    81 | 82 | 83 => true
+    81 | 82 | 83 | 165 => true
     _ => false
   }
 }
@@ -612,6 +612,19 @@ fn build_constraints(
   })
   let dependents : Array[Array[Int32]] = Array::makei(n, fn(_) { [] })
   let indegree : Array[Int32] = Array::make(n, 0)
+  let bone_ik_tips : Map[Int32, Array[Int32]] = Map([])
+  for u in 1..<n {
+    for spec in by_owner[u] {
+      if spec.kind == 81 {
+        for b in spec.bones {
+          match bone_ik_tips.get(b) {
+            Some(tips) => if !tips.contains(u) { tips.push(u) }
+            None => bone_ik_tips[b] = [u]
+          }
+        }
+      }
+    }
+  }
   for u in 1..<n {
     if !is_node[u] {
       continue
@@ -623,6 +636,52 @@ fn build_constraints(
     for spec in by_owner[u] {
       if spec.target > 0 && is_node[spec.target] {
         add_dep_edge(dependents, indegree, spec.target, u)
+      }
+      if spec.kind == 165 && spec.target > 0 {
+        add_follow_path_deps(
+          objects,
+          children,
+          spec.target,
+          u,
+          is_node,
+          dependents,
+          indegree,
+        )
+        // Ensure skinned target paths wait for any IK tip influencing their bones.
+        let q : Array[Int32] = [spec.target]
+        let mut qh = 0
+        while qh < q.length() {
+          let cur = q[qh]
+          qh += 1
+          let ck = objects[cur].kind
+          if ck == 16 {
+            for sub in children[cur] {
+              if objects[sub].kind == 43 {
+                for t in children[sub] {
+                  if objects[t].kind == 44 {
+                    let bid = int_field(objects[t], 95, -1)
+                    if bone_ik_tips.get(bid) is Some(tips) {
+                      for tip in tips {
+                        add_dep_edge(dependents, indegree, tip, u)
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          } else if ck == 3 || ck == 2 || ck == 40 || ck == 41 || ck == 147 {
+            for sub in children[cur] {
+              let sk = objects[sub].kind
+              if is_path_kind(sk) ||
+                sk == 2 ||
+                sk == 40 ||
+                sk == 41 ||
+                sk == 147 {
+                q.push(sub)
+              }
+            }
+          }
+        }
       }
       if spec.kind == 81 && spec.bones.length() > 1 {
         let last = spec.bones.length() - 1
@@ -687,21 +746,33 @@ fn build_constraints(
 ///|
 /// Solve all valid constraints in precomputed topological order into a fresh
 /// world-transform map (artboard content space) without mutating `f.pose`.
+/// Collapsed owners and constraints targeting collapsed components are skipped.
 fn Frame::solve_constraints(
   f : Frame,
+  collapsed? : Array[Bool],
   worlds~ : Map[Int32, Matrix] = Map([]),
 ) -> Map[Int32, Matrix] {
+  let col = match collapsed {
+    Some(c) => c
+    None => f.compute_collapsed()
+  }
   if f.constraints.is_empty() {
     return worlds
   }
   for step in f.constraints {
     let owner = step.owner
+    if is_collapsed(col, owner) {
+      continue
+    }
     if !worlds.contains(owner) {
       worlds[owner] = parent_world_of(f, owner, worlds).concat(
         f.transform(owner),
       )
     }
     for spec in step.constraints {
+      if spec.target > 0 && is_collapsed(col, spec.target) {
+        continue
+      }
       match spec.kind {
         81 => apply_ik_constraint(f, spec.id, spec.target, spec.bones, worlds)
         82 => apply_distance_constraint(f, spec.id, owner, spec.target, worlds)
@@ -710,6 +781,15 @@ fn Frame::solve_constraints(
           apply_translation_constraint(f, spec.id, owner, spec.target, worlds)
         88 => apply_scale_constraint(f, spec.id, owner, spec.target, worlds)
         89 => apply_rotation_constraint(f, spec.id, owner, spec.target, worlds)
+        165 =>
+          apply_follow_path_constraint(
+            f,
+            spec.id,
+            owner,
+            spec.target,
+            worlds,
+            col,
+          )
         _ => ()
       }
     }

@@ -9,7 +9,7 @@ fn is_bone(kind : Int32) -> Bool {
 ///|
 fn is_transform_target(kind : Int32) -> Bool {
   match kind {
-    2 | 3 | 4 | 7 | 8 | 16 | 40 | 41 | 51 | 52 | 92 => true
+    2 | 3 | 4 | 7 | 8 | 16 | 40 | 41 | 51 | 52 | 92 | 147 => true
     _ => false
   }
 }

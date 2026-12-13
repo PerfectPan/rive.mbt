@@ -8,6 +8,7 @@ import { verify as text } from "./upstream/text.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
 import { verify as layout } from "./upstream/layout.mjs";
+import { verify as path } from "./upstream/path.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -18,3 +19,4 @@ test("official fixtures: embedded images, external overrides and skinned meshes"
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));
 test("official fixtures: row, column, wrapping, alignment and nested layout grids", () => layout(load));
+test("official fixtures: path following and solo visibility", () => path(load));

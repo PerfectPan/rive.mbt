@@ -61,12 +61,16 @@ fn Frame::collect_bones(
   content_transform : Matrix,
   board_alpha : Double,
   overrides : Map[Int32, Matrix],
+  collapsed : Array[Bool],
   out : Array[Bone],
 ) -> Unit {
   if f.bone_ids.is_empty() {
     return
   }
   for bone_id in f.bone_ids {
+    if is_collapsed(collapsed, bone_id) {
+      continue
+    }
     let (bone_world, bone_alpha) = f.world_with(
       bone_id, content_transform, overrides,
     )
@@ -201,10 +205,14 @@ fn Frame::collect_outline(
   shape_to_target : Matrix,
   world_to_target : Matrix,
   overrides : Map[Int32, Matrix],
+  collapsed : Array[Bool],
   paths : Array[Contour],
   path_sizes? : Map[Int32, (Double, Double)],
 ) -> Unit {
   for child in f.children[id] {
+    if is_collapsed(collapsed, child) {
+      continue
+    }
     let kind = f.objects[child].kind
     match kind {
       16 =>
@@ -238,9 +246,9 @@ fn Frame::collect_outline(
           paths.push(contour(vertices, true, child_m))
         }
       }
-      // Paths may sit inside a Node or Bone grouped under a Shape; never
+      // Paths may sit inside a Node, Bone or Solo grouped under a Shape; never
       // cross into a nested Shape, which renders its own geometry.
-      2 | 40 | 41 =>
+      2 | 40 | 41 | 147 =>
         if id != 0 {
           let next_shape_to_target = match overrides.get(child) {
             Some(w) => world_to_target.concat(w)
@@ -251,6 +259,7 @@ fn Frame::collect_outline(
             next_shape_to_target,
             world_to_target,
             overrides,
+            collapsed,
             paths,
             path_sizes?,
           )
@@ -270,6 +279,7 @@ fn Frame::outline(
   shape_to_target : Matrix,
   world_to_target : Matrix,
   overrides : Map[Int32, Matrix],
+  collapsed : Array[Bool],
   path_sizes? : Map[Int32, (Double, Double)],
 ) -> Array[Contour] {
   let paths : Array[Contour] = []
@@ -278,6 +288,7 @@ fn Frame::outline(
     shape_to_target,
     world_to_target,
     overrides,
+    collapsed,
     paths,
     path_sizes?,
   )
@@ -325,6 +336,7 @@ fn Frame::draw_with(
   inherited_masks : Array[ClipPath],
   is_root : Bool,
   overrides : Map[Int32, Matrix],
+  collapsed : Array[Bool],
   path_sizes? : Map[Int32, (Double, Double)],
 ) -> Draw? {
   let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
@@ -338,6 +350,7 @@ fn Frame::draw_with(
     identity(),
     local_world.invert_or_identity(),
     overrides,
+    collapsed,
     path_sizes?,
   )
   if paths.is_empty() {
@@ -350,6 +363,9 @@ fn Frame::draw_with(
     inherited_masks.copy()
   }
   for child in f.children[id] {
+    if is_collapsed(collapsed, child) {
+      continue
+    }
     match f.objects[child].kind {
       20 | 24 =>
         if f.paint(child, id, paths) is Some(paint) {

@@ -188,8 +188,9 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   self.frame.pose.clear()
   self.evaluate(None)
   let settle = self.machine is Some(_)
+  let collapsed = self.frame.compute_collapsed()
   for inst in self.nested {
-    inst.seek(self.frame, seconds, settle)
+    inst.seek(self.frame, seconds, settle, collapsed)
   }
 }
 
@@ -378,7 +379,11 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   }
   if tick is Some(dt) {
     let settle = self.machine is Some(_)
+    let collapsed = self.frame.compute_collapsed()
     for inst in self.nested {
+      if is_collapsed(collapsed, inst.spec.id) {
+        continue
+      }
       let child_bubble = inst.advance(self.frame, "", dt, settle, emit_queue)
       if !child_bubble.is_empty() {
         if self.machine is Some(m) && emit_queue is Some(q) {
@@ -457,7 +462,11 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
             bubble_out,
           ),
         )
+        let settled_collapsed = self.frame.compute_collapsed()
         for inst in self.nested {
+          if is_collapsed(settled_collapsed, inst.spec.id) {
+            continue
+          }
           let settled_bubble = inst.settle(self.frame, "", Some(q))
           if !settled_bubble.is_empty() {
             if notify_event_listeners(
@@ -541,6 +550,9 @@ pub fn Player::picture(self : Player) -> Picture {
 /// supplies a hit-tested component ID and Rive's pointer event code
 /// (enter=0, exit=1, down=2, up=3, move=4, click=6).
 pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
+  if is_collapsed(self.frame.compute_collapsed(), target) {
+    return false
+  }
   guard self.machine is Some(m) else { return false }
   if self.in_tick {
     return false

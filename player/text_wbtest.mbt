@@ -29,6 +29,7 @@ fn txt_frame(objects : Array[@rive.RivObject]) -> Frame {
     text_overrides: {},
     constraints: [],
     bone_ids: [],
+    has_solo: false,
   }
 }
 

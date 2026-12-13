@@ -832,7 +832,11 @@ fn NestedInstance::settle(
       }
     }
   }
+  let own_collapsed = self.frame.compute_collapsed()
   for child in self.nested {
+    if is_collapsed(own_collapsed, child.spec.id) {
+      continue
+    }
     let child_bubble = child.settle(self.frame, my_path, queue)
     if !child_bubble.is_empty() {
       if active_sm is Some(sm) && queue is Some(q) {
@@ -933,7 +937,11 @@ fn NestedInstance::advance(
         Inactive => ()
       }
     }
+    let own_collapsed = self.frame.compute_collapsed()
     for child in self.nested {
+      if is_collapsed(own_collapsed, child.spec.id) {
+        continue
+      }
       let child_bubble = child.advance(
         self.frame,
         my_path,
@@ -1021,8 +1029,12 @@ fn NestedInstance::seek(
   parent_frame : Frame,
   seconds : Double,
   settle : Bool,
+  parent_collapsed : Array[Bool],
 ) -> Unit {
   self.reset()
+  if is_collapsed(parent_collapsed, self.spec.id) {
+    return
+  }
   let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
   if is_paused {
     return
@@ -1110,8 +1122,9 @@ fn NestedInstance::seek(
         Inactive => ()
       }
     }
+    let own_collapsed = self.frame.compute_collapsed()
     for child in self.nested {
-      child.seek(self.frame, local_sec, has_machine)
+      child.seek(self.frame, local_sec, has_machine, own_collapsed)
     }
   }
   if settle {
@@ -1277,12 +1290,17 @@ fn display_artboard(
     parent_transform
   }
   let layout = f.solve_layout(w, h, nested, nested_by_id)
-  let overrides = f.solve_constraints(worlds=layout.transforms)
-  f.collect_bones(content_transform, board_alpha, overrides, bones_out)
+  let collapsed = f.compute_collapsed()
+  let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
+  f.collect_bones(
+    content_transform, board_alpha, overrides, collapsed, bones_out,
+  )
   if !layout.boxes.is_empty() {
     for id in 1..<f.objects.length() {
       let k = f.objects[id].kind
-      if (k == 409 || k == 452) && !layout.hidden.contains(id) {
+      if (k == 409 || k == 452) &&
+        !layout.hidden.contains(id) &&
+        !is_collapsed(collapsed, id) {
         if layout.boxes.get(id) is Some((_, _, bw, bh)) {
           let (world_m, _) = f.world_with(id, content_transform, overrides)
           layouts_out.push({
@@ -1311,14 +1329,16 @@ fn display_artboard(
     )
   } else {
     f.draw_with(
-      0, bg_transform, board_alpha, effective_masks, is_root, overrides,
+      0, bg_transform, board_alpha, effective_masks, is_root, overrides, collapsed,
     )
   }
   if bg_draw is Some(bg) {
     out.push(bg)
   }
   for id in f.ordered_drawables(order) {
-    if layout.hidden.contains(id) || (int_field(f.objects[id], 129, 0) & 1) != 0 {
+    if is_collapsed(collapsed, id) ||
+      layout.hidden.contains(id) ||
+      (int_field(f.objects[id], 129, 0) & 1) != 0 {
       continue
     }
     let masks = f.layout_masks(
@@ -1333,6 +1353,7 @@ fn display_artboard(
           masks,
           is_root,
           overrides,
+          collapsed,
           path_sizes=layout.path_sizes,
         )
       100 =>

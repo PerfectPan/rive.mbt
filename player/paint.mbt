@@ -34,7 +34,7 @@ fn is_drawable_kind(kind : Int32) -> Bool {
 ///|
 fn is_clip_source_kind(kind : Int32) -> Bool {
   match kind {
-    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 409 | 451 | 452 => true
+    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 => true
     _ => false
   }
 }
@@ -357,8 +357,11 @@ fn Frame::collect_clip_source(
   offset : Matrix,
   overrides : Map[Int32, Matrix],
   out : Array[Contour],
+  collapsed : Array[Bool],
 ) -> Unit {
-  if source_id <= 0 || source_id >= f.objects.length() {
+  if is_collapsed(collapsed, source_id) ||
+    source_id <= 0 ||
+    source_id >= f.objects.length() {
     return
   }
   let kind = f.objects[source_id].kind
@@ -370,6 +373,7 @@ fn Frame::collect_clip_source(
       identity(),
       local_world.invert_or_identity(),
       overrides,
+      collapsed,
     )
     // If the source shape has Fill(s) with TrimPath effects, trim in shape space
     // then map to root artboard space (matching ClippingShape::addFillPaths).
@@ -416,14 +420,14 @@ fn Frame::collect_clip_source(
       }
     }
     if !has_fill || needs_raw || !added_effected {
-      for c in f.outline(source_id, matrix, offset, overrides) {
+      for c in f.outline(source_id, matrix, offset, overrides, collapsed) {
         out.push(c)
       }
     }
   }
   for child in f.children[source_id] {
     if is_clip_source_kind(f.objects[child].kind) {
-      f.collect_clip_source(child, offset, overrides, out)
+      f.collect_clip_source(child, offset, overrides, out, collapsed)
     }
   }
 }
@@ -465,7 +469,13 @@ fn Frame::ancestor_masks(
         f.objects.get(source) is Some(src_obj) &&
         is_clip_source_kind(src_obj.kind) {
         let paths : Array[Contour] = []
-        f.collect_clip_source(source, offset, overrides, paths)
+        f.collect_clip_source(
+          source,
+          offset,
+          overrides,
+          paths,
+          f.compute_collapsed(),
+        )
         masks.push({ paths, evenodd: f.num(child, 93, 0) == 1, })
       }
     }

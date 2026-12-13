@@ -24,9 +24,12 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
     []
   })
   let bone_ids : Array[Int32] = []
+  let mut has_solo = false
   for i in 1..<objects.length() {
     if objects[i].kind == 40 || objects[i].kind == 41 {
       bone_ids.push(i)
+    } else if objects[i].kind == 147 {
+      has_solo = true
     }
     let parent = int_field(objects[i], 5, 0)
     if parent >= 0 && parent < objects.length() {
@@ -35,7 +38,15 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
   }
   let warnings : Set[String] = Set([])
   let constraints = build_constraints(objects, children, warnings)
-  { objects, children, pose: {}, text_overrides: {}, constraints, bone_ids, }
+  {
+    objects,
+    children,
+    pose: {},
+    text_overrides: {},
+    constraints,
+    bone_ids,
+    has_solo,
+  }
 }
 
 ///|
@@ -276,7 +287,7 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   rig_near(vs[2].outgoing.y, 20.0, 1.0e-6)
 
   // Draw cancels Shape's (50, 40) transform so draw.transform * local_pt lands back at world (20, 5).
-  let draw = f.draw_with(5, identity(), 1.0, [], true, {}).unwrap()
+  let draw = f.draw_with(5, identity(), 1.0, [], true, {}, []).unwrap()
   let start = draw.paths[0].segments[0]
   let world_start = draw.transform.apply(pt(start[0], start[1]))
   rig_near(world_start.x, 20.0, 1.0e-6)
@@ -757,15 +768,18 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   let (w_mixed, _) = mixed.frame.world_with(1, identity(), ov_mixed)
   rig_near(w_mixed.decompose().rotation, 0.5, 1.0e-5)
 
+  // Missing required target on FollowPathConstraint warns; unsupported ListFollowPathConstraint (625) also warns.
   let with_follow = board_from(
     [
       rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
       rig_obj(2, [(5, @rive.Uint(0U))]),
       rig_obj(165, [(5, @rive.Uint(1U))]),
+      rig_obj(625, [(5, @rive.Uint(1U))]),
     ],
     [],
   )
   assert_true(with_follow.info.warnings.contains("FollowPathConstraint"))
+  assert_true(with_follow.info.warnings.contains("ListFollowPathConstraint"))
 
   // 6) Mutual inter-IK cycle (IK A targets under B, IK B targets under A) -> warns and skips both.
   let mutual = board_from(
