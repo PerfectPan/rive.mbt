@@ -1,0 +1,265 @@
+///|
+#derive(ToJson)
+pub struct TrackInfo {
+  target : Int32
+  property : Int32
+  label : String
+  frames : Array[Int32]
+}
+
+///|
+#derive(ToJson)
+pub struct TimelineInfo {
+  name : String
+  fps : Int32
+  duration : Int32
+  loop_mode : Int32
+  tracks : Array[TrackInfo]
+}
+
+///|
+#derive(ToJson)
+pub struct MachineInfo {
+  name : String
+  layers : Int32
+  inputs : Array[InputInfo]
+  listeners : Array[Listener]
+  unsupported : String
+}
+
+///|
+#derive(ToJson)
+pub struct BoardInfo {
+  name : String
+  width : Double
+  height : Double
+  components : Int32
+  shapes : Int32
+  timelines : Array[TimelineInfo]
+  machines : Array[MachineInfo]
+  warnings : Array[String]
+}
+
+///|
+priv struct Board {
+  frame : Frame
+  clips : Array[@rive.Clip]
+  machines : Array[Machine]
+  info : BoardInfo
+}
+
+///|
+#derive(ToJson)
+pub struct Info {
+  version : String
+  objects : Int32
+  boards : Array[BoardInfo]
+}
+
+///|
+/// Parsed artboards are immutable during playback. Each player owns its input
+/// values, clock and pose so multiple views can use one source file.
+pub struct Movie {
+  priv boards : Array[Board]
+  info : Info
+}
+
+///|
+fn board_from(
+  records : Array[@rive.RivObject],
+  clips : Array[@rive.Clip],
+) -> Board raise {
+  let objects : Array[@rive.RivObject] = []
+  let machines : Array[Machine] = []
+  let warnings : Set[String] = Set([])
+  let mut shape_count = 0
+  let mut components = true
+  let mut reading_machine = false
+  for obj in records {
+    if obj.kind == 53 {
+      components = false
+      reading_machine = true
+      machines.push(Machine::new(obj))
+    } else if obj.kind == 31 {
+      components = false
+      reading_machine = false
+    } else if reading_machine {
+      let machine = machines[machines.length() - 1]
+      if machine.unsupported.is_empty() {
+        machine.read(obj)
+      }
+    } else if components {
+      objects.push(obj)
+      match obj.kind {
+        3 => {
+          shape_count += 1
+          let blend = int_field(obj, 23, 3)
+          if blend != 3 && blend != 12 && (blend < 14 || blend > 28) {
+            warnings.insert("BlendMode")
+          }
+        }
+        1
+        | 2
+        | 4
+        | 5
+        | 6
+        | 7
+        | 8
+        | 16
+        | 17
+        | 18
+        | 19
+        | 20
+        | 22
+        | 24
+        | 28
+        | 34
+        | 35
+        | 42
+        | 51
+        | 52
+        | 138
+        | 163
+        | 420 => ()
+        v => {
+          let kind = @rive.type_name(v)
+          warnings.insert(
+            if kind == "" {
+              "Type " + v.to_string()
+            } else {
+              kind
+            },
+          )
+        }
+      }
+    }
+  }
+  guard !objects.is_empty() && objects.length() <= 20000 else {
+    fail("invalid component count")
+  }
+  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
+    []
+  })
+  for i in 1..<objects.length() {
+    let parent = int_field(objects[i], 5, 0)
+    guard parent < objects.length() else { fail("missing parent component") }
+    if objects[i].kind == 42 {
+      let source = int_field(objects[i], 92, -1)
+      if objects[parent].kind != 3 ||
+        !(objects.get(source) is Some(s) && s.kind == 3) {
+        warnings.insert("GroupClip")
+      }
+    }
+    children[parent].push(i)
+    // Parents may appear later in a .riv stream. Validate the entire chain
+    // once, including cycles, before any frame walks it.
+    let mut at = parent
+    let mut depth = 0
+    while at > 0 {
+      guard at < objects.length() && depth < 96 && at != i else {
+        fail("invalid component ancestry")
+      }
+      at = int_field(objects[at], 5, 0)
+      depth += 1
+    }
+  }
+  let frame : Frame = { objects, children, pose: {}, }
+  let width = frame.num(0, 7, 0)
+  let height = frame.num(0, 8, 0)
+  guard width > 0 && height > 0 && width <= 65536 && height <= 65536 else {
+    fail("invalid artboard size")
+  }
+  for m in machines {
+    m.validate(clips.length())
+    if m.unsupported_listener {
+      warnings.insert("Listener")
+    }
+  }
+  let timelines : Array[TimelineInfo] = []
+  for c in clips {
+    guard c.fps > 0 && c.fps <= 10000 && c.duration >= 0 else {
+      fail("invalid animation clock")
+    }
+    let tracks : Array[TrackInfo] = []
+    for track in c.tracks {
+      guard objects.get(track.target) is Some(target) else {
+        fail("invalid animation target")
+      }
+      let name = text(target, 4)
+      let label = (if name == "" { @rive.type_name(target.kind) } else { name }) +
+        " · " +
+        @rive.property_name(track.property)
+      tracks.push({
+        target: track.target,
+        property: track.property,
+        label,
+        frames: track.keys.map(k => k.frame),
+      })
+    }
+    timelines.push({
+      name: c.name,
+      fps: c.fps,
+      duration: c.duration,
+      loop_mode: c.loop_mode,
+      tracks,
+    })
+  }
+  let info : BoardInfo = {
+    name: text(objects[0], 4),
+    width,
+    height,
+    components: objects.length(),
+    shapes: shape_count,
+    timelines,
+    machines: machines.map(m => {
+      (
+        {
+          name: m.name,
+          layers: m.layers.length(),
+          inputs: m.inputs,
+          listeners: m.listeners,
+          unsupported: m.unsupported,
+        } : MachineInfo)
+    }),
+    warnings: warnings.to_array(),
+  }
+  { frame, clips, machines, info, }
+}
+
+///|
+/// Load standard .riv bytes without executing scripts or resolving external assets.
+pub fn load(data : Bytes) -> Movie raise {
+  guard data.length() <= 8388608 else { fail("maximum file size is 8 MiB") }
+  let source = @rive.decode(data)
+  let groups : Array[Array[@rive.RivObject]] = []
+  for obj in source.objects {
+    if obj.kind == 1 {
+      groups.push([])
+    }
+    if groups.last() is Some(records) {
+      records.push(obj)
+    }
+  }
+  guard !groups.is_empty() && groups.length() <= 128 else {
+    fail("invalid artboard count")
+  }
+  let all : Array[Array[@rive.Clip]] = Array::makei(groups.length(), fn(_) {
+    []
+  })
+  for c in @rive.animations(source) {
+    guard all.get(c.artboard) is Some(clips) else {
+      fail("invalid artboard reference")
+    }
+    clips.push(c)
+  }
+  let boards : Array[Board] = []
+  for i, records in groups {
+    boards.push(board_from(records, all[i]))
+  }
+  let info : Info = {
+    version: source.major.to_string() + "." + source.minor.to_string(),
+    objects: source.objects.length(),
+    boards: boards.map(b => b.info),
+  }
+  { boards, info, }
+}

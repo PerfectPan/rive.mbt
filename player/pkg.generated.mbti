@@ -1,0 +1,151 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "PerfectPan/rive/player"
+
+import {
+  "moonbitlang/core/json",
+}
+
+// Values
+pub fn load(Bytes) -> Movie raise
+
+// Errors
+
+// Types and methods
+#derive(@json.ToJson)
+pub struct BoardInfo {
+  name : String
+  width : Double
+  height : Double
+  components : Int32
+  shapes : Int32
+  timelines : Array[TimelineInfo]
+  machines : Array[MachineInfo]
+  warnings : Array[String]
+}
+
+#derive(@json.ToJson)
+pub struct ClipPath {
+  paths : Array[Contour]
+  evenodd : Bool
+}
+
+#derive(@json.ToJson)
+pub struct Contour {
+  segments : Array[Array[Double]]
+  closed : Bool
+}
+
+#derive(@json.ToJson)
+pub struct Draw {
+  masks : Array[ClipPath]
+  id : Int32
+  transform : Matrix
+  opacity : Double
+  paths : Array[Contour]
+  paints : Array[Paint]
+}
+
+#derive(@json.ToJson)
+pub struct Info {
+  version : String
+  objects : Int32
+  boards : Array[BoardInfo]
+}
+
+#derive(@json.ToJson)
+pub struct InputInfo {
+  name : String
+  kind : String
+  initial : Double
+}
+
+#derive(@json.ToJson)
+pub struct Listener {
+  target : Int32
+  event : Int32
+  input : Int32
+  action : Int32
+  value : Double
+}
+
+#derive(@json.ToJson)
+pub struct MachineInfo {
+  name : String
+  layers : Int32
+  inputs : Array[InputInfo]
+  listeners : Array[Listener]
+  unsupported : String
+}
+
+#derive(@json.ToJson)
+pub struct Matrix {
+  a : Double
+  b : Double
+  c : Double
+  d : Double
+  x : Double
+  y : Double
+}
+
+pub struct Movie {
+  info : Info
+  // private fields
+}
+pub fn Movie::play(Self, board? : Int32, clip? : Int32, machine? : Int32) -> Player raise
+
+#derive(@json.ToJson)
+pub struct Paint {
+  width : Double
+  blend : Int32
+  cap : Int32
+  join : Int32
+  evenodd : Bool
+  opacity : Double
+  axis : Array[Double]
+  radial : Bool
+  stops : Array[Stop]
+}
+
+#derive(@json.ToJson)
+pub struct Picture {
+  draws : Array[Draw]
+  clips : Array[Int32]
+  frames : Array[Double]
+  inputs : Array[Double]
+}
+
+pub struct Player {
+  // private fields
+}
+pub fn Player::advance(Self, Double) -> Unit raise
+pub fn Player::input(Self, Int32, Double) -> Unit raise
+pub fn Player::picture(Self) -> Picture
+pub fn Player::pointer(Self, Int32, Int32) -> Bool
+pub fn Player::seek(Self, Double) -> Unit raise
+
+#derive(@json.ToJson)
+pub struct Stop {
+  offset : Double
+  argb : UInt32
+}
+
+#derive(@json.ToJson)
+pub struct TimelineInfo {
+  name : String
+  fps : Int32
+  duration : Int32
+  loop_mode : Int32
+  tracks : Array[TrackInfo]
+}
+
+#derive(@json.ToJson)
+pub struct TrackInfo {
+  target : Int32
+  property : Int32
+  label : String
+  frames : Array[Int32]
+}
+
+// Type aliases
+
+// Traits
