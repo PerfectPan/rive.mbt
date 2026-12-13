@@ -48,11 +48,13 @@ fn empty_layout_solution() -> LayoutSolution {
 ///|
 priv struct LayoutStyle {
   display_none : Bool
+  layout_type : Int32 // 0=flex, 1=grid, 2=stack
   position_type : Int32 // 0=static, 1=relative, 2=absolute
   flex_direction : Int32 // 0=col, 1=col-rev, 2=row, 3=row-rev
   direction : Int32 // 0=inherit, 1=ltr, 2=rtl
   flex_wrap : Int32 // 0=nowrap, 1=wrap, 2=wrap-rev
   alignment_type : Int32 // 0..11 LayoutAlignmentType
+  justify_self : Int32 // YGJustify: 6=Auto, 1=Center, 8=Start, 9=End
   w_scale : Int32 // 0=fixed, 1=fill, 2=hug
   h_scale : Int32
   w_units : Int32 // 0=undef, 1=point, 2=percent, 3=auto
@@ -116,11 +118,13 @@ priv struct LayoutStyle {
 fn default_layout_style() -> LayoutStyle {
   {
     display_none: false,
+    layout_type: 0,
     position_type: 1,
     flex_direction: 2,
     direction: 0,
     flex_wrap: 0,
     alignment_type: 0,
+    justify_self: 6,
     w_scale: 0,
     h_scale: 0,
     w_units: 1,
@@ -203,11 +207,13 @@ fn Frame::read_layout_style(f : Frame, id : Int32) -> LayoutStyle {
   }
   {
     display_none: f.num(sid, 596, 0.0).to_int() == 1,
+    layout_type: f.num(sid, 1059, 0.0).to_int(),
     position_type: f.num(sid, 597, 1.0).to_int(),
     flex_direction: f.num(sid, 598, 2.0).to_int(),
     direction: f.num(sid, 599, 0.0).to_int(),
     flex_wrap: f.num(sid, 604, 0.0).to_int(),
     alignment_type: f.num(sid, 632, 0.0).to_int(),
+    justify_self: f.num(sid, 1046, 6.0).to_int(),
     w_scale: f.num(sid, 655, 0.0).to_int(),
     h_scale: f.num(sid, 656, 0.0).to_int(),
     w_units: f.num(sid, 607, 1.0).to_int(),
@@ -285,7 +291,7 @@ fn has_layout_nodes(objects : Array[@rive.RivObject]) -> Bool {
 }
 
 ///|
-/// Emit honest warnings for unsupported layout features (Grid, Stack, Scroll).
+/// Emit honest warnings for unsupported layout features (Grid, Scroll).
 fn validate_layout_warnings(
   objects : Array[@rive.RivObject],
   warnings : Set[String],
@@ -295,8 +301,6 @@ fn validate_layout_warnings(
       let ltype = int_field(obj, 1059, 0)
       if ltype == 1 {
         warnings.insert("LayoutGrid")
-      } else if ltype == 2 {
-        warnings.insert("LayoutStack")
       } else if ltype > 2 {
         warnings.insert("LayoutType")
       }
@@ -387,6 +391,83 @@ fn container_alignment(align_type : Int32, is_row : Bool) -> (Int32, Int32) {
         (vert, horiz)
       }
     }
+  }
+}
+
+///|
+/// Map Rive LayoutAlignmentType (0..11) to `(horiz, vert)` for Stack containers,
+/// where 0=start, 1=center, 2=end. Space-between collapses vertically to start.
+fn stack_alignment(align_type : Int32) -> (Int32, Int32) {
+  let horiz = match align_type {
+    0 | 3 | 6 | 9 => 0
+    1 | 4 | 7 | 10 => 1
+    _ => 2
+  }
+  let vert = match align_type {
+    3 | 4 | 5 => 1
+    6 | 7 | 8 => 2
+    _ => 0
+  }
+  (horiz, vert)
+}
+
+///|
+/// Resolve a Stack child's inline alignment from YGJustify (6=Auto inherits
+/// container alignment; 1=Center; 9=End; others collapse to Start).
+fn stack_item_horiz(justify_self : Int32, container_horiz : Int32) -> Int32 {
+  match justify_self {
+    6 => container_horiz
+    1 => 1
+    9 => 2
+    _ => 0
+  }
+}
+
+///|
+fn stack_axis_pos(
+  origin : Double,
+  inner : Double,
+  size : Double,
+  mar_start : Double,
+  mar_end : Double,
+  auto_start : Bool,
+  auto_end : Bool,
+  align : Int32,
+) -> Double {
+  let free = inner - size - mar_start - mar_end
+  if free > 0.0 && (auto_start || auto_end) {
+    if auto_start && auto_end {
+      origin + mar_start + free / 2.0
+    } else if auto_start {
+      origin + mar_start + free
+    } else {
+      origin + mar_start
+    }
+  } else {
+    match align {
+      1 => origin + free / 2.0 + mar_start
+      2 => origin + inner - size - mar_end
+      _ => origin + mar_start
+    }
+  }
+}
+
+///|
+fn stack_rel_offset(
+  start_val : Double,
+  start_units : Int32,
+  end_val : Double,
+  end_units : Int32,
+  basis : Double,
+) -> Double {
+  match
+    (
+      resolve_optional_unit(start_val, start_units, basis),
+      resolve_optional_unit(end_val, end_units, basis),
+    ) {
+    (Some(s), _) => s
+    (None, Some(e)) => -e
+    (None, None) => 0.0
   }
 }
 
@@ -774,6 +855,7 @@ fn measure_container_hug(
     sol.hug_memo[id] = res
     return res
   }
+  let is_stack = style.layout_type == 2
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
   let gap_h = resolve_unit(style.gap_h, style.gap_h_units, avail_w)
   let gap_v = resolve_unit(style.gap_v, style.gap_v_units, avail_h)
@@ -782,6 +864,8 @@ fn measure_container_hug(
   let inner_h = (avail_h - pad_v).max(0.0)
   let mut sum_main = 0.0
   let mut max_cross = 0.0
+  let mut max_w = 0.0
+  let mut max_h = 0.0
   let mut count = 0
   for cid in child_ids {
     let spec = read_child_spec(
@@ -803,7 +887,14 @@ fn measure_container_hug(
     )
     let outer_w = cw + spec.mar_l + spec.mar_r
     let outer_h = ch + spec.mar_t + spec.mar_b
-    if is_row {
+    if is_stack {
+      if outer_w > max_w {
+        max_w = outer_w
+      }
+      if outer_h > max_h {
+        max_h = outer_h
+      }
+    } else if is_row {
       if count > 0 {
         sum_main += main_gap
       }
@@ -822,7 +913,9 @@ fn measure_container_hug(
     }
     count += 1
   }
-  let res = if is_row {
+  let res = if is_stack {
+    (max_w + pad_h, max_h + pad_v)
+  } else if is_row {
     (sum_main + pad_h, max_cross + pad_v)
   } else {
     (max_cross + pad_h, sum_main + pad_v)
@@ -1015,6 +1108,8 @@ fn solve_container_layout(
     return
   }
 
+  let is_stack = style.layout_type == 2
+  let (stack_horiz, stack_vert) = stack_alignment(style.alignment_type)
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
   let is_reverse = style.flex_direction == 1 || style.flex_direction == 3
   // In a horizontal container, RTL reverses the visual main axis direction.
@@ -1056,6 +1151,102 @@ fn solve_container_layout(
       sol,
       depth + 1,
     )
+    if is_stack {
+      let auto_mar_start = spec.style.mar_l_units == 3
+      let auto_mar_end = spec.style.mar_r_units == 3
+      let (auto_l, auto_r) = if is_ltr {
+        (auto_mar_start, auto_mar_end)
+      } else {
+        (auto_mar_end, auto_mar_start)
+      }
+      let auto_t = spec.style.mar_t_units == 3
+      let auto_b = spec.style.mar_b_units == 3
+      let fill_w = spec.w_scale == 1 && !auto_l && !auto_r
+      let fill_h = spec.h_scale == 1 && !auto_t && !auto_b
+      let cw = if fill_w {
+        clamp_min_max(
+          (inner_w - spec.mar_l - spec.mar_r).max(0.0),
+          spec.style.min_w,
+          spec.style.min_w_units,
+          spec.style.max_w,
+          spec.style.max_w_units,
+          inner_w,
+        )
+      } else {
+        base_w
+      }
+      let ch = if fill_h {
+        clamp_min_max(
+          (inner_h - spec.mar_t - spec.mar_b).max(0.0),
+          spec.style.min_h,
+          spec.style.min_h_units,
+          spec.style.max_h,
+          spec.style.max_h_units,
+          inner_h,
+        )
+      } else {
+        base_h
+      }
+      let logical_h = if spec.w_scale == 1 {
+        0
+      } else {
+        stack_item_horiz(spec.style.justify_self, stack_horiz)
+      }
+      let phys_h = if is_ltr { logical_h } else { 2 - logical_h }
+      let eff_vert = if spec.h_scale == 1 { 0 } else { stack_vert }
+      let rel_inline = stack_rel_offset(
+        spec.style.pos_l,
+        spec.style.pos_l_units,
+        spec.style.pos_r,
+        spec.style.pos_r_units,
+        inner_w,
+      )
+      let rel_x = if is_ltr { rel_inline } else { -rel_inline }
+      let rel_y = stack_rel_offset(
+        spec.style.pos_t,
+        spec.style.pos_t_units,
+        spec.style.pos_b,
+        spec.style.pos_b_units,
+        inner_h,
+      )
+      let cx = stack_axis_pos(
+          content_x,
+          inner_w,
+          cw,
+          spec.mar_l,
+          spec.mar_r,
+          auto_l,
+          auto_r,
+          phys_h,
+        ) +
+        rel_x
+      let cy = stack_axis_pos(
+          content_y,
+          inner_h,
+          ch,
+          spec.mar_t,
+          spec.mar_b,
+          auto_t,
+          auto_b,
+          eff_vert,
+        ) +
+        rel_y
+      place_layout_child(
+        f,
+        spec,
+        cx,
+        cy,
+        cw,
+        ch,
+        is_ltr,
+        nested,
+        nested_by_id,
+        collapsed,
+        sol,
+        depth + 1,
+      )
+      continue
+    }
     let fill_main = if is_row { spec.w_scale == 1 } else { spec.h_scale == 1 }
     let fill_cross = if is_row { spec.h_scale == 1 } else { spec.w_scale == 1 }
     let frac_main = if is_row { spec.frac_w } else { spec.frac_h }

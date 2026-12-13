@@ -7,7 +7,7 @@ import { verify as motion } from "./upstream/motion.mjs";
 import { verify as text } from "./upstream/text.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
-import { verify as layout } from "./upstream/layout.mjs";
+import { verify as layout, verifyStack } from "./upstream/layout.mjs";
 import { verify as path } from "./upstream/path.mjs";
 import { verify as limits } from "./upstream/limits.mjs";
 import { verify as nullable } from "./upstream/nullable.mjs";
@@ -28,7 +28,8 @@ test("official fixtures: font assets, text runs, alignment and runtime edits", (
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));
-test("official fixtures: row, column, wrapping, alignment and nested layout grids", () => layout(load));
+test("official fixtures: flex rows, columns, wrapping and nested layouts", () => layout(load));
+test("official fixtures: Stack alignment, overlap and nested sizing", () => verifyStack(load));
 test("official fixtures: path following and solo visibility", () => path(load));
 test("official fixtures: large files, many artboards and zero-sized library assets", () => limits(load));
 test("official fixtures: empty blend sources and unresolved library references", () => nullable(load));

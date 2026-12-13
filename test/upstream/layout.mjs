@@ -103,3 +103,43 @@ export async function verify(load) {
     assert.deepEqual(movie.picture().layouts, p0.layouts);
   }
 }
+
+// Why: layout_stack_test.cpp uses exports with unnamed boxes and no painted
+// paths. Check their geometry directly, including the overlapping children.
+export function verifyStack(load) {
+  function select(movie, name) {
+    const index = movie.info.boards.findIndex((board) => board.name === name);
+    assert.ok(index >= 0, name);
+    movie.select(index);
+    assert.ok(!movie.board.warnings.includes("LayoutStack"), name);
+    return movie.picture(0).layouts.map(({ x, y, width, height }) => [x, y, width, height]);
+  }
+
+  const stack = new Movie(load("layout/stack.riv"));
+  assert.deepEqual(select(stack, "Stack Artboard"), [
+    [0, 0, 200, 200],
+    [0, 0, 200, 200],
+    [160, 160, 40, 40],
+  ]);
+  stack.dispose();
+
+  const nested = new Movie(load("layout/nested_artboard_stack.riv"));
+  assert.deepEqual(select(nested, "TwoNested"), [
+    [0, 0, 200, 200],
+    [0, 0, 40, 40],
+    [0, 0, 40, 40],
+  ]);
+  assert.deepEqual(select(nested, "MixedStack")[1], [0, 0, 40, 40]);
+  assert.ok(nested.board.warnings.includes("LayoutParticipant"));
+  nested.dispose();
+
+  const sizes = new Movie(load("layout/nested_artboard_fill.riv"));
+  const fill = select(sizes, "NestedInStack");
+  const hug = select(sizes, "HugInStack");
+  assert.deepEqual(fill[0], [0, 0, 200, 200]);
+  assert.deepEqual(fill[1], [0, 0, 200, 40]);
+  assert.deepEqual(hug[0], [0, 0, 200, 200]);
+  assert.deepEqual(hug[1], [0, 0, 120, 40]);
+  assert.ok(sizes.info.boards.find((b) => b.name === "NestedInGrid").warnings.includes("LayoutGrid"));
+  sizes.dispose();
+}

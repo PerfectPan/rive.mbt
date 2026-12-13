@@ -220,17 +220,238 @@ test "display none hides subtree, absolute positioning and hug text relayout on 
 }
 
 ///|
-test "unsupported layout modes (Grid, Stack, Scroll) emit clear warnings" {
+fn stack_layout(
+  width : Double,
+  height : Double,
+  alignment : UInt32,
+  children : Array[(Double, Double, Array[(Int32, @rive.RivValue)])],
+  style~ : Array[(Int32, @rive.RivValue)] = [],
+) -> LayoutSolution {
+  let root = lay_obj(420, style)
+  root.props[1059] = @rive.Uint(2U)
+  root.props[632] = @rive.Uint(alignment)
+  let objects = [
+    lay_obj(1, [
+      (7, @rive.Float32(width)),
+      (8, @rive.Float32(height)),
+      (494, @rive.Uint(1U)),
+    ]),
+    root,
+  ]
+  // Each child occupies an even component slot, followed by its style.
+  for (w, h, props) in children {
+    let id = objects.length().reinterpret_as_uint()
+    objects.push(
+      lay_obj(409, [
+        (5, @rive.Uint(0U)),
+        (7, @rive.Float32(w)),
+        (8, @rive.Float32(h)),
+        (494, @rive.Uint(id + 1U)),
+      ]),
+    )
+    let child = lay_obj(420, props)
+    child.props[5] = @rive.Uint(id)
+    objects.push(child)
+  }
+  lay_frame(objects).solve_layout(width, height, [], Map([]))
+}
+
+///|
+test "stack shares the padded cell across fixed, fill and hidden children" {
+  let padding = [
+    (512, @rive.Float32(10.0)),
+    (617, @rive.Uint(1U)),
+    (513, @rive.Float32(20.0)),
+    (618, @rive.Uint(1U)),
+    (514, @rive.Float32(15.0)),
+    (619, @rive.Uint(1U)),
+    (515, @rive.Float32(25.0)),
+    (620, @rive.Uint(1U)),
+  ]
+  let positions : Array[(UInt32, Double, Double)] = [
+    (0U, 10.0, 15.0),
+    (1U, 75.0, 15.0),
+    (2U, 140.0, 15.0),
+    (3U, 10.0, 80.0),
+    (4U, 75.0, 80.0),
+    (5U, 140.0, 80.0),
+    (6U, 10.0, 145.0),
+    (7U, 75.0, 145.0),
+    (8U, 140.0, 145.0),
+    // A single cell has no space between rows.
+    (9U, 10.0, 15.0),
+    (10U, 75.0, 15.0),
+    (11U, 140.0, 15.0),
+  ]
+  for (alignment, x, y) in positions {
+    let sol = stack_layout(
+      200.0,
+      200.0,
+      alignment,
+      [
+        (0.0, 0.0, [(655, @rive.Uint(1U)), (656, @rive.Uint(1U))]),
+        (90.0, 90.0, [(596, @rive.Uint(1U))]),
+        (40.0, 30.0, []),
+      ],
+      style=padding,
+    )
+    assert_true(sol.hidden.contains(4))
+    assert_eq(sol.boxes.get(4), None)
+    assert_eq(sol.boxes.get(2), Some((10.0, 15.0, 170.0, 160.0)))
+    assert_eq(sol.boxes.get(6), Some((x, y, 40.0, 30.0)))
+  }
+}
+
+///|
+test "stack aligns oversized children without growing the cell" {
+  for (align, offset) in [(0U, 0.0), (4U, -50.0), (8U, -100.0)] {
+    let s = stack_layout(100.0, 100.0, align, [(200.0, 200.0, [])])
+    assert_eq(s.boxes.get(2), Some((offset, offset, 200.0, 200.0)))
+  }
+}
+
+///|
+test "stack applies relative offsets after child alignment, reversing inline offsets in RTL" {
+  let offset = [
+    (516, @rive.Float32(15.0)),
+    (621, @rive.Uint(1U)),
+    (518, @rive.Float32(5.0)),
+    (623, @rive.Uint(1U)),
+  ]
+  let s = stack_layout(200.0, 160.0, 4U, [
+    (40.0, 32.0, offset),
+    (
+      40.0,
+      32.0,
+      [
+        (1046, @rive.Uint(9U)),
+        (517, @rive.Float32(10.0)),
+        (622, @rive.Uint(1U)),
+        (519, @rive.Float32(6.0)),
+        (624, @rive.Uint(1U)),
+      ],
+    ),
+    (
+      40.0,
+      32.0,
+      [
+        (516, @rive.Float32(10.0)),
+        (621, @rive.Uint(2U)),
+        (518, @rive.Float32(10.0)),
+        (623, @rive.Uint(2U)),
+      ],
+    ),
+  ])
+  assert_eq(s.boxes.get(2), Some((95.0, 69.0, 40.0, 32.0)))
+  assert_eq(s.boxes.get(4), Some((150.0, 58.0, 40.0, 32.0)))
+  assert_eq(s.boxes.get(6), Some((100.0, 80.0, 40.0, 32.0)))
+  let rtl = stack_layout(200.0, 160.0, 4U, [(40.0, 32.0, offset)], style=[
+    (599, @rive.Uint(2U)),
+  ])
+  assert_eq(rtl.boxes.get(2), Some((65.0, 69.0, 40.0, 32.0)))
+}
+
+///|
+test "stack clamps fill at the start edge and lets auto margins consume free space" {
+  let s = stack_layout(200.0, 160.0, 4U, [
+    (
+      40.0,
+      32.0,
+      [
+        (656, @rive.Uint(1U)),
+        (501, @rive.Float32(60.0)),
+        (630, @rive.Uint(1U)),
+        (510, @rive.Float32(9.0)),
+        (615, @rive.Uint(1U)),
+      ],
+    ),
+    (
+      40.0,
+      32.0,
+      [(613, @rive.Uint(3U)), (509, @rive.Float32(15.0)), (614, @rive.Uint(1U))],
+    ),
+    (40.0, 32.0, [(655, @rive.Uint(1U)), (613, @rive.Uint(3U))]),
+  ])
+  assert_eq(s.boxes.get(2), Some((80.0, 9.0, 40.0, 60.0)))
+  assert_eq(s.boxes.get(4), Some((145.0, 64.0, 40.0, 32.0)))
+  assert_eq(s.boxes.get(6), Some((200.0, 64.0, 0.0, 32.0)))
+  let both = stack_layout(200.0, 160.0, 8U, [
+    (
+      40.0,
+      32.0,
+      [
+        (613, @rive.Uint(3U)),
+        (614, @rive.Uint(3U)),
+        (615, @rive.Uint(3U)),
+        (616, @rive.Uint(3U)),
+      ],
+    ),
+  ])
+  assert_eq(both.boxes.get(2), Some((80.0, 64.0, 40.0, 32.0)))
+}
+
+///|
+test "a hugging stack uses the widest and tallest children plus padding" {
+  let hug_f = lay_frame([
+    lay_obj(1, [
+      (7, @rive.Float32(400.0)),
+      (8, @rive.Float32(400.0)),
+      (494, @rive.Uint(1U)),
+    ]),
+    lay_obj(420, [(5, @rive.Uint(0U)), (598, @rive.Uint(2U))]),
+    // 2: Hug stack container with padding 5 on all sides
+    lay_obj(409, [
+      (4, @rive.Text("HugStack")),
+      (5, @rive.Uint(0U)),
+      (494, @rive.Uint(3U)),
+    ]),
+    lay_obj(420, [
+      (5, @rive.Uint(2U)),
+      (1059, @rive.Uint(2U)), // Stack
+      (655, @rive.Uint(2U)), // hug w
+      (656, @rive.Uint(2U)), // hug h
+      (512, @rive.Float32(5.0)),
+      (617, @rive.Uint(1U)),
+      (513, @rive.Float32(5.0)),
+      (618, @rive.Uint(1U)),
+      (514, @rive.Float32(5.0)),
+      (619, @rive.Uint(1U)),
+      (515, @rive.Float32(5.0)),
+      (620, @rive.Uint(1U)),
+    ]),
+    // 4: Child A 120x30
+    lay_obj(409, [
+      (5, @rive.Uint(2U)),
+      (7, @rive.Float32(120.0)),
+      (8, @rive.Float32(30.0)),
+    ]),
+    // 5: Child B 60x80
+    lay_obj(409, [
+      (5, @rive.Uint(2U)),
+      (7, @rive.Float32(60.0)),
+      (8, @rive.Float32(80.0)),
+    ]),
+  ])
+  let hug_sol = hug_f.solve_layout(400.0, 400.0, [], Map([]))
+  guard hug_sol.boxes.get(2) is Some((_, _, sw, sh)) else {
+    fail("missing HugStack")
+  }
+  lay_near(sw, 130.0)
+  lay_near(sh, 90.0)
+}
+
+///|
+test "unsupported layout modes (Grid, Scroll) emit clear warnings while Stack does not" {
   let warnings : Set[String] = Set([])
   validate_layout_warnings(
     [
       lay_obj(420, [(1059, @rive.Uint(1U))]), // grid
-      lay_obj(420, [(1059, @rive.Uint(2U))]), // stack
+      lay_obj(420, [(1059, @rive.Uint(2U))]), // stack (supported)
       lay_obj(420, [(605, @rive.Uint(2U))]), // scroll
     ],
     warnings,
   )
   inspect(warnings.contains("LayoutGrid"), content="true")
-  inspect(warnings.contains("LayoutStack"), content="true")
+  inspect(warnings.contains("LayoutStack"), content="false")
   inspect(warnings.contains("LayoutScroll"), content="true")
 }

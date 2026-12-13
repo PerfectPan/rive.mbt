@@ -364,7 +364,67 @@ test("wide 3-level nested layout grid (>256 legitimate instances) loads and rend
   assert.throws(() => new Movie(packBoards(bomb)), /instance limit/);
 });
 
-test("unsupported layout modes (Grid, Stack, Scroll) emit warnings and render safely", () => {
+test("Stack uses the same aligned, offset boxes for drawing and pointer hits", async () => {
+  const b = new Board("StackVisual", 200, 160);
+  b.paint(0, "0f172a");
+  const rootStyle = b.add(420, {
+    5: 0,
+    1059: 2, // Stack
+    632: 4, // Center
+  });
+  b.records[1][1][494] = rootStyle;
+
+  // Draw order is reverse child order: add foreground first, then fill background.
+  const foreground = addLayoutBox(b, 0, "Foreground", {
+    width: 40, height: 32, fill: "ef4444",
+    style: { 516: 15, 621: 1, 518: 5, 623: 1 },
+  });
+  addLayoutBox(b, 0, "BadgeRight", {
+    width: 24, height: 20, fill: "22c55e",
+    style: { 1046: 9 }, // YGJustifyEnd
+  });
+  addLayoutBox(b, 0, "ClampedFill", {
+    width: 30, fill: "f59e0b",
+    style: { 656: 1, 501: 50, 630: 1, 613: 3, 509: 10, 614: 1 },
+  });
+  addLayoutBox(b, 0, "FillBg", {
+    fill: "38bdf8",
+    style: { 655: 1, 656: 1 },
+  });
+
+  b.add(53, { 55: "Stack input" });
+  b.add(59, { 138: "pressed", 141: 0 });
+  b.add(57);
+  b.add(63);
+  b.add(114, { 224: foreground.id, 225: 2 });
+  b.add(117, { 227: 0, 228: 1 });
+
+  const bytes = b.bytes();
+  const movie = new Movie(bytes);
+  const w = new Set(movie.info.boards[0].warnings);
+  assert.ok(!w.has("LayoutStack"));
+  movie.select(0, -1, 0);
+  const pic = movie.picture(0);
+  const fg = pic.layouts.find((l) => l.name === "Foreground");
+  const badge = pic.layouts.find((l) => l.name === "BadgeRight");
+  const clamped = pic.layouts.find((l) => l.name === "ClampedFill");
+  const bg = pic.layouts.find((l) => l.name === "FillBg");
+  assert.deepEqual([fg.x, fg.y, fg.width, fg.height], [95, 69, 40, 32]);
+  assert.deepEqual([badge.x, badge.y, badge.width, badge.height], [176, 70, 24, 20]);
+  assert.deepEqual([clamped.x, clamped.y, clamped.width, clamped.height], [160, 0, 30, 50]);
+  assert.deepEqual([bg.x, bg.y, bg.width, bg.height], [0, 0, 200, 160]);
+  assertStrictPixels("stack_visual", await compare(bytes, { machine: 0 }));
+
+  // The unshifted center would hit (90, 80) and miss (130, 80).
+  assert.equal(movie.pointerDown(90, 80), false);
+  movie.pointerUp(90, 80);
+  assert.equal(movie.picture().inputs[0], 0);
+  assert.equal(movie.pointerDown(130, 80), true);
+  assert.equal(movie.picture().inputs[0], 1);
+  movie.dispose();
+});
+
+test("unsupported layout modes (Grid, Scroll) emit warnings and render safely", () => {
   const b = new Board("WarnLayout", 200, 100);
   addLayoutBox(b, 0, "GridBox", {
     width: 80, height: 40, fill: "64748b",
@@ -372,12 +432,12 @@ test("unsupported layout modes (Grid, Stack, Scroll) emit warnings and render sa
   });
   addLayoutBox(b, 0, "StackBox", {
     width: 80, height: 40, fill: "94a3b8",
-    style: { 1059: 2 }, // Stack
+    style: { 1059: 2 }, // Stack (supported)
   });
   const movie = new Movie(b.bytes());
   const w = new Set(movie.info.boards[0].warnings);
   assert.ok(w.has("LayoutGrid"));
-  assert.ok(w.has("LayoutStack"));
+  assert.ok(!w.has("LayoutStack"));
   assert.ok(w.has("LayoutScroll"));
   movie.select(0);
   const pic = movie.picture(0);
