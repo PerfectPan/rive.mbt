@@ -36,7 +36,11 @@
 
 `events()` 读取最近的事件，`take_events()` 读取后清空。要保留事件，应在下次 `advance` 前取走它们。预览页把链接和音频事件作为文本展示，宿主决定是否执行后续操作。
 
-`vm_properties()` 枚举当前绑定实例的属性。`vm_get("child/title")` 使用斜线分隔路径。使用对应的 `vm_set_number`、`vm_set_boolean`、`vm_set_color`、`vm_set_string`、`vm_set_enum_name` 或 `vm_trigger` 更新属性，再调用 `advance(0.0)` 计算画面。颜色使用 32 位 ARGB。`reset_view_model()` 可恢复默认实例。
+`vm_properties()` 枚举当前绑定实例的属性。`vm_get("child/title")` 按斜线分隔的路径查找属性，找不到时返回 `None`。用 `vm_set_number`、`vm_set_boolean`、`vm_set_color` 或 `vm_set_string` 写入对应类型。颜色使用 32 位 ARGB。枚举可以用 `vm_set_enum` 按从 0 开始的索引设置，或用 `vm_set_enum_name` 按名称设置。`vm_trigger` 会递增触发计数。一批修改完成后，调用 `advance(0.0)` 让绑定生效。
+
+数值绑定可以按文件中的区间映射设置分别限制下界和上界，或在越界时循环取值。开启循环后，恰好等于上界的输入仍取上界。映射还支持反转、保持和文件级缓动曲线。双向绑定回写时交换输入和输出区间。如果输入区间宽度为零，播放器返回输出区间的起始值。
+
+`reset_view_model()` 恢复默认实例，`reset_view_model(blank=true)` 使用空白实例。也可以按名称选择实例。例如在 `shared_viewmodel_instance.riv` 的 `child` 画板上调用 `reset_view_model(name="vmi2")`，属性 `label` 的值为 `label-vmi-2`。
 
 `set_text_run` 和 `set_text_run_by_id` 用于覆盖已有文字。直接设置的文字优先于帧内的属性值。如果需要动画或数据绑定持续控制该字段，请更新对应的绑定属性。
 

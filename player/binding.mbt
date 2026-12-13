@@ -640,25 +640,12 @@ fn apply_converter(
         _ => Boolean(false)
       }
     519 =>
-      match input {
-        Number(v) => {
-          let in_span = conv.max_in - conv.min_in
-          let out_span = conv.max_out - conv.min_out
-          if in_span == 0.0 {
-            Number(conv.min_out)
-          } else {
-            let mut norm = (v - conv.min_in) / in_span
-            // flags bit 0 = clamp, bit 1 = modulo
-            if (conv.flags & 1) != 0 {
-              norm = norm.clamp(min=0.0, max=1.0)
-            } else if (conv.flags & 2) != 0 {
-              norm = positive_mod(norm, 1.0)
-            }
-            Number(conv.min_out + norm * out_span)
-          }
-        }
-        _ => Number(0.0)
-      }
+      apply_range_mapper(
+        conv,
+        store.catalog.interpolators,
+        input,
+        reverse=false,
+      )
     617 =>
       match input {
         Text(s) => Number(parse_double_simple(s))
@@ -731,21 +718,57 @@ fn reverse_converter(
         _ => Boolean(false)
       }
     519 =>
-      match input {
-        Number(v) => {
-          let out_span = conv.max_out - conv.min_out
-          let in_span = conv.max_in - conv.min_in
-          if out_span == 0.0 {
-            Number(conv.min_in)
-          } else {
-            let norm = (v - conv.min_out) / out_span
-            Number(conv.min_in + norm * in_span)
-          }
-        }
-        _ => Number(0.0)
-      }
+      apply_range_mapper(conv, store.catalog.interpolators, input, reverse=true)
     _ => input
   }
+}
+
+///|
+fn apply_range_mapper(
+  conv : VmConverterDef,
+  interpolators : Array[@rive.Interpolator?],
+  input : DataVal,
+  reverse~ : Bool,
+) -> DataVal {
+  guard input is Number(input_val) else { return Number(0.0) }
+  let (min_in, max_in, min_out, max_out) = if reverse {
+    (conv.min_out, conv.max_out, conv.min_in, conv.max_in)
+  } else {
+    (conv.min_in, conv.max_in, conv.min_out, conv.max_out)
+  }
+  if min_out == max_out {
+    return Number(min_out)
+  }
+  let in_span = max_in - min_in
+  // Why: player-side finite fallback to avoid NaN/Inf when input bounds collapse.
+  if in_span == 0.0 {
+    return Number(min_out)
+  }
+  let flags = conv.flags
+  let mut value = input_val
+  if value < min_in && (flags & 1) != 0 {
+    value = min_in
+  } else if value > max_in && (flags & 2) != 0 {
+    value = max_in
+  }
+  if (value < min_in || value > max_in) && (flags & 4) != 0 {
+    // Why: upstream wraps raw value modulo span before adding min_in, not (value - min_in).
+    value = (positive_mod(value, in_span.abs()) + min_in).abs()
+  }
+  let mut perc = (value - min_in) / in_span
+  if (flags & 8) != 0 {
+    perc = 1.0 - perc
+  }
+  let interp = match interpolators.get(conv.interpolator_id) {
+    Some(Some(curve)) => Some(curve)
+    _ => None
+  }
+  if interp is Some(curve) && perc > 0.0 && perc < 1.0 {
+    perc = @rive.ease_factor(@rive.Linear, Some(curve), perc)
+  } else if conv.interpolation_type == 0 {
+    perc = if perc <= 0.0 { 0.0 } else { 1.0 }
+  }
+  Number(perc * max_out + (1.0 - perc) * min_out)
 }
 
 ///|

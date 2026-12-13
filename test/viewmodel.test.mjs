@@ -11,7 +11,7 @@ const UINT_PROPS = new Set([
   151, 152, 155, 156, 158, 160, 181, 196, 197, 198, 201, 224, 225, 227, 228,
   236, 237, 238, 245, 249, 296, 389, 392, 393, 399, 400, 408, 453, 468, 494,
   535, 554, 560, 565, 566, 574, 577, 583, 586, 587, 593, 634, 637, 647, 650,
-  653, 655, 656, 660, 667, 668, 669, 679, 682, 687, 689, 715, 743, 745, 746,
+  653, 655, 656, 660, 667, 668, 669, 679, 682, 687, 689, 713, 714, 715, 743, 745, 746,
   764, 765, 962, 965, 980,
 ]);
 
@@ -68,11 +68,10 @@ function encodeRiv(records) {
   return Uint8Array.from(data);
 }
 
-test("ViewModel data bindings affect rendered pixels and match official runtime", async () => {
-  const records = [
+function boundCard(...fileObjects) {
+  return encodeRiv([
     [23, {}],
-    // Converter 0: OperationValue multiply by 2
-    [500, { 682: 2, 681: 2 }],
+    ...fileObjects,
     // ViewModel 0 ("Card"): x (number), fill (color)
     [435, { 557: "Card" }],
     [431, { 557: "x" }],
@@ -99,9 +98,11 @@ test("ViewModel data bindings affect rendered pixels and match official runtime"
     [63, {}],
     [65, { 151: 0 }],
     [64, {}],
-  ];
+  ]);
+}
 
-  const bytes = encodeRiv(records);
+test("ViewModel data bindings affect rendered pixels and match official runtime", async () => {
+  const bytes = boundCard([500, { 682: 2, 681: 2 }]);
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   assert.equal(m.info.view_models.length, 1);
@@ -140,6 +141,32 @@ test("ViewModel data bindings affect rendered pixels and match official runtime"
     assert.ok(sample.mean < 0.12 && sample.fraction < 0.003, JSON.stringify(sample));
   }
   m.dispose();
+});
+
+test("range-mapped positions match the official renderer across live input changes", async () => {
+  const bounds = { 716: 0, 717: 100, 718: 50, 719: 150 };
+  const easeIn = [28, { 63: 0.42, 64: 0, 65: 1, 66: 1 }];
+  for (const [name, bytes, values] of [
+    ["upper clamp and reverse", boundCard([519, { ...bounds, 715: 10 }]), [25, 100, 125, -15]],
+    ["wrap", boundCard([519, { ...bounds, 715: 4 }]), [100, 125, -25]],
+    ["hold", boundCard([519, { ...bounds, 713: 0 }]), [0, 0.5, 25]],
+    ["file curve", boundCard(easeIn, [519, { ...bounds, 713: 2, 714: 0 }]), [25, 50, 75]],
+  ]) {
+    const frames = await compare(bytes, {
+      machine: 0,
+      bind: true,
+      steps: values.map((value) => ({
+        update(vm, movie) {
+          vm.number("x").value = value;
+          movie.vmSetNumber("x", value);
+        },
+      })),
+    });
+    assert.equal(frames.length, values.length, name);
+    for (const [i, sample] of frames.entries()) {
+      assert.ok(sample.mean < 0.12 && sample.fraction < 0.003, JSON.stringify({ name, x: values[i], ...sample }));
+    }
+  }
 });
 
 test("ViewModel pointer listener and nested VM sharing isolate separate Movie handles", () => {

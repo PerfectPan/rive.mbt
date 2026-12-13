@@ -73,6 +73,8 @@ priv struct VmConverterDef {
   max_in : Double
   min_out : Double
   max_out : Double
+  interpolation_type : Int32
+  interpolator_id : Int32
   group_items : Array[Int32]
   source_path : Array[Int32]
 }
@@ -113,6 +115,7 @@ priv struct VmModelDef {
 priv struct VmCatalog {
   enums : Array[VmEnumDef]
   converters : Array[VmConverterDef]
+  interpolators : Array[@rive.Interpolator?]
   models : Array[VmModelDef]
 }
 
@@ -147,7 +150,7 @@ priv struct VmStore {
 
 ///|
 fn empty_vm_catalog() -> VmCatalog {
-  { enums: [], converters: [], models: [], }
+  { enums: [], converters: [], interpolators: [], models: [], }
 }
 
 ///|
@@ -301,6 +304,8 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     max_in: number(obj.props.get(717), 1.0),
     min_out: number(obj.props.get(718), 1.0),
     max_out: number(obj.props.get(719), 1.0),
+    interpolation_type: int_field(obj, 713, 1),
+    interpolator_id: int_field(obj, 714, -1),
     group_items: [],
     source_path: prop_path_bytes(obj, 711),
   }
@@ -310,21 +315,35 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
 fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
   let enums : Array[VmEnumDef] = []
   let converters : Array[VmConverterDef] = []
+  let interpolators : Array[@rive.Interpolator?] = []
   let models : Array[VmModelDef] = []
   let mut cur_enum : VmEnumDef? = None
   let mut cur_group : VmConverterDef? = None
   let mut cur_model : VmModelDef? = None
   let mut cur_inst : VmInstanceTemplate? = None
   let mut in_artboard = false
+  let mut seen_artboard = false
 
   for obj in objects {
     let kind = obj.kind
     if kind == 1 {
       in_artboard = true
+      seen_artboard = true
       cur_enum = None
       cur_model = None
       cur_inst = None
       continue
+    }
+    if !seen_artboard {
+      if kind == 28 || kind == 138 || kind == 174 {
+        interpolators.push(@rive.parse_interpolator(obj))
+        continue
+      }
+      if kind == 972 {
+        // ScriptedInterpolator still claims a file-level slot in BackboardImporter.
+        interpolators.push(None)
+        continue
+      }
     }
     if is_data_converter_kind(kind) {
       let conv = parse_converter(obj)
@@ -442,7 +461,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       }
     }
   }
-  { enums, converters, models, }
+  { enums, converters, interpolators, models, }
 }
 
 ///|
