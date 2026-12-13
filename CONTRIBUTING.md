@@ -2,30 +2,19 @@
 
 ## Development Setup
 
-Replace this section with project-specific setup instructions.
+Use MoonBit 1.0.0-rc2, Node.js 20 or later, Git, and a C compiler. The [CI workflow](.github/workflows/ci.yml) pins the Linux toolchain.
 
-```bash
-# install local Git hooks
+```sh
+npm ci --ignore-scripts
 ./scripts/install-git-hooks.sh
-
-# run repository checks
-gh repo-checks repository
-
-# check a PR or MR title
-gh repo-checks pr-title "docs: update project template"
-
-# check a PR or MR description from a file or stdin
-gh repo-checks pr-body pr-body.md
-
-# preview GitHub repository protection setup
-gh repo-checks protect --repo OWNER/REPO
-
-# install dependencies
-# run tests
-# run local app or CLI
+npm run verify
 ```
 
+Open the generated `index.html` in a browser. Run `npm run build` after changing the preview or the examples. The [README](README.md) explains how to reuse a local upstream checkout.
+
 ## Contribution Flow
+
+During initial development the maintainer lands focused, signed commits directly on `main`. Run the checks below first. Verify the remote head and the signature after pushing. External contributions and changes that need a review use the pull request steps below.
 
 1. Open an issue or discussion for ambiguous work.
 2. Check the [Change Design Gate](#change-design-gate). Write an implementation plan only when the change meets the gate; bugfixes and routine changes go straight to implementation and PR/MR summary.
@@ -36,63 +25,19 @@ gh repo-checks protect --repo OWNER/REPO
 7. Add or update tests for behavior changes.
 8. Update `README.md`, `docs/`, `AGENTS.md`, `CONTRIBUTING.md`, or the active Plan when user-facing behavior, architecture, development workflow, or project policy changes.
 9. Run repository checks, title checks, and project-specific format, lint, test, build, and package checks.
-10. For a newly created GitHub repository, run `gh repo-checks protect --apply` with an admin-authorized account.
+10. Review [repository setup](#repository-setup) when changing the branch policy.
 11. Open a pull request or merge request with a conventional title, a summary of what changed and why, validation with skipped gates, and any risks.
 12. Keep the PR/MR description current after review feedback, rebases, validation reruns, or scope changes.
 
 ## Required Checks
 
-Replace these placeholders after choosing the project stack:
+Run `npm run verify` before pushing. It checks MoonBit formatting, builds the JS host, runs the tests on JS, Wasm-GC and Native, compares selected frames against the official renderer, and scans the pinned corpus. Use `moon info` to regenerate interface files and inspect the diff after changing the public API.
 
-```bash
-# Local Git hooks:
-./scripts/install-git-hooks.sh
-
-# Repository checks:
-gh repo-checks repository
-
-# PR/MR title:
-gh repo-checks pr-title "docs: update project template"
-
-# PR/MR description:
-gh repo-checks pr-body pr-body.md
-
-# GitHub repository setup dry run:
-gh repo-checks protect --repo OWNER/REPO
-
-# Format:
-
-# Lint:
-
-# Test:
-
-# Build:
-
-# Package or release dry-run:
-```
+Install the `PerfectPan/gh-repo-checks` GitHub CLI extension to run `gh repo-checks repository`. The local pre-commit hook checks the staged diff. For a pull request, use `gh repo-checks pr-title` and `gh repo-checks pr-body` to validate the title and description.
 
 ## CI Execution Policy
 
-The full CI example in `.github/workflows/ci.yml.example` runs for Ready PRs when they are opened, updated with
-new commits (`synchronize`), reopened, or changed from Draft to Ready. The job skips Draft PR events. Keep the
-existing `push` to `main` trigger, and preserve any project-specific manual or other necessary triggers when
-adopting this policy; the Draft condition applies only to pull requests. Replace the placeholder command with
-the project's real checks before treating the example as runnable CI.
-
-Keep work in Draft until local checks are finished. GitHub reports a skipped job as successful, even when it is
-required by branch protection; this is not evidence that tests ran. After marking a PR Ready, confirm the full
-CI job actually executed and passed for the current head and merge result before merging. Existing release PR
-flows that return to Draft after version updates keep their maintainer-controlled Ready step.
-
-The separate `Review` workflow is intentionally lightweight: repository hygiene, title and description checks.
-Keep it active on Draft PRs and metadata edits so authors get feedback before requesting full CI. Bot authors
-remain exempt only from the description check. Full CI has no metadata-edit trigger; follow the project's
-instructions for refreshing checks after metadata-only or base-only changes.
-
-Template files do not configure branch protection or rulesets. Preserve the repository's required check names
-and inspect its current merge requirements when adopting this policy; a skipped full-CI check must not be used
-as proof that a Ready PR is safe to merge. See [Repository Setup](#repository-setup) for separately authorized
-repository configuration.
+The [Review workflow](.github/workflows/review.yml) runs repository checks on pushes to `main` and validates pull request metadata. [CI](.github/workflows/ci.yml) runs the full suite for ready pull requests and on manual dispatch. For an early direct landing, run the full suite locally, then use `gh workflow run ci.yml --ref main` to verify the published revision on Linux. Check the run's head SHA and the result of the test job before reporting success.
 
 ## Plan Lifecycle And Retirement
 
@@ -203,15 +148,7 @@ If `core.hooksPath` is already set to another path, `scripts/install-git-hooks.s
 
 ## Repository Setup
 
-Template files do not carry GitHub branch protection settings into every new repository. After creating a GitHub repository from this template, run:
-
-```bash
-gh repo-checks protect --repo OWNER/REPO --apply
-```
-
-The command requires a GitHub account or token with permission to edit repository settings. It protects the default branch by requiring pull requests, one approving review (fresh after new pushes), linear history, resolved conversations, and the `Review` workflow checks named `repository checks`, `conventional PR title`, and `PR description`.
-
-A repository with a single maintainer cannot approve its own pull requests; pass `--approvals 0` to keep the other protections without a review requirement. Add the project's CI job names with `--check NAME` (repeatable) so they are required too. If the repository already uses a ruleset, add these checks to the ruleset instead of layering classic branch protection on top.
+Direct pushes to `main` are part of the initial workflow. When the maintainer switches to required pull requests, audit existing rules and run `gh repo-checks protect --repo OWNER/REPO` in dry-run mode before proposing any settings changes.
 
 Labels are not copied either. GitHub's defaults include `bug` and `enhancement` but not `task`, and an issue template's label only applies when the label exists, so create it once:
 

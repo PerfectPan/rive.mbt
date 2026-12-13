@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+      - name: Install the pinned MoonBit compiler and core library
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: 1.0.0-rc2%2Bca74ebe6d
+        run: |
+          curl --retry 3 -fsSL "https://cli.moonbitlang.com/binaries/$VERSION/moonbit-linux-x86_64.tar.gz" -o sdk.tar.gz
+          curl --retry 3 -fsSL "https://cli.moonbitlang.com/cores/core-$VERSION.tar.gz" -o core.tar.gz
+          sha256sum --check <<'CHECKSUMS'
+          bfc70b6806cc3f4bee8a15ef5ead4b74f152982801168cee663de4cc77d2d4ca  sdk.tar.gz
+          34512ac4ba2847b4c372424dd068baf82a862a7c103bedac259f5b977cff8b64  core.tar.gz
+          CHECKSUMS
+          mkdir -p "$HOME/.moon/lib"
+          tar -xzf sdk.tar.gz -C "$HOME/.moon"
+          tar -xzf core.tar.gz -C "$HOME/.moon/lib"
+          chmod +x "$HOME"/.moon/bin/* "$HOME/.moon/bin/internal/tcc"
+          export PATH="$HOME/.moon/bin:$PATH"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          moon version --all
+          moon -C "$HOME/.moon/lib/core" bundle --warn-list -a --all
+          moon -C "$HOME/.moon/lib/core" bundle --warn-list -a --target wasm-gc
+      - run: npm ci --ignore-scripts
+      - name: Verify the runtime, host, upstream assets and rendered frames
+        run: npm run verify
+      - name: Check generated MoonBit interfaces
+        run: |
+          moon info
+          git diff --exit-code -- '*.mbti'

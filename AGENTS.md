@@ -13,37 +13,18 @@ This repository is intended to become a maintainable, publishable project. Treat
 
 ## Project-Specific Commands
 
-Keep the generic review commands active, and replace the remaining placeholders after choosing the project stack:
+Install `PerfectPan/gh-repo-checks` for the repository checks. Use the versions documented in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-```bash
-# Install the shared review checks and local Git hooks:
-gh extension install PerfectPan/gh-repo-checks
+```sh
+npm ci --ignore-scripts
 ./scripts/install-git-hooks.sh
-
-# Repository checks:
 gh repo-checks repository
-
-# PR/MR title check:
-gh repo-checks pr-title "docs: update project template"
-
-# PR/MR description check (file or stdin):
-gh repo-checks pr-body pr-body.md
-
-# GitHub repository setup dry run:
-gh repo-checks protect --repo OWNER/REPO
-
-# Format:
-
-# Lint:
-
-# Test:
-
-# Build:
-
-# Package or release dry-run:
-
-# Security or package-specific hygiene scan:
+npm run verify
+moon info
+git diff -- '*.mbti'
 ```
+
+For a focused run, use `npm test`, `npm run test:native`, `moon test --target wasm-gc`, `npm run test:upstream` or `npm run test:corpus`. Generate the standalone preview with `npm run build`. Keep external fixtures, generated samples, HTML bundles and test reports out of commits.
 
 Do not claim implementation work is complete until the relevant commands pass, or until skipped commands are explained with concrete blockers.
 
@@ -57,9 +38,9 @@ For non-trivial changes:
 4. Update tests and documentation when behavior, public contracts, or workflow expectations change.
 5. Ensure local Git hooks are installed for the checkout when practical.
 6. Run repository checks, title checks, and project-specific validation gates.
-7. For a newly created GitHub repository, configure branch protection with `gh repo-checks protect --repo OWNER/REPO --apply` using an admin-authorized account.
+7. Follow the [current landing policy](CONTRIBUTING.md#contribution-flow). Keep maintainer changes atomic and verify signatures locally and on GitHub.
 8. If this change completes an active Plan, retire it in the final PR/MR per [`docs/AGENTS.md` §4](docs/AGENTS.md#4-retiring-a-plan).
-9. Open or update the PR/MR with a summary of what changed and why, the exact validation and skipped gates, and any risks.
+9. When using a review branch, open or update the PR/MR with a summary of what changed and why, the exact validation and skipped gates, and any risks.
 
 ## Repository Architecture
 
