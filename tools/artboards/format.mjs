@@ -2,10 +2,11 @@
 // below. The player accepts bytes, never this authoring representation.
 import { mkdirSync, writeFileSync } from "node:fs";
 
-const strings = new Set([4, 55, 138]);
+const strings = new Set([4, 55, 138, 203, 268, 280, 1126]);
+const bytesProps = new Set([212]);
 const colors = new Set([37, 38, 88]);
-const unsigned = new Set([5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69, 92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 129, 141, 149, 151, 152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 181, 196, 197, 198, 201, 224, 225, 227, 228, 236, 237, 238, 298, 376, 536, 895]);
-const boolProps = new Set([201, 238, 895]);
+const unsigned = new Set([5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69, 92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 129, 141, 149, 151, 152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 181, 196, 197, 198, 201, 204, 224, 225, 227, 228, 236, 237, 238, 272, 279, 281, 284, 287, 289, 298, 376, 377, 446, 536, 683, 685, 703, 895]);
+const boolProps = new Set([196, 201, 238, 703, 895]);
 
 function encode(objects) {
   const data = [82, 73, 86, 69, 7, 0, 0, 0];
@@ -28,7 +29,11 @@ function encode(objects) {
         const s = new TextEncoder().encode(value);
         uint(s.length);
         data.push(...s);
-      } else if (unsigned.has(id)) uint(value);
+      } else if (bytesProps.has(id)) {
+        const raw = value instanceof Uint8Array ? value : Uint8Array.from(value);
+        uint(raw.length);
+        data.push(...raw);
+      } else if (unsigned.has(id)) uint(boolProps.has(id) ? (value ? 1 : 0) : value);
       else {
         if (!Number.isFinite(value)) throw Error("Invalid property " + k);
         if (colors.has(id)) buf.writeUInt32LE(value);
@@ -114,7 +119,8 @@ export class Board {
         const color=prop===37||prop===38;
         const flag=boolProps.has(prop);
         for(const [frame,value,mode=1,curve]of keys){
-          if (flag) this.add(84,{67:frame,181:value?1:0});
+          if (strings.has(prop)) this.add(142,{67:frame,280:String(value)});
+          else if (flag) this.add(84,{67:frame,181:value?1:0});
           else this.add(color?37:30,{67:frame,68:mode,69:curve,[color?88:70]:value});
         }
       }
@@ -127,8 +133,8 @@ export class Board {
   }
 }
 
-export function packBoards(boards) {
-  const combined = [[23, {}]];
+export function packBoards(boards, assets = []) {
+  const combined = [[23, {}], ...assets];
   for (const board of boards) {
     combined.push(...board.records.slice(1));
   }

@@ -10,6 +10,8 @@ pub fn events(Handle) -> String
 
 pub fn fire_nested_trigger(Handle, String, String) -> String
 
+pub fn font_bytes(Handle, Int32) -> Bytes
+
 pub fn load_rive(Bytes) -> Handle
 
 pub fn nested_input(Handle, String, String) -> String
@@ -30,9 +32,15 @@ pub fn select_player(Handle, Int32, Int32, Int32) -> String
 
 pub fn set_nested_input(Handle, String, String, Double) -> String
 
+pub fn set_text_run(Handle, String, String, String) -> Bool
+
+pub fn set_text_run_by_id(Handle, Int32, String) -> Bool
+
 pub fn set_value(Handle, Int32, Double) -> String
 
 pub fn take_events(Handle) -> String
+
+pub fn text_run(Handle, String, String) -> String
 
 // Errors
 

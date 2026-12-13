@@ -1,5 +1,6 @@
 import { Movie, seekSeconds } from "./runtime.mjs";
 import { drawBones, drawFrame, hit } from "./canvas.mjs";
+import { prepareFonts } from "./text.mjs";
 import koi from "../examples/koi.riv";
 import airship from "../examples/airship.riv";
 import orbit from "../examples/orbit.riv";
@@ -18,12 +19,13 @@ const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), (e) 
 const ctx = ui.canvas.getContext("2d");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const choices = ui.samples.children;
-let file, movie, board, track, mode, activePicture, playing = false, requestNumber = 0;
+let file, movie, board, track, mode, activePicture, activeFonts = null, playing = false, requestNumber = 0;
 let lastTime = 0, autoClock = 0, selectedTrack = -2, trackRate = 0;
 let showBones = false, hasBones = false;
 
 function renderCanvas() {
-  drawFrame(ctx, board, activePicture);
+  if (!board || !activePicture) return;
+  drawFrame(ctx, board, activePicture, activeFonts);
   if (showBones && activePicture.bones?.length) {
     drawBones(ctx, board, activePicture.bones);
   }
@@ -102,9 +104,17 @@ function open(entry) {
   const next = new Movie(entry.bytes);
   const first = firstMode(next.info.boards[0]);
   const picture = select(next, 0, first);
+  activeFonts?.dispose();
   movie = next;
   file = entry;
   showBones = false;
+  activeFonts = prepareFonts(next, {
+    onReady: () => {
+      if (movie !== next) return;
+      refreshNote();
+      renderCanvas();
+    },
+  });
   ui.fileName.textContent = entry.name;
   ui.version.textContent = "v" + movie.info.version;
   ui.boards.replaceChildren(...movie.info.boards.map((b, i) => option(b.name || "画板 " + (i + 1), i)));
@@ -113,6 +123,49 @@ function open(entry) {
     btn.setAttribute("aria-pressed", String(examples[i] === entry))
   );
   applySelection(first, picture);
+}
+function refreshNote() {
+  if (!board || !activePicture) return;
+  const warnings = [
+    ...new Set([
+      ...board.warnings,
+      ...board.machines.map((m) => m.unsupported).filter(Boolean),
+      ...(activeFonts?.warnings ?? []),
+    ]),
+  ];
+  ui.note.hidden = !warnings.length && !!activePicture.draws.length;
+  ui.note.textContent = (activePicture.draws.length ? "" : "这个画板没有可显示的图形。") +
+    (warnings.length
+      ? "预览提示 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : "")
+      : "");
+}
+function buildTextRuns() {
+  const runs = board?.text_runs ?? [];
+  ui.textRuns.replaceChildren();
+  ui.textRunsPanel.hidden = runs.length === 0;
+  runs.forEach((run, i) => {
+    const row = document.createElement("div");
+    row.className = "row";
+    const label = document.createElement("label");
+    const labelText = run.name || "文本 " + (i + 1);
+    label.textContent = labelText;
+    label.title = labelText;
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = "text-run-" + run.id;
+    input.value = run.text;
+    label.htmlFor = input.id;
+    input.addEventListener(
+      "input",
+      guard(() => {
+        if (movie.setTextRunById(run.id, input.value)) {
+          show(movie.picture());
+        }
+      }),
+    );
+    row.append(label, input);
+    ui.textRuns.append(row);
+  });
 }
 function applySelection(what, picture) {
   mode = what;
@@ -135,14 +188,6 @@ function applySelection(what, picture) {
   ui.shapes.textContent = board.shapes;
   ui.clips.textContent = board.timelines.length;
   ui.machines.textContent = board.machines.length;
-  const warnings = [
-    ...new Set([...board.warnings, ...board.machines.map((m) => m.unsupported).filter(Boolean)]),
-  ];
-  ui.note.hidden = !warnings.length && !!picture.draws.length;
-  ui.note.textContent = (picture.draws.length ? "" : "这个画板没有可显示的图形。") +
-    (warnings.length
-      ? "预览已跳过部分功能 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : "")
-      : "");
   ui.autoRow.hidden = !(file.auto && movie.machine?.inputs.length);
   ui.automateLabel.textContent = movie.machine?.inputs[0]?.kind === "number"
     ? "自动扫频"
@@ -157,8 +202,10 @@ function applySelection(what, picture) {
   if (!hasBones) showBones = false;
   syncBonesButton();
   buildInputs();
+  buildTextRuns();
   sizeCanvas();
   show(picture);
+  refreshNote();
   setPlaying(!reduced && canPlay());
   announce("");
 }
@@ -406,6 +453,7 @@ ui.reset.onclick = guard(() => {
   autoClock = 0;
   const first = select(movie, Number(ui.boards.value), mode);
   buildInputs();
+  buildTextRuns();
   show(first);
   setPlaying(wasPlaying);
 });
@@ -473,6 +521,9 @@ window.addEventListener("drop", (e) => {
   e.preventDefault();
   ui.drop.hidden = true;
   pick(e.dataTransfer.files[0]);
+});
+window.addEventListener("pagehide", () => {
+  activeFonts?.dispose();
 });
 window.addEventListener(
   "keydown",

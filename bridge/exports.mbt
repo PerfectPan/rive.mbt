@@ -166,3 +166,67 @@ pub fn fire_nested_trigger(h : Handle, path : String, name : String) -> String {
   }
   ""
 }
+
+///|
+/// Fetch raw embedded font bytes once by global FileAsset index.
+/// Returns empty bytes when the index does not reference an embedded FontAsset.
+#export_name("fontBytesRive")
+pub fn font_bytes(h : Handle, index : Int32) -> Bytes {
+  guard h.movie is Ok(movie) else { return b"" }
+  match movie.font_bytes(index) {
+    Some(b) => b
+    None => b""
+  }
+}
+
+///|
+fn parse_nested_path(raw : String) -> Array[String] {
+  if raw.is_empty() {
+    return []
+  }
+  let parsed = @json.parse(raw) catch { _ => return [raw] }
+  match parsed {
+    Array(items) => {
+      let out : Array[String] = []
+      for item in items {
+        if item is String(s) {
+          out.push(s)
+        }
+      }
+      out
+    }
+    String(s) => if s.is_empty() { [] } else { [s] }
+    _ => []
+  }
+}
+
+///|
+#export_name("textRunRive")
+pub fn text_run(h : Handle, name : String, path : String) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let segments = parse_nested_path(path)
+  match p.text_run(name, path=segments) {
+    Some(value) => ({ "found": true, "value": value } : Json).stringify()
+    None => ({ "found": false } : Json).stringify()
+  }
+}
+
+///|
+#export_name("setTextRunRive")
+pub fn set_text_run(
+  h : Handle,
+  name : String,
+  value : String,
+  path : String,
+) -> Bool {
+  guard h.active is Some(p) else { return false }
+  let segments = parse_nested_path(path)
+  p.set_text_run(name, value, path=segments)
+}
+
+///|
+#export_name("setTextRunByIdRive")
+pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.set_text_run_by_id(id, value)
+}

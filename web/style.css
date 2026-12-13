@@ -110,6 +110,12 @@ select:disabled+svg {display:none}
 .row input[type=checkbox]:checked {background:var(--accent)}
 .row input[type=checkbox]:checked:before {transform:translateX(14px)}
 .row input[type=number] {width:92px;border-radius:6px;padding:5px 7px;border:1px solid var(--edge)}
+.row input[type=text] {width:100%;border-radius:6px;padding:5px 8px;border:1px solid var(--edge);font-size:13px}
+#textRunsPanel {margin-top:12px}
+#textRunsPanel h3 {font-size:13px;color:#53586c;font-weight:520;margin:0 0 7px}
+#textRuns {display:grid;gap:6px;max-height:160px;overflow:auto}
+#textRuns .row {margin-top:0;display:grid;grid-template-columns:minmax(54px,34%) 1fr;gap:8px;align-items:center}
+#textRuns label {font-size:12px;color:#575976;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row button {background:var(--accent-bg);color:#4c3cd0;font-size:13px;min-height:32px}
 .row.slider {display:grid;grid-template-columns:1fr auto;gap:7px}
 .slider input {accent-color:var(--accent);grid-column:1/-1;width:100%;margin:0;height:19px}

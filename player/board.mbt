@@ -39,6 +39,9 @@ pub struct BoardInfo {
   height : Double
   components : Int32
   shapes : Int32
+  texts : Int32
+  text_styles : Int32
+  text_runs : Array[TextRunInfo]
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
   events : Array[EventInfo]
@@ -63,6 +66,7 @@ priv struct Board {
 pub struct Info {
   version : String
   objects : Int32
+  fonts : Array[FontAssetInfo]
   boards : Array[BoardInfo]
 }
 
@@ -71,6 +75,7 @@ pub struct Info {
 /// values, clock and pose so multiple views can use one source file.
 pub struct Movie {
   priv boards : Array[Board]
+  priv font_assets : Map[Int32, FontAssetData]
   info : Info
 }
 
@@ -169,10 +174,16 @@ fn board_from(
         | 129
         | 130
         | 131
+        | 134
+        | 135
+        | 137
         | 138
+        | 144
         | 163
+        | 164
         | 407
         | 420
+        | 573
         | 1039 => ()
         v => {
           let kind = @rive.type_name(v)
@@ -198,7 +209,11 @@ fn board_from(
     guard parent < objects.length() else { fail("missing parent component") }
     if objects[i].kind == 42 {
       let source = int_field(objects[i], 92, -1)
-      if (objects[parent].kind != 3 && objects[parent].kind != 92) ||
+      if (
+          objects[parent].kind != 3 &&
+          objects[parent].kind != 92 &&
+          objects[parent].kind != 134
+        ) ||
         !(objects.get(source) is Some(s) && s.kind == 3) {
         warnings.insert("GroupClip")
       }
@@ -219,7 +234,14 @@ fn board_from(
     }
   }
   let constraints = build_constraints(objects, children, warnings)
-  let frame : Frame = { objects, children, pose: {}, constraints, bone_ids, }
+  let frame : Frame = {
+    objects,
+    children,
+    pose: {},
+    text_overrides: {},
+    constraints,
+    bone_ids,
+  }
   let width = frame.num(0, 7, 0)
   let height = frame.num(0, 8, 0)
   guard width > 0 && height > 0 && width <= 65536 && height <= 65536 else {
@@ -275,6 +297,7 @@ fn board_from(
   }
   let nested = extract_nested(objects, children, warnings)
   let (events, event_infos) = extract_events(objects, children)
+  let (texts, text_styles, text_runs) = collect_text_runs(objects)
   let info : BoardInfo = {
     name: text(objects[0], 4),
     width,
@@ -282,6 +305,9 @@ fn board_from(
     components: objects.length(),
     default_machine: int_field(objects[0], 236, -1),
     shapes: shape_count,
+    texts,
+    text_styles,
+    text_runs,
     timelines,
     machines: machines.map(m => {
       (
@@ -305,6 +331,7 @@ fn board_from(
 pub fn load(data : Bytes) -> Movie raise {
   guard data.length() <= 8388608 else { fail("maximum file size is 8 MiB") }
   let source = @rive.decode(data)
+  let (font_list, font_assets) = extract_font_assets(source.objects)
   let groups : Array[Array[@rive.RivObject]] = []
   for obj in source.objects {
     if obj.kind == 1 {
@@ -359,7 +386,8 @@ pub fn load(data : Bytes) -> Movie raise {
   let info : Info = {
     version: source.major.to_string() + "." + source.minor.to_string(),
     objects: source.objects.length(),
+    fonts: font_list.map(f => f.info),
     boards: boards.map(b => b.info),
   }
-  { boards, info, }
+  { boards, font_assets, info, }
 }

@@ -1,0 +1,801 @@
+// Standard-API Canvas2D text layout, font decoding and rendering helper.
+// Uses only browser/Canvas2D standard APIs (FontFace, document.fonts, measureText,
+// fillText, strokeText, clip). Never loads third-party runtimes or network fonts.
+
+const FALLBACK_STACK = 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+
+let nextFontId = 1;
+const movieFontState = new WeakMap();
+
+function detectFontFormat(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  const b0 = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3];
+  // TrueType (00 01 00 00) / 'true' / 'OTTO' / 'ttcf' / 'wOFF' / 'wOF2'
+  if (
+    (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) ||
+    (b0 === 0x74 && b1 === 0x72 && b2 === 0x75 && b3 === 0x65) || // true
+    (b0 === 0x4f && b1 === 0x54 && b2 === 0x54 && b3 === 0x4f) || // OTTO
+    (b0 === 0x74 && b1 === 0x74 && b2 === 0x63 && b3 === 0x66) || // ttcf
+    (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && b3 === 0x46) || // wOFF
+    (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && b3 === 0x32)    // wOF2
+  ) {
+    return "valid";
+  }
+  return null;
+}
+
+/**
+ * Manage embedded FontAssets for a Movie instance.
+ * Decodes embedded fonts once via standard FontFace (browser) or host callback,
+ * never fetches over the network, and triggers `onReady` when loading finishes so
+ * paused views can repaint immediately.
+ *
+ * Call `state.dispose()` when switching or closing a Movie to delete registered
+ * FontFace entries from `document.fonts` and ignore any in-flight async callbacks.
+ */
+export function prepareFonts(movie, { onReady, registerFont } = {}) {
+  const existing = movieFontState.get(movie);
+  if (existing && !existing.disposed) {
+    if (onReady && existing.pending > 0) existing.listeners.add(onReady);
+    return existing;
+  }
+
+  const state = {
+    families: new Map(), // global asset index -> CSS font-family name
+    faces: new Set(),    // FontFace objects added to document.fonts
+    failed: new Set(),   // global asset indices that failed or lack embedded bytes
+    warnings: [],
+    pending: 0,
+    disposed: false,
+    listeners: new Set(),
+    ready: Promise.resolve(),
+    dispose() {
+      if (state.disposed) return;
+      state.disposed = true;
+      state.listeners.clear();
+      const fontSet = globalThis.document?.fonts;
+      if (fontSet && typeof fontSet.delete === "function") {
+        for (const face of state.faces) {
+          try {
+            fontSet.delete(face);
+          } catch {
+            // ignore host delete errors
+          }
+        }
+      }
+      state.faces.clear();
+      state.families.clear();
+      if (movieFontState.get(movie) === state) {
+        movieFontState.delete(movie);
+      }
+    },
+  };
+  if (onReady) state.listeners.add(onReady);
+  movieFontState.set(movie, state);
+
+  const fontInfos = movie?.info?.fonts ?? [];
+  const tasks = [];
+
+  for (const fontInfo of fontInfos) {
+    const idx = fontInfo.index;
+    const raw = typeof movie.fontBytes === "function" ? movie.fontBytes(idx) : null;
+    if (!fontInfo.embedded || !raw || raw.byteLength === 0) {
+      state.failed.add(idx);
+      state.warnings.push(`字体「${fontInfo.name || "#" + idx}」未内嵌，已降级系统字体`);
+      continue;
+    }
+    if (!detectFontFormat(raw)) {
+      state.failed.add(idx);
+      state.warnings.push(`字体「${fontInfo.name || "#" + idx}」数据格式无效，已降级系统字体`);
+      continue;
+    }
+    const family = `RiveFont_${nextFontId++}_${idx}`;
+    if (typeof registerFont === "function") {
+      try {
+        const res = registerFont(family, raw, fontInfo);
+        if (res && typeof res.then === "function") {
+          state.pending++;
+          tasks.push(
+            res.then(
+              () => {
+                if (state.disposed) return;
+                state.families.set(idx, family);
+              },
+              () => {
+                if (state.disposed) return;
+                state.failed.add(idx);
+                state.warnings.push(`字体「${fontInfo.name || "#" + idx}」加载失败，已降级系统字体`);
+              },
+            ).finally(() => {
+              state.pending--;
+            }),
+          );
+        } else if (res !== false) {
+          state.families.set(idx, family);
+        } else {
+          state.failed.add(idx);
+          state.warnings.push(`字体「${fontInfo.name || "#" + idx}」不可用，已降级系统字体`);
+        }
+      } catch {
+        state.failed.add(idx);
+        state.warnings.push(`字体「${fontInfo.name || "#" + idx}」加载异常，已降级系统字体`);
+      }
+      continue;
+    }
+
+    if (typeof globalThis.FontFace === "function" && globalThis.document?.fonts) {
+      state.pending++;
+      const copy = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+      const face = new globalThis.FontFace(family, copy);
+      tasks.push(
+        face.load().then(
+          (loaded) => {
+            // Ignore stale async completion after dispose() so old FontFaces
+            // never leak into document.fonts or overwrite a newer Movie.
+            if (state.disposed) return;
+            globalThis.document.fonts.add(loaded);
+            state.faces.add(loaded);
+            state.families.set(idx, family);
+          },
+          () => {
+            if (state.disposed) return;
+            state.failed.add(idx);
+            state.warnings.push(`字体「${fontInfo.name || "#" + idx}」解码失败，已降级系统字体`);
+          },
+        ).finally(() => {
+          state.pending--;
+        }),
+      );
+    } else {
+      // Headless environment without FontFace (e.g. Node canvas without host hook).
+      state.failed.add(idx);
+      state.warnings.push(`字体「${fontInfo.name || "#" + idx}」当前宿主不支持 FontFace，已降级系统字体`);
+    }
+  }
+
+  if (tasks.length > 0) {
+    state.ready = Promise.allSettled(tasks).then(() => {
+      if (state.disposed) return state;
+      const listeners = Array.from(state.listeners);
+      state.listeners.clear();
+      for (const cb of listeners) {
+        if (state.disposed) break;
+        try {
+          cb(state);
+        } catch {
+          // ignore listener errors
+        }
+      }
+      return state;
+    });
+  }
+  return state;
+}
+
+export function getFontState(movie) {
+  const s = movie ? movieFontState.get(movie) : null;
+  return s && !s.disposed ? s : null;
+}
+
+function buildFontString(style, size, fontMap) {
+  const safeSize = Math.max(0.5, size);
+  const weight = Math.max(100, Math.min(1000, Math.round(style.font_weight || 400)));
+  const slant = style.font_slant || 0;
+  const slope = slant !== 0 ? `oblique ${(-slant).toFixed(1)}deg ` : "";
+  const family = fontMap && style.font_asset_id >= 0 ? fontMap.get(style.font_asset_id) : null;
+  const familyList = family ? `"${family}", ${FALLBACK_STACK}` : FALLBACK_STACK;
+  return `${slope}${weight} ${safeSize}px ${familyList}`;
+}
+
+function isWhitespaceChar(ch) {
+  const cp = ch.codePointAt(0);
+  return (
+    cp <= 0x20 ||
+    cp === 0x0085 ||
+    cp === 0x1680 ||
+    (cp >= 0x2000 && cp <= 0x200b && cp !== 0x2007) ||
+    cp === 0x2028 ||
+    cp === 0x2029 ||
+    cp === 0x205f ||
+    cp === 0x3000
+  );
+}
+
+function isCjkOrBreakable(cp) {
+  return (
+    (cp >= 0x2e80 && cp <= 0x9fff) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe30 && cp <= 0xfe4f) ||
+    (cp >= 0xff00 && cp <= 0xffef) ||
+    (cp >= 0x20000 && cp <= 0x2fa1f)
+  );
+}
+
+function splitGraphemes(text) {
+  if (!text) return [];
+  return Array.from(text);
+}
+
+function measureTextAdvance(ctx, text, letterSpacing) {
+  if (!text) return 0;
+  const base = ctx.measureText(text).width;
+  if (!letterSpacing) return base;
+  const count = splitGraphemes(text).length;
+  return base + letterSpacing * count;
+}
+
+function measureStyleMetrics(ctx, style, scale, fontMap) {
+  const fontSize = Math.max(0.5, (style.font_size || 12) * scale);
+  const fontStr = buildFontString(style, fontSize, fontMap);
+  ctx.font = fontStr;
+  const m = ctx.measureText("Hg中");
+  let naturalAscent =
+    typeof m.fontBoundingBoxAscent === "number" && m.fontBoundingBoxAscent > 0
+      ? m.fontBoundingBoxAscent
+      : typeof m.actualBoundingBoxAscent === "number" && m.actualBoundingBoxAscent > 0
+        ? m.actualBoundingBoxAscent
+        : fontSize * 0.8;
+  let naturalDescent =
+    typeof m.fontBoundingBoxDescent === "number" && m.fontBoundingBoxDescent > 0
+      ? m.fontBoundingBoxDescent
+      : typeof m.actualBoundingBoxDescent === "number" && m.actualBoundingBoxDescent > 0
+        ? m.actualBoundingBoxDescent
+        : fontSize * 0.2;
+
+  const customLineHeight =
+    style.line_height >= 0 ? style.line_height * scale : -1;
+  let ascent = naturalAscent;
+  let descent = naturalDescent;
+  if (customLineHeight >= 0) {
+    const total = naturalAscent + naturalDescent || fontSize;
+    const factor = naturalAscent / total;
+    ascent = factor * customLineHeight;
+    descent = customLineHeight - ascent;
+  }
+  return {
+    fontStr,
+    fontSize,
+    letterSpacing: (style.letter_spacing || 0) * scale,
+    naturalAscent,
+    ascent,
+    descent,
+  };
+}
+
+/**
+ * Tokenize a line's styled segments into breakable atoms (spaces, CJK chars,
+ * non-CJK word units) while preserving style index and character ranges.
+ */
+function tokenizeLine(segments) {
+  const tokens = [];
+  for (const seg of segments) {
+    const chars = splitGraphemes(seg.text);
+    let i = 0;
+    while (i < chars.length) {
+      const ch = chars[i];
+      const cp = ch.codePointAt(0);
+      if (isWhitespaceChar(ch)) {
+        let j = i + 1;
+        while (j < chars.length && isWhitespaceChar(chars[j])) j++;
+        tokens.push({
+          text: chars.slice(i, j).join(""),
+          style: seg.style,
+          isSpace: true,
+        });
+        i = j;
+      } else if (isCjkOrBreakable(cp)) {
+        tokens.push({
+          text: ch,
+          style: seg.style,
+          isSpace: false,
+        });
+        i++;
+      } else {
+        let j = i + 1;
+        while (j < chars.length) {
+          const next = chars[j];
+          const ncp = next.codePointAt(0);
+          if (isWhitespaceChar(next) || isCjkOrBreakable(ncp)) break;
+          j++;
+        }
+        tokens.push({
+          text: chars.slice(i, j).join(""),
+          style: seg.style,
+          isSpace: false,
+        });
+        i = j;
+      }
+    }
+  }
+  return tokens;
+}
+
+function pushChunk(chunks, style, text, width, isSpace) {
+  if (!text) return;
+  const last = chunks[chunks.length - 1];
+  if (last && last.style === style && last.isSpace === isSpace) {
+    last.text += text;
+    last.width += width;
+  } else {
+    chunks.push({ style, text, width, isSpace });
+  }
+}
+
+function finalizeVisualLine(chunks, stylesMetrics, isFirstInParagraph) {
+  // Trim trailing whitespace width from visual line width (matches Rive line breaker).
+  while (chunks.length > 0 && chunks[chunks.length - 1].isSpace) {
+    chunks.pop();
+  }
+  let width = 0;
+  let realAscent = 0;
+  let ascent = 0;
+  let descent = 0;
+  const usedStyles = new Set();
+  for (const c of chunks) {
+    width += c.width;
+    usedStyles.add(c.style);
+  }
+  if (usedStyles.size === 0 && stylesMetrics.length > 0) {
+    usedStyles.add(0);
+  }
+  for (const sIdx of usedStyles) {
+    const sm = stylesMetrics[sIdx] ?? stylesMetrics[0];
+    if (!sm) continue;
+    realAscent = Math.max(realAscent, sm.naturalAscent);
+    ascent = Math.max(ascent, sm.ascent);
+    descent = Math.max(descent, sm.descent);
+  }
+  return {
+    chunks,
+    width,
+    realAscent,
+    ascent: isFirstInParagraph ? realAscent : ascent,
+    descent,
+  };
+}
+
+function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
+  if (tokens.length === 0) {
+    return [finalizeVisualLine([], stylesMetrics, false)];
+  }
+  const measureToken = (tok) => {
+    const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
+    ctx.font = sm.fontStr;
+    return measureTextAdvance(ctx, tok.text, sm.letterSpacing);
+  };
+
+  if (!(maxWidth > 0 && Number.isFinite(maxWidth))) {
+    const chunks = [];
+    for (const tok of tokens) {
+      pushChunk(chunks, tok.style, tok.text, measureToken(tok), tok.isSpace);
+    }
+    return [finalizeVisualLine(chunks, stylesMetrics, false)];
+  }
+
+  const lines = [];
+  let chunks = [];
+  let lineWidth = 0;
+
+  const flushLine = () => {
+    lines.push(finalizeVisualLine(chunks, stylesMetrics, false));
+    chunks = [];
+    lineWidth = 0;
+  };
+
+  const splitTokenByChars = (tok) => {
+    const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
+    ctx.font = sm.fontStr;
+    const chars = splitGraphemes(tok.text);
+    for (const ch of chars) {
+      const cw = measureTextAdvance(ctx, ch, sm.letterSpacing);
+      if (chunks.length > 0 && lineWidth + cw > maxWidth) {
+        flushLine();
+      }
+      pushChunk(chunks, tok.style, ch, cw, false);
+      lineWidth += cw;
+    }
+  };
+
+  for (const tok of tokens) {
+    const w = measureToken(tok);
+    if (tok.isSpace) {
+      if (chunks.length === 0) {
+        // Leading spaces after wrap are dropped unless explicit line start.
+        continue;
+      }
+      pushChunk(chunks, tok.style, tok.text, w, true);
+      lineWidth += w;
+      continue;
+    }
+
+    if (lineWidth + w <= maxWidth) {
+      pushChunk(chunks, tok.style, tok.text, w, false);
+      lineWidth += w;
+      continue;
+    }
+
+    // Overflow!
+    // wordBreak: 0 = breakWord, 1 = normal (never split word), 2 = breakAll
+    if (wordBreak === 2) {
+      splitTokenByChars(tok);
+      continue;
+    }
+
+    if (chunks.length > 0) {
+      flushLine();
+      if (w <= maxWidth || wordBreak === 1) {
+        pushChunk(chunks, tok.style, tok.text, w, false);
+        lineWidth += w;
+      } else {
+        splitTokenByChars(tok);
+      }
+    } else if (wordBreak === 1) {
+      pushChunk(chunks, tok.style, tok.text, w, false);
+      lineWidth += w;
+    } else {
+      splitTokenByChars(tok);
+    }
+  }
+
+  if (chunks.length > 0 || lines.length === 0) {
+    flushLine();
+  }
+  return lines;
+}
+
+/**
+ * Lay out a TextDraw at the given font scale, computing line positions, box
+ * dimensions, ellipsis, and alignment offsets.
+ */
+function layoutTextAtScale(ctx, textDraw, scale, fontMap) {
+  const stylesMetrics = textDraw.styles.map((s) =>
+    measureStyleMetrics(ctx, s, scale, fontMap),
+  );
+  const autoWidth = textDraw.sizing === 0;
+  const fixedSize = textDraw.sizing === 2;
+  const noWrap = textDraw.wrap === 1;
+  const wrapWidth =
+    autoWidth || noWrap ? -1 : Math.max(0, textDraw.width);
+  const paragraphSpacing = (textDraw.paragraph_spacing || 0) * scale;
+
+  const allLines = [];
+  let maxWidth = 0;
+  let y = 0;
+  let minY = 0;
+  let firstOverallLine = true;
+
+  for (let pIdx = 0; pIdx < textDraw.paragraphs.length; pIdx++) {
+    const para = textDraw.paragraphs[pIdx];
+    let paraLines = [];
+    for (const explicitLine of para.lines) {
+      const tokens = tokenizeLine(explicitLine.segments);
+      const broken = breakLineTokens(
+        ctx,
+        tokens,
+        stylesMetrics,
+        wrapWidth,
+        textDraw.word_break,
+      );
+      for (const vl of broken) {
+        paraLines.push(vl);
+      }
+    }
+    if (paraLines.length === 0) {
+      paraLines.push(finalizeVisualLine([], stylesMetrics, true));
+    }
+
+    for (let li = 0; li < paraLines.length; li++) {
+      const vl = paraLines[li];
+      const top = y;
+      const asc = firstOverallLine ? vl.realAscent : vl.ascent;
+      const baseline = y + asc;
+      const bottom = baseline + vl.descent;
+      if (firstOverallLine) {
+        firstOverallLine = false;
+      }
+      y = bottom;
+      if (vl.width > maxWidth) maxWidth = vl.width;
+      allLines.push({
+        ...vl,
+        paragraphIndex: pIdx,
+        direction: para.direction,
+        isLastInParagraph: li === paraLines.length - 1,
+        top,
+        baseline,
+        bottom,
+      });
+    }
+    if (pIdx + 1 < textDraw.paragraphs.length) {
+      y += paragraphSpacing;
+    }
+  }
+
+  let totalHeight = y;
+  if (textDraw.origin === 1 && allLines.length > 0) {
+    const shift = allLines[0].baseline;
+    minY = -shift;
+    for (const line of allLines) {
+      line.top -= shift;
+      line.baseline -= shift;
+      line.bottom -= shift;
+    }
+    totalHeight -= shift;
+  }
+
+  const boxWidth = autoWidth ? maxWidth : Math.max(0, textDraw.width);
+  const boxHeight = fixedSize
+    ? Math.max(0, textDraw.height)
+    : Math.max(0, totalHeight - minY);
+
+  // Align lines horizontally within boxWidth.
+  const alignWidth = autoWidth ? maxWidth : boxWidth;
+  for (const line of allLines) {
+    let startX = 0;
+    let justifyGap = 0;
+    if (textDraw.align === 1) {
+      startX = alignWidth - line.width;
+    } else if (textDraw.align === 2) {
+      startX = (alignWidth - line.width) / 2;
+    } else if (textDraw.align === 3) {
+      if (!line.isLastInParagraph && !autoWidth && alignWidth > line.width) {
+        let gaps = 0;
+        for (const c of line.chunks) {
+          if (c.isSpace) gaps += splitGraphemes(c.text).length;
+        }
+        if (gaps > 0) {
+          justifyGap = (alignWidth - line.width) / gaps;
+        }
+      } else if (line.direction === "rtl") {
+        startX = alignWidth - line.width;
+      }
+    }
+    line.startX = startX;
+    line.justifyGap = justifyGap;
+  }
+
+  return {
+    stylesMetrics,
+    lines: allLines,
+    minY,
+    maxWidth,
+    totalHeight: totalHeight - minY,
+    boxWidth,
+    boxHeight,
+  };
+}
+
+function solveFitFontScale(ctx, textDraw, fontMap) {
+  if (textDraw.sizing === 0) return 1;
+  const maxBoxWidth = Math.max(0, textDraw.width);
+  const maxBoxHeight =
+    textDraw.sizing === 2 ? Math.max(0, textDraw.height) : Infinity;
+  let maxSize = 0;
+  for (const s of textDraw.styles) {
+    if (s.font_size > maxSize) maxSize = s.font_size;
+  }
+  if (!(maxSize > 0) || !(maxBoxWidth > 0)) return 1;
+
+  const fits = (topSize) => {
+    const scale = topSize / maxSize;
+    const layout = layoutTextAtScale(ctx, textDraw, scale, fontMap);
+    return layout.maxWidth <= maxBoxWidth + 0.5 && layout.totalHeight <= maxBoxHeight + 0.5;
+  };
+
+  let hi = Math.max(1, Math.floor(maxSize));
+  if (fits(hi)) return 1;
+  let lo = 1;
+  hi--;
+  let best = 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (fits(mid)) {
+      best = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return best / maxSize;
+}
+
+function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
+  if (!(maxWidth > 0)) return line;
+  const lastChunk = line.chunks[line.chunks.length - 1];
+  const styleIdx = lastChunk ? lastChunk.style : 0;
+  const sm = stylesMetrics[styleIdx] ?? stylesMetrics[0];
+  ctx.font = sm.fontStr;
+  const ellWidth = measureTextAdvance(ctx, "...", sm.letterSpacing);
+
+  const out = [];
+  let x = 0;
+  for (const chunk of line.chunks) {
+    if (x + chunk.width + ellWidth <= maxWidth) {
+      out.push(chunk);
+      x += chunk.width;
+      continue;
+    }
+    const csm = stylesMetrics[chunk.style] ?? stylesMetrics[0];
+    ctx.font = csm.fontStr;
+    const chars = splitGraphemes(chunk.text);
+    let kept = "";
+    let keptW = 0;
+    for (const ch of chars) {
+      const cw = measureTextAdvance(ctx, ch, csm.letterSpacing);
+      if (x + keptW + cw + ellWidth > maxWidth) break;
+      kept += ch;
+      keptW += cw;
+    }
+    if (kept) {
+      out.push({ style: chunk.style, text: kept, width: keptW, isSpace: chunk.isSpace });
+      x += keptW;
+    }
+    break;
+  }
+  out.push({ style: styleIdx, text: "...", width: ellWidth, isSpace: false });
+  return { ...line, chunks: out, width: x + ellWidth, justifyGap: 0 };
+}
+
+function drawTextString(ctx, text, x, y, letterSpacing, isStroke) {
+  if (!text) return;
+  if (!letterSpacing) {
+    if (isStroke) ctx.strokeText(text, x, y);
+    else ctx.fillText(text, x, y);
+    return;
+  }
+  let cursor = x;
+  for (const ch of splitGraphemes(text)) {
+    if (isStroke) ctx.strokeText(ch, cursor, y);
+    else ctx.fillText(ch, cursor, y);
+    cursor += ctx.measureText(ch).width + letterSpacing;
+  }
+}
+
+/**
+ * Draw a `Draw` command whose `text` field is present.
+ * Caller has already applied masks and `shape.transform`.
+ */
+export function drawText(ctx, shape, helpers, fontMap) {
+  const td = shape.text;
+  if (!td || !td.styles?.length || !td.paragraphs?.length) return;
+
+  const fitFontScale =
+    td.overflow === 5 ? solveFitFontScale(ctx, td, fontMap) : 1;
+  const layout = layoutTextAtScale(ctx, td, fitFontScale, fontMap);
+  const { stylesMetrics, lines, minY, maxWidth, totalHeight, boxWidth, boxHeight } = layout;
+  if (lines.length === 0) return;
+
+  const fixedBox = td.sizing === 2;
+  let scale = 1;
+  let xOffset = -boxWidth * (td.origin_x || 0);
+  let yOffset = -boxHeight * (td.origin_y || 0);
+
+  // Overflow: 4 = fit (uniform transform scale)
+  if (td.overflow === 4) {
+    const xScale =
+      td.sizing !== 0 && maxWidth > boxWidth && maxWidth > 0
+        ? boxWidth / maxWidth
+        : 1;
+    const baseline = td.fit_from_baseline ? lines[0].baseline - minY : 0;
+    const yScale =
+      fixedBox && totalHeight > boxHeight && totalHeight > baseline
+        ? (boxHeight - baseline) / (totalHeight - baseline)
+        : 1;
+    if (xScale !== 1 || yScale !== 1) {
+      scale = Math.max(0, Math.min(xScale, yScale));
+      yOffset += baseline * (1 - scale);
+      let minLineX = Infinity;
+      for (const l of lines) if (l.startX < minLineX) minLineX = l.startX;
+      if (!Number.isFinite(minLineX)) minLineX = 0;
+      if (td.align === 2) {
+        xOffset += (boxWidth - maxWidth * scale) / 2 - minLineX * scale;
+      } else if (td.align === 1) {
+        xOffset += boxWidth - maxWidth * scale - minLineX * scale;
+      }
+    }
+  }
+
+  let vAlignOffset = 0;
+  if (fixedBox && td.vertical_align !== 0) {
+    if (td.vertical_align === 1) {
+      vAlignOffset = (boxHeight - totalHeight * scale) / 2;
+    } else if (td.vertical_align === 2) {
+      vAlignOffset = boxHeight - totalHeight * scale;
+    }
+    yOffset = -boxHeight * (td.origin_y || 0) + vAlignOffset;
+  }
+
+  ctx.save();
+
+  // Overflow: 2 = clipped (clip to local box)
+  if (td.overflow === 2 && boxWidth > 0 && boxHeight > 0) {
+    const clipX = -boxWidth * (td.origin_x || 0);
+    const clipY = minY - boxHeight * (td.origin_y || 0);
+    ctx.beginPath();
+    ctx.rect(clipX, clipY, boxWidth, boxHeight);
+    ctx.clip();
+  }
+
+  ctx.translate(xOffset, yOffset);
+  if (scale !== 1) ctx.scale(scale, scale);
+
+  // Filter / ellipsis lines for overflow modes in fixed box.
+  let renderLines = lines;
+  if (fixedBox && td.overflow === 1) {
+    // hidden: drop lines outside [0, boxHeight] relative to vertical align
+    const topBound =
+      td.vertical_align === 1
+        ? (totalHeight - boxHeight) / 2
+        : td.vertical_align === 2
+          ? totalHeight - boxHeight
+          : 0;
+    const bottomBound = topBound + boxHeight;
+    renderLines = lines.filter(
+      (l) => l.top - minY >= topBound - 0.5 && l.bottom - minY <= bottomBound + 0.5,
+    );
+  } else if (fixedBox && td.overflow === 3) {
+    // ellipsis
+    let lastFit = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].bottom - minY <= boxHeight + 0.5) lastFit = i;
+    }
+    const ellIdx = lastFit < 0 ? 0 : lastFit;
+    const needsEllipsis =
+      ellIdx < lines.length - 1 || lines[ellIdx].width > boxWidth + 0.5;
+    renderLines = lines.slice(0, ellIdx + 1);
+    if (needsEllipsis && renderLines.length > 0) {
+      const target = renderLines[renderLines.length - 1];
+      renderLines[renderLines.length - 1] = applyEllipsisToLine(
+        ctx,
+        target,
+        stylesMetrics,
+        boxWidth,
+      );
+      // Re-align the ellipsized line
+      const ellLine = renderLines[renderLines.length - 1];
+      if (td.align === 1) ellLine.startX = boxWidth - ellLine.width;
+      else if (td.align === 2) ellLine.startX = (boxWidth - ellLine.width) / 2;
+      else if (td.align === 3 && ellLine.direction === "rtl") {
+        ellLine.startX = boxWidth - ellLine.width;
+      }
+    }
+  }
+
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+
+  for (const line of renderLines) {
+    const isRtl = line.direction === "rtl";
+    ctx.direction = isRtl ? "rtl" : "ltr";
+    const visualChunks = isRtl && line.chunks.length > 1
+      ? line.chunks.slice().reverse()
+      : line.chunks;
+    let cursorX = line.startX;
+    for (const chunk of visualChunks) {
+      const style = td.styles[chunk.style];
+      const sm = stylesMetrics[chunk.style];
+      if (!style || !sm) continue;
+      if (chunk.isSpace) {
+        const count = splitGraphemes(chunk.text).length;
+        cursorX += chunk.width + (line.justifyGap || 0) * count;
+        continue;
+      }
+      ctx.font = sm.fontStr;
+      for (const paint of style.paints) {
+        ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
+        ctx.globalAlpha = shape.opacity * paint.opacity;
+        const fillOrStroke = helpers.brush(ctx, paint);
+        if (paint.width > 0) {
+          ctx.strokeStyle = fillOrStroke;
+          helpers.strokeOptions(ctx, paint);
+          drawTextString(ctx, chunk.text, cursorX, line.baseline, sm.letterSpacing, true);
+        } else {
+          ctx.fillStyle = fillOrStroke;
+          drawTextString(ctx, chunk.text, cursorX, line.baseline, sm.letterSpacing, false);
+        }
+      }
+      cursorX += chunk.width;
+    }
+  }
+
+  ctx.restore();
+}

@@ -18,6 +18,9 @@ pub struct BoardInfo {
   height : Double
   components : Int32
   shapes : Int32
+  texts : Int32
+  text_styles : Int32
+  text_runs : Array[TextRunInfo]
   timelines : Array[TimelineInfo]
   machines : Array[MachineInfo]
   events : Array[EventInfo]
@@ -62,6 +65,7 @@ pub struct Draw {
   opacity : Double
   paths : Array[Contour]
   paints : Array[Paint]
+  text : TextDraw?
 }
 
 #derive(@json.ToJson)
@@ -84,9 +88,19 @@ pub struct EventProperty {
 }
 
 #derive(@json.ToJson)
+pub struct FontAssetInfo {
+  index : Int32
+  asset_id : Int32
+  name : String
+  embedded : Bool
+  byte_length : Int32
+}
+
+#derive(@json.ToJson)
 pub struct Info {
   version : String
   objects : Int32
+  fonts : Array[FontAssetInfo]
   boards : Array[BoardInfo]
 }
 
@@ -130,6 +144,7 @@ pub struct Movie {
   info : Info
   // private fields
 }
+pub fn Movie::font_bytes(Self, Int32) -> Bytes?
 pub fn Movie::play(Self, board? : Int32, clip? : Int32, machine? : Int32) -> Player raise
 
 #derive(@json.ToJson)
@@ -173,7 +188,11 @@ pub fn Player::pointer_move(Self, Double, Double) -> Bool
 pub fn Player::pointer_up(Self, Double, Double, button? : Int32) -> Bool
 pub fn Player::seek(Self, Double) -> Unit raise
 pub fn Player::set_nested_input(Self, String, String, Double) -> Unit raise
+pub fn Player::set_text_run(Self, String, String, path? : Array[String]) -> Bool
+pub fn Player::set_text_run_by_id(Self, Int32, String) -> Bool
 pub fn Player::take_events(Self) -> Array[ReportedEvent]
+pub fn Player::text_run(Self, String, path? : Array[String]) -> String?
+pub fn Player::text_run_by_id(Self, Int32) -> String?
 
 #derive(@json.ToJson)
 pub struct ReportedEvent {
@@ -193,6 +212,70 @@ pub struct ReportedEvent {
 pub struct Stop {
   offset : Double
   argb : UInt32
+}
+
+#derive(@json.ToJson)
+pub struct TextAxis {
+  tag : String
+  value : Double
+}
+
+#derive(@json.ToJson)
+pub struct TextDraw {
+  align : Int32
+  vertical_align : Int32
+  sizing : Int32
+  overflow : Int32
+  wrap : Int32
+  word_break : Int32
+  origin : Int32
+  origin_x : Double
+  origin_y : Double
+  width : Double
+  height : Double
+  paragraph_spacing : Double
+  fit_from_baseline : Bool
+  styles : Array[TextStyleDraw]
+  paragraphs : Array[TextParagraphDraw]
+}
+
+#derive(@json.ToJson)
+pub struct TextLineDraw {
+  segments : Array[TextSegmentDraw]
+}
+
+#derive(@json.ToJson)
+pub struct TextParagraphDraw {
+  direction : String
+  lines : Array[TextLineDraw]
+}
+
+#derive(@json.ToJson)
+pub struct TextRunInfo {
+  id : Int32
+  text_id : Int32
+  name : String
+  text : String
+}
+
+#derive(@json.ToJson)
+pub struct TextSegmentDraw {
+  text : String
+  style : Int32
+  run_id : Int32
+}
+
+#derive(@json.ToJson)
+pub struct TextStyleDraw {
+  id : Int32
+  font_asset_id : Int32
+  font_size : Double
+  line_height : Double
+  letter_spacing : Double
+  font_weight : Double
+  font_slant : Double
+  axes : Array[TextAxis]
+  paints : Array[Paint]
 }
 
 #derive(@json.ToJson)

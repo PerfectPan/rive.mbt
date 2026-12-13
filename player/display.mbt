@@ -40,6 +40,7 @@ pub struct Draw {
   opacity : Double
   paths : Array[Contour]
   paints : Array[Paint]
+  text : TextDraw?
 }
 
 ///|
@@ -333,5 +334,5 @@ fn Frame::draw_with(
     return None
   }
   let out_id = if is_root { id } else { -1 }
-  Some({ id: out_id, transform, opacity, paths, paints, masks, })
+  Some({ id: out_id, transform, opacity, paths, paints, masks, text: None, })
 }

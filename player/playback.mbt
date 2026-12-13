@@ -73,7 +73,7 @@ pub fn Movie::play(
     Some(m) => m.layers.map(layer => Cursor::new(layer))
     None => []
   }
-  let frame = { ..b.frame, pose: {}, }
+  let frame = { ..b.frame, pose: {}, text_overrides: {}, }
   let budget : Ref[Int32] = Ref(0)
   let (nested, nested_by_id) = build_nested_instances(self.boards, b, 0, budget)
   let player : Player = {

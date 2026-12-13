@@ -3,6 +3,7 @@ priv struct Frame {
   objects : Array[@rive.RivObject]
   children : Array[Array[Int32]]
   pose : Map[(Int32, Int32), @rive.RivValue]
+  text_overrides : Map[Int32, String]
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
 }
@@ -40,6 +41,25 @@ fn Frame::num(f : Frame, id : Int32, key : Int32, fallback : Double) -> Double {
     None => f.objects[id].props.get(key)
   }
   number(value, fallback)
+}
+
+///|
+/// Read a string property, preferring dynamic text overrides (for TextValueRun
+/// text property 268), then live animation pose, then the authored object value.
+fn Frame::str(f : Frame, id : Int32, key : Int32, fallback : String) -> String {
+  if key == 268 {
+    if f.text_overrides.get(id) is Some(overridden) {
+      return overridden
+    }
+  }
+  let value = match f.pose.get((id, key)) {
+    Some(v) => Some(v)
+    None => f.objects[id].props.get(key)
+  }
+  match value {
+    Some(@rive.Text(s)) => s
+    _ => fallback
+  }
 }
 
 ///|

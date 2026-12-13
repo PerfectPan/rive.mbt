@@ -35,7 +35,7 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
   }
   let warnings : Set[String] = Set([])
   let constraints = build_constraints(objects, children, warnings)
-  { objects, children, pose: {}, constraints, bone_ids, }
+  { objects, children, pose: {}, text_overrides: {}, constraints, bone_ids, }
 }
 
 ///|

@@ -3,6 +3,7 @@ import {
   describeRive,
   eventsRive,
   fireNestedTriggerRive,
+  fontBytesRive,
   frameRive,
   inputRive,
   loadRive,
@@ -15,6 +16,9 @@ import {
   selectRive,
   setNestedInputRive,
   takeEventsRive,
+  setTextRunByIdRive,
+  setTextRunRive,
+  textRunRive,
 } from "../_build/js/release/build/bridge/bridge.js";
 
 function decodeResult(text) {
@@ -87,4 +91,29 @@ export class Movie {
     const error = fireNestedTriggerRive(this.#handle, path, name);
     if (error) throw Error(error);
   }
+  fontBytes(index) {
+    return fontBytesRive(this.#handle, index);
+  }
+  textRun(name, path = []) {
+    const encoded = encodeNestedPath(path);
+    const res = decodeResult(textRunRive(this.#handle, name, encoded));
+    return res.found ? res.value : null;
+  }
+  setTextRun(name, value, path = []) {
+    const encoded = encodeNestedPath(path);
+    return !!setTextRunRive(this.#handle, name, String(value), encoded);
+  }
+  setTextRunById(id, value) {
+    return !!setTextRunByIdRive(this.#handle, id, String(value));
+  }
+}
+
+function encodeNestedPath(path) {
+  if (!path) return "";
+  if (Array.isArray(path)) return path.length ? JSON.stringify(path) : "";
+  if (typeof path === "string") {
+    const parts = path.split("/").filter(Boolean);
+    return parts.length ? JSON.stringify(parts) : "";
+  }
+  return "";
 }

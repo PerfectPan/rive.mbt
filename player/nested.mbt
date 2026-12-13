@@ -388,7 +388,7 @@ fn build_nested_instances(
     guard boards.get(spec.artboard_id) is Some(target_board) else {
       fail("nested artboard reference out of range")
     }
-    let frame : Frame = { ..target_board.frame, pose: {}, }
+    let frame : Frame = { ..target_board.frame, pose: {}, text_overrides: {}, }
     let (children, children_by_id) = build_nested_instances(
       boards,
       target_board,
@@ -1177,6 +1177,16 @@ fn display_artboard(
         continue
       }
       if f.draw_with(
+          id, content_transform, board_alpha, effective_masks, is_root, overrides,
+        )
+        is Some(draw) {
+        out.push(draw)
+      }
+    } else if kind == 134 {
+      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
+        continue
+      }
+      if f.text_draw_with(
           id, content_transform, board_alpha, effective_masks, is_root, overrides,
         )
         is Some(draw) {

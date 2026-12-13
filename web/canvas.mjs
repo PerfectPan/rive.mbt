@@ -1,3 +1,5 @@
+import { drawText } from "./text.mjs";
+
 function fitBoard(ctx, board) {
   const { width, height } = ctx.canvas;
   const scale = Math.min(width / board.width, height / board.height);
@@ -10,7 +12,9 @@ function fitBoard(ctx, board) {
 }
 
 // Paths, draw order, colors and transforms come from the MoonBit display list.
-export function drawFrame(ctx, board, picture) {
+export function drawFrame(ctx, board, picture, fonts) {
+  const fontMap = fonts instanceof Map ? fonts : fonts?.families;
+  const textHelpers = { brush, strokeOptions, blendModes };
   const { width, height } = ctx.canvas;
   ctx.clearRect(0, 0, width, height);
   ctx.save();
@@ -23,6 +27,11 @@ export function drawFrame(ctx, board, picture) {
       ctx.clip(mask.evenodd ? "evenodd" : "nonzero");
     }
     ctx.transform(a, b, c, d, x, y);
+    if (shape.text) {
+      drawText(ctx, shape, textHelpers, fontMap);
+      ctx.restore();
+      continue;
+    }
     for (const p of shape.paints) {
       trace(ctx, p.paths ?? shape.paths);
       ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
