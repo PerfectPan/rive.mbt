@@ -12,6 +12,16 @@ pub fn load(Bytes) -> Movie raise
 
 // Types and methods
 #derive(@json.ToJson)
+pub struct AssetInfo {
+  asset_id : UInt32
+  name : String
+  image : Bool
+  width : Double
+  height : Double
+  bytes : Int32
+}
+
+#derive(@json.ToJson)
 pub struct BoardInfo {
   name : String
   width : Double
@@ -66,6 +76,7 @@ pub struct Draw {
   paths : Array[Contour]
   paints : Array[Paint]
   text : TextDraw?
+  image : ImageDraw?
 }
 
 #derive(@json.ToJson)
@@ -90,10 +101,24 @@ pub struct EventProperty {
 #derive(@json.ToJson)
 pub struct FontAssetInfo {
   index : Int32
-  asset_id : Int32
+  asset_id : UInt32
   name : String
   embedded : Bool
   byte_length : Int32
+}
+
+#derive(@json.ToJson)
+pub struct ImageDraw {
+  asset : Int32
+  width : Double
+  height : Double
+  origin_x : Double
+  origin_y : Double
+  blend : Int32
+  filter : Int32
+  wrap_x : Int32
+  wrap_y : Int32
+  mesh : MeshDraw?
 }
 
 #derive(@json.ToJson)
@@ -102,6 +127,7 @@ pub struct Info {
   objects : Int32
   fonts : Array[FontAssetInfo]
   boards : Array[BoardInfo]
+  assets : Array[AssetInfo]
 }
 
 #derive(@json.ToJson)
@@ -140,10 +166,19 @@ pub struct Matrix {
   y : Double
 }
 
+#derive(@json.ToJson)
+pub struct MeshDraw {
+  positions : Array[Array[Double]]
+  uvs : Array[Array[Double]]
+  triangles : Array[Int32]
+  skinned : Bool
+}
+
 pub struct Movie {
   info : Info
   // private fields
 }
+pub fn Movie::asset_bytes(Self, Int32) -> Bytes?
 pub fn Movie::font_bytes(Self, Int32) -> Bytes?
 pub fn Movie::play(Self, board? : Int32, clip? : Int32, machine? : Int32) -> Player raise
 

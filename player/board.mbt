@@ -58,6 +58,7 @@ priv struct Board {
   machines : Array[Machine]
   nested : Array[NestedSpec]
   events : Map[Int32, EventSpec]
+  media : Media
   info : BoardInfo
 }
 
@@ -68,6 +69,7 @@ pub struct Info {
   objects : Int32
   fonts : Array[FontAssetInfo]
   boards : Array[BoardInfo]
+  assets : Array[AssetInfo]
 }
 
 ///|
@@ -84,6 +86,7 @@ fn board_from(
   records : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
   callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
+  assets~ : Array[FileAsset] = [],
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
   let bone_ids : Array[Int32] = []
@@ -117,8 +120,10 @@ fn board_from(
         bone_ids.push(objects.length() - 1)
       }
       match obj.kind {
-        3 => {
-          shape_count += 1
+        3 | 100 => {
+          if obj.kind == 3 {
+            shape_count += 1
+          }
           let blend = int_field(obj, 23, 3)
           if blend != 3 && blend != 12 && (blend < 14 || blend > 28) {
             warnings.insert("BlendMode")
@@ -166,6 +171,9 @@ fn board_from(
         | 95
         | 96
         | 98
+        | 108
+        | 109
+        | 111
         | 122
         | 123
         | 124
@@ -212,6 +220,7 @@ fn board_from(
       if (
           objects[parent].kind != 3 &&
           objects[parent].kind != 92 &&
+          objects[parent].kind != 100 &&
           objects[parent].kind != 134
         ) ||
         !(objects.get(source) is Some(s) && s.kind == 3) {
@@ -295,6 +304,7 @@ fn board_from(
       tracks,
     })
   }
+  let meshes = mesh_plans(frame, assets, warnings)
   let nested = extract_nested(objects, children, warnings)
   let (events, event_infos) = extract_events(objects, children)
   let (texts, text_styles, text_runs) = collect_text_runs(objects)
@@ -323,7 +333,16 @@ fn board_from(
     nested_playing: false,
     warnings: warnings.to_array(),
   }
-  { frame, clips, callbacks, machines, nested, events, info, }
+  {
+    frame,
+    clips,
+    callbacks,
+    machines,
+    nested,
+    events,
+    media: { assets, meshes, },
+    info,
+  }
 }
 
 ///|
@@ -331,13 +350,16 @@ fn board_from(
 pub fn load(data : Bytes) -> Movie raise {
   guard data.length() <= 8388608 else { fail("maximum file size is 8 MiB") }
   let source = @rive.decode(data)
-  let (font_list, font_assets) = extract_font_assets(source.objects)
+  let assets = collect_assets(source.objects)
+  let (font_list, font_assets) = extract_font_assets(assets)
   let groups : Array[Array[@rive.RivObject]] = []
   for obj in source.objects {
     if obj.kind == 1 {
       groups.push([])
     }
-    if groups.last() is Some(records) {
+    // File assets and their contents belong to the file, not to an artboard,
+    // and never claim a component slot.
+    if groups.last() is Some(records) && !is_file_asset_record(obj.kind) {
       records.push(obj)
     }
   }
@@ -365,7 +387,9 @@ pub fn load(data : Bytes) -> Movie raise {
   }
   let boards : Array[Board] = []
   for i, records in groups {
-    boards.push(board_from(records, all[i], callbacks=all_callbacks[i]))
+    boards.push(
+      board_from(records, all[i], assets~, callbacks=all_callbacks[i]),
+    )
   }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   for i in 0..<boards.length() {
@@ -388,6 +412,22 @@ pub fn load(data : Bytes) -> Movie raise {
     objects: source.objects.length(),
     fonts: font_list.map(f => f.info),
     boards: boards.map(b => b.info),
+    assets: assets.map(a => a.info),
   }
   { boards, font_assets, info, }
+}
+
+///|
+/// Raw in-band bytes for an image asset, or None for non-images, referenced
+/// assets or out-of-range indices.
+pub fn Movie::asset_bytes(self : Movie, index : Int32) -> Bytes? {
+  match self.boards.get(0) {
+    Some(board) =>
+      match board.media.assets.get(index) {
+        Some(asset) if asset.info.image && !asset.data.is_empty() =>
+          Some(asset.data)
+        _ => None
+      }
+    None => None
+  }
 }

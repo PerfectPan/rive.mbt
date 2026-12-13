@@ -511,6 +511,7 @@ pub fn Player::picture(self : Player) -> Picture {
     None,
     draws,
     bones,
+    media=self.board.media,
   )
   {
     draws,

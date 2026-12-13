@@ -82,6 +82,21 @@ pub fn pointer(h : Handle, id : Int32, event : Int32) -> Bool {
 }
 
 ///|
+/// Return raw in-band bytes for an image asset once at load time (empty when
+/// absent or non-image) so hosts decode binary directly without per-frame Base64.
+#export_name("assetBytesRive")
+pub fn asset_bytes(h : Handle, index : Int32) -> Bytes {
+  match h.movie {
+    Ok(movie) =>
+      match movie.asset_bytes(index) {
+        Some(data) => data
+        None => b""
+      }
+    Err(_) => b""
+  }
+}
+
+///|
 /// Inspect without ticking. Some blend states intentionally accumulate on
 /// each clock event, including an explicit zero-second update.
 #export_name("currentRive")

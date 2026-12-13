@@ -1,4 +1,5 @@
 import { drawText } from "./text.mjs";
+import { drawImageNode, hitImageNode, resolveStore } from "./images.mjs";
 
 function fitBoard(ctx, board) {
   const { width, height } = ctx.canvas;
@@ -16,6 +17,7 @@ export function drawFrame(ctx, board, picture, fonts) {
   const fontMap = fonts instanceof Map ? fonts : fonts?.families;
   const textHelpers = { brush, strokeOptions, blendModes };
   const { width, height } = ctx.canvas;
+  const store = resolveStore(picture);
   ctx.clearRect(0, 0, width, height);
   ctx.save();
   fitBoard(ctx, board);
@@ -29,21 +31,22 @@ export function drawFrame(ctx, board, picture, fonts) {
     ctx.transform(a, b, c, d, x, y);
     if (shape.text) {
       drawText(ctx, shape, textHelpers, fontMap);
-      ctx.restore();
-      continue;
-    }
-    for (const p of shape.paints) {
-      trace(ctx, p.paths ?? shape.paths);
-      ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
-      ctx.globalAlpha = shape.opacity * p.opacity;
-      const style = brush(ctx, p);
-      if (p.width > 0) {
-        ctx.strokeStyle = style;
-        strokeOptions(ctx, p);
-        ctx.stroke();
-      } else {
-        ctx.fillStyle = style;
-        ctx.fill(p.evenodd ? "evenodd" : "nonzero");
+    } else if (shape.image) {
+      drawImageNode(ctx, shape, store, blendModes);
+    } else {
+      for (const p of shape.paints) {
+        trace(ctx, p.paths ?? shape.paths);
+        ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
+        ctx.globalAlpha = shape.opacity * p.opacity;
+        const style = brush(ctx, p);
+        if (p.width > 0) {
+          ctx.strokeStyle = style;
+          strokeOptions(ctx, p);
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = style;
+          ctx.fill(p.evenodd ? "evenodd" : "nonzero");
+        }
       }
     }
     ctx.restore();
@@ -151,7 +154,8 @@ const blendModes = {
 
 // Pointer coordinates and draw paths must use the same artboard space.
 // Ignore higher layers without listeners so decorations do not hide a button.
-export function hit(ctx, picture, targets, x, y) {
+export function hit(ctx, picture, targets, x, y, images) {
+  const store = resolveStore(picture, images);
   for (let i = picture.draws.length - 1; i >= 0; i--) {
     const shape = picture.draws[i];
     if (!targets.has(shape.id) || shape.id === 0) continue;
@@ -161,6 +165,10 @@ export function hit(ctx, picture, targets, x, y) {
         return ctx.isPointInPath(x, y, mask.evenodd ? "evenodd" : "nonzero");
       })
     ) continue;
+    if (shape.image) {
+      if (hitImageNode(shape, store, x, y)) return shape.id;
+      continue;
+    }
     ctx.save();
     const { a, b, c, d, x: tx, y: ty } = shape.transform;
     ctx.setTransform(a, b, c, d, tx, ty);

@@ -1137,6 +1137,7 @@ fn display_artboard(
   origin_override : (Double, Double)?,
   out : Array[Draw],
   bones_out : Array[Bone],
+  media~ : Media = empty_media(),
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
   if board_alpha <= 0.0 {
@@ -1192,6 +1193,16 @@ fn display_artboard(
         is Some(draw) {
         out.push(draw)
       }
+    } else if kind == 100 {
+      if (int_field(f.objects[id], 129, 0) & 1) != 0 {
+        continue
+      }
+      if f.image_draw(
+          id, content_transform, board_alpha, effective_masks, is_root, media, overrides,
+        )
+        is Some(draw) {
+        out.push(draw)
+      }
     } else if kind == 92 {
       if (int_field(f.objects[id], 129, 0) & 1) != 0 {
         continue
@@ -1225,6 +1236,7 @@ fn display_artboard(
         child_origin,
         out,
         bones_out,
+        media=inst.board.media,
       )
     }
   }

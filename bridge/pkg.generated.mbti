@@ -2,6 +2,8 @@
 package "PerfectPan/rive/bridge"
 
 // Values
+pub fn asset_bytes(Handle, Int32) -> Bytes
+
 pub fn current(Handle) -> String
 
 pub fn describe(Handle) -> String

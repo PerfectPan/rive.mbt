@@ -5,7 +5,7 @@
 #derive(ToJson)
 pub struct FontAssetInfo {
   index : Int32
-  asset_id : Int32
+  asset_id : UInt32
   name : String
   embedded : Bool
   byte_length : Int32
@@ -105,78 +105,33 @@ pub struct TextDraw {
 }
 
 ///|
-/// Check whether an object kind inherits from FileAsset (103) and claims a
-/// slot in the Backboard's file asset table. ManifestAsset (642) sits before
-/// Backboard and does not participate in Backboard's asset index table.
-fn is_file_asset_kind(kind : Int32) -> Bool {
-  match kind {
-    103 | 105 | 141 | 406 | 529 | 971 => true
-    _ => false
-  }
-}
-
-///|
-/// Extract global FontAsset (141) entries and their attached FileAssetContents
-/// (106) payloads from objects preceding the first Artboard.
+/// Images, fonts, audio, scripts and other assets use the same global indices.
 fn extract_font_assets(
-  objects : Array[@rive.RivObject],
+  assets : Array[FileAsset],
 ) -> (Array[FontAssetData], Map[Int32, FontAssetData]) {
   let list : Array[FontAssetData] = []
   let by_index : Map[Int32, FontAssetData] = Map([])
-  let mut seen_backboard = false
-  let mut asset_index = 0
-  let mut current_font_pos = -1
-  for obj in objects {
-    if obj.kind == 1 {
-      break
-    }
-    if obj.kind == 23 {
-      seen_backboard = true
-      current_font_pos = -1
+  for index, asset in assets {
+    if asset.kind != 141 {
       continue
     }
-    if !seen_backboard {
-      continue
+    let info : FontAssetInfo = {
+      index,
+      asset_id: asset.info.asset_id,
+      name: asset.info.name,
+      embedded: !asset.data.is_empty(),
+      byte_length: asset.data.length(),
     }
-    if is_file_asset_kind(obj.kind) {
-      let idx = asset_index
-      asset_index += 1
-      if obj.kind == 141 {
-        let info : FontAssetInfo = {
-          index: idx,
-          asset_id: int_field(obj, 204, 0),
-          name: text(obj, 203),
-          embedded: false,
-          byte_length: 0,
-        }
-        let entry : FontAssetData = { info, bytes: None, }
-        current_font_pos = list.length()
-        list.push(entry)
-        by_index[idx] = entry
+    let entry : FontAssetData = {
+      info,
+      bytes: if info.embedded {
+        Some(asset.data)
       } else {
-        current_font_pos = -1
-      }
-    } else if obj.kind == 106 {
-      if current_font_pos >= 0 {
-        let raw_bytes : Bytes? = match obj.props.get(212) {
-          Some(@rive.Blob(b)) if !b.is_empty() => Some(b)
-          Some(@rive.Text(s)) if !s.is_empty() => Some(@utf8.encode(s[:]))
-          _ => None
-        }
-        if raw_bytes is Some(b) {
-          let prev = list[current_font_pos]
-          let updated : FontAssetData = {
-            info: { ..prev.info, embedded: true, byte_length: b.length(), },
-            bytes: Some(b),
-          }
-          list[current_font_pos] = updated
-          by_index[prev.info.index] = updated
-        }
-      }
-      current_font_pos = -1
-    } else {
-      current_font_pos = -1
+        None
+      },
     }
+    list.push(entry)
+    by_index[index] = entry
   }
   (list, by_index)
 }
@@ -486,6 +441,7 @@ fn Frame::text_draw_with(
     paths: [],
     paints: [],
     masks,
+    image: None,
     text: Some(text_draw),
   })
 }

@@ -1,4 +1,5 @@
 import {
+  assetBytesRive,
   currentRive,
   describeRive,
   eventsRive,
@@ -20,6 +21,7 @@ import {
   setTextRunRive,
   textRunRive,
 } from "../_build/js/release/build/bridge/bridge.js";
+import { attachStore, ImageStore } from "./images.mjs";
 
 function decodeResult(text) {
   const result = JSON.parse(text);
@@ -37,12 +39,20 @@ export function seekSeconds(track, rate, frame) {
 
 export class Movie {
   #handle;
-  constructor(bytes) {
+  constructor(bytes, options = {}) {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > 8388608) {
       throw Error("请选择 8 MiB 以内的 .riv 文件");
     }
     this.#handle = loadRive(bytes);
     this.info = decodeResult(describeRive(this.#handle));
+    this.images = new ImageStore(
+      this.info.assets ?? [],
+      (id) => assetBytesRive(this.#handle, id),
+      options?.images,
+    );
+    if (typeof options?.onImageReady === "function") {
+      this.images.onUpdate(options.onImageReady);
+    }
   }
   select(board = 0, clip = -1, machine = -1) {
     const error = selectRive(this.#handle, board, clip, machine);
@@ -51,8 +61,10 @@ export class Movie {
     this.machine = this.board.machines[machine];
   }
   picture(seconds, seek = false) {
-    if (seconds === undefined) return decodeResult(currentRive(this.#handle));
-    return decodeResult(frameRive(this.#handle, seconds, seek));
+    const result = seconds === undefined
+      ? decodeResult(currentRive(this.#handle))
+      : decodeResult(frameRive(this.#handle, seconds, seek));
+    return attachStore(result, this.images);
   }
   pointer(target, event) {
     return !!pointerRive(this.#handle, target, event);
@@ -78,6 +90,21 @@ export class Movie {
   input(index, value) {
     const error = inputRive(this.#handle, index, value);
     if (error) throw Error(error);
+  }
+  setImage(id, source) {
+    this.images.set(id, source);
+  }
+  ready() {
+    return this.images.ready();
+  }
+  onImageUpdate(fn) {
+    return this.images.onUpdate(fn);
+  }
+  imageIssues() {
+    return this.images.issues();
+  }
+  dispose() {
+    this.images.dispose();
   }
   nestedInput(path, name) {
     const result = decodeResult(nestedInputRive(this.#handle, path, name));

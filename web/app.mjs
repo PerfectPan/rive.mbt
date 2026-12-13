@@ -30,6 +30,31 @@ function renderCanvas() {
     drawBones(ctx, board, activePicture.bones);
   }
 }
+function refreshNote() {
+  if (!board || !activePicture) return;
+  const picture = activePicture;
+  const warnings = [
+    ...new Set([...board.warnings, ...board.machines.map((m) => m.unsupported).filter(Boolean), ...(activeFonts?.warnings ?? [])]),
+  ];
+  const issues = movie?.imageIssues() ?? [];
+  const missing = issues.filter((i) => i.state === "missing").length;
+  const broken = issues.filter((i) => i.state === "error").length;
+  const parts = [];
+  if (!picture.draws.length) parts.push("这个画板没有可显示的图形。");
+  if (warnings.length) {
+    parts.push(
+      "预览已跳过部分功能 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : ""),
+    );
+  }
+  if (missing || broken) {
+    const detail = [];
+    if (missing) detail.push("缺少 " + missing + " 张外置图片（离线不联网）");
+    if (broken) detail.push(broken + " 张图片损坏或超限");
+    parts.push("图片资源异常 · " + detail.join("，"));
+  }
+  ui.note.hidden = !parts.length;
+  ui.note.textContent = parts.join(" ");
+}
 function syncBonesButton() {
   ui.bonesToggle.hidden = !hasBones;
   ui.bonesToggle.setAttribute("aria-pressed", String(showBones));
@@ -89,6 +114,12 @@ function library() {
     button.querySelector("strong").textContent = entry.title;
     button.querySelector("small").textContent = entry.name;
     drawFrame(button.firstChild.getContext("2d"), doc.board, frame);
+    doc.ready().then(() => {
+      if (doc.info.assets?.some((a) => a.image)) {
+        drawFrame(button.firstChild.getContext("2d"), doc.board, frame);
+      }
+      doc.dispose();
+    });
     button.addEventListener(
       "click",
       guard(() => {
@@ -105,7 +136,13 @@ function open(entry) {
   const first = firstMode(next.info.boards[0]);
   const picture = select(next, 0, first);
   activeFonts?.dispose();
+  movie?.dispose();
   movie = next;
+  next.onImageUpdate(() => {
+    if (movie !== next || !board || !activePicture) return;
+    renderCanvas();
+    refreshNote();
+  });
   file = entry;
   showBones = false;
   activeFonts = prepareFonts(next, {
@@ -123,21 +160,6 @@ function open(entry) {
     btn.setAttribute("aria-pressed", String(examples[i] === entry))
   );
   applySelection(first, picture);
-}
-function refreshNote() {
-  if (!board || !activePicture) return;
-  const warnings = [
-    ...new Set([
-      ...board.warnings,
-      ...board.machines.map((m) => m.unsupported).filter(Boolean),
-      ...(activeFonts?.warnings ?? []),
-    ]),
-  ];
-  ui.note.hidden = !warnings.length && !!activePicture.draws.length;
-  ui.note.textContent = (activePicture.draws.length ? "" : "这个画板没有可显示的图形。") +
-    (warnings.length
-      ? "预览提示 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : "")
-      : "");
 }
 function buildTextRuns() {
   const runs = board?.text_runs ?? [];
@@ -522,8 +544,10 @@ window.addEventListener("drop", (e) => {
   ui.drop.hidden = true;
   pick(e.dataTransfer.files[0]);
 });
-window.addEventListener("pagehide", () => {
+window.addEventListener("pagehide", (event) => {
+  if (event.persisted) return;
   activeFonts?.dispose();
+  movie?.dispose();
 });
 window.addEventListener(
   "keydown",

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../web/runtime.mjs";
 import { drawFrame } from "../web/canvas.mjs";
-import { official } from "./official-runtime.mjs";
+import { official, flushOfficialImages } from "./official-runtime.mjs";
 
 export { official };
 
@@ -11,6 +11,8 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, steps
   const source = await R.load(bytes, undefined, false);
   assert.ok(source);
   const actual = new Movie(bytes);
+  await actual.ready();
+  await flushOfficialImages();
   assert.equal(actual.info.boards.length, source.artboardCount());
   actual.select(board, clip, machine);
   const art = source.artboardByIndex(board);
@@ -80,6 +82,7 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, steps
     }
     return metrics;
   } finally {
+    actual.dispose();
     state?.delete();
     anim?.delete();
     renderer.delete();

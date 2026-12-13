@@ -55,7 +55,7 @@ test "extract_font_assets tracks global FileAsset indices and ignores pre-Backbo
     // Artboard stops asset scan
     txt_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
   ]
-  let (list, by_index) = extract_font_assets(stream)
+  let (list, by_index) = extract_font_assets(collect_assets(stream))
   inspect(list.length(), content="3")
   inspect(list[0].info.index, content="0")
   inspect(list[0].info.name, content="Inter")
