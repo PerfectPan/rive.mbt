@@ -1,7 +1,17 @@
 ///|
-fn assert_near(actual : Double, expected : Double, tol : Double) -> Unit raise {
-  if (actual - expected).abs() > tol {
-    fail("expected \{expected} +/- \{tol}, got \{actual}")
+#callsite(autofill(loc))
+fn assert_near(
+  actual : Double,
+  expected : Double,
+  tol : Double,
+  loc~ : SourceLoc,
+) -> Unit raise {
+  guard actual.is_close(
+    expected,
+    relative_tolerance=0.0,
+    absolute_tolerance=tol,
+  ) else {
+    fail("expected \{expected} +/- \{tol}, got \{actual}", loc~)
   }
 }
 

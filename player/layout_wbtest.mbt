@@ -34,9 +34,14 @@ fn lay_frame(objects : Array[@rive.RivObject]) -> Frame {
 }
 
 ///|
-fn lay_near(actual : Double, expected : Double) -> Unit raise {
-  if (actual - expected).abs() > 0.01 {
-    fail("expected \{expected}, got \{actual}")
+#callsite(autofill(loc))
+fn lay_near(actual : Double, expected : Double, loc~ : SourceLoc) -> Unit raise {
+  guard actual.is_close(
+    expected,
+    relative_tolerance=0.0,
+    absolute_tolerance=0.01,
+  ) else {
+    fail("expected \{expected}, got \{actual}", loc~)
   }
 }
 
