@@ -8,13 +8,11 @@ import { Movie } from "../web/runtime.mjs";
 const unsupported = new Map([
   ["nested artboard reference out of range", ["library_with_text_and_image.riv"]],
   ["invalid blend animation", ["joel_v3.riv", "rewards_demo.riv"]],
-  ["invalid artboard count", ["layout/matrix/matrix.riv", "layout/matrix/matrix_font.riv"]],
   ["invalid artboard size", [
     "library_export_animation_test.riv",
     "library_export_state_machine_test.riv",
     "reset_phase.riv",
   ]],
-  ["请选择 8 MiB 以内的 .riv 文件", ["text_vertical_trim_test.riv"]],
 ].flatMap(([reason, files]) => files.map((file) => [file, reason])));
 
 function checkFrame(picture) {

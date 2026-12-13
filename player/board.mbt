@@ -373,9 +373,20 @@ fn board_from(
 }
 
 ///|
+const MAX_FILE_BYTES : Int32 = 16_777_216
+
+///|
+const MAX_ARTBOARDS : Int32 = 512
+
+///|
+const MAX_TOTAL_COMPONENTS : Int32 = 100_000
+
+///|
 /// Load standard .riv bytes without executing scripts or resolving external assets.
 pub fn load(data : Bytes) -> Movie raise {
-  guard data.length() <= 8388608 else { fail("maximum file size is 8 MiB") }
+  guard data.length() <= MAX_FILE_BYTES else {
+    fail("maximum file size is 16 MiB")
+  }
   let source = @rive.decode(data)
   let assets = collect_assets(source.objects)
   let (font_list, font_assets) = extract_font_assets(assets)
@@ -390,7 +401,7 @@ pub fn load(data : Bytes) -> Movie raise {
       records.push(obj)
     }
   }
-  guard !groups.is_empty() && groups.length() <= 128 else {
+  guard !groups.is_empty() && groups.length() <= MAX_ARTBOARDS else {
     fail("invalid artboard count")
   }
   let all : Array[Array[@rive.Clip]] = Array::makei(groups.length(), fn(_) {
@@ -413,10 +424,14 @@ pub fn load(data : Bytes) -> Movie raise {
     }
   }
   let boards : Array[Board] = []
+  let mut total_components = 0
   for i, records in groups {
-    boards.push(
-      board_from(records, all[i], assets~, callbacks=all_callbacks[i]),
-    )
+    let b = board_from(records, all[i], assets~, callbacks=all_callbacks[i])
+    total_components += b.info.components
+    guard total_components <= MAX_TOTAL_COMPONENTS else {
+      fail("invalid total component count")
+    }
+    boards.push(b)
   }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   for i in 0..<boards.length() {

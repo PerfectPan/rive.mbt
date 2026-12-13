@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../web/runtime.mjs";
+import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { hit } from "../web/canvas.mjs";
 import { compare } from "./reference.mjs";
 
@@ -71,13 +72,25 @@ test("invalid files, invalid selection and invalid time do not corrupt playback"
   const previous=m.picture(1,true);
   assert.throws(()=>new Movie(new Uint8Array([1,2,3])),/magic/);
   assert.throws(()=>new Movie(example("airship").subarray(0,-1)),/EOF/);
-  assert.throws(()=>new Movie(new Uint8Array(8388609)),/8 MiB/);
+  assert.throws(()=>new Movie(new Uint8Array(16777217)),/16 MiB/);
   assert.throws(()=>m.select(7,0),/artboard/);
   assert.throws(()=>m.select(0,0,0),/either/);
   assert.throws(()=>m.input(0,1),/input/);
   assert.throws(()=>m.picture(-1),/time/);
   assert.throws(()=>m.picture(NaN,true),/seek/);
   assert.deepEqual(m.picture(),previous);
+});
+
+test("the JS adapter selects the last allowed artboard and rejects an extra board",()=>{
+  // Exactly 512 artboards load; 513 (just over bound) is rejected.
+  const boards512=Array.from({length:512},(_,i)=>new Board("B"+i,16,16));
+  const ok512=new Movie(packBoards(boards512));
+  assert.equal(ok512.info.boards.length,512);
+  ok512.select(511);
+  assert.ok(Array.isArray(ok512.picture(0).draws));
+
+  const boards513=[...boards512,new Board("B512",16,16)];
+  assert.throws(()=>new Movie(packBoards(boards513)),/artboard count/);
 });
 
 test("cyclic parents and out-of-bounds animation IDs are rejected",()=>{

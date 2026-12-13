@@ -1,4 +1,4 @@
-import { Movie, seekSeconds } from "./runtime.mjs";
+import { MAX_FILE_BYTES, Movie, seekSeconds } from "./runtime.mjs";
 import { drawBones, drawFrame, hit } from "./canvas.mjs";
 import { prepareFonts } from "./text.mjs";
 import koi from "../examples/koi.riv";
@@ -520,7 +520,7 @@ async function pick(f) {
   if (!f) return;
   const n = ++requestNumber;
   try {
-    if (f.size > 8388608) throw Error("文件不能超过 8 MiB。");
+    if (f.size > MAX_FILE_BYTES) throw Error("文件不能超过 16 MiB。");
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (n === requestNumber) open({ bytes, name: f.name });
   } catch (e) {

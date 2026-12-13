@@ -37,11 +37,13 @@ export function seekSeconds(track, rate, frame) {
   return distance / (track.fps * Math.abs(rate));
 }
 
+export const MAX_FILE_BYTES = 16 * 1024 * 1024;
+
 export class Movie {
   #handle;
   constructor(bytes, options = {}) {
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 8388608) {
-      throw Error("请选择 8 MiB 以内的 .riv 文件");
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_FILE_BYTES) {
+      throw Error("请选择 16 MiB 以内的 .riv 文件");
     }
     this.#handle = loadRive(bytes);
     this.info = decodeResult(describeRive(this.#handle));
