@@ -962,9 +962,22 @@ fn apply_board_bindings(
       } else if to_target {
         apply_bind_to_target(frame, store, context, bind, cell)
       } else if to_source {
-        apply_bind_to_source(
-          frame, store, context, bind, inst_id, prop_idx, cell,
-        )
+        let cur_val = if bind.target >= 0 &&
+          bind.target < frame.objects.length() {
+          frame.value(bind.target, bind.property)
+        } else {
+          @rive.Uint(0U)
+        }
+        let should_push = match bind_sync.get(idx) {
+          None => true
+          Some((_, last_val)) => cur_val != last_val
+        }
+        if should_push {
+          apply_bind_to_source(
+            frame, store, context, bind, inst_id, prop_idx, cell,
+          )
+          bind_sync[idx] = (cell.changed_seq, cur_val)
+        }
       }
       if once {
         applied_once.insert(idx)

@@ -33,6 +33,7 @@ priv struct State {
   kind : Int32
   clip : Int32
   driver : Int32
+  driver_bindable : BindableSpec?
   speed : Double
   reset : Bool
   sources : Array[BlendSource]
@@ -155,7 +156,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
       m.cur_vm_cond = None
     }
-    61 | 62 | 63 | 64 | 73 | 76 => {
+    61 | 62 | 63 | 64 | 73 | 76 | 528 => {
       guard m.layers.last() is Some(layer) else {
         fail("missing state machine layer")
       }
@@ -175,10 +176,12 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         int_field(obj, 167, -1)
       }
+      let driver_bindable = if kind == 528 { m.cur_bindable } else { None }
       layer.states.push({
         kind,
         clip: int_field(obj, 149, -1),
         driver,
+        driver_bindable,
         speed: number(obj.props.get(292), 1),
         reset: (int_field(obj, 536, 0) & 2) != 0,
         sources: [],
@@ -188,7 +191,9 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       })
       m.last_component = 1
       m.cur_listener = None
-      m.cur_bindable = None
+      if kind != 528 {
+        m.cur_bindable = None
+      }
       m.cur_vm_cond = None
       m.cur_fire_action = None
     }
@@ -196,11 +201,12 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
         fail("blend source without state")
       }
-      guard (state.kind == 73 && kind == 77) || (state.kind == 76 && kind == 75) else {
+      guard (state.kind == 73 && kind == 77) ||
+        ((state.kind == 76 || state.kind == 528) && kind == 75) else {
         fail("blend source belongs to wrong state")
       }
       let source = int_field(obj, 298, 0)
-      if kind == 77 && source > 1 {
+      if kind == 77 && source > 2 {
         m.unsupported = "direct data binding"
         return
       }
@@ -211,6 +217,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       if kind == 77 && source == 0 && input < 0 {
         fail("missing direct blend input")
+      }
+      let bindable = if kind == 77 && source == 2 {
+        m.cur_bindable
+      } else {
+        None
       }
       let position = if kind == 75 {
         number(obj.props.get(166), 0)
@@ -223,7 +234,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
         _ => fail("invalid blend animation")
       }
-      state.sources.push({ clip, input, position, })
+      state.sources.push({ clip, input, position, bindable, })
     }
     65 | 78 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {

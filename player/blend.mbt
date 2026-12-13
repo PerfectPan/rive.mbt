@@ -1,9 +1,10 @@
 ///|
 priv struct BlendSource {
   clip : Int32
-  // 1D uses a threshold. Direct uses a percentage, or a numeric input.
+  // 1D uses a threshold. Direct uses a percentage, numeric input, or VM bindable.
   position : Double
   input : Int32
+  bindable : BindableSpec?
 }
 
 ///|
@@ -39,7 +40,7 @@ fn State::validate_blend(
   inputs : Array[InputInfo],
   nclips : Int32,
 ) -> Unit raise {
-  if self.kind != 73 && self.kind != 76 {
+  if self.kind != 73 && self.kind != 76 && self.kind != 528 {
     return
   }
   // An empty blend is a valid pass-through state, used by the exporter.
@@ -81,15 +82,38 @@ fn State::length(
 }
 
 ///|
+fn read_bindable_number(
+  bindable : BindableSpec?,
+  store : VmStore,
+  vm_context : Array[Int32],
+) -> Double {
+  guard bindable is Some(b) else { return 0.0 }
+  let empty : Map[(Int32, Int32), UInt64] = Map([])
+  let (dv, _) = eval_bindable_val(b, store, vm_context, empty)
+  match dv {
+    Number(v) if v.is_finite() => v
+    UintVal(u) => u.to_double()
+    _ => 0.0
+  }
+}
+
+///|
 /// Animation order is observable. Equal thresholds select every child at that
 /// threshold, so never sort or deduplicate the authored source list here.
-fn State::weights(self : State, values : Array[Double]) -> Array[Double] {
+fn State::weights(
+  self : State,
+  values : Array[Double],
+  store : VmStore,
+  vm_context : Array[Int32],
+) -> Array[Double] {
   if self.sources.is_empty() {
     return []
   }
   if self.kind == 73 {
     return self.sources.map(s => {
-      let value = if s.input >= 0 {
+      let value = if s.bindable is Some(_) {
+        read_bindable_number(s.bindable, store, vm_context)
+      } else if s.input >= 0 {
         match values.get(s.input) {
           Some(v) if v.is_finite() => v
           _ => 0.0
@@ -104,7 +128,9 @@ fn State::weights(self : State, values : Array[Double]) -> Array[Double] {
       }
     })
   }
-  let v = if self.driver < 0 {
+  let v = if self.kind == 528 {
+    read_bindable_number(self.driver_bindable, store, vm_context)
+  } else if self.driver < 0 {
     0.0
   } else {
     match values.get(self.driver) {
@@ -215,6 +241,8 @@ fn paint_state_pose(
   layer : Int32,
   base : Map[(Int32, Int32), @rive.RivValue],
   contributions : Array[Contribution]?,
+  store : VmStore,
+  vm_context : Array[Int32],
 ) -> (Int32, Double) {
   let clips = board.clips
   if state.sources.is_empty() {
@@ -225,8 +253,8 @@ fn paint_state_pose(
     }
     return (state.clip, at)
   }
-  let weights = state.weights(values)
-  if state.reset && mix > 0 {
+  let weights = state.weights(values, store, vm_context)
+  if state.reset && mix != 0.0 {
     for k, v in base {
       frame.pose[k] = v
     }
@@ -261,6 +289,8 @@ fn evaluate_layer_pose(
   cur : Cursor,
   i : Int32,
   contributions : Array[Contribution]?,
+  store : VmStore,
+  vm_context : Array[Int32],
 ) -> (Int32, Double) {
   let mut mix = 1.0
   if layer.states.get(cur.previous) is Some(prev) && cur.duration > 0 {
@@ -276,6 +306,8 @@ fn evaluate_layer_pose(
         i,
         cur.last_reset,
         contributions,
+        store,
+        vm_context,
       ),
     )
     mix = (cur.progress / cur.duration).clamp(min=0, max=1)
@@ -291,6 +323,8 @@ fn evaluate_layer_pose(
     i,
     cur.reset_pose,
     contributions,
+    store,
+    vm_context,
   )
 }
 
@@ -365,7 +399,7 @@ fn evaluate_machine_pose(
     // The departing state applies once at its last frame. The new state
     // can depend on that pose even for a zero-duration transition.
     let mut result = evaluate_layer_pose(
-      board, frame, values, scrubbing, layer, cur, i, contributions,
+      board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
     )
     if tick is Some(_) {
       // Some exporters route Entry through an empty blend. Resolve only
@@ -461,7 +495,7 @@ fn evaluate_machine_pose(
         let state = layer.states[cur.selected]
         enter_state_pose(board, frame, state, cur)
         result = evaluate_layer_pose(
-          board, frame, values, scrubbing, layer, cur, i, contributions,
+          board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
         )
         if (state.kind != 73 && state.kind != 76) ||
           !state.sources.is_empty() ||

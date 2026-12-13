@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Movie } from "../web/runtime.mjs";
+import { compare } from "./reference.mjs";
+
+const STR_PROPS = new Set([4, 55, 138, 557]);
+const COLOR_PROPS = new Set([37, 38, 88]);
+const BLOB_PROPS = new Set([588]);
+const UINT_PROPS = new Set([
+  5, 51, 53, 56, 57, 59, 67, 68, 69, 141, 149, 151, 152, 155, 156, 158, 160,
+  165, 167, 168, 236, 298, 349, 350, 405, 536, 554, 566, 583, 586, 587,
+]);
+
+function varuintBytes(ids) {
+  const out = [];
+  for (const n of ids) {
+    let v = n >>> 0;
+    do {
+      const b = v & 127;
+      v >>>= 7;
+      out.push(v ? b | 128 : b);
+    } while (v);
+  }
+  return Uint8Array.from(out);
+}
+
+function encodeRiv(records) {
+  const data = [82, 73, 86, 69, 7, 0, 0, 0];
+  const f32 = Buffer.alloc(4);
+  const uint = (n) => {
+    let v = n >>> 0;
+    do {
+      const b = v & 127;
+      v >>>= 7;
+      data.push(v ? b | 128 : b);
+    } while (v);
+  };
+  for (const [kind, props = {}] of records) {
+    uint(kind);
+    for (const [k, value] of Object.entries(props)) {
+      if (value === undefined) continue;
+      const id = Number(k);
+      uint(id);
+      if (STR_PROPS.has(id)) {
+        const s = new TextEncoder().encode(value);
+        uint(s.length);
+        data.push(...s);
+      } else if (BLOB_PROPS.has(id)) {
+        const b = value instanceof Uint8Array ? value : varuintBytes(value);
+        uint(b.length);
+        data.push(...b);
+      } else if (UINT_PROPS.has(id)) {
+        uint(value);
+      } else if (COLOR_PROPS.has(id)) {
+        f32.writeUInt32LE(value >>> 0);
+        data.push(...f32);
+      } else {
+        f32.writeFloatLE(value);
+        data.push(...f32);
+      }
+    }
+    uint(0);
+  }
+  return Uint8Array.from(data);
+}
+
+test("BlendState1DViewModel (528) and direct VM blend (77 source=2) match official pixels", async () => {
+  const records = [
+    [23, {}],
+    // ViewModel 0 ("Drive"): prop 0 number "pos", prop 1 number "mix"
+    [435, { 557: "Drive" }],
+    [431, { 557: "pos" }],
+    [431, { 557: "mix" }],
+    [437, { 4: "Default", 566: 0 }],
+    [442, { 554: 0, 575: 25 }],
+    [442, { 554: 1, 575: 50 }],
+    // Artboard 0 (200x120, vm=0)
+    [1, { 4: "VmBlend", 7: 200, 8: 120, 236: 0, 583: 0 }],
+    [3, { 5: 0, 13: 100, 14: 60 }],
+    [7, { 5: 1, 20: 200, 21: 120 }],
+    [20, { 5: 0 }],
+    [18, { 5: 3, 37: 0xff0f172a }],
+    // Slot 5..8: boxA (driven by 1D VM blend on x)
+    [3, { 4: "boxA", 5: 0, 13: 30, 14: 35 }],
+    [7, { 5: 5, 20: 28, 21: 28 }],
+    [20, { 5: 5 }],
+    [18, { 5: 7, 37: 0xff22c55e }],
+    // Slot 9..12: boxB (driven by Direct VM blend on x)
+    [3, { 4: "boxB", 5: 0, 13: 30, 14: 85 }],
+    [7, { 5: 9, 20: 28, 21: 28 }],
+    [20, { 5: 9 }],
+    [18, { 5: 11, 37: 0xfff59e0b }],
+    // Clips 0..2
+    [31, { 55: "A0", 56: 60, 57: 60, 59: 0 }],
+    [25, { 51: 5 }],
+    [26, { 53: 13 }],
+    [30, { 67: 0, 68: 0, 70: 30 }],
+    [31, { 55: "A100", 56: 60, 57: 60, 59: 0 }],
+    [25, { 51: 5 }],
+    [26, { 53: 13 }],
+    [30, { 67: 0, 68: 0, 70: 170 }],
+    [31, { 55: "B100", 56: 60, 57: 60, 59: 0 }],
+    [25, { 51: 9 }],
+    [26, { 53: 13 }],
+    [30, { 67: 0, 68: 0, 70: 170 }],
+    // SM 0 with 2 layers: Layer 0 = BlendState1DViewModel (528), Layer 1 = BlendStateDirect (73) with source=2
+    [53, { 55: "SM" }],
+    // Layer 0
+    [57, {}],
+    [473, {}],
+    [447, { 586: 636, 587: 0, 588: [0, 0] }],
+    [528, {}],
+    [75, { 165: 0, 166: 0 }],
+    [75, { 165: 1, 166: 100 }],
+    [62, {}],
+    [63, {}],
+    [65, { 151: 0 }],
+    [64, {}],
+    // Layer 1
+    [57, {}],
+    [73, {}],
+    [473, {}],
+    [447, { 586: 636, 587: 0, 588: [0, 1] }],
+    [77, { 165: 2, 298: 2 }],
+    [62, {}],
+    [63, {}],
+    [65, { 151: 0 }],
+    [64, {}],
+  ];
+
+  const bytes = encodeRiv(records);
+  const m = new Movie(bytes);
+  assert.deepEqual(m.info.boards[0].warnings, []);
+  assert.equal(m.info.boards[0].machines[0].unsupported, "");
+
+  const metrics = await compare(bytes, {
+    machine: 0,
+    bind: true,
+    steps: [
+      { dt: 0.05 },
+      { dt: 0.05, update(vm, movie) { vm.number("pos").value = 75; vm.number("mix").value = 25; movie.vmSetNumber("pos", 75); movie.vmSetNumber("mix", 25); } },
+      { dt: 0.05, update(vm, movie) { vm.number("pos").value = 100; vm.number("mix").value = 100; movie.vmSetNumber("pos", 100); movie.vmSetNumber("mix", 100); } },
+    ],
+  });
+  for (const [i, r] of metrics.entries()) {
+    assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
+  }
+});
