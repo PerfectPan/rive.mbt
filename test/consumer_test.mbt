@@ -1,13 +1,4 @@
 ///|
-fn tune(data : Bytes) -> @player.Picture raise {
-  let movie = @player.load(data)
-  let player = movie.play(board=0, machine=0)
-  player.input(0, 93.0)
-  player.advance(1.0 / 60.0)
-  player.picture()
-}
-
-///|
 test "the standalone package exposes the tuner example" {
   let pic = tune(@hex.decode(radio))
   assert_eq(pic.contributions.length(), 3)

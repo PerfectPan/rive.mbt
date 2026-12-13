@@ -27,9 +27,10 @@ npm run build
 
 仓库名为 `rive.mbt`，本地模块名为 `PerfectPan/rive`。开发时将本检出和调用项目放在同一个 `moon.work` 中，在调用项目的 `moon.mod` 声明 `"PerfectPan/rive@0.1.0"`，在 `moon.pkg` 导入 `"PerfectPan/rive/player"`。可直接参考[独立调用方测试](test/consumer_test.mbt)及其[工作区配置](tools/check-consumer.mjs)。
 
-以下示例接收构建生成的 `examples/radio.riv` 字节，把频率设置为 93 MHz，然后推进一帧。
+以下示例接收构建生成的 `examples/radio.riv` 字节，把频率设置为 93 MHz，然后推进一帧。`npm run test:consumer` 会在独立模块中编译这段代码，检查两个相邻姿态的权重是否各为 50%。
 
-```moonbit
+```mbt check
+///|
 fn tune(data : Bytes) -> @player.Picture raise {
   let movie = @player.load(data)
   let player = movie.play(board=0, machine=0)
