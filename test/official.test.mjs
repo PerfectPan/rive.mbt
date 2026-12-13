@@ -14,6 +14,7 @@ import { verify as nullable } from "./upstream/nullable.mjs";
 import { verify as viewmodel } from "./upstream/viewmodel.mjs";
 import { verify as soloBinding } from "./upstream/solo-binding.mjs";
 import { verify as invalid } from "./upstream/invalid.mjs";
+import { verify as winding } from "./upstream/winding.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -30,3 +31,4 @@ test("official fixtures: empty blend sources and unresolved library references",
 test("official fixtures: view models, triggers, bound properties and conditions", () => viewmodel(load));
 test("official fixtures: Solo, nested layout and two-way binding", () => soloBinding(load));
 test("official fixtures: reject malformed blend modes and retain valid siblings", () => invalid(load));
+test("official fixtures: clockwise fills, holes and mirrored clipping", () => winding(load));

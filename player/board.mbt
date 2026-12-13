@@ -345,11 +345,11 @@ fn board_from(
         is_clip_source_kind(s.kind)) {
         warnings.insert("GroupClip")
       }
-      if int_field(objects[i], 93, 0) > 1 {
-        warnings.insert("ClockwiseFill")
+      if int_field(objects[i], 93, 0) > 2 {
+        warnings.insert("FillRule")
       }
-    } else if objects[i].kind == 20 && int_field(objects[i], 40, 0) > 1 {
-      warnings.insert("ClockwiseFill")
+    } else if objects[i].kind == 20 && int_field(objects[i], 40, 0) > 2 {
+      warnings.insert("FillRule")
     } else if objects[i].kind == 506 &&
       objects[parent].kind != 24 &&
       objects[parent].kind != 20 {

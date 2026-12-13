@@ -93,6 +93,7 @@ fn Frame::paint(
   id : Int32,
   owner : Int32,
   paths : Array[Contour],
+  cw_paths? : Array[Contour],
 ) -> Paint? {
   if f.num(id, 41, 1) == 0 {
     return None
@@ -101,6 +102,12 @@ fn Frame::paint(
   let width = if stroke { f.num(id, 47, 1) } else { 0.0 }
   if stroke && width <= 0 {
     return None
+  }
+  let fill_rule = if stroke { 0 } else { f.num(id, 40, 0).to_int() }
+  let is_clockwise = !stroke && fill_rule == 2
+  let base_paths = match (is_clockwise, cw_paths) {
+    (true, Some(cw)) => cw
+    _ => paths
   }
   for source in f.children[id] {
     let stops : Array[Stop] = []
@@ -145,7 +152,7 @@ fn Frame::paint(
           }
           let before = match trimmed {
             Some(contours) => contours
-            None => paths
+            None => base_paths
           }
           trimmed = Some(
             trim_contours(
@@ -168,7 +175,7 @@ fn Frame::paint(
           }
           let before = match trimmed {
             Some(contours) => contours
-            None => paths
+            None => base_paths
           }
           trimmed = Some(
             dash_contours(
@@ -180,13 +187,17 @@ fn Frame::paint(
           )
         }
       }
+      let final_paths = match trimmed {
+        Some(t) => Some(t)
+        None => if is_clockwise { cw_paths } else { None }
+      }
       return Some({
-        paths: trimmed,
+        paths: final_paths,
         width,
         blend,
         cap: f.num(id, 48, 0).to_int(),
         join: f.num(id, 49, 0).to_int(),
-        evenodd: f.num(id, 40, 0) == 1,
+        evenodd: fill_rule == 1,
         opacity: f.num(source, 46, 1).clamp(min=0, max=1),
         radial: kind == 17,
         axis,
@@ -207,20 +218,47 @@ fn Frame::collect_outline(
   collapsed : Array[Bool],
   paths : Array[Contour],
   path_sizes? : Map[Int32, (Double, Double)],
+  clockwise_turn? : Bool,
+  shape_local? : Matrix,
+  shape_inv? : Matrix,
 ) -> Unit {
+  let cur_local = match shape_local {
+    Some(m) => m
+    None => identity()
+  }
+  let inv_shape = match shape_inv {
+    Some(m) => m
+    None => world_to_target
+  }
   for child in f.children[id] {
     if is_collapsed(collapsed, child) {
       continue
     }
     let kind = f.objects[child].kind
     match kind {
-      16 =>
+      16 => {
+        if (f.uint(child, 128, 0U) & 1U) != 0U {
+          continue
+        }
         match f.path_skin(child) {
           Some(skin_id) => {
             let vertices = f.skinned_vertices(child, skin_id, overrides)
             let closed = f.num(child, 32, 0) != 0
             if vertices.length() > 1 {
-              paths.push(contour(vertices, closed, world_to_target))
+              let c = contour(vertices, closed, world_to_target)
+              let oriented = match clockwise_turn {
+                Some(turn_around) =>
+                  if f.path_draws_backwards_clockwise(
+                      child, inv_shape, closed, overrides,
+                    ) !=
+                    turn_around {
+                    reverse_contour(c)
+                  } else {
+                    c
+                  }
+                None => c
+              }
+              paths.push(oriented)
             }
           }
           None => {
@@ -231,18 +269,58 @@ fn Frame::collect_outline(
                 Some(w) => world_to_target.concat(w)
                 None => shape_to_target.concat(f.transform(child))
               }
-              paths.push(contour(vertices, closed, child_m))
+              let c = contour(vertices, closed, child_m)
+              let oriented = match clockwise_turn {
+                Some(turn_around) => {
+                  let local_m = match overrides.get(child) {
+                    Some(w) => inv_shape.concat(w)
+                    None => cur_local.concat(f.transform(child))
+                  }
+                  if f.path_draws_backwards_clockwise(
+                      child, local_m, closed, overrides,
+                    ) !=
+                    turn_around {
+                    reverse_contour(c)
+                  } else {
+                    c
+                  }
+                }
+                None => c
+              }
+              paths.push(oriented)
             }
           }
         }
+      }
       4 | 7 | 8 | 51 | 52 => {
+        if (f.uint(child, 128, 0U) & 1U) != 0U {
+          continue
+        }
         let vertices = f.vertices(child, path_sizes?)
         if vertices.length() > 1 {
           let child_m = match overrides.get(child) {
             Some(w) => world_to_target.concat(w)
             None => shape_to_target.concat(f.transform(child))
           }
-          paths.push(contour(vertices, true, child_m))
+          let c = contour(vertices, true, child_m)
+          let oriented = match clockwise_turn {
+            Some(turn_around) => {
+              let local_m = match overrides.get(child) {
+                Some(w) => inv_shape.concat(w)
+                None => cur_local.concat(f.transform(child))
+              }
+              if f.path_draws_backwards_clockwise(
+                  child, local_m, true, overrides,
+                ) !=
+                turn_around {
+                reverse_contour(c)
+              } else {
+                c
+              }
+            }
+            None => c
+          }
+          paths.push(oriented)
         }
       }
       // Paths may sit inside a Node, Bone or Solo grouped under a Shape; never
@@ -253,6 +331,10 @@ fn Frame::collect_outline(
             Some(w) => world_to_target.concat(w)
             None => shape_to_target.concat(f.transform(child))
           }
+          let next_local = match overrides.get(child) {
+            Some(w) => inv_shape.concat(w)
+            None => cur_local.concat(f.transform(child))
+          }
           f.collect_outline(
             child,
             next_shape_to_target,
@@ -261,6 +343,9 @@ fn Frame::collect_outline(
             collapsed,
             paths,
             path_sizes?,
+            clockwise_turn?,
+            shape_local=next_local,
+            shape_inv=inv_shape,
           )
         }
       _ => ()
@@ -280,6 +365,8 @@ fn Frame::outline(
   overrides : Map[Int32, Matrix],
   collapsed : Array[Bool],
   path_sizes? : Map[Int32, (Double, Double)],
+  clockwise_turn? : Bool,
+  shape_inv? : Matrix,
 ) -> Array[Contour] {
   let paths : Array[Contour] = []
   f.collect_outline(
@@ -290,6 +377,8 @@ fn Frame::outline(
     collapsed,
     paths,
     path_sizes?,
+    clockwise_turn?,
+    shape_inv?,
   )
   if id == 0 {
     let w = f.num(0, 7, 0)
@@ -346,10 +435,11 @@ fn Frame::draw_with(
     return None
   }
   let transform = offset.concat(local_world)
+  let inv_world = local_world.invert_or_identity()
   let paths = f.outline(
     id,
     identity(),
-    local_world.invert_or_identity(),
+    inv_world,
     overrides,
     collapsed,
     path_sizes?,
@@ -357,6 +447,7 @@ fn Frame::draw_with(
   if paths.is_empty() {
     return None
   }
+  let mut cw_paths : Array[Contour]? = None
   let paints : Array[Paint] = []
   let masks = if id > 0 {
     f.ancestor_masks(id, offset, inherited_masks, overrides)
@@ -368,10 +459,27 @@ fn Frame::draw_with(
       continue
     }
     match f.objects[child].kind {
-      20 | 24 =>
-        if f.paint(child, id, paths) is Some(paint) {
+      20 | 24 => {
+        if f.objects[child].kind == 20 &&
+          f.num(child, 40, 0) == 2 &&
+          cw_paths is None {
+          cw_paths = Some(
+            f.outline(
+              id,
+              identity(),
+              inv_world,
+              overrides,
+              collapsed,
+              path_sizes?,
+              clockwise_turn=false,
+              shape_inv=inv_world,
+            ),
+          )
+        }
+        if f.paint(child, id, paths, cw_paths?) is Some(paint) {
           paints.push(paint)
         }
+      }
       _ => ()
     }
   }

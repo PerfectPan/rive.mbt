@@ -163,7 +163,7 @@ export async function verify(load) {
   {
     const bytes = load("follow_path_constraint.riv");
     const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, ["ClockwiseFill"], "follow_path_constraint warnings");
+    assert.deepEqual(m.info.boards[0].warnings, [], "follow_path_constraint warnings");
     const steps = [0, 0.047, 0.106, 0.16, 0.314, 0.12, 0.16, 0.273].map((dt) => ({ dt }));
     validPixels(await compare(bytes, { machine: 0, steps }));
   }

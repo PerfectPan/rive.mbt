@@ -1024,8 +1024,8 @@ fn point_in_contours(
     if n < 3 {
       continue
     }
-    let count = if c.closed { n } else { n - 1 }
-    for i in 0..<count {
+    // Filled and clipped open subpaths close implicitly in Canvas2D and Rive.
+    for i in 0..<n {
       let a = pts[i]
       let b = pts[(i + 1) % n]
       if evenodd {
@@ -1125,13 +1125,8 @@ fn Frame::hit_shape(
 ) -> Bool {
   let (local_world, _) = f.world_with(id, identity(), overrides)
   let draw_transform = content_transform.concat(local_world)
-  let paths = f.outline(
-    id,
-    identity(),
-    local_world.invert_or_identity(),
-    overrides,
-    collapsed,
-  )
+  let inv_world = local_world.invert_or_identity()
+  let paths = f.outline(id, identity(), inv_world, overrides, collapsed)
   if paths.is_empty() {
     return false
   }
@@ -1142,11 +1137,28 @@ fn Frame::hit_shape(
     return false
   }
   let local_p = draw_transform.invert_or_identity().apply(world_pt)
+  let mut cw_paths : Array[Contour]? = None
   let mut has_paint = false
   for child in f.children[id] {
+    if is_collapsed(collapsed, child) {
+      continue
+    }
     let kind = f.objects[child].kind
     if kind == 20 || kind == 24 {
-      if f.paint(child, id, paths) is Some(paint) {
+      if kind == 20 && f.num(child, 40, 0) == 2 && cw_paths is None {
+        cw_paths = Some(
+          f.outline(
+            id,
+            identity(),
+            inv_world,
+            overrides,
+            collapsed,
+            clockwise_turn=false,
+            shape_inv=inv_world,
+          ),
+        )
+      }
+      if f.paint(child, id, paths, cw_paths?) is Some(paint) {
         has_paint = true
         let target_paths = match paint.paths {
           Some(trimmed) => trimmed

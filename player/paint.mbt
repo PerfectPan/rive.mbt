@@ -358,6 +358,7 @@ fn Frame::collect_clip_source(
   overrides : Map[Int32, Matrix],
   out : Array[Contour],
   collapsed : Array[Bool],
+  clockwise : Bool,
 ) -> Unit {
   if is_collapsed(collapsed, source_id) ||
     source_id <= 0 ||
@@ -367,24 +368,28 @@ fn Frame::collect_clip_source(
   let kind = f.objects[source_id].kind
   if kind == 3 {
     let (local_world, _) = f.world_with(source_id, identity(), overrides)
+    let inv_world = local_world.invert_or_identity()
     let matrix = offset.concat(local_world)
+    let turn_around = clockwise && matrix_det(local_world) < 0.0
     let local_raw = f.outline(
       source_id,
       identity(),
-      local_world.invert_or_identity(),
+      inv_world,
       overrides,
       collapsed,
     )
+    let mut local_cw : Array[Contour]? = None
     // If the source shape has Fill(s) with TrimPath effects, trim in shape space
     // then map to root artboard space (matching ClippingShape::addFillPaths).
     let mut added_effected = false
     let mut needs_raw = false
     let mut has_fill = false
     for child in f.children[source_id] {
-      if f.objects[child].kind != 20 {
+      if is_collapsed(collapsed, child) || f.objects[child].kind != 20 {
         continue
       }
       has_fill = true
+      let fill_cw = f.num(child, 40, 0) == 2
       let mut trimmed : Array[Contour]? = None
       for sub in f.children[child] {
         if f.objects[sub].kind != 47 {
@@ -396,7 +401,27 @@ fn Frame::collect_clip_source(
         }
         let before = match trimmed {
           Some(c) => c
-          None => local_raw
+          None =>
+            if fill_cw {
+              match local_cw {
+                Some(cw) => cw
+                None => {
+                  let cw = f.outline(
+                    source_id,
+                    identity(),
+                    inv_world,
+                    overrides,
+                    collapsed,
+                    clockwise_turn=false,
+                    shape_inv=inv_world,
+                  )
+                  local_cw = Some(cw)
+                  cw
+                }
+              }
+            } else {
+              local_raw
+            }
         }
         trimmed = Some(
           trim_contours(
@@ -413,21 +438,35 @@ fn Frame::collect_clip_source(
         Some(effected) => {
           added_effected = true
           for c in effected {
-            out.push(transform_contour(c, matrix))
+            let mapped = transform_contour(c, matrix)
+            out.push(if turn_around { reverse_contour(mapped) } else { mapped })
           }
         }
         None => needs_raw = true
       }
     }
     if !has_fill || needs_raw || !added_effected {
-      for c in f.outline(source_id, matrix, offset, overrides, collapsed) {
+      let world_contours = if clockwise {
+        f.outline(
+          source_id,
+          matrix,
+          offset,
+          overrides,
+          collapsed,
+          clockwise_turn=turn_around,
+          shape_inv=inv_world,
+        )
+      } else {
+        f.outline(source_id, matrix, offset, overrides, collapsed)
+      }
+      for c in world_contours {
         out.push(c)
       }
     }
   }
   for child in f.children[source_id] {
     if is_clip_source_kind(f.objects[child].kind) {
-      f.collect_clip_source(child, offset, overrides, out, collapsed)
+      f.collect_clip_source(child, offset, overrides, out, collapsed, clockwise)
     }
   }
 }
@@ -455,10 +494,11 @@ fn Frame::ancestor_masks(
     at = int_field(f.objects[at], 5, 0)
     depth += 1
   }
+  let collapsed = f.compute_collapsed()
   for i = chain.length() - 1; i >= 0; i = i - 1 {
     let owner = chain[i]
     for child in f.children[owner] {
-      if f.objects[child].kind != 42 {
+      if is_collapsed(collapsed, child) || f.objects[child].kind != 42 {
         continue
       }
       if f.num(child, 94, 1) == 0 {
@@ -468,15 +508,17 @@ fn Frame::ancestor_masks(
       if source > 0 &&
         f.objects.get(source) is Some(src_obj) &&
         is_clip_source_kind(src_obj.kind) {
+        let fill_rule = f.num(child, 93, 0).to_int()
         let paths : Array[Contour] = []
         f.collect_clip_source(
           source,
           offset,
           overrides,
           paths,
-          f.compute_collapsed(),
+          collapsed,
+          fill_rule == 2,
         )
-        masks.push({ paths, evenodd: f.num(child, 93, 0) == 1, })
+        masks.push({ paths, evenodd: fill_rule == 1, })
       }
     }
   }
