@@ -22,6 +22,7 @@ import {
   setTextRunByIdRive,
   setTextRunRive,
   textRunRive,
+  textRunsByIdsRive,
   vmGetRive,
   vmPropertiesRive,
   vmSetBooleanRive,
@@ -185,6 +186,10 @@ export class Movie {
   }
   setTextRunById(id, value) {
     return !!setTextRunByIdRive(this.#handle, id, String(value));
+  }
+  textRunsByIds(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return [];
+    return decodeResult(textRunsByIdsRive(this.#handle, JSON.stringify(ids)));
   }
 }
 

@@ -48,6 +48,8 @@ pub fn take_events(Handle) -> String
 
 pub fn text_run(Handle, String, String) -> String
 
+pub fn text_runs_by_ids(Handle, String) -> String
+
 pub fn vm_get(Handle, String) -> String
 
 pub fn vm_properties(Handle, String) -> String

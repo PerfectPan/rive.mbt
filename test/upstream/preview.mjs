@@ -14,8 +14,12 @@ import {
   hexAndAlphaToArgb,
 } from "../../web/preview-logic.mjs";
 
+// Current root text run values as the "文字内容" inputs read them.
+const runTexts = (movie) => movie.textRunsByIds(movie.board.text_runs.map((r) => r.id));
+
 export async function verify(load) {
-  // 1. data_binding_test.riv: number edit + picture(0) refresh + resetViewModel
+  // 1. data_binding_test.riv: number edit + picture(0) refresh + resetViewModel +
+  //    float32 display formatting + live bound text runs on artboard-5 and artboard-1
   {
     const movie = new Movie(load("data_binding_test.riv"));
     movie.select(0, -1, 0);
@@ -24,16 +28,91 @@ export async function verify(load) {
     const numField = fields.find((f) => f.path === "formula_input" && f.kind === "number");
     assert.ok(numField, "Expected formula_input number field");
     const initial = movie.vmGet("formula_input").number;
+    // Underlying VM float32 value stays untouched while display representation is compact round-trip "1.1"
     assert.equal(initial, Math.fround(1.1));
     assert.equal(formatDisplayNumber(initial), "1.1");
     assert.equal(Math.fround(Number(formatDisplayNumber(initial))), initial);
+
+    // artboard-5 result-run-1 shows the evaluated binding ("1.1"), not the authored "text"
+    const runs5 = movie.board.text_runs;
+    const r1Idx = runs5.findIndex((r) => r.name === "result-run-1");
+    assert.ok(r1Idx >= 0, "Expected result-run-1 on artboard-5");
+    assert.equal(runs5[r1Idx].text, "text");
+    assert.equal(runTexts(movie)[r1Idx], "1.1");
+
     assert.equal(applyViewModelEdit(movie, "number", "formula_input", 42.5), true);
     movie.picture(0);
     assert.ok(Math.abs(movie.vmGet("formula_input").number - 42.5) < 1e-4);
+    assert.equal(runTexts(movie)[r1Idx], "42.5");
+
     movie.resetViewModel();
     movie.picture(0);
     assert.ok(Math.abs(movie.vmGet("formula_input").number - initial) < 1e-4);
+    assert.equal(runTexts(movie)[r1Idx], "1.1");
+
+    // artboard-1: bound_text_run starts as "bound text" (not static "unbound text"),
+    // tracks VM edits (including empty string) and reset, and keeps user text override priority
+    const idx1 = movie.info.boards.findIndex((b) => b.name === "artboard-1");
+    assert.ok(idx1 >= 0);
+    movie.select(idx1, -1, 0);
+    const runs1 = movie.board.text_runs;
+    assert.equal(runs1.length, 1);
+    assert.equal(runs1[0].name, "bound_text_run");
+    assert.equal(runs1[0].text, "unbound text");
+    movie.picture();
+    assert.deepEqual(runTexts(movie), ["bound text"]);
+    const id = runs1[0].id;
+    assert.deepEqual(
+      movie.textRunsByIds([id, id + 0.5, -1, String(id), 0x100000000 + id, id]),
+      ["bound text", null, null, null, null, "bound text"],
+    );
+
+    assert.equal(applyViewModelEdit(movie, "string", "text", "updated from vm"), true);
+    movie.picture(0);
+    assert.deepEqual(runTexts(movie), ["updated from vm"]);
+
+    // Binding an empty string removes the TextDraw; the run text must still read back as "".
+    assert.equal(applyViewModelEdit(movie, "string", "text", ""), true);
+    movie.picture(0);
+    assert.deepEqual(runTexts(movie), [""]);
+
+    movie.resetViewModel();
+    movie.picture(0);
+    assert.deepEqual(runTexts(movie), ["bound text"]);
+
+    // An explicit user override wins over later VM edits.
+    assert.equal(movie.setTextRunById(runs1[0].id, "manual override"), true);
+    assert.deepEqual(runTexts(movie), ["manual override"]);
+    assert.equal(applyViewModelEdit(movie, "string", "text", "ignored while overridden"), true);
+    movie.picture(0);
+    assert.deepEqual(runTexts(movie), ["manual override"]);
+
+    // Switching back to artboard-5 re-reads that board's own runs.
+    movie.select(0, -1, 0);
+    assert.equal(runTexts(movie)[r1Idx], "1.1");
     movie.dispose();
+  }
+
+  // 1b. new_text.riv & double_line.riv: timeline-driven text and preserved line breaks
+  {
+    const nt = new Movie(load("new_text.riv"));
+    nt.select(0, 0, -1);
+    const at0 = runTexts(nt);
+    nt.picture(0.75);
+    assert.notDeepEqual(runTexts(nt), at0, "Timeline KeyFrameString changes must reach run texts");
+    nt.dispose();
+
+    const dl = new Movie(load("double_line.riv"));
+    dl.select(0);
+    const dlTexts = runTexts(dl);
+    assert.deepEqual(
+      dlTexts,
+      dl.board.text_runs.map((r) => r.text),
+      "Line breaks (\\n and U+2028) must be preserved in run texts",
+    );
+    assert.ok(dlTexts.some((v) => v.includes("\n")));
+    assert.ok(dlTexts.some((v) => v.includes(" ")));
+    dl.dispose();
   }
 
   // 2. shared_viewmodel_instance.riv: bounded nested viewModel traversal + write

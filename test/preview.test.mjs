@@ -11,6 +11,7 @@ import {
   createPointerBridge,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  syncTextRunControls,
 } from "../web/preview-logic.mjs";
 
 function example(id) {
@@ -220,4 +221,52 @@ test("formatDisplayNumber shows shortest float32 round-trip while preserving ful
   assert.equal(formatDisplayNumber(1.123456789012), "1.123456789012");
   assert.equal(formatDisplayNumber(3.141592653589793), "3.141592653589793");
   assert.equal(formatDisplayNumber(0.000123456789), "0.000123456789");
+});
+
+test("syncTextRunControls leaves the focused (or IME-composing) input alone and does not rewrite unchanged text", () => {
+  // Mimics <input type="text">: the browser drops line breaks when a value is assigned.
+  function makeInput(initial) {
+    let raw = initial;
+    let writes = 0;
+    return {
+      get writes() { return writes; },
+      get value() { return raw; },
+      set value(v) {
+        writes++;
+        raw = String(v).replace(/[\r\n]/g, "");
+      },
+    };
+  }
+  const editing = makeInput("ni'hao"); // focused, mid-composition
+  const multiline = makeInput("authored");
+  const bound = makeInput("unbound");
+  const stale = makeInput("old");
+  const controls = [
+    { id: 1, control: editing, text: "" },
+    { id: 2, control: multiline, text: "authored" },
+    { id: 3, control: bound, text: "unbound" },
+    { id: 4, control: stale, text: "old" },
+  ];
+  const texts = ["bound text", "line1\nline2", "bound text", null];
+
+  syncTextRunControls(controls, texts, editing);
+  assert.equal(editing.value, "ni'hao", "Focused input must not be overwritten");
+  assert.equal(editing.writes, 0);
+  assert.equal(multiline.value, "line1line2");
+  assert.equal(bound.value, "bound text");
+  assert.equal(stale.value, "old", "Unknown runs (null) must be skipped");
+
+  // Same values again: nothing is written, so caret/scroll never reset.
+  syncTextRunControls(controls, texts, editing);
+  assert.equal(multiline.writes, 1);
+  assert.equal(bound.writes, 1);
+
+  // A line-broken run keeps its real text; nothing writes the sanitized value back.
+  assert.equal(controls[1].text, "line1\nline2");
+
+  // After blur the input catches up with the current run text.
+  syncTextRunControls(controls, ["bound text", "line1\nline2", "", null], null);
+  assert.equal(editing.value, "bound text");
+  assert.equal(bound.value, "");
+  assert.equal(bound.writes, 2);
 });

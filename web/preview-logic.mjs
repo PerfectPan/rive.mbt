@@ -23,6 +23,22 @@ export function formatDisplayNumber(value) {
   return raw;
 }
 
+// Keep the runtime string for comparison. Single-line inputs strip line breaks.
+export function syncTextRunControls(controls, texts, activeElement = null) {
+  if (!Array.isArray(controls) || !Array.isArray(texts)) return;
+  for (let i = 0; i < controls.length; i++) {
+    const item = controls[i];
+    const next = texts[i];
+    if (typeof next !== "string") continue;
+    if (item.composing || activeElement === item.control) continue;
+    if (item.text === next) continue;
+    item.text = next;
+    if (item.control.value !== next) {
+      item.control.value = next;
+    }
+  }
+}
+
 export function argbToHexAndAlpha(argb) {
   const u = (Number(argb) >>> 0);
   const alpha = (u >>> 24) & 0xff;

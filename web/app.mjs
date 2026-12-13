@@ -9,6 +9,7 @@ import {
   createPointerBridge,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  syncTextRunControls,
 } from "./preview-logic.mjs";
 import koi from "../examples/koi.riv";
 import airship from "../examples/airship.riv";
@@ -32,6 +33,7 @@ let file, movie, board, track, mode, activePicture, activeFonts = null, playing 
 let lastTime = 0, autoClock = 0, selectedTrack = -2, trackRate = 0;
 let showBones = false, hasBones = false;
 let vmControls = [];
+let textRunControls = [], textRunIds = [];
 const eventLog = new EventLog({ limit: 12 });
 
 function renderCanvas() {
@@ -396,10 +398,38 @@ function syncBindings(force = false) {
     }
   }
 }
+function commitTextRun(item) {
+  if (!movie) return;
+  const value = item.control.value;
+  if (movie.setTextRunById(item.id, value)) {
+    item.text = value;
+    show(movie.picture());
+  }
+}
+function syncTextRuns() {
+  if (!movie || textRunControls.length === 0) return;
+  let texts;
+  try {
+    texts = movie.textRunsByIds(textRunIds);
+  } catch {
+    return;
+  }
+  syncTextRunControls(textRunControls, texts, document.activeElement);
+}
 function buildTextRuns() {
   const runs = board?.text_runs ?? [];
+  textRunControls = [];
+  textRunIds = runs.map((run) => run.id);
   ui.textRuns.replaceChildren();
   ui.textRunsPanel.hidden = runs.length === 0;
+  let initialTexts = null;
+  if (movie && textRunIds.length > 0) {
+    try {
+      initialTexts = movie.textRunsByIds(textRunIds);
+    } catch {
+      initialTexts = null;
+    }
+  }
   runs.forEach((run, i) => {
     const row = document.createElement("div");
     row.className = "row";
@@ -410,18 +440,39 @@ function buildTextRuns() {
     const input = document.createElement("input");
     input.type = "text";
     input.id = "text-run-" + run.id;
-    input.value = run.text;
+    const initial = typeof initialTexts?.[i] === "string" ? initialTexts[i] : run.text;
+    input.value = initial;
     label.htmlFor = input.id;
+    const item = { id: run.id, control: input, composing: false, composeStart: "", text: initial };
+    input.addEventListener("compositionstart", () => {
+      item.composing = true;
+      item.composeStart = input.value;
+    });
+    input.addEventListener(
+      "compositionend",
+      guard(() => {
+        item.composing = false;
+        if (input.value !== item.composeStart) {
+          commitTextRun(item);
+        }
+      }),
+    );
     input.addEventListener(
       "input",
+      guard((e) => {
+        if (e.isComposing || item.composing) return;
+        commitTextRun(item);
+      }),
+    );
+    input.addEventListener(
+      "blur",
       guard(() => {
-        if (movie.setTextRunById(run.id, input.value)) {
-          show(movie.picture());
-        }
+        if (!item.composing) syncTextRuns();
       }),
     );
     row.append(label, input);
     ui.textRuns.append(row);
+    textRunControls.push(item);
   });
 }
 function applySelection(what, picture) {
@@ -643,6 +694,7 @@ function show(picture) {
     }
   });
   updateMix(picture.contributions);
+  syncTextRuns();
   syncBindings();
   drainEvents();
 }

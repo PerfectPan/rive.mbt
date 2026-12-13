@@ -247,6 +247,27 @@ pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
 }
 
 ///|
+#export_name("textRunsByIdsRive")
+pub fn text_runs_by_ids(h : Handle, ids_json : String) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let parsed = @json.parse(ids_json) catch { _ => return "[]" }
+  guard parsed is Array(items) else { return "[]" }
+  let out : Array[Json] = []
+  for item in items {
+    let entry : Json = match item {
+      Number(n, ..) if n >= 0 && n <= 2147483647 && n.to_int().to_double() == n =>
+        match p.text_run_by_id(n.to_int()) {
+          Some(text) => @json.to_json(text)
+          None => Json::null()
+        }
+      _ => Json::null()
+    }
+    out.push(entry)
+  }
+  @json.to_json(out).stringify()
+}
+
+///|
 #export_name("vmPropertiesRive")
 pub fn vm_properties(h : Handle, path : String) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
