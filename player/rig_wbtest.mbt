@@ -34,8 +34,8 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
     }
   }
   let warnings : Set[String] = Set([])
-  let iks = build_iks(objects, children, warnings)
-  { objects, children, pose: {}, iks, bone_ids, }
+  let constraints = build_constraints(objects, children, warnings)
+  { objects, children, pose: {}, constraints, bone_ids, }
 }
 
 ///|
@@ -422,7 +422,7 @@ test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortes
     ]),
   ])
 
-  let ov1 = f.solve_iks()
+  let ov1 = f.solve_constraints()
   let (w3, _) = f.world_with(3, identity(), ov1)
   let tip3 = w3.apply(pt(30.0, 0.0))
   // Bone 3 origin is (10, 60); aiming straight at (10, 90) puts tip at (10, 90).
@@ -437,8 +437,8 @@ test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortes
   f.pose[(4, 14)] = @rive.Float32(ty)
   f.pose[(5, 172)] = @rive.Float32(0.5)
 
-  let ov_half_a = f.solve_iks()
-  let ov_half_b = f.solve_iks()
+  let ov_half_a = f.solve_constraints()
+  let ov_half_b = f.solve_constraints()
   let (wa, _) = f.world_with(3, identity(), ov_half_a)
   let (wb, _) = f.world_with(3, identity(), ov_half_b)
   // Repeated solves must not accumulate rotation.
@@ -451,7 +451,7 @@ test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortes
 
   // Strength 0 preserves original FK rotation (2.9 rad).
   f.pose[(5, 172)] = @rive.Float32(0.0)
-  let ov_zero = f.solve_iks()
+  let ov_zero = f.solve_constraints()
   let (w_zero, _) = f.world_with(3, identity(), ov_zero)
   let (w_fk, _) = f.world_with(3, identity(), {})
   rig_near(w_zero.a, w_fk.a, 1.0e-6)
@@ -505,7 +505,7 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   ])
 
   // Normal direction (invertDirection=false): elbow at (18, +24), tip at (50, 0).
-  let ov = f.solve_iks()
+  let ov = f.solve_constraints()
   let (w2, _) = f.world_with(2, identity(), ov)
   rig_near(w2.x, 18.0, 1.0e-5)
   rig_near(w2.y, 24.0, 1.0e-5)
@@ -534,7 +534,7 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
 
   // Invert direction (174=true): elbow flips to (18, -24), tip still hits (50, 0).
   f.pose[(4, 174)] = @rive.Flag(true)
-  let ov_inv = f.solve_iks()
+  let ov_inv = f.solve_constraints()
   let (w2_inv, _) = f.world_with(2, identity(), ov_inv)
   rig_near(w2_inv.x, 18.0, 1.0e-5)
   rig_near(w2_inv.y, -24.0, 1.0e-5)
@@ -544,7 +544,7 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
 
   // Target too far (120, 0) > 30 + 40: bones straighten to reach (70, 0).
   f.pose[(3, 13)] = @rive.Float32(120)
-  let ov_far = f.solve_iks()
+  let ov_far = f.solve_constraints()
   let (w2_far, _) = f.world_with(2, identity(), ov_far)
   let tip_far = w2_far.apply(pt(40.0, 0.0))
   rig_near(w2_far.x, 30.0, 1.0e-5)
@@ -554,7 +554,7 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
 
   // Target too close (2, 0) < |40 - 30|: folds back without NaN.
   f.pose[(3, 13)] = @rive.Float32(2)
-  let ov_near = f.solve_iks()
+  let ov_near = f.solve_constraints()
   let (w2_near, _) = f.world_with(2, identity(), ov_near)
   let tip_near = w2_near.apply(pt(40.0, 0.0))
   assert_true(tip_near.x.is_finite() && tip_near.y.is_finite())
@@ -566,7 +566,7 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   f.pose[(1, 89)] = @rive.Float32(0)
   f.pose[(2, 89)] = @rive.Float32(0)
   f.pose[(3, 13)] = @rive.Float32(0)
-  let ov_zero = f.solve_iks()
+  let ov_zero = f.solve_constraints()
   let (w2_zero, _) = f.world_with(2, identity(), ov_zero)
   assert_true(
     w2_zero.a.is_finite() &&
@@ -621,7 +621,7 @@ test "chained independent IKs resolve in dependency order regardless of object o
     ]),
   ])
 
-  let ov = f.solve_iks()
+  let ov = f.solve_constraints()
   let (w_b, _) = f.world_with(1, identity(), ov)
   let tip_b = w_b.apply(pt(20.0, 0.0))
   // Node 5 lands at (30, 50); RootBone B at (0, 50) points straight along +X => tip at (20, 50).
@@ -630,7 +630,7 @@ test "chained independent IKs resolve in dependency order regardless of object o
 }
 
 ///|
-test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed constraint) warn and do not pretend compatibility" {
+test "long-chain IK, stacked constraints, cycles, unsupported constraints and deep cascade limits" {
   // 1) Valid 2-bone IK -> zero warnings.
   let valid = board_from(
     [
@@ -647,16 +647,20 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
     [],
   )
   assert_eq(valid.info.warnings, [])
-  assert_eq(valid.frame.iks.length(), 1)
+  assert_eq(valid.frame.constraints.length(), 1)
 
-  // 2) 3-bone chain (parentBoneCount=2 with 3 bones) -> warns and skipped.
+  // 2) 3-bone chain (parentBoneCount=2 with 3 bones) -> now supported and reaches target.
   let long_chain = board_from(
     [
       rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
       rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
       rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
       rig_obj(40, [(5, @rive.Uint(2U)), (89, @rive.Float32(20))]),
-      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(40))]),
+      rig_obj(2, [
+        (5, @rive.Uint(0U)),
+        (13, @rive.Float32(30)),
+        (14, @rive.Float32(25)),
+      ]),
       rig_obj(81, [
         (5, @rive.Uint(3U)),
         (173, @rive.Uint(4U)),
@@ -665,31 +669,51 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
     ],
     [],
   )
-  assert_true(long_chain.info.warnings.contains("IKConstraint"))
-  assert_eq(long_chain.frame.iks.length(), 0)
+  assert_eq(long_chain.info.warnings, [])
+  assert_eq(long_chain.frame.constraints.length(), 1)
+  let ov_long = long_chain.frame.solve_constraints()
+  let (w_tip3, _) = long_chain.frame.world_with(3, identity(), ov_long)
+  let tip3 = w_tip3.apply(pt(20.0, 0.0))
+  rig_near(tip3.x, 30.0, 1.0e-4)
+  rig_near(tip3.y, 25.0, 1.0e-4)
 
-  // 3) Stacked IKs sharing a bone -> warns and both skipped.
+  // 3) Stacked IKs sharing a bone -> both run in order; zero-strength second IK preserves first.
   let stacked = board_from(
     [
       rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
       rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
       rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
-      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(30))]),
+      rig_obj(2, [
+        (5, @rive.Uint(0U)),
+        (13, @rive.Float32(25)),
+        (14, @rive.Float32(15)),
+      ]),
+      rig_obj(2, [
+        (5, @rive.Uint(0U)),
+        (13, @rive.Float32(0)),
+        (14, @rive.Float32(40)),
+      ]),
       rig_obj(81, [
         (5, @rive.Uint(2U)),
+        (172, @rive.Float32(1.0)),
         (173, @rive.Uint(3U)),
         (175, @rive.Uint(1U)),
       ]),
       rig_obj(81, [
-        (5, @rive.Uint(1U)),
-        (173, @rive.Uint(3U)),
-        (175, @rive.Uint(0U)),
+        (5, @rive.Uint(2U)),
+        (172, @rive.Float32(0.0)),
+        (173, @rive.Uint(4U)),
+        (175, @rive.Uint(1U)),
       ]),
     ],
     [],
   )
-  assert_true(stacked.info.warnings.contains("IKConstraint"))
-  assert_eq(stacked.frame.iks.length(), 0)
+  assert_eq(stacked.info.warnings, [])
+  let ov_stacked = stacked.frame.solve_constraints()
+  let (w_stacked, _) = stacked.frame.world_with(2, identity(), ov_stacked)
+  let tip_stacked = w_stacked.apply(pt(20.0, 0.0))
+  rig_near(tip_stacked.x, 25.0, 1.0e-4)
+  rig_near(tip_stacked.y, 15.0, 1.0e-4)
 
   // 4) Cyclic target (target parented under constrained bone) -> warns and skipped without recursion.
   let cyclic = board_from(
@@ -706,9 +730,10 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
     [],
   )
   assert_true(cyclic.info.warnings.contains("IKConstraint"))
-  assert_eq(cyclic.frame.iks.length(), 0)
+  assert_eq(cyclic.frame.constraints.length(), 0)
 
-  // 5) IK stacked with another unsupported constraint (RotationConstraint 89) -> warns both and skips IK.
+  // 5) IK stacked with RotationConstraint (89) -> zero warnings, rotation applied after IK.
+  //    Unsupported FollowPathConstraint (165) still warns honestly.
   let mixed = board_from(
     [
       rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
@@ -719,13 +744,28 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
         (173, @rive.Uint(2U)),
         (175, @rive.Uint(0U)),
       ]),
-      rig_obj(89, [(5, @rive.Uint(1U))]),
+      rig_obj(89, [
+        (5, @rive.Uint(1U)),
+        (190, @rive.Flag(true)),
+        (183, @rive.Float32(0.5)),
+      ]),
     ],
     [],
   )
-  assert_true(mixed.info.warnings.contains("IKConstraint"))
-  assert_true(mixed.info.warnings.contains("RotationConstraint"))
-  assert_eq(mixed.frame.iks.length(), 0)
+  assert_eq(mixed.info.warnings, [])
+  let ov_mixed = mixed.frame.solve_constraints()
+  let (w_mixed, _) = mixed.frame.world_with(1, identity(), ov_mixed)
+  rig_near(w_mixed.decompose().rotation, 0.5, 1.0e-5)
+
+  let with_follow = board_from(
+    [
+      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+      rig_obj(2, [(5, @rive.Uint(0U))]),
+      rig_obj(165, [(5, @rive.Uint(1U))]),
+    ],
+    [],
+  )
+  assert_true(with_follow.info.warnings.contains("FollowPathConstraint"))
 
   // 6) Mutual inter-IK cycle (IK A targets under B, IK B targets under A) -> warns and skips both.
   let mutual = board_from(
@@ -749,7 +789,7 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
     [],
   )
   assert_true(mutual.info.warnings.contains("IKConstraint"))
-  assert_eq(mutual.frame.iks.length(), 0)
+  assert_eq(mutual.frame.constraints.length(), 0)
 
   // 7) Deep cross-skeleton target cascade (> MAX_IK_CASCADE_DEPTH) stays iterative, warns and caps safely.
   let deep_objs : Array[@rive.RivObject] = [
@@ -781,8 +821,8 @@ test "unsupported IK chains (>2 bones, stacked, cyclic, missing target, mixed co
   }
   let deep = board_from(deep_objs, [])
   assert_true(deep.info.warnings.contains("IKConstraint"))
-  assert_eq(deep.frame.iks.length(), MAX_IK_CASCADE_DEPTH)
-  let deep_ov = deep.frame.solve_iks()
+  assert_eq(deep.frame.constraints.length(), MAX_IK_CASCADE_DEPTH)
+  let deep_ov = deep.frame.solve_constraints()
   assert_eq(deep_ov.length(), MAX_IK_CASCADE_DEPTH)
 }
 

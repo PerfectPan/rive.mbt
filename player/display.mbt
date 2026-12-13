@@ -196,38 +196,34 @@ fn Frame::collect_outline(
             let vertices = f.vertices(child)
             let closed = f.num(child, 32, 0) != 0
             if vertices.length() > 1 {
-              paths.push(
-                contour(
-                  vertices,
-                  closed,
-                  shape_to_target.concat(f.transform(child)),
-                ),
-              )
+              let child_m = match overrides.get(child) {
+                Some(w) => world_to_target.concat(w)
+                None => shape_to_target.concat(f.transform(child))
+              }
+              paths.push(contour(vertices, closed, child_m))
             }
           }
         }
       4 | 7 | 8 | 51 | 52 => {
         let vertices = f.vertices(child)
         if vertices.length() > 1 {
-          paths.push(
-            contour(vertices, true, shape_to_target.concat(f.transform(child))),
-          )
+          let child_m = match overrides.get(child) {
+            Some(w) => world_to_target.concat(w)
+            None => shape_to_target.concat(f.transform(child))
+          }
+          paths.push(contour(vertices, true, child_m))
         }
       }
       // Paths may sit inside a Node or Bone grouped under a Shape; never
       // cross into a nested Shape, which renders its own geometry.
       2 | 40 | 41 =>
         if id != 0 {
-          let local_m = match overrides.get(child) {
-            Some(m) => m
-            None => f.transform(child)
+          let next_shape_to_target = match overrides.get(child) {
+            Some(w) => world_to_target.concat(w)
+            None => shape_to_target.concat(f.transform(child))
           }
           f.collect_outline(
-            child,
-            shape_to_target.concat(local_m),
-            world_to_target,
-            overrides,
-            paths,
+            child, next_shape_to_target, world_to_target, overrides, paths,
           )
         }
       _ => ()
@@ -266,12 +262,17 @@ fn Frame::world_with(
   let mut matrix = identity()
   let mut alpha = 1.0
   let mut at = id
+  let mut found_world = false
   while at > 0 {
-    let local_m = match overrides.get(at) {
-      Some(m) => m
-      None => f.transform(at)
+    if !found_world {
+      match overrides.get(at) {
+        Some(w) => {
+          matrix = w.concat(matrix)
+          found_world = true
+        }
+        None => matrix = f.transform(at).concat(matrix)
+      }
     }
-    matrix = local_m.concat(matrix)
     alpha = alpha * f.num(at, 18, 1).clamp(min=0, max=1)
     at = int_field(f.objects[at], 5, 0)
   }

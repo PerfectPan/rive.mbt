@@ -1260,7 +1260,7 @@ fn dispatch_pointer_artboard(
   if !is_root && frame.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
-  let overrides = frame.solve_iks()
+  let overrides = frame.solve_constraints()
   let listener_targets = collect_pointer_targets(machine)
   let hit_targets : Set[Int32] = Set([])
   let mut any_hit = false

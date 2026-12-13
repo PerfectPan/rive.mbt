@@ -103,21 +103,32 @@ test("two-bone IK with invertDirection, unreachable clamping, non-root chain and
   }
 });
 
-test("unsupported IK setups warn and zero-length bones stay finite", () => {
-  const b = new Board("UnsupportedIK", 160, 160);
+test("zero-length 3-bone IK stays finite without warnings and invalid IK setups still warn", () => {
+  const b = new Board("ZeroLengthLongIK", 160, 160);
   const b0 = b.add(41, { 5: 0, 90: 20, 91: 80, 89: 0 });
   const b1 = b.add(40, { 5: b0, 89: 0 });
   const b2 = b.add(40, { 5: b1, 89: 30 });
   const t = b.group("Target", 20, 80);
-  b.add(81, { 5: b2, 173: t, 175: 2 }); // 3-bone chain -> unsupported
+  b.add(81, { 5: b2, 173: t, 175: 2 });
   b.rect(b2, 15, 0, 30, 10, 0, "14B8A6");
 
   const m = new Movie(b.bytes());
-  assert.ok(m.info.boards[0].warnings.includes("IKConstraint"));
+  assert.deepEqual(m.info.boards[0].warnings, []);
   m.select();
   const pic = m.picture();
   assert.equal(pic.draws.length, 1);
   for (const seg of pic.draws[0].paths[0].segments) {
     for (const v of seg) assert.ok(Number.isFinite(v));
   }
+
+  // Cyclic target parented under the constrained bone still warns and skips cleanly.
+  const bad = new Board("CyclicIK", 160, 160);
+  const root = bad.add(41, { 5: 0, 90: 20, 91: 80, 89: 40 });
+  const childTarget = bad.group("ChildTarget", 30, 0, root);
+  bad.add(81, { 5: root, 173: childTarget, 175: 0 });
+  bad.rect(root, 20, 0, 40, 10, 0, "14B8A6");
+  const mBad = new Movie(bad.bytes());
+  assert.ok(mBad.info.boards[0].warnings.includes("IKConstraint"));
+  mBad.select();
+  assert.equal(mBad.picture().draws.length, 1);
 });

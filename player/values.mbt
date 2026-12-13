@@ -3,7 +3,7 @@ priv struct Frame {
   objects : Array[@rive.RivObject]
   children : Array[Array[Int32]]
   pose : Map[(Int32, Int32), @rive.RivValue]
-  iks : Array[IkPlan]
+  constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
 }
 

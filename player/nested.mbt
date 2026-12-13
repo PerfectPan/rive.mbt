@@ -1158,7 +1158,7 @@ fn display_artboard(
   } else {
     parent_transform
   }
-  let overrides = f.solve_iks()
+  let overrides = f.solve_constraints()
   f.collect_bones(content_transform, board_alpha, overrides, bones_out)
   let effective_masks = parent_masks.copy()
   if !is_root && f.num(0, 196, 1) != 0 {
