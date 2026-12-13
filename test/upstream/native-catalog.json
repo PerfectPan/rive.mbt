@@ -1,0 +1,15 @@
+{
+  "revision": "d3a30b84d72cb40da768504f835a9514f287bc18",
+  "suites": {
+    "unit_tests": {
+      "malformed": [
+        "solar-system.riv"
+      ],
+      "sha256": "689ba1b99fb465ea6a308fb85e64fc8c94a507095946c084217e6b2c9a29152c"
+    },
+    "web_scripting": {
+      "malformed": [],
+      "sha256": "9944a33cc23cde191046f8721f5c9437ebd5fe4f602e2e213d6f719ab2029d0c"
+    }
+  }
+}

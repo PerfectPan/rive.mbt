@@ -6,7 +6,6 @@ Contribution workflow and Change Design Gate: [`CONTRIBUTING.md`](../CONTRIBUTIN
 ## Index
 
 - [`plans/`](plans/) — active implementation plans; each is retired in its final delivery PR/MR.
-
-<!-- Add each document here as it lands. List repository-specific surfaces (such as a decision log or translations) and their rules here. -->
+- [兼容性验证与参考基准](development/verification.md)
 
 - [Rive 运行时与兼容性验收](plans/0001-runtime-conformance.md)
