@@ -14,7 +14,7 @@ function validPixels(results, label) {
 // Upstream behavioral assertions ported from rive-runtime:
 // - draw_order_test.cpp (draw_rule_cycle.riv, draw_target_missing_drawable.riv, bullet_man.riv)
 // - clip_test.cpp (circle_clips.riv, artboardclipping.riv, clipping_and_draw_order.riv, animated_clipping.riv)
-// - path_test.cpp (fill_trim_path.riv)
+// - dash_test.cpp & path_test.cpp (stacked_path_effects.riv, fill_trim_path.riv)
 export async function verify(load) {
   // 1) draw_rule_cycle.riv: animated draw rules with cycle protection match official pixels
   {
@@ -111,7 +111,21 @@ export async function verify(load) {
     m.dispose();
   }
 
-  // 7) fill_trim_path.riv: TrimPath on Fill matches official pixels across animation
+  // 7) stacked_path_effects.riv: DashPath + Dash + TrimPath match official pixels across animation
+  {
+    const bytes = load("stacked_path_effects.riv");
+    const m = new Movie(bytes);
+    assert.ok(!m.info.boards[0].warnings.includes("DashPath"));
+    assert.ok(!m.info.boards[0].warnings.includes("Dash"));
+    m.dispose();
+    const steps = [{}, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.32 }, { dt: 0.28 }];
+    validPixels(
+      await compare(bytes, { machine: 0, steps }),
+      "stacked_path_effects.riv",
+    );
+  }
+
+  // 8) fill_trim_path.riv: TrimPath on Fill matches official pixels across animation
   {
     const bytes = load("fill_trim_path.riv");
     const steps = [{}, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.32 }, { dt: 0.28 }];

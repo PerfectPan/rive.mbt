@@ -134,27 +134,48 @@ fn Frame::paint(
       }
       let mut trimmed = None
       for child in f.children[id] {
-        if f.objects[child].kind != 47 {
-          continue
+        let child_kind = f.objects[child].kind
+        if child_kind == 47 {
+          let mode = int_field(f.objects[child], 117, 0)
+          if mode != 1 && mode != 2 {
+            continue
+          }
+          let before = match trimmed {
+            Some(contours) => contours
+            None => paths
+          }
+          trimmed = Some(
+            trim_contours(
+              before,
+              f.num(child, 114, 0),
+              f.num(child, 115, 0),
+              f.num(child, 116, 0),
+              mode,
+              !stroke,
+            ),
+          )
+        } else if child_kind == 506 && stroke {
+          let dashes : Array[(Double, Bool)] = []
+          for dash_id in f.children[child] {
+            if f.objects[dash_id].kind == 507 {
+              dashes.push(
+                (f.num(dash_id, 692, 0.0), f.num(dash_id, 693, 0.0) != 0.0),
+              )
+            }
+          }
+          let before = match trimmed {
+            Some(contours) => contours
+            None => paths
+          }
+          trimmed = Some(
+            dash_contours(
+              before,
+              f.num(child, 690, 0.0),
+              f.num(child, 691, 0.0) != 0.0,
+              dashes,
+            ),
+          )
         }
-        let mode = int_field(f.objects[child], 117, 0)
-        if mode != 1 && mode != 2 {
-          continue
-        }
-        let before = match trimmed {
-          Some(contours) => contours
-          None => paths
-        }
-        trimmed = Some(
-          trim_contours(
-            before,
-            f.num(child, 114, 0),
-            f.num(child, 115, 0),
-            f.num(child, 116, 0),
-            mode,
-            !stroke,
-          ),
-        )
       }
       return Some({
         paths: trimmed,

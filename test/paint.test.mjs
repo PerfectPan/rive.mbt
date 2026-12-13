@@ -192,3 +192,47 @@ test("group ClippingShape inherited across nodes, nested artboards, bones and re
   assert.equal(hit(ctx, m.picture(0.8, true), new Set([memberShape.id]), 15, 70), memberShape.id);
   m.dispose();
 });
+
+test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking and dash-gap hit testing matches official pixels", async () => {
+  await official();
+  const b = new PaintBoard("Dashes", 220, 160);
+  // 1) Stroked line-box with fixed 24px dash / 16px gap and animated offset
+  const box = b.rect(0, 110, 55, 160, 60, 0xff1565c0, 8);
+  const dp1 = b.add(506, { 5: box.paint, 690: 0, 691: 0 });
+  const d1 = b.add(507, { 5: dp1, 692: 24, 693: 0 });
+  b.add(507, { 5: dp1, 692: 16, 693: 0 });
+
+  // 2) Stacked TrimPath + percentage DashPath on a second stroked rectangle
+  const box2 = b.rect(0, 110, 125, 160, 40, 0xff2e7d32, 6);
+  b.add(47, { 5: box2.paint, 114: 0.05, 115: 0.85, 116: 0.1, 117: 1 });
+  const dp2 = b.add(506, { 5: box2.paint, 690: -0.1, 691: 1 });
+  b.add(507, { 5: dp2, 692: 0.12, 693: 1 });
+  b.add(507, { 5: dp2, 692: 0.08, 693: 1 });
+
+  // 3) Zero-length dashes must stay safe and draw nothing
+  const zeroBox = b.rect(0, 30, 125, 20, 20, 0xffd32f2f, 4);
+  const dpZero = b.add(506, { 5: zeroBox.paint, 690: 0, 691: 0 });
+  b.add(507, { 5: dpZero, 692: 0, 693: 0 });
+  b.add(507, { 5: dpZero, 692: 0, 693: 0 });
+
+  b.clip("DashAnim", 60, [
+    [dp1, 690, [[0, 0], [60, 40]]],
+    [d1, 692, [[0, 24], [30, 14], [60, 24]]],
+    [dp2, 690, [[0, -0.1], [60, 0.35]]],
+  ], 1);
+
+  const bytes = b.bytes();
+  validPixels(
+    await compare(bytes, { clip: 0, steps: [{}, { dt: 0.2 }, { dt: 0.3 }, { dt: 0.4 }] }),
+  );
+
+  // Hit testing on box (top edge y=25, x from 30..190): dash [0..24] hits at x=42, gap [24..40] misses at x=62!
+  const m = new Movie(bytes);
+  assert.deepEqual(m.info.boards[0].warnings, []);
+  m.select(0, 0, -1);
+  const ctx = createCanvas(220, 160).getContext("2d");
+  const p0 = m.picture(0, true);
+  assert.equal(hit(ctx, p0, new Set([box.id]), 42, 25), box.id);
+  assert.equal(hit(ctx, p0, new Set([box.id]), 62, 25), -1);
+  m.dispose();
+});

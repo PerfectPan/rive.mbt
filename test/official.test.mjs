@@ -15,4 +15,4 @@ test("official fixtures: transform, distance, rotation and IK constraints", () =
 test("official fixtures: font assets, text runs, alignment and runtime edits", () => text(load));
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
-test("official fixtures: draw rules and ancestor clipping", () => paint(load));
+test("official fixtures: draw rules, clipping and path effects", () => paint(load));

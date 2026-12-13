@@ -194,6 +194,8 @@ fn board_from(
         | 164
         | 407
         | 420
+        | 506
+        | 507
         | 573
         | 1039 => ()
         v => {
@@ -230,6 +232,12 @@ fn board_from(
       }
     } else if objects[i].kind == 20 && int_field(objects[i], 40, 0) > 1 {
       warnings.insert("ClockwiseFill")
+    } else if objects[i].kind == 506 &&
+      objects[parent].kind != 24 &&
+      objects[parent].kind != 20 {
+      warnings.insert("DashPath")
+    } else if objects[i].kind == 507 && objects[parent].kind != 506 {
+      warnings.insert("Dash")
     } else if objects[i].kind == 1039 && objects[parent].kind != 92 {
       warnings.insert("ComponentOrigin")
     }
