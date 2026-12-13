@@ -130,11 +130,10 @@ fn Frame::paint(
       _ => continue
     }
     if !stops.is_empty() {
-      let own = int_field(f.objects[id], 747, 127)
-      let blend = if own == 127 {
-        int_field(f.objects[owner], 23, 3)
-      } else {
-        own
+      let blend = match f.objects[id].props.get(747) {
+        None | Some(@rive.Uint(127U)) => int_field(f.objects[owner], 23, 3)
+        Some(@rive.Uint(v)) if is_valid_blend_mode(v) => v.reinterpret_as_int()
+        _ => 3
       }
       let mut trimmed = None
       for child in f.children[id] {

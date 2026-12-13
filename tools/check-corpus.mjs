@@ -1,9 +1,12 @@
 // Exercise the public host adapter on every pinned .riv. This is a load and
 // frame smoke test, independent of reference pixels and C++ assertion ports.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { corpus, revision } from "../test/upstream/snapshot.mjs";
 import { Movie } from "../web/runtime.mjs";
+
+const reference = JSON.parse(readFileSync(new URL("../test/upstream/native-catalog.json", import.meta.url)));
+assert.equal(reference.revision, revision, "Reference and fixtures must use the same revision");
 
 function checkFrame(picture) {
   for (const draw of picture.draws) {
@@ -56,7 +59,13 @@ for (const suite of corpus()) {
   const rows = [];
   for (const file of suite.files) {
     try {
-      const doc = new Movie(suite.read(file));
+      const bytes = suite.read(file);
+      if (reference.suites[suite.name].malformed.includes(file)) {
+        assert.throws(() => new Movie(bytes), /invalid blend mode/i, "Expected a malformed file rejection");
+        rows.push({ file, status: "rejected-as-expected" });
+        continue;
+      }
+      const doc = new Movie(bytes);
       try {
         rows.push({ file, ...inspect(doc) });
       } finally {
@@ -71,6 +80,7 @@ for (const suite of corpus()) {
   const summary = {
     files: rows.length,
     loaded: count((x) => x.status === "loaded"),
+    rejectedAsExpected: count((x) => x.status === "rejected-as-expected"),
     withInitialDraws: count((x) => x.firstDraws > 0),
     withoutWarnings: count((x) => x.warnings?.length === 0),
     errors: count((x) => x.status === "unexpected-error"),

@@ -106,6 +106,70 @@ fn is_supported_converter_kind(kind : Int32) -> Bool {
 }
 
 ///|
+/// Matches rive::BlendMode (include/rive/shapes/paint/blend_mode.hpp) and
+/// Drawable::onAddedDirty (src/drawable.cpp): srcOver (3), additive (12),
+/// screen..luminosity (14..=28). Checks raw UInt32 without silent fallback.
+fn is_valid_blend_mode(v : UInt32) -> Bool {
+  v == 3U || v == 12U || (v >= 14U && v <= 28U)
+}
+
+///|
+/// Core types inheriting rive::Drawable (property 23 blendModeValue).
+fn is_drawable_base_kind(kind : Int32) -> Bool {
+  match kind {
+    1
+    | 3
+    | 13
+    | 92
+    | 100
+    | 134
+    | 409
+    | 451
+    | 452
+    | 513
+    | 559
+    | 569
+    | 570
+    | 603 => true
+    _ => false
+  }
+}
+
+///|
+/// Reject invalid Drawable blendMode (23) matching Drawable::onAddedDirty.
+/// Omitted property defaults to srcOver (3); inherit sentinel 127 is not valid
+/// on a Drawable (only on ShapePaint 747).
+fn validate_drawable_blend(obj : @rive.RivObject) -> Unit raise {
+  match obj.props.get(23) {
+    None => ()
+    Some(@rive.Uint(v)) if is_valid_blend_mode(v) => ()
+    _ => fail("invalid blend mode")
+  }
+}
+
+///|
+/// ShapePaint (Fill 20 / Stroke 24) blendModeValue (747) does not fail import
+/// in rive-runtime: omitted or 127 inherits from the owner Drawable, valid
+/// BlendModes override it, and unknown values warn and fall back to srcOver.
+fn check_paint_blend(obj : @rive.RivObject, warnings : Set[String]) -> Unit {
+  match obj.props.get(747) {
+    None | Some(@rive.Uint(127U)) => ()
+    Some(@rive.Uint(v)) if is_valid_blend_mode(v) => ()
+    _ => warnings.insert("PaintBlendMode")
+  }
+}
+
+///|
+/// Reject invalid TrimPath (47) modeValue (117) matching TrimPath::onAddedDirty:
+/// default 0 is invalid; only sequential (1) and synchronized (2) are allowed.
+fn validate_trim_mode(obj : @rive.RivObject) -> Unit raise {
+  match obj.props.get(117) {
+    Some(@rive.Uint(1U)) | Some(@rive.Uint(2U)) => ()
+    _ => fail("invalid trim path mode")
+  }
+}
+
+///|
 fn board_from(
   records : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
@@ -178,22 +242,13 @@ fn board_from(
       } else if obj.kind == 147 {
         has_solo = true
       }
+      if is_drawable_base_kind(obj.kind) {
+        validate_drawable_blend(obj)
+      }
       match obj.kind {
-        3 | 100 => {
-          if obj.kind == 3 {
-            shape_count += 1
-          }
-          let blend = int_field(obj, 23, 3)
-          if blend != 3 && blend != 12 && (blend < 14 || blend > 28) {
-            warnings.insert("BlendMode")
-          }
-        }
-        47 => {
-          let mode = int_field(obj, 117, 0)
-          if mode != 1 && mode != 2 {
-            warnings.insert("TrimPathMode")
-          }
-        }
+        3 => shape_count += 1
+        20 | 24 => check_paint_blend(obj, warnings)
+        47 => validate_trim_mode(obj)
         1
         | 2
         | 4
@@ -205,9 +260,7 @@ fn board_from(
         | 17
         | 18
         | 19
-        | 20
         | 22
-        | 24
         | 28
         | 34
         | 35
@@ -232,6 +285,7 @@ fn board_from(
         | 95
         | 96
         | 98
+        | 100
         | 108
         | 109
         | 111
