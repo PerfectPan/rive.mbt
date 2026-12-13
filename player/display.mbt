@@ -133,22 +133,75 @@ fn Frame::paint(
 }
 
 ///|
-fn Frame::outline(f : Frame, id : Int32, matrix : Matrix) -> Array[Contour] {
-  let paths : Array[Contour] = []
+fn Frame::collect_outline(
+  f : Frame,
+  id : Int32,
+  shape_to_target : Matrix,
+  world_to_target : Matrix,
+  paths : Array[Contour],
+) -> Unit {
   for child in f.children[id] {
-    match f.objects[child].kind {
-      4 | 7 | 8 | 16 | 51 | 52 => {
+    let kind = f.objects[child].kind
+    match kind {
+      16 =>
+        match f.path_skin(child) {
+          Some(skin_id) => {
+            let vertices = f.skinned_vertices(child, skin_id)
+            let closed = f.num(child, 32, 0) != 0
+            if vertices.length() > 1 {
+              paths.push(contour(vertices, closed, world_to_target))
+            }
+          }
+          None => {
+            let vertices = f.vertices(child)
+            let closed = f.num(child, 32, 0) != 0
+            if vertices.length() > 1 {
+              paths.push(
+                contour(
+                  vertices,
+                  closed,
+                  shape_to_target.concat(f.transform(child)),
+                ),
+              )
+            }
+          }
+        }
+      4 | 7 | 8 | 51 | 52 => {
         let vertices = f.vertices(child)
-        let closed = f.objects[child].kind != 16 || f.num(child, 32, 0) != 0
         if vertices.length() > 1 {
           paths.push(
-            contour(vertices, closed, matrix.concat(f.transform(child))),
+            contour(vertices, true, shape_to_target.concat(f.transform(child))),
           )
         }
       }
+      // Paths may sit inside a Node or Bone grouped under a Shape; never
+      // cross into a nested Shape, which renders its own geometry.
+      2 | 40 | 41 =>
+        if id != 0 {
+          f.collect_outline(
+            child,
+            shape_to_target.concat(f.transform(child)),
+            world_to_target,
+            paths,
+          )
+        }
       _ => ()
     }
   }
+}
+
+///|
+/// Build contours in a target space: unskinned paths map from their local
+/// transform through `shape_to_target`, while skinned PointsPaths already live
+/// in artboard content space and map directly through `world_to_target`.
+fn Frame::outline(
+  f : Frame,
+  id : Int32,
+  shape_to_target : Matrix,
+  world_to_target : Matrix,
+) -> Array[Contour] {
+  let paths : Array[Contour] = []
+  f.collect_outline(id, shape_to_target, world_to_target, paths)
   if id == 0 {
     let w = f.num(0, 7, 0)
     let h = f.num(0, 8, 0)
@@ -172,11 +225,12 @@ fn Frame::world(f : Frame, id : Int32, offset : Matrix) -> (Matrix, Double) {
 
 ///|
 fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
-  let (transform, opacity) = f.world(id, offset)
+  let (local_world, opacity) = f.world(id, identity())
   if opacity <= 0 {
     return None
   }
-  let paths = f.outline(id, identity())
+  let transform = offset.concat(local_world)
+  let paths = f.outline(id, identity(), local_world.invert_or_identity())
   if paths.is_empty() {
     return None
   }
@@ -197,7 +251,7 @@ fn Frame::draw(f : Frame, id : Int32, offset : Matrix) -> Draw? {
           obj.kind == 3 {
           let (matrix, _) = f.world(source, offset)
           masks.push({
-            paths: f.outline(source, matrix),
+            paths: f.outline(source, matrix, offset),
             evenodd: f.num(child, 93, 0) == 1,
           })
         }

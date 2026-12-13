@@ -230,20 +230,48 @@ fn Matrix::apply(m : Matrix, p : Point) -> Point {
 }
 
 ///|
+fn Matrix::invert_or_identity(m : Matrix) -> Matrix {
+  let det = m.a * m.d - m.b * m.c
+  if !det.is_finite() || det == 0.0 {
+    return identity()
+  }
+  let inv = 1.0 / det
+  if !inv.is_finite() {
+    return identity()
+  }
+  {
+    a: m.d * inv,
+    b: -m.b * inv,
+    c: -m.c * inv,
+    d: m.a * inv,
+    x: (m.c * m.y - m.d * m.x) * inv,
+    y: (m.b * m.x - m.a * m.y) * inv,
+  }
+}
+
+///|
 fn Frame::transform(f : Frame, id : Int32) -> Matrix {
   let a = f.num(id, 15, 0)
   let sx = f.num(id, 16, 1)
   let sy = f.num(id, 17, 1)
   let c = @math.cos(a)
   let s = @math.sin(a)
-  {
-    a: c * sx,
-    b: s * sx,
-    c: -s * sy,
-    d: c * sy,
-    x: f.num(id, 13, 0),
-    y: f.num(id, 14, 0),
+  let (x, y) = match f.objects[id].kind {
+    41 => (f.num(id, 90, 0), f.num(id, 91, 0))
+    40 => {
+      let parent = int_field(f.objects[id], 5, 0)
+      let px = if parent > 0 &&
+        f.objects.get(parent) is Some(p) &&
+        (p.kind == 40 || p.kind == 41) {
+        f.num(parent, 89, 0)
+      } else {
+        0.0
+      }
+      (px, 0.0)
+    }
+    _ => (f.num(id, 13, 0), f.num(id, 14, 0))
   }
+  { a: c * sx, b: s * sx, c: -s * sy, d: c * sy, x, y, }
 }
 
 ///|

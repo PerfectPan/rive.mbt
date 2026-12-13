@@ -39,3 +39,17 @@ fn Frame::num(f : Frame, id : Int32, key : Int32, fallback : Double) -> Double {
   }
   number(value, fallback)
 }
+
+///|
+/// Read a full unsigned 32-bit field (e.g. packed 4-byte weight/index lanes)
+/// without truncating values whose high bit is set.
+fn Frame::uint(f : Frame, id : Int32, key : Int32, fallback : UInt32) -> UInt32 {
+  let value = match f.pose.get((id, key)) {
+    Some(v) => Some(v)
+    None => f.objects[id].props.get(key)
+  }
+  match value {
+    Some(@rive.Uint(v)) => v
+    _ => fallback
+  }
+}
