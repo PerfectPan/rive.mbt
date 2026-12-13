@@ -1028,6 +1028,9 @@ fn point_in_contours(
     for i in 0..<n {
       let a = pts[i]
       let b = pts[(i + 1) % n]
+      if point_segment_dist_sq(p, a, b) <= 1.0e-9 {
+        return true
+      }
       if evenodd {
         if (a.y > p.y) != (b.y > p.y) {
           let x_int = a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y)
@@ -1114,6 +1117,20 @@ fn point_in_masks(p : Point, masks : Array[ClipPath]) -> Bool {
 }
 
 ///|
+fn Frame::is_hidden_in_chain(f : Frame, id : Int32) -> Bool {
+  let mut at = id
+  let mut depth = 0
+  while at > 0 && depth < 128 {
+    if (f.int_prop(at, 129, 0) & 1) != 0 {
+      return true
+    }
+    at = int_field(f.objects[at], 5, 0)
+    depth += 1
+  }
+  false
+}
+
+///|
 fn Frame::hit_shape(
   f : Frame,
   id : Int32,
@@ -1122,11 +1139,19 @@ fn Frame::hit_shape(
   overrides : Map[Int32, Matrix],
   world_pt : Point,
   collapsed : Array[Bool],
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> Bool {
   let (local_world, _) = f.world_with(id, identity(), overrides)
   let draw_transform = content_transform.concat(local_world)
   let inv_world = local_world.invert_or_identity()
-  let paths = f.outline(id, identity(), inv_world, overrides, collapsed)
+  let paths = f.outline(
+    id,
+    identity(),
+    inv_world,
+    overrides,
+    collapsed,
+    path_sizes?,
+  )
   if paths.is_empty() {
     return false
   }
@@ -1153,6 +1178,7 @@ fn Frame::hit_shape(
             inv_world,
             overrides,
             collapsed,
+            path_sizes?,
             clockwise_turn=false,
             shape_inv=inv_world,
           ),
@@ -1182,6 +1208,202 @@ fn Frame::hit_shape(
 }
 
 ///|
+/// Hit-test a LayoutComponent (409) against its solved local bounds [0,0,w,h]
+/// and effective clip masks, matching `LayoutComponent::hitTestPoint`.
+fn Frame::hit_layout_box(
+  f : Frame,
+  id : Int32,
+  content_transform : Matrix,
+  inherited_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  world_pt : Point,
+) -> Bool {
+  let (bw, bh) = match layout.boxes.get(id) {
+    Some((_, _, w, h)) => (w, h)
+    None => (f.num(id, 7, 0.0), f.num(id, 8, 0.0))
+  }
+  if bw <= 0.0 || bh <= 0.0 {
+    return false
+  }
+  let masks = f.ancestor_masks(
+    id, content_transform, inherited_masks, overrides,
+  )
+  if !point_in_masks(world_pt, masks) {
+    return false
+  }
+  let (local_world, _) = f.world_with(id, identity(), overrides)
+  let draw_transform = content_transform.concat(local_world)
+  let det = draw_transform.a * draw_transform.d -
+    draw_transform.b * draw_transform.c
+  if !det.is_finite() || det.abs() < 1.0e-12 {
+    return false
+  }
+  let local_p = draw_transform.invert_or_identity().apply(world_pt)
+  local_p.x >= 0.0 && local_p.x <= bw && local_p.y >= 0.0 && local_p.y <= bh
+}
+
+///|
+/// Hit-test a Text (134) node against its resolved box (layout slot, authored
+/// fixed size, or estimated intrinsic bounds) and clip masks.
+fn Frame::hit_text(
+  f : Frame,
+  id : Int32,
+  content_transform : Matrix,
+  inherited_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  world_pt : Point,
+) -> Bool {
+  let (tw, th) = match layout.text_slots.get(id) {
+    Some((slot_w, slot_h, w_scale, h_scale)) => {
+      let (est_w, est_h) = estimate_text_intrinsic(f, id)
+      let w = if (w_scale == 0 || w_scale == 1) && slot_w > 0.0 {
+        slot_w
+      } else {
+        est_w
+      }
+      let h = if (h_scale == 0 || h_scale == 1) && slot_h > 0.0 {
+        slot_h
+      } else {
+        est_h
+      }
+      (w, h)
+    }
+    None => {
+      let sizing = f.num(id, 284, 0.0).to_int()
+      let aw = f.num(id, 285, 0.0)
+      let ah = f.num(id, 286, 0.0)
+      let (est_w, est_h) = estimate_text_intrinsic(f, id)
+      let w = if sizing >= 1 && aw > 0.0 { aw } else { est_w }
+      let h = if sizing >= 2 && ah > 0.0 { ah } else { est_h }
+      (w, h)
+    }
+  }
+  if tw <= 0.0 || th <= 0.0 {
+    return false
+  }
+  let masks = f.ancestor_masks(
+    id, content_transform, inherited_masks, overrides,
+  )
+  if !point_in_masks(world_pt, masks) {
+    return false
+  }
+  let (local_world, _) = f.world_with(id, identity(), overrides)
+  let draw_transform = content_transform.concat(local_world)
+  let det = draw_transform.a * draw_transform.d -
+    draw_transform.b * draw_transform.c
+  if !det.is_finite() || det.abs() < 1.0e-12 {
+    return false
+  }
+  let local_p = draw_transform.invert_or_identity().apply(world_pt)
+  let ox = f.num(id, 366, 0.0)
+  let oy = f.num(id, 367, 0.0)
+  let left = -tw * ox
+  let top = -th * oy
+  local_p.x >= left &&
+  local_p.x <= left + tw &&
+  local_p.y >= top &&
+  local_p.y <= top + th
+}
+
+///|
+fn point_in_triangle_2d(p : Point, a : Point, b : Point, c : Point) -> Bool {
+  let v0x = c.x - a.x
+  let v0y = c.y - a.y
+  let v1x = b.x - a.x
+  let v1y = b.y - a.y
+  let v2x = p.x - a.x
+  let v2y = p.y - a.y
+  let dot00 = v0x * v0x + v0y * v0y
+  let dot01 = v0x * v1x + v0y * v1y
+  let dot02 = v0x * v2x + v0y * v2y
+  let dot11 = v1x * v1x + v1y * v1y
+  let dot12 = v1x * v2x + v1y * v2y
+  let denom = dot00 * dot11 - dot01 * dot01
+  if !denom.is_finite() || denom.abs() < 1.0e-12 {
+    return false
+  }
+  let inv = 1.0 / denom
+  let u = (dot11 * dot02 - dot01 * dot12) * inv
+  let v = (dot00 * dot12 - dot01 * dot02) * inv
+  u >= 0.0 && v >= 0.0 && u + v <= 1.0
+}
+
+///|
+/// Hit-test an Image (100) node (plain rectangle or deformed mesh) and masks.
+fn Frame::hit_image(
+  f : Frame,
+  id : Int32,
+  content_transform : Matrix,
+  inherited_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  media : Media,
+  world_pt : Point,
+) -> Bool {
+  let asset_id = f.int_prop(id, 206, -1)
+  guard media.assets.get(asset_id) is Some(asset) && asset.info.image else {
+    return false
+  }
+  let masks = f.ancestor_masks(
+    id, content_transform, inherited_masks, overrides,
+  )
+  if !point_in_masks(world_pt, masks) {
+    return false
+  }
+  let (local_world, _) = f.world_with(id, identity(), overrides)
+  match media.meshes.get(id) {
+    Some(spec) => {
+      let mesh = f.mesh_draw(spec, overrides)
+      let draw_transform = if mesh.skinned {
+        content_transform
+      } else {
+        content_transform.concat(local_world)
+      }
+      let det = draw_transform.a * draw_transform.d -
+        draw_transform.b * draw_transform.c
+      if !det.is_finite() || det.abs() < 1.0e-12 {
+        return false
+      }
+      let lp = draw_transform.invert_or_identity().apply(world_pt)
+      let mut i = 0
+      while i + 2 < mesh.triangles.length() {
+        let p0 = mesh.positions[mesh.triangles[i]]
+        let p1 = mesh.positions[mesh.triangles[i + 1]]
+        let p2 = mesh.positions[mesh.triangles[i + 2]]
+        if point_in_triangle_2d(
+            lp,
+            pt(p0[0], p0[1]),
+            pt(p1[0], p1[1]),
+            pt(p2[0], p2[1]),
+          ) {
+          return true
+        }
+        i += 3
+      }
+      false
+    }
+    None => {
+      let w = asset.info.width
+      let h = asset.info.height
+      if w <= 0.0 || h <= 0.0 {
+        return false
+      }
+      let draw_transform = content_transform.concat(local_world)
+      let det = draw_transform.a * draw_transform.d -
+        draw_transform.b * draw_transform.c
+      if !det.is_finite() || det.abs() < 1.0e-12 {
+        return false
+      }
+      let lp = draw_transform.invert_or_identity().apply(world_pt)
+      let left = -w * f.num(id, 380, 0.5)
+      let top = -h * f.num(id, 381, 0.5)
+      lp.x >= left && lp.x <= left + w && lp.y >= top && lp.y <= top + h
+    }
+  }
+}
+
+///|
 fn collect_pointer_targets(m : Machine?) -> Set[Int32] {
   let targets : Set[Int32] = Set([])
   guard m is Some(machine) else { return targets }
@@ -1205,6 +1427,11 @@ fn collect_pointer_targets(m : Machine?) -> Set[Int32] {
 }
 
 ///|
+/// Record listener targets on `id` and its non-layout ancestor groups.
+/// A LayoutComponent (409) listener is a `HitLayout` bounded strictly to its
+/// own box `[0, 0, bw, bh]` (tested directly in the `409` branch), so an
+/// overflowing child extending beyond a parent layout's area must never fire
+/// the parent layout's listener.
 fn record_hit_ancestors(
   f : Frame,
   id : Int32,
@@ -1214,7 +1441,9 @@ fn record_hit_ancestors(
   let mut at = id
   while at > 0 {
     if listener_targets.contains(at) {
-      out.insert(at)
+      if at == id || f.objects[at].kind != 409 {
+        out.insert(at)
+      }
     }
     at = int_field(f.objects[at], 5, 0)
   }
@@ -1295,12 +1524,15 @@ fn dispatch_pointer_artboard(
   store : VmStore,
   vm_context : Array[Int32],
   queue : EventQueue,
+  size_override? : (Double, Double),
 ) -> (Bool, Bool, Array[EventRecord]) {
   // Returns (any_hit, any_fired, bubble_events_to_parent).
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
-  let w = frame.num(0, 7, 0)
-  let h = frame.num(0, 8, 0)
+  let (w, h) = match size_override {
+    Some(sz) => sz
+    None => (frame.num(0, 7, 0), frame.num(0, 8, 0))
+  }
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (frame.num(0, 11, 0), frame.num(0, 12, 0))
@@ -1316,11 +1548,12 @@ fn dispatch_pointer_artboard(
     parent_transform
   }
   let effective_masks = parent_masks.copy()
-  if !is_root && frame.num(0, 196, 1) != 0 {
+  if !is_root && w > 0.0 && h > 0.0 && frame.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
   let collapsed = frame.compute_collapsed()
-  let overrides = frame.solve_constraints(collapsed~)
+  let layout = frame.solve_layout(w, h, nested, nested_by_id, collapsed~)
+  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   let listener_targets = collect_pointer_targets(machine)
   let hit_targets : Set[Int32] = Set([])
   let mut any_hit = false
@@ -1329,34 +1562,74 @@ fn dispatch_pointer_artboard(
   let drawables = frame.ordered_drawables(board.order)
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
-    if is_collapsed(collapsed, id) {
+    if is_collapsed(collapsed, id) ||
+      layout.hidden.contains(id) ||
+      frame.is_hidden_in_chain(id) {
       continue
     }
     let kind = frame.objects[id].kind
-    if (int_field(frame.objects[id], 129, 0) & 1) != 0 {
-      continue
-    }
+    let masks = frame.layout_masks(
+      id, content_transform, effective_masks, overrides, layout,
+    )
     if kind == 3 {
       if action_kind != 1 &&
         frame.hit_shape(
-          id, content_transform, effective_masks, overrides, world_pt, collapsed,
+          id,
+          content_transform,
+          masks,
+          overrides,
+          world_pt,
+          collapsed,
+          path_sizes=layout.path_sizes,
         ) {
         any_hit = true
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
       }
-    } else if kind == 92 {
+    } else if kind == 409 {
+      if action_kind != 1 &&
+        frame.hit_layout_box(
+          id, content_transform, masks, overrides, layout, world_pt,
+        ) {
+        any_hit = true
+        record_hit_ancestors(frame, id, listener_targets, hit_targets)
+      }
+    } else if kind == 134 {
+      if action_kind != 1 &&
+        frame.hit_text(
+          id, content_transform, masks, overrides, layout, world_pt,
+        ) {
+        any_hit = true
+        record_hit_ancestors(frame, id, listener_targets, hit_targets)
+        for child in frame.children[id] {
+          if frame.objects[child].kind == 135 &&
+            listener_targets.contains(child) {
+            hit_targets.insert(child)
+          }
+        }
+      }
+    } else if kind == 100 {
+      if action_kind != 1 &&
+        frame.hit_image(
+          id,
+          content_transform,
+          masks,
+          overrides,
+          board.media,
+          world_pt,
+        ) {
+        any_hit = true
+        record_hit_ancestors(frame, id, listener_targets, hit_targets)
+      }
+    } else if kind == 92 || kind == 451 || kind == 452 {
       guard nested_by_id.get(id) is Some(idx) else { continue }
       let inst = nested[idx]
       let (nested_world, _) = frame.world_with(id, content_transform, overrides)
       let child_masks = frame.ancestor_masks(
-        id, content_transform, effective_masks, overrides,
+        id, content_transform, masks, overrides,
       )
-      let child_origin = if inst.spec.origin_override >= 0 {
-        let oid = inst.spec.origin_override
-        Some((frame.num(oid, 1040, 0), frame.num(oid, 1041, 0)))
-      } else {
-        None
-      }
+      let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
+        frame, id, inst, nested_world, layout,
+      )
       let child_path = join_source_path(source_path, nested_path_label(inst))
       let mut child_sm : Machine? = None
       let mut child_vals : Array[Double] = []
@@ -1376,7 +1649,7 @@ fn dispatch_pointer_artboard(
         inst.pointer_state,
         inst.nested,
         inst.nested_by_id,
-        nested_world,
+        child_transform,
         child_masks,
         false,
         child_origin,
@@ -1387,6 +1660,7 @@ fn dispatch_pointer_artboard(
         store,
         child_ctx,
         queue,
+        size_override?=child_size,
       )
       if c_hit {
         any_hit = true
@@ -1419,7 +1693,10 @@ fn dispatch_pointer_artboard(
 
   // Check artboard bounds for target 0 listeners and nested bounds hits.
   let bg_p = bg_transform.invert_or_identity().apply(world_pt)
-  if action_kind != 1 && point_in_masks(world_pt, effective_masks) {
+  if action_kind != 1 &&
+    w > 0.0 &&
+    h > 0.0 &&
+    point_in_masks(world_pt, effective_masks) {
     if bg_p.x >= 0.0 && bg_p.x <= w && bg_p.y >= 0.0 && bg_p.y <= h {
       any_hit = true
       if listener_targets.contains(0) {

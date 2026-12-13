@@ -680,7 +680,8 @@ pub fn Player::picture(self : Player) -> Picture {
 /// supplies a hit-tested component ID and Rive's pointer event code
 /// (enter=0, exit=1, down=2, up=3, move=4, click=6).
 pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
-  if is_collapsed(self.frame.compute_collapsed(), target) {
+  if is_collapsed(self.frame.compute_collapsed(), target) ||
+    self.frame.is_hidden_in_chain(target) {
     return false
   }
   guard self.machine is Some(m) else { return false }

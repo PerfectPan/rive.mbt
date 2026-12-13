@@ -53,6 +53,7 @@ priv struct NestedMachineState {
   cursors : Array[Cursor]
   values : Array[Double]
   vm_listener_consumed : Map[(Int32, Int32), UInt64]
+  synced_inputs : Map[Int32, Double]
 }
 
 ///|
@@ -493,6 +494,7 @@ fn build_nested_instances(
                 cursors: m.layers.map(layer => Cursor::new(layer)),
                 values: m.inputs.map(input => input.initial),
                 vm_listener_consumed: Map([]),
+                synced_inputs: Map([]),
               })
             _ => Inactive
           }
@@ -675,15 +677,25 @@ fn sync_nested_inputs(
     if !matches {
       continue
     }
-    let val = parent_frame.num(inp.id, inp.prop, 0.0)
-    sm.values[inp.input_id] = if inp.kind == 123 {
-      if val != 0.0 {
+    let raw = parent_frame.num(inp.id, inp.prop, 0.0)
+    let val = if inp.kind == 123 {
+      if raw != 0.0 {
         1.0
       } else {
         0.0
       }
     } else {
-      val
+      raw
+    }
+    // Only push parent NestedBool/NestedNumber into the child machine on initial
+    // mount or when the parent value actually changes, so child-internal pointer
+    // or event listeners are not clobbered back on the next tick.
+    match sm.synced_inputs.get(inp.id) {
+      Some(prev) if prev == val => ()
+      _ => {
+        sm.values[inp.input_id] = val
+        sm.synced_inputs[inp.id] = val
+      }
     }
   }
 }
@@ -1182,6 +1194,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
           sm.values[i] = inp.initial
         }
         sm.vm_listener_consumed.clear()
+        sm.synced_inputs.clear()
       }
       Simple(simple) => {
         simple.time = 0.0
@@ -1366,33 +1379,20 @@ fn clip_rect(w : Double, h : Double, m : Matrix) -> ClipPath {
 }
 
 ///|
-fn display_nested_host(
+
+///|
+/// Resolve child transform, origin override and layout size override for a
+/// NestedArtboard (92), NestedArtboardLeaf (451), or NestedArtboardLayout (452).
+/// Shared between `display_nested_host` and `dispatch_pointer_artboard` so
+/// rendered geometry and pointer hit coordinates stay identical.
+fn resolve_nested_host_transform(
   f : Frame,
   id : Int32,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  content_transform : Matrix,
-  board_alpha : Double,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
+  inst : NestedInstance,
+  nested_world : Matrix,
   layout : LayoutSolution,
-  out : Array[Draw],
-  bones_out : Array[Bone],
-  layouts_out : Array[LayoutBox],
-) -> Unit {
+) -> (Matrix, (Double, Double)?, (Double, Double)?) {
   let kind = f.objects[id].kind
-  guard nested_by_id.get(id) is Some(idx) else { return }
-  let inst = nested[idx]
-  let (nested_world, nested_alpha) = f.world_with(
-    id, content_transform, overrides,
-  )
-  let combined_alpha = board_alpha * nested_alpha
-  if combined_alpha <= 0.0 {
-    return
-  }
-  let child_masks = f.ancestor_masks(
-    id, content_transform, effective_masks, overrides,
-  )
   let child_origin = if inst.spec.origin_override >= 0 {
     let oid = inst.spec.origin_override
     Some((f.num(oid, 1040, 0), f.num(oid, 1041, 0)))
@@ -1439,6 +1439,39 @@ fn display_nested_host(
         .concat({ ..identity(), x: ox * cw, y: oy * ch, })
     }
   }
+  (child_transform, child_origin, child_size)
+}
+
+///|
+fn display_nested_host(
+  f : Frame,
+  id : Int32,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  content_transform : Matrix,
+  board_alpha : Double,
+  effective_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  out : Array[Draw],
+  bones_out : Array[Bone],
+  layouts_out : Array[LayoutBox],
+) -> Unit {
+  guard nested_by_id.get(id) is Some(idx) else { return }
+  let inst = nested[idx]
+  let (nested_world, nested_alpha) = f.world_with(
+    id, content_transform, overrides,
+  )
+  let combined_alpha = board_alpha * nested_alpha
+  if combined_alpha <= 0.0 {
+    return
+  }
+  let child_masks = f.ancestor_masks(
+    id, content_transform, effective_masks, overrides,
+  )
+  let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
+    f, id, inst, nested_world, layout,
+  )
   display_artboard(
     inst.frame,
     inst.nested,
