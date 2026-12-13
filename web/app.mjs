@@ -1,6 +1,14 @@
 import { MAX_FILE_BYTES, Movie, seekSeconds } from "./runtime.mjs";
 import { drawBones, drawFrame, hit } from "./canvas.mjs";
 import { prepareFonts } from "./text.mjs";
+import {
+  EventLog,
+  applyViewModelEdit,
+  argbToHexAndAlpha,
+  collectViewModelFields,
+  createPointerBridge,
+  hexAndAlphaToArgb,
+} from "./preview-logic.mjs";
 import koi from "../examples/koi.riv";
 import airship from "../examples/airship.riv";
 import orbit from "../examples/orbit.riv";
@@ -22,6 +30,8 @@ const choices = ui.samples.children;
 let file, movie, board, track, mode, activePicture, activeFonts = null, playing = false, requestNumber = 0;
 let lastTime = 0, autoClock = 0, selectedTrack = -2, trackRate = 0;
 let showBones = false, hasBones = false;
+let vmControls = [];
+const eventLog = new EventLog({ limit: 12 });
 
 function renderCanvas() {
   if (!board || !activePicture) return;
@@ -134,7 +144,13 @@ function open(entry) {
   // Validate a replacement first. A failed drop keeps the previous animation live.
   const next = new Movie(entry.bytes);
   const first = firstMode(next.info.boards[0]);
-  const picture = select(next, 0, first);
+  let picture;
+  try {
+    picture = select(next, 0, first);
+  } catch (error) {
+    next.dispose();
+    throw error;
+  }
   activeFonts?.dispose();
   movie?.dispose();
   movie = next;
@@ -160,6 +176,224 @@ function open(entry) {
     btn.setAttribute("aria-pressed", String(examples[i] === entry))
   );
   applySelection(first, picture);
+}
+function clearEventLog() {
+  eventLog.clear();
+  renderEvents();
+}
+function discardEvents() {
+  eventLog.clear();
+  try {
+    movie?.takeEvents();
+  } catch {
+    // ignore if no active artboard yet
+  }
+  renderEvents();
+}
+function drainEvents() {
+  if (!movie) return;
+  let batch;
+  try {
+    batch = movie.takeEvents();
+  } catch {
+    return;
+  }
+  if (eventLog.push(batch)) {
+    renderEvents();
+  }
+}
+function renderEvents() {
+  const entries = eventLog.entries();
+  ui.eventsPanel.hidden = entries.length === 0;
+  ui.eventList.replaceChildren();
+  for (const item of entries) {
+    const li = document.createElement("li");
+    li.className = "event-item";
+    const head = document.createElement("div");
+    head.className = "event-head";
+    const title = document.createElement("div");
+    title.className = "event-title";
+    const badge = document.createElement("span");
+    badge.className = "event-badge";
+    badge.textContent = item.badge;
+    const name = document.createElement("span");
+    name.textContent = item.source ? item.source + " · " + item.name : item.name;
+    name.title = name.textContent;
+    title.append(badge, name);
+    head.append(title);
+    if (item.count > 1) {
+      const cnt = document.createElement("span");
+      cnt.className = "event-count";
+      cnt.textContent = "×" + item.count;
+      head.append(cnt);
+    }
+    li.append(head);
+    if (item.detail) {
+      const detail = document.createElement("div");
+      detail.className = "event-detail";
+      detail.textContent = item.detail;
+      li.append(detail);
+    }
+    ui.eventList.append(li);
+  }
+}
+function applyBindingChange(kind, path, value) {
+  ui.auto.checked = false;
+  autoClock = 0;
+  if (!applyViewModelEdit(movie, kind, path, value)) return;
+  // Refresh via picture(0) even when paused so bindings & listeners take effect,
+  // while preserving the current play/pause state.
+  show(movie.picture(0));
+}
+function buildBindings() {
+  vmControls = [];
+  ui.bindings.replaceChildren();
+  const fields = collectViewModelFields(movie);
+  ui.bindingsPanel.hidden = fields.length === 0;
+  fields.forEach((field, idx) => {
+    const row = document.createElement("div");
+    row.className = "vm-row";
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    label.title = field.path;
+    const cid = "vm-field-" + idx;
+    label.htmlFor = cid;
+
+    if (field.kind === "number") {
+      const input = document.createElement("input");
+      input.type = "number";
+      input.step = "any";
+      input.id = cid;
+      input.value = String(field.value?.number ?? 0);
+      input.addEventListener("input", guard(() => {
+        if (input.value === "" || !Number.isFinite(input.valueAsNumber)) return;
+        applyBindingChange("number", field.path, input.valueAsNumber);
+      }));
+      input.addEventListener("change", guard(() => {
+        if (!Number.isFinite(input.valueAsNumber)) syncBindings(true);
+      }));
+      row.append(label, input);
+      vmControls.push({ field, control: input });
+    } else if (field.kind === "string") {
+      const input = document.createElement("input");
+      input.type = "text";
+      input.id = cid;
+      input.value = String(field.value?.text ?? "");
+      input.addEventListener("input", guard(() => {
+        applyBindingChange("string", field.path, input.value);
+      }));
+      row.append(label, input);
+      vmControls.push({ field, control: input });
+    } else if (field.kind === "boolean") {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("role", "switch");
+      input.id = cid;
+      input.checked = Boolean(field.value?.boolean);
+      input.addEventListener("change", guard(() => {
+        applyBindingChange("boolean", field.path, input.checked);
+      }));
+      row.append(label, input);
+      vmControls.push({ field, control: input });
+    } else if (field.kind === "color") {
+      const wrap = document.createElement("div");
+      wrap.className = "vm-color";
+      const { hex, alpha } = argbToHexAndAlpha(field.value?.color ?? 0xff000000);
+      const picker = document.createElement("input");
+      picker.type = "color";
+      picker.id = cid;
+      picker.value = hex;
+      picker.setAttribute("aria-label", field.label + " 颜色");
+      const alphaSlider = document.createElement("input");
+      alphaSlider.type = "range";
+      alphaSlider.min = "0";
+      alphaSlider.max = "255";
+      alphaSlider.step = "1";
+      alphaSlider.value = String(alpha);
+      alphaSlider.setAttribute("aria-label", field.label + " 不透明度");
+      const readout = document.createElement("output");
+      readout.textContent = Math.round((alpha / 255) * 100) + "%";
+      const commitColor = guard(() => {
+        const a = Number(alphaSlider.value);
+        readout.textContent = Math.round((a / 255) * 100) + "%";
+        applyBindingChange("color", field.path, hexAndAlphaToArgb(picker.value, a));
+      });
+      picker.addEventListener("input", commitColor);
+      alphaSlider.addEventListener("input", commitColor);
+      wrap.append(picker, alphaSlider, readout);
+      row.append(label, wrap);
+      vmControls.push({ field, control: picker, alphaInput: alphaSlider, alphaReadout: readout });
+    } else if (field.kind === "enum") {
+      const box = document.createElement("div");
+      box.className = "dropdown";
+      const sel = document.createElement("select");
+      sel.id = cid;
+      field.enumValues.forEach((optName, optIdx) => {
+        sel.append(option(optName || ("选项 " + (optIdx + 1)), optIdx));
+      });
+      sel.value = String(field.value?.enum_index ?? 0);
+      sel.addEventListener("change", guard(() => {
+        applyBindingChange("enum", field.path, Number(sel.value));
+      }));
+      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "#arrow");
+      arrow.append(use);
+      box.append(sel, arrow);
+      row.append(label, box);
+      vmControls.push({ field, control: sel });
+    } else if (field.kind === "trigger") {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.id = cid;
+      btn.textContent = "触发";
+      btn.addEventListener("click", guard(() => {
+        applyBindingChange("trigger", field.path, 1);
+      }));
+      row.append(label, btn);
+      vmControls.push({ field, control: btn });
+    }
+    ui.bindings.append(row);
+  });
+}
+function syncBindings(force = false) {
+  if (!movie || vmControls.length === 0) return;
+  const active = document.activeElement;
+  for (const item of vmControls) {
+    const { field, control, alphaInput, alphaReadout } = item;
+    if (field.kind === "trigger") continue;
+    if (!force && (active === control || (alphaInput && active === alphaInput))) {
+      continue;
+    }
+    let val;
+    try {
+      val = movie.vmGet(field.path);
+    } catch {
+      continue;
+    }
+    if (!val) continue;
+    if (field.kind === "number") {
+      const next = String(val.number ?? 0);
+      if (control.value !== next) control.value = next;
+    } else if (field.kind === "string") {
+      const next = String(val.text ?? "");
+      if (control.value !== next) control.value = next;
+    } else if (field.kind === "boolean") {
+      control.checked = Boolean(val.boolean);
+    } else if (field.kind === "color") {
+      const { hex, alpha } = argbToHexAndAlpha(val.color ?? 0xff000000);
+      if (control.value !== hex) control.value = hex;
+      if (alphaInput && alphaInput.value !== String(alpha)) {
+        alphaInput.value = String(alpha);
+      }
+      if (alphaReadout) {
+        alphaReadout.textContent = Math.round((alpha / 255) * 100) + "%";
+      }
+    } else if (field.kind === "enum") {
+      const next = String(val.enum_index ?? 0);
+      if (control.value !== next) control.value = next;
+    }
+  }
 }
 function buildTextRuns() {
   const runs = board?.text_runs ?? [];
@@ -223,8 +457,11 @@ function applySelection(what, picture) {
   hasBones = !!picture.bones?.length;
   if (!hasBones) showBones = false;
   syncBonesButton();
+  pointerBridge.reset();
+  clearEventLog();
   buildInputs();
   buildTextRuns();
+  buildBindings();
   sizeCanvas();
   show(picture);
   refreshNote();
@@ -296,45 +533,42 @@ function setInput(i, value) {
   if (!playing && !reduced && !continuous) setPlaying(true);
   show(reduced && !continuous ? movie.picture(1) : movie.picture());
 }
-function targetAt(e) {
-  if (!movie?.machine?.listeners.length) return -1;
-  if (!(board?.width > 0 && board?.height > 0)) return -1;
-  const bounds = ui.canvas.getBoundingClientRect();
-  if (!(bounds.width > 0 && bounds.height > 0)) return -1;
-  const k = Math.min(bounds.width / board.width, bounds.height / board.height);
-  if (!Number.isFinite(k) || k <= 0) return -1;
-  const x = (e.clientX - bounds.left - bounds.width * .5) / k + board.width * .5;
-  const y = (e.clientY - bounds.top - bounds.height * .5) / k + board.height * .5;
-  if (x < 0 || x > board.width || y < 0 || y > board.height) return -1;
-  const targets = new Set(movie.machine.listeners.map((l) => l.target));
-  return hit(ctx, activePicture, targets, x, y);
-}
-let pressed = -1;
-function dispatch(target, event) {
-  if (target < 0 || !movie.pointer(target, event)) return;
-  ui.auto.checked = false;
-  if (!playing && !reduced) setPlaying(true);
-  show(reduced ? movie.picture(1) : movie.picture());
-}
-ui.canvas.onpointermove = (e) => {
-  ui.canvas.style.cursor = targetAt(e) >= 0 ? "pointer" : "";
-};
-ui.canvas.onpointerdown = guard((e) => {
-  if (e.button !== 0 || !e.isPrimary) return;
-  pressed = targetAt(e);
-  if (pressed >= 0) ui.canvas.setPointerCapture(e.pointerId);
-  dispatch(pressed, 2);
+const pointerBridge = createPointerBridge({
+  getMovie: () => movie,
+  getBoard: () => board,
+  getRect: () => ui.canvas.getBoundingClientRect(),
+  capture: (id) => ui.canvas.setPointerCapture(id),
+  release: (id) => {
+    if (ui.canvas.hasPointerCapture?.(id)) ui.canvas.releasePointerCapture(id);
+  },
+  onCursor(changed, pt) {
+    if (changed) {
+      ui.canvas.style.cursor = "pointer";
+      return;
+    }
+    if (pt?.inside && movie?.machine?.listeners?.length && activePicture) {
+      const targets = new Set(movie.machine.listeners.map((l) => l.target));
+      ui.canvas.style.cursor = hit(ctx, activePicture, targets, pt.x, pt.y) >= 0 ? "pointer" : "";
+    } else {
+      ui.canvas.style.cursor = "";
+    }
+  },
+  onAction(kind) {
+    if (kind === "down" || kind === "up") {
+      ui.auto.checked = false;
+      if (!playing && !reduced) setPlaying(true);
+    }
+    show(reduced && kind === "up" ? movie.picture(1) : movie.picture());
+  },
 });
-ui.canvas.onpointerup = guard((e) => {
-  if (!e.isPrimary || e.button !== 0) return;
-  const target = targetAt(e);
-  dispatch(target, 3);
-  if (target === pressed) dispatch(target, 6);
-  pressed = -1;
+ui.canvas.onpointermove = guard((e) => pointerBridge.move(e));
+ui.canvas.onpointerdown = guard((e) => pointerBridge.down(e));
+ui.canvas.onpointerup = guard((e) => pointerBridge.up(e));
+ui.canvas.onpointercancel = guard((e) => pointerBridge.cancel(e));
+ui.canvas.onpointerleave = guard(() => pointerBridge.leave());
+ui.canvas.onlostpointercapture = guard((e) => {
+  if (e.buttons === 0) pointerBridge.reset();
 });
-ui.canvas.onpointercancel = () => {
-  pressed = -1;
-};
 function setPlaying(run) {
   playing = run && canPlay();
   lastTime = 0;
@@ -408,6 +642,8 @@ function show(picture) {
     }
   });
   updateMix(picture.contributions);
+  syncBindings();
+  drainEvents();
 }
 function updateMix(sources) {
   ui.mixPanel.hidden = !sources.length;
@@ -481,17 +717,31 @@ ui.next.onclick = guard(() => step(1));
 ui.reset.onclick = guard(() => {
   const wasPlaying = playing;
   autoClock = 0;
+  pointerBridge.reset();
+  discardEvents();
   const first = select(movie, Number(ui.boards.value), mode);
   buildInputs();
   buildTextRuns();
+  buildBindings();
   show(first);
   setPlaying(wasPlaying);
 });
+ui.vmReset.onclick = guard(() => {
+  if (!movie) return;
+  ui.auto.checked = false;
+  autoClock = 0;
+  movie.resetViewModel();
+  show(movie.picture(0));
+  syncBindings(true);
+});
+ui.eventsClear.onclick = clearEventLog;
 ui.boards.onchange = guard(() => {
+  discardEvents();
   const index = Number(ui.boards.value), first = firstMode(movie.info.boards[index]);
   applySelection(first, select(movie, index, first));
 });
 ui.tracks.onchange = guard(() => {
+  discardEvents();
   const what = ui.tracks.value;
   applySelection(what, select(movie, Number(ui.boards.value), what));
 });
@@ -561,7 +811,7 @@ window.addEventListener(
   "keydown",
   guard((e) => {
     if (e.key === "Escape" && ui.viewer.classList.contains("expanded")) ui.enlarge.click();
-    if (e.target.closest("input,select,button") || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.target.closest("input,select,button,textarea") || e.altKey || e.metaKey || e.ctrlKey) return;
     if (e.key === " ") {
       e.preventDefault();
       toggle();

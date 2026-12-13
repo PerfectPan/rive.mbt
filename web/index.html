@@ -110,6 +110,20 @@
       </div>
       <p id="note" hidden></p>
     </section>
+    <section class="panel-sub" id="bindingsPanel" hidden>
+      <div class="section-head">
+        <h2>数据绑定</h2>
+        <button type="button" class="ghost-btn" id="vmReset">复原</button>
+      </div>
+      <div id="bindings"></div>
+    </section>
+    <section class="panel-sub" id="eventsPanel" hidden>
+      <div class="section-head">
+        <h2>最新事件</h2>
+        <button type="button" class="ghost-btn" id="eventsClear">清空</button>
+      </div>
+      <ul id="eventList" aria-live="polite"></ul>
+    </section>
     <section class="metrics">
       <h2>画板信息</h2>
       <dl><div><dt>图形</dt><dd id="shapes"></dd></div><div><dt>时间线</dt><dd id="clips"></dd></div><div><dt>状态机</dt><dd id="machines"></dd></div></dl>

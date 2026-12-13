@@ -1,0 +1,382 @@
+const EDITABLE_VM_KINDS = new Set([
+  "number",
+  "string",
+  "boolean",
+  "color",
+  "enum",
+  "trigger",
+]);
+
+export function argbToHexAndAlpha(argb) {
+  const u = (Number(argb) >>> 0);
+  const alpha = (u >>> 24) & 0xff;
+  const rgb = u & 0xffffff;
+  return {
+    hex: "#" + rgb.toString(16).padStart(6, "0"),
+    alpha,
+  };
+}
+
+export function hexAndAlphaToArgb(hex, alpha = 255) {
+  const a = Math.max(0, Math.min(255, Math.round(Number(alpha) || 0))) & 0xff;
+  const raw = String(hex ?? "").trim().replace(/^#/, "");
+  let rgb = 0;
+  if (/^[0-9a-fA-F]{6}$/.test(raw)) {
+    rgb = Number.parseInt(raw, 16);
+  } else if (/^[0-9a-fA-F]{3}$/.test(raw)) {
+    const [r, g, b] = raw;
+    rgb = Number.parseInt(r + r + g + g + b + b, 16);
+  }
+  return (((a << 24) | (rgb & 0xffffff)) >>> 0);
+}
+
+/**
+ * Walk bound ViewModel properties starting from the active artboard's root VM.
+ * Bounded by `maxDepth` and `maxFields`; filters out unsupported kinds so the
+ * preview never renders broken controls.
+ */
+export function collectViewModelFields(
+  movie,
+  { maxDepth = 4, maxFields = 64 } = {},
+) {
+  if (!movie || typeof movie.vmProperties !== "function") return [];
+  const schemas = movie.info?.view_models ?? [];
+  const rootVmId = movie.board?.view_model_id ?? -1;
+  const rootSchema = rootVmId >= 0 ? schemas[rootVmId] ?? null : null;
+  const fields = [];
+  // Shared or cyclic models can have many paths and no editable leaves at all.
+  // A limit on field count alone would fail to bound these expansions.
+  let modelsLeft = 64;
+
+  function walk(prefix, schema, depth) {
+    if (depth > maxDepth || fields.length >= maxFields || !modelsLeft) return;
+    modelsLeft--;
+    let props;
+    try {
+      props = movie.vmProperties(prefix);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(props) || props.length === 0) return;
+
+    const schemaByName = new Map();
+    if (schema?.properties) {
+      for (const sp of schema.properties) {
+        if (sp?.name) schemaByName.set(sp.name, sp);
+      }
+    }
+
+    for (const item of props) {
+      if (fields.length >= maxFields) break;
+      if (!item || typeof item.name !== "string" || !item.name) continue;
+      const path = prefix ? prefix + "/" + item.name : item.name;
+      const meta = schemaByName.get(item.name) ?? null;
+
+      if (item.kind === "viewModel") {
+        if (depth < maxDepth && modelsLeft) {
+          const childSchema =
+            meta && meta.ref_view_model >= 0
+              ? schemas[meta.ref_view_model] ?? null
+              : null;
+          walk(path, childSchema, depth + 1);
+        }
+        continue;
+      }
+
+      if (!EDITABLE_VM_KINDS.has(item.kind)) continue;
+
+      const enumValues = Array.isArray(meta?.enum_values)
+        ? meta.enum_values.slice()
+        : [];
+      if (item.kind === "enum" && enumValues.length === 0) {
+        // Without declared options we cannot build a valid selector; skip.
+        continue;
+      }
+
+      fields.push({
+        path,
+        name: item.name,
+        label: prefix ? prefix.replaceAll("/", " / ") + " / " + item.name : item.name,
+        kind: item.kind,
+        enumValues,
+        value: item.value ?? null,
+      });
+    }
+  }
+
+  walk("", rootSchema, 0);
+  return fields;
+}
+
+/**
+ * Apply a single user edit to a bound ViewModel property.
+ * Returns true if the write succeeded, false if invalid or unsupported.
+ */
+export function applyViewModelEdit(movie, kind, path, rawValue) {
+  if (!movie || !path) return false;
+  switch (kind) {
+    case "number": {
+      const n = Number(rawValue);
+      if (!Number.isFinite(n)) return false;
+      movie.vmSetNumber(path, n);
+      return true;
+    }
+    case "string":
+      movie.vmSetString(path, String(rawValue ?? ""));
+      return true;
+    case "boolean":
+      movie.vmSetBoolean(path, Boolean(rawValue));
+      return true;
+    case "color":
+      movie.vmSetColor(path, (Number(rawValue) >>> 0));
+      return true;
+    case "enum": {
+      if (typeof rawValue === "string") {
+        movie.vmSetEnum(path, rawValue);
+      } else {
+        const idx = Math.trunc(Number(rawValue));
+        if (!Number.isFinite(idx) || idx < 0) return false;
+        movie.vmSetEnum(path, idx);
+      }
+      return true;
+    }
+    case "trigger":
+      movie.vmTrigger(path);
+      return true;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Map client coordinates inside a letterboxed `contain` canvas rectangle back
+ * to artboard space. Returns null if the board or rect has non-positive size.
+ */
+export function clientToBoard(clientX, clientY, rect, boardWidth, boardHeight) {
+  if (
+    !rect ||
+    !(rect.width > 0 && rect.height > 0) ||
+    !(boardWidth > 0 && boardHeight > 0) ||
+    !Number.isFinite(clientX) ||
+    !Number.isFinite(clientY)
+  ) {
+    return null;
+  }
+  const scale = Math.min(rect.width / boardWidth, rect.height / boardHeight);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  const x = (clientX - rect.left - rect.width * 0.5) / scale + boardWidth * 0.5;
+  const y = (clientY - rect.top - rect.height * 0.5) / scale + boardHeight * 0.5;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return {
+    x,
+    y,
+    inside: x >= 0 && x <= boardWidth && y >= 0 && y <= boardHeight,
+  };
+}
+
+/**
+ * Coordinate-based pointer state machine wired to Movie.pointerMove/Down/Up/Exit.
+ * Handles hover, letterbox exit, capture/release, cancel (never firing click),
+ * and ensures a single click never double-fires.
+ */
+export function createPointerBridge({
+  getMovie,
+  getBoard,
+  getRect,
+  capture,
+  release,
+  onAction,
+  onCursor,
+} = {}) {
+  let hovered = false;
+  let activePointerId = null;
+
+  function locate(e) {
+    const board = getBoard?.();
+    const rect = getRect?.();
+    if (!board || !rect) return null;
+    return clientToBoard(e.clientX, e.clientY, rect, board.width, board.height);
+  }
+
+  return {
+    reset() {
+      hovered = false;
+      activePointerId = null;
+      onCursor?.(false, null);
+    },
+    move(e) {
+      const movie = getMovie?.();
+      if (!movie) return;
+      const pt = locate(e);
+      if (!pt) {
+        onCursor?.(false, null);
+        return;
+      }
+      if (pt.inside) {
+        hovered = true;
+        const changed = !!movie.pointerMove(pt.x, pt.y);
+        onCursor?.(changed, pt);
+        if (changed) onAction?.("move");
+      } else if (activePointerId !== null && (e.pointerId ?? 0) === activePointerId) {
+        const changed = !!movie.pointerMove(pt.x, pt.y);
+        if (changed) onAction?.("move");
+      } else if (hovered) {
+        hovered = false;
+        const changed = !!movie.pointerExit(pt.x, pt.y);
+        onCursor?.(false, pt);
+        if (changed) onAction?.("exit");
+      } else {
+        onCursor?.(false, pt);
+      }
+    },
+    down(e) {
+      if (e.isPrimary === false || e.button !== 0) return;
+      const movie = getMovie?.();
+      if (!movie) return;
+      const pt = locate(e);
+      if (!pt || !pt.inside) return;
+      hovered = true;
+      activePointerId = e.pointerId ?? 0;
+      try {
+        capture?.(activePointerId);
+      } catch {
+        // ignore capture errors on synthetic events
+      }
+      const changed = !!movie.pointerDown(pt.x, pt.y, e.button);
+      if (changed) onAction?.("down");
+    },
+    up(e) {
+      if (e.isPrimary === false || e.button !== 0) return;
+      const pid = e.pointerId ?? 0;
+      if (activePointerId !== null && pid !== activePointerId) return;
+      const wasCaptured = activePointerId !== null;
+      activePointerId = null;
+      if (wasCaptured) {
+        try {
+          release?.(pid);
+        } catch {
+          // ignore release errors
+        }
+      }
+      const movie = getMovie?.();
+      if (!movie) return;
+      const pt = locate(e);
+      if (!pt) return;
+      // Movie.pointerUp already handles click dispatch internally; never issue a
+      // separate legacy pointer(target, 6) call or clicks would fire twice.
+      const changed = !!movie.pointerUp(pt.x, pt.y, e.button);
+      if (changed) onAction?.("up");
+      if (!pt.inside && hovered) {
+        hovered = false;
+        onCursor?.(false, pt);
+        if (movie.pointerExit(pt.x, pt.y)) onAction?.("exit");
+      }
+    },
+    cancel(e) {
+      const pid = e?.pointerId ?? activePointerId;
+      if (activePointerId !== null) {
+        try {
+          release?.(pid);
+        } catch {
+          // ignore release errors
+        }
+        activePointerId = null;
+      }
+      const movie = getMovie?.();
+      if (hovered) {
+        hovered = false;
+        onCursor?.(false, null);
+      }
+      if (movie && movie.pointerExit(-1, -1)) {
+        onAction?.("exit");
+      }
+    },
+    leave() {
+      if (activePointerId !== null) return;
+      if (!hovered) return;
+      hovered = false;
+      onCursor?.(false, null);
+      const movie = getMovie?.();
+      if (movie && movie.pointerExit(-1, -1)) {
+        onAction?.("exit");
+      }
+    },
+  };
+}
+
+function formatPropertyList(properties) {
+  if (!Array.isArray(properties) || properties.length === 0) return "";
+  const parts = [];
+  for (const prop of properties) {
+    if (!prop || !prop.name) continue;
+    let val = "";
+    if (prop.kind === "number") val = String(+Number(prop.number ?? 0).toFixed(3));
+    else if (prop.kind === "boolean") val = prop.boolean ? "true" : "false";
+    else val = String(prop.text ?? "");
+    parts.push(prop.name + "=" + val);
+  }
+  return parts.join(" · ");
+}
+
+export function formatEventRecord(ev) {
+  const kind = String(ev?.kind ?? "general");
+  const name = String(ev?.name || "未命名事件");
+  const source = String(ev?.source_path || "");
+  let badge = "事件";
+  let detail = "";
+  if (kind === "open_url") {
+    badge = "链接";
+    // Plain text only: never navigate, open, or execute URLs.
+    detail = String(ev?.url || "");
+  } else if (kind === "audio") {
+    badge = "音频";
+    // Plain text only: never auto-play or fetch audio.
+    detail = ev?.asset_id >= 0 ? "资源 #" + ev.asset_id : "";
+  }
+  const propText = formatPropertyList(ev?.properties);
+  if (propText) {
+    detail = detail ? detail + " · " + propText : propText;
+  }
+  const key = kind + "\u0000" + name + "\u0000" + source + "\u0000" + detail;
+  return { key, kind, badge, name, source, detail, count: 1 };
+}
+
+/**
+ * Bounded, deduplicating plain-text event log.
+ * Consecutive identical events merge into a counter (`count`); switching files,
+ * boards or tracks clears the log so records never bleed across sessions.
+ */
+export class EventLog {
+  #limit;
+  #items = [];
+  constructor({ limit = 12 } = {}) {
+    this.#limit = Math.max(1, limit);
+  }
+  push(events) {
+    if (!Array.isArray(events) || events.length === 0) return false;
+    let changed = false;
+    for (const raw of events) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = formatEventRecord(raw);
+      const top = this.#items[0];
+      if (top && top.key === item.key) {
+        top.count += 1;
+      } else {
+        this.#items.unshift(item);
+        if (this.#items.length > this.#limit) {
+          this.#items.length = this.#limit;
+        }
+      }
+      changed = true;
+    }
+    return changed;
+  }
+  clear() {
+    if (this.#items.length === 0) return false;
+    this.#items.length = 0;
+    return true;
+  }
+  entries() {
+    return this.#items.map((item) => ({ ...item }));
+  }
+}
