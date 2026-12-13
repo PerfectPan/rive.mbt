@@ -11,9 +11,9 @@ assignees: ""
 
 ## Steps to Reproduce
 
-1.
-2.
-3.
+1. Identify a shareable sample, a pinned fixture path or a minimal reproducer.
+2. Select the artboard and timeline or state machine, if applicable.
+3. List the inputs, pointer coordinates and time steps that trigger the problem.
 
 ## Expected Behavior
 
@@ -30,8 +30,9 @@ assignees: ""
 ## Environment
 
 - OS:
-- Runtime:
-- Version:
+- MoonBit version and target (JS, Wasm-GC or Native)
+- Browser or Node.js version, if applicable
+- rive.mbt version or commit
 
 ## Impact
 

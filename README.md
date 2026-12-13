@@ -54,4 +54,6 @@ npm run verify
 - **行为测试**在 JS、Wasm-GC 和 Native 上验证核心和独立调用方。另有 JS 宿主检查遍历每个有效画板、每条时间线和每个已支持的状态机，单列仍不支持的功能。
 - **像素测试**使用官方 Web 运行时作对照，检查 18 份上游文件中的 180 个采样帧。其他场景分别验证几何、事件、数据或像素。参考运行时只用于测试。
 
-文件能载入并不保证每项特效都能还原。当前不执行文件内脚本，部分列表、滚动、交互与文字特效仍有限制。浏览器的字体回退和排版也可能影响结果。查看[验证方法与范围](docs/development/verification.md)、[贡献指南](CONTRIBUTING.md)和[第三方声明](THIRD_PARTY_NOTICES.md)。
+文件能载入并不保证每项特效都能还原。当前不执行文件内脚本，部分列表、滚动、交互与文字特效仍有限制。浏览器的字体回退和排版也可能影响结果。详见[验证方法与范围](docs/development/verification.md)。
+
+开发和排查问题时，可从[文档索引](docs/README.md)、[运行时架构](docs/architecture/overview.md)和[贡献指南](CONTRIBUTING.md)开始。项目采用 [MIT 许可证](LICENSE)，上游材料见[第三方声明](THIRD_PARTY_NOTICES.md)。

@@ -1,102 +1,74 @@
-# Agent Guidelines
+# rive.mbt — guide for coding agents
 
-This repository is intended to become a maintainable, publishable project. Treat every change as if it may be reviewed, packaged, indexed, and installed by users.
+This is the `PerfectPan/rive` MoonBit module and its offline Canvas 2D preview.
+Work from the repository root. The [README](README.md) is the runnable quick
+start. Use the [runtime reference](docs/reference/runtime.md) for caller-visible
+behavior and the [architecture overview](docs/architecture/overview.md) for
+ownership, step order and failure boundaries.
 
-## Working Rules
+## Choose the change boundary
 
-- Keep changes scoped to the user request and nearby code.
-- Prefer existing project patterns over new abstractions.
-- Do not commit local config, credentials, generated logs, temporary workspaces, build artifacts, or machine-specific paths.
-- Do not add private tokens, internal hostnames, private repository names, or personal filesystem paths.
-- Use `rg` for searches when available.
-- Update tests and documentation when behavior changes.
+| Symptom | Start here | Guard against |
+| --- | --- | --- |
+| A file fails to decode or a track samples incorrectly | [decoder](decoder.mbt), [animation](animation.mbt) | Mixing record offsets, component slots and file-level IDs |
+| A board loads but selection, timing, events or binding are wrong | [import](player/board.mbt), [playback](player/playback.mbt), [nested instances](player/nested.mbt) | Shared clocks or mutable state leaking between players |
+| A shape moves but its hit area does not | [layout](player/layout.mbt), [constraints](player/constraints.mbt), [pointer dispatch](player/events.mbt) | Fixing only the Canvas output while the MoonBit geometry stays wrong |
+| A JS call or the offline page behaves differently | [exports](bridge/exports.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
 
-## Project-Specific Commands
+Keep decoding and playback portable across JS, Wasm-GC and Native. The JS-only
+bridge adapts the public player. Canvas drawing, DOM events, image decoding and
+font registration belong to the host. The official runtime is a test dependency.
 
-Install `PerfectPan/gh-repo-checks` for the repository checks. Use the versions documented in [CONTRIBUTING.md](CONTRIBUTING.md).
+## Make a behavior change
 
-```sh
-npm ci --ignore-scripts
-./scripts/install-git-hooks.sh
-gh repo-checks repository
-npm run verify
-moon info
-git diff -- '*.mbti'
-```
+1. Check the [Change Design Gate](CONTRIBUTING.md#change-design-gate). For a
+   localized fix, reproduce the failure first. Record the file or constructed
+   input, board, playback mode, input sequence and time steps that matter.
+2. Pick the smallest test that observes the failure. Use adjacent
+   `*_test.mbt` for public behavior and `*_wbtest.mbt` for private algorithms.
+   Use `test/*.test.mjs` for the built bridge and host. For upstream behavior,
+   follow [adding a conformance case](CONTRIBUTING.md#adding-a-conformance-case).
+3. Preserve the distinction between reading a frame, advancing by zero and
+   seeking. Check repeated reads and independent players when changing state.
+   For geometry, compare positions or visible pixels and exercise affected
+   pointer targets. Import success alone gives no rendering guarantee.
+4. Keep new symbols private unless a caller needs them. Use `///|` between
+   MoonBit declarations and document public items. Review any changes from
+   `moon info` before staging `*.mbti`. Regenerate [schema.mbt](schema.mbt)
+   only through the [pinned header workflow](docs/development/verification.md#上游版本与素材).
 
-For a focused run, use `npm test`, `npm run test:native`, `moon test --target wasm-gc`, `npm run test:upstream` or `npm run test:corpus`. Generate the standalone preview with `npm run build`. Keep external fixtures, generated samples, HTML bundles and test reports out of commits.
+## Run the relevant checks
 
-Do not claim implementation work is complete until the relevant commands pass, or until skipped commands are explained with concrete blockers.
+See [setup](CONTRIBUTING.md#development-setup) for tool versions and local hooks.
+Run `npm ci --ignore-scripts` before building or testing the host.
 
-## Development Workflow
+| Goal | Command |
+| --- | --- |
+| Iterate on MoonBit without downloading fixtures | `npm run verify:core` |
+| Rebuild the bridge, preview and original examples | `npm run build` |
+| Run the JS core and host tests with verified fixtures | `npm test` |
+| Run one upstream test group after a source edit | `npm run fixtures && npm run build && node --test --test-name-pattern='view models' test/official.test.mjs` |
+| Check a downstream caller, including the README | `npm run test:consumer` |
+| Check selected pixels or all import and playback modes | `npm run test:upstream` or `npm run test:corpus` |
+| Run the same full suite as Linux CI | `npm run verify` |
 
-For non-trivial changes:
+Read [verification](docs/development/verification.md) before changing a
+reference result, the unsupported-machine inventory, a comparison threshold
+or the upstream pin. Keep official assets in the separate checkout. Keep
+generated `.riv` files, `index.html`, build outputs and reports out of Git.
 
-1. Understand the requested behavior, affected domain concepts, ownership boundaries, and data flow.
-2. Check the Change Design Gate in `CONTRIBUTING.md`. Bugfixes and routine changes need only a clear PR/MR summary and validation. For larger changes that meet the gate, write or review the active Plan in `docs/plans/` before implementing, and do not start a Plan that is blocked on an unresolved decision.
-3. Keep the implementation scoped to the task and nearby code.
-4. Update tests and documentation when behavior, public contracts, or workflow expectations change.
-5. Ensure local Git hooks are installed for the checkout when practical.
-6. Run repository checks, title checks, and project-specific validation gates.
-7. Follow the [current landing policy](CONTRIBUTING.md#contribution-flow). Keep maintainer changes atomic and verify signatures locally and on GitHub.
-8. If this change completes an active Plan, retire it in the final PR/MR per [`docs/AGENTS.md` §4](docs/AGENTS.md#4-retiring-a-plan).
-9. When using a review branch, open or update the PR/MR with a summary of what changed and why, the exact validation and skipped gates, and any risks.
+## Documentation and delivery
 
-## Repository Architecture
-
-- Organize code by domain boundaries, layer boundaries, and test boundaries before mechanical one-file-per-export preferences.
-- Put unit tests next to the code they test (for TypeScript, `foo.test.ts` beside `foo.ts`; other languages follow their own convention). Integration tests, which cross modules, run a built artifact, or go through an external boundary such as HTTP or a database, live in the package's `test/` directory, with shared fixtures under `test/fixtures/`.
-- Keep domain rules, application services, infrastructure adapters, UI/CLI entrypoints, persistence, and test fixtures separated when those responsibilities exist.
-- JavaScript or TypeScript projects take shared lint, format, and `tsconfig` rules from the `PerfectPan/lint-config` repository; see its README. Extend those shared configs instead of copying them.
-- Do not introduce a shared abstraction unless it removes real duplication, clarifies a boundary, or matches an existing project pattern.
-- When a file starts mixing multiple responsibilities or layers, split by responsibility rather than by arbitrary size.
-- Non-trivial architectural or multi-PR changes use a Plan in `docs/plans/` to record design choices before implementation; routine fixes and localized changes do not.
-
-## Documentation
-
-- Read [`docs/AGENTS.md`](docs/AGENTS.md) before writing non-code knowledge: adding or changing a file under `docs/`, choosing between a doc and a `Why:` comment, or retiring a Plan.
-- Keep `README.md` focused on orientation, quick start, and current user-facing behavior.
-- Use `CONTRIBUTING.md` for contribution workflow.
-- Use `docs/plans/` for active implementation plans while non-trivial work is in flight, and retire completed plans when code lands.
-- Record user-facing changes with the release tool's change files (changesets or Rush) in the same PR; do not edit generated changelogs or add a hand-written root `CHANGELOG.md`.
-- When behavior, configuration, commands, APIs, deployment, or architecture change, update the relevant docs in the same PR/MR or explain why no docs changed.
-
-## AI Delivery Workflow
-
-When an AI agent completes implementation work:
-
-1. Inspect `git status --short --branch`.
-2. Verify generated files, secrets, machine paths, and build artifacts are not staged.
-3. Run the required verification gates and record the exact commands.
-4. Commit pending changes with a concise conventional commit message.
-5. Push the branch and verify the remote head.
-6. Create or reuse a GitHub Pull Request when the task is not landing directly on `main`.
-7. Include a delivery summary with what changed and why, validation, and remaining risks.
-
-## Review Evidence
-
-- PR/MR titles must be English and follow `type(scope): summary`, including bot-generated release and dependency PRs such as `chore(release): version packages`; use `gh repo-checks pr-title` to verify them.
-- PR/MR descriptions must have a Summary (what changed and why) and a Validation section (exact commands and results, skipped gates with reasons); add Risks when there are any. Do not add agent attribution lines such as "Generated with <tool>". Verify the body with `gh repo-checks pr-body` before opening or updating the PR/MR. Bot-opened PRs are exempt from the description check, not the title check.
-- If a claim depends on logs, screenshots, package output, deployed behavior, or generated artifacts, attach or link the evidence in the PR/MR.
-- Update the PR/MR description after substantial code changes, review-driven revisions, rebases that change behavior, or validation reruns.
-- Keep GitHub PR and GitLab MR templates in sync if the project uses both hosting styles.
-
-## Git
-
-- Branch names should be short and descriptive, such as `feat/release-source`.
-- Commit messages should be concise and use conventional prefixes when they fit.
-- Signed commits are preferred when local git signing is configured.
-- Do not rewrite or discard user changes unless explicitly requested.
-
-## Publish Safety Check
-
-Before pushing public-facing or package-facing changes, scan for accidental private references. Adjust globs for the project stack:
-
-```bash
-rg --hidden --no-ignore -n "private-token|secret|internal-domain.example|HOME_PATH_PLACEHOLDER" . \
-  --glob '!.git/**' \
-  --glob '!.omx/**' \
-  --glob '!/AGENTS.md' \
-  --glob '!/CONTRIBUTING.md' \
-  --glob '!/SECURITY.md'
-```
+- Read [docs/AGENTS.md](docs/AGENTS.md) before changing documentation, deciding
+  between a document and a `Why:` comment, or retiring a Plan. Update the
+  [index](docs/README.md#index) and affected user or maintainer guidance in
+  the same change.
+- Preserve other contributors' work. Inspect `git status --short --branch`,
+  the staged diff and any new files for secrets, machine paths and artifacts.
+  Run `gh repo-checks repository` and the full suite before delivery.
+- Follow [Contribution Flow](CONTRIBUTING.md#contribution-flow) for focused
+  signed commits, pushing and remote verification. For a review branch,
+  create or update the PR using the [review checks](CONTRIBUTING.md#pull-request-expectations).
+- Report exact checks and results, skipped checks and their blockers, and any
+  remaining limitations. Distinguish local verification from CI and manual
+  browser checks.
