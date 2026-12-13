@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f5f6fa">
+  <title>rive.mbt · 动画预览</title>
+  <style>/* STYLE */</style>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="open" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5c0 1 .9 2 2 2h12a2 2 0 0 0 2-2v-5"/></symbol>
+    <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v3c0 1 .9 2 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M6 4.5Q6 2 8.4 3.5L21 11q1.4 1 0 2L8.4 20.5Q6 22 6 19.5Z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4.3"/></symbol>
+    <symbol id="before" viewBox="0 0 24 24"><path d="M6 5v14M18 5 9 12l9 7Z" fill="currentColor"/></symbol>
+    <symbol id="after" viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7Z" fill="currentColor"/></symbol>
+    <symbol id="full" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="replay" viewBox="0 0 24 24"><path d="M9 3 5 7l4 4M6 7h8a7 7 0 1 1-7 10"/></symbol>
+    <symbol id="tick" viewBox="0 0 24 24"><path d="m5 13 4.5 4.5L19 7"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5ZM14 3v5h5M8.5 12h7m-7 4H13"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2.2"/><circle cx="16" cy="17" r="2.2"/></symbol>
+  </defs>
+</svg>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 36 36" width="34" height="34" aria-hidden="true">
+      <path fill="#4332be" d="M2 17 14 4h18L20 17ZM2 23h12L5 33H2Z"/>
+      <path fill="#6c59ff" d="M14 4h18L20 17l11 15H19L8 17l12-9H10Z"/>
+      <path fill="#aca6ff" d="M2 17 14 4h18L20 17Z"/>
+    </svg>
+    <h1>rive<span>.mbt</span></h1>
+  </div>
+  <span class="divider"></span><span class="subtitle">动画预览</span>
+  <div class="tools">
+    <button class="secondary" id="download"><svg><use href="#save"/></svg><span>下载源文件</span></button>
+    <button id="upload" class="primary"><svg><use href="#open"/></svg>打开 .riv</button>
+    <input type="file" id="picker" hidden accept=".riv">
+  </div>
+</header>
+<main>
+  <section class="viewer" id="viewer" aria-label="播放区">
+    <div class="filename">
+      <svg><use href="#file"/></svg>
+      <strong id="fileName"></strong><span class="meta" id="version"></span>
+      <span class="stretch"></span>
+      <span class="size" id="size"></span>
+      <button class="icon" id="enlarge" aria-label="放大预览" title="放大预览"><svg><use href="#full"/></svg></button>
+    </div>
+    <div class="stage" id="stage">
+      <canvas id="canvas" aria-label="当前动画"></canvas>
+      <div class="notice" id="alert" role="alert" hidden><span id="message"></span><button id="dismiss" class="icon" aria-label="关闭消息"><svg><use href="#close"/></svg></button></div>
+    </div>
+    <section class="transport" aria-label="播放控制">
+      <div id="progress">
+        <div class="track"><i id="played"></i></div>
+        <div id="diamonds"></div>
+        <input id="time" type="range" min="0" max="360" value="0" step="1" aria-label="帧位置">
+      </div>
+      <div class="controls">
+        <button class="icon" aria-label="回到起点" title="回到起点" id="reset"><svg><use href="#replay"/></svg></button>
+        <button class="icon" aria-label="上一帧" title="上一帧  ←" id="prev"><svg><use href="#before"/></svg></button>
+        <button id="toggle" class="primary" aria-label="暂停" title="播放或暂停  空格"><svg><use id="toggleIcon" href="#pause"/></svg></button>
+        <button class="icon" aria-label="下一帧" title="下一帧  →" id="next"><svg><use href="#after"/></svg></button>
+        <output id="stamp">0.00 <span>/ 0.00 s</span></output>
+        <span class="stretch"></span>
+        <span class="frame" id="frame"></span>
+        <label class="speed">
+          <select id="speed" aria-label="播放速度">
+            <option value=".25">0.25×</option><option value=".5">0.5×</option>
+            <option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
+          </select><svg><use href="#arrow"/></svg>
+        </label>
+      </div>
+    </section>
+  </section>
+  <aside>
+    <section class="library">
+      <h2>示例文件</h2>
+      <div id="samples"></div>
+    </section>
+    <section class="panel">
+      <h2><svg><use href="#sliders"/></svg>播放设置</h2>
+      <div class="pick">
+        <label for="boards">画板</label>
+        <div class="dropdown"><select id="boards"></select><svg><use href="#arrow"/></svg></div>
+      </div>
+      <div class="pick">
+        <label for="tracks">播放内容</label>
+        <div class="dropdown"><select id="tracks"></select><svg><use href="#arrow"/></svg></div>
+      </div>
+      <div id="inputs"></div>
+      <div class="row" id="autoRow" hidden>
+        <label id="automateLabel" for="auto">自动触发输入</label>
+        <input id="auto" type="checkbox" role="switch" checked>
+      </div>
+      <div id="mixPanel" hidden>
+        <h3>动画混合权重</h3>
+        <div id="mix"></div>
+      </div>
+      <p id="note" hidden></p>
+    </section>
+    <section class="metrics">
+      <h2>画板信息</h2>
+      <dl><div><dt>图形</dt><dd id="shapes"></dd></div><div><dt>时间线</dt><dd id="clips"></dd></div><div><dt>状态机</dt><dd id="machines"></dd></div></dl>
+    </section>
+  </aside>
+</main>
+<footer><span><i></i> MoonBit 本地运行</span><span>将 .riv 文件拖入窗口即可预览</span></footer>
+<div id="drop" hidden>松开以打开 .riv 文件</div>
+<script>/* BUNDLE */</script>
+</body>
+</html>

@@ -29,3 +29,7 @@ _build/
 
 # Reproducible preview assets
 /examples/radio.riv
+/examples/airship.riv
+/examples/orbit.riv
+/examples/signal.riv
+/index.html
