@@ -1,0 +1,60 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "PerfectPan/rive"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn decode(Bytes) -> RivFile raise DecodeError
+
+pub fn property_name(Int32) -> String
+
+pub fn type_name(Int32) -> String
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub suberror DecodeError {
+  InvalidMagic(Bytes)
+  UnsupportedMajorVersion(Int32)
+  UnexpectedEof(offset~ : Int32, context~ : String)
+  VarUintOverflow(offset~ : Int32, context~ : String)
+  IntRangeOverflow(offset~ : Int32, value~ : UInt64, context~ : String)
+  InvalidLength(offset~ : Int32, length~ : UInt64, remaining~ : Int32, context~ : String)
+  InvalidUtf8(offset~ : Int32, property~ : Int32)
+  UnknownField(offset~ : Int32, object_kind~ : Int32, property~ : Int32)
+}
+pub impl Show for DecodeError
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct RivFile {
+  major : Int32
+  minor : Int32
+  file_id : UInt64
+  toc : Map[Int32, Int32]
+  objects : Array[RivObject]
+}
+pub fn RivFile::summary(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RivObject {
+  kind : Int32
+  props : Map[Int32, RivValue]
+}
+pub fn RivObject::get(Self, Int32) -> RivValue?
+pub fn RivObject::name(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum RivValue {
+  Uint(UInt32)
+  Float32(Double)
+  Text(String)
+  Color(UInt32)
+  Blob(Bytes)
+  Flag(Bool)
+}
+
+// Type aliases
+
+// Traits

@@ -21,3 +21,8 @@ build/
 coverage/
 tmp/
 temp/
+
+# MoonBit build products and downloaded dependencies
+_build/
+.mooncakes/
+*.tmp
