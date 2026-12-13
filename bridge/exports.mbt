@@ -6,6 +6,8 @@ pub struct Handle {
 }
 
 ///|
+/// Create a handle without selecting an artboard. Loading errors stay on the
+/// handle so `describe` can return them to the host.
 #export_name("loadRive")
 pub fn load_rive(data : Bytes) -> Handle {
   let file = @player.load(data) catch {
@@ -20,6 +22,8 @@ fn error_json(message : String) -> String {
 }
 
 ///|
+/// Return JSON describing the loaded file, or an object with an `error` field if
+/// loading failed.
 #export_name("describeRive")
 pub fn describe(h : Handle) -> String {
   match h.movie {
@@ -29,6 +33,8 @@ pub fn describe(h : Handle) -> String {
 }
 
 ///|
+/// Select a board and at most one clip or machine. Use `-1` for an omitted mode.
+/// A nonempty error string leaves the previous selection active.
 #export_name("selectRive")
 pub fn select_player(
   h : Handle,
@@ -49,6 +55,8 @@ pub fn select_player(
 }
 
 ///|
+/// Return a frame as JSON after a relative advance or an absolute seek in
+/// seconds. Use `current` for a read without evaluation.
 #export_name("frameRive")
 pub fn render(h : Handle, seconds : Double, seek : Bool) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -65,6 +73,8 @@ pub fn render(h : Handle, seconds : Double, seek : Bool) -> String {
 }
 
 ///|
+/// Set a state-machine input by index, processing an immediate tick. Boolean and
+/// trigger inputs accept zero or one. Success returns an empty string.
 #export_name("inputRive")
 pub fn set_value(h : Handle, id : Int32, value : Double) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -75,6 +85,8 @@ pub fn set_value(h : Handle, id : Int32, value : Double) -> String {
 }
 
 ///|
+/// Dispatch a host hit by component ID and Rive event code. Use the
+/// coordinate-based functions when the player owns hit testing.
 #export_name("pointerRive")
 pub fn pointer(h : Handle, id : Int32, event : Int32) -> Bool {
   guard h.active is Some(p) else { return false }
@@ -106,6 +118,8 @@ pub fn current(h : Handle) -> String {
 }
 
 ///|
+/// Read the event queue as JSON without consuming it. An explicit advance clears
+/// the preceding queue.
 #export_name("eventsRive")
 pub fn events(h : Handle) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -113,6 +127,7 @@ pub fn events(h : Handle) -> String {
 }
 
 ///|
+/// Return queued events as a JSON array and clear them in the same call.
 #export_name("takeEventsRive")
 pub fn take_events(h : Handle) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -120,6 +135,8 @@ pub fn take_events(h : Handle) -> String {
 }
 
 ///|
+/// Press at a root artboard position. Buttons 0, 1 and 2 select primary,
+/// secondary and middle respectively.
 #export_name("pointerDownRive")
 pub fn pointer_down(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
   guard h.active is Some(p) else { return false }
@@ -127,6 +144,8 @@ pub fn pointer_down(h : Handle, x : Double, y : Double, button : Int32) -> Bool 
 }
 
 ///|
+/// Release at a root artboard position. A matching press can also dispatch a
+/// click, so the host should send one release.
 #export_name("pointerUpRive")
 pub fn pointer_up(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
   guard h.active is Some(p) else { return false }
@@ -134,6 +153,8 @@ pub fn pointer_up(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
 }
 
 ///|
+/// Update hover targets in root artboard coordinates, including enter and exit
+/// actions.
 #export_name("pointerMoveRive")
 pub fn pointer_move(h : Handle, x : Double, y : Double) -> Bool {
   guard h.active is Some(p) else { return false }
@@ -141,6 +162,7 @@ pub fn pointer_move(h : Handle, x : Double, y : Double) -> Bool {
 }
 
 ///|
+/// Notify the player that the pointer left the artboard, ending the active hover.
 #export_name("pointerExitRive")
 pub fn pointer_exit(h : Handle, x : Double, y : Double) -> Bool {
   guard h.active is Some(p) else { return false }
@@ -148,6 +170,8 @@ pub fn pointer_exit(h : Handle, x : Double, y : Double) -> Bool {
 }
 
 ///|
+/// Return JSON with a numeric `value` for a nested input or a null value for an
+/// unknown path or name.
 #export_name("nestedInputRive")
 pub fn nested_input(h : Handle, path : String, name : String) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -158,6 +182,8 @@ pub fn nested_input(h : Handle, path : String, name : String) -> String {
 }
 
 ///|
+/// Address a nested machine by slash-separated component names. Return an empty
+/// string on success or an error message.
 #export_name("setNestedInputRive")
 pub fn set_nested_input(
   h : Handle,
@@ -173,6 +199,8 @@ pub fn set_nested_input(
 }
 
 ///|
+/// Queue a pulse on a named nested trigger. A missing path or an input of another
+/// kind returns an error string.
 #export_name("fireNestedTriggerRive")
 pub fn fire_nested_trigger(h : Handle, path : String, name : String) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -216,6 +244,8 @@ fn parse_nested_path(raw : String) -> Array[String] {
 }
 
 ///|
+/// Look up a run by name along a JSON array of nested component names. The JSON
+/// `found` flag distinguishes missing runs from empty text.
 #export_name("textRunRive")
 pub fn text_run(h : Handle, name : String, path : String) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -227,6 +257,8 @@ pub fn text_run(h : Handle, name : String, path : String) -> String {
 }
 
 ///|
+/// Override a named run along a JSON path of component names. Return false if the
+/// instance or run is absent.
 #export_name("setTextRunRive")
 pub fn set_text_run(
   h : Handle,
@@ -240,6 +272,8 @@ pub fn set_text_run(
 }
 
 ///|
+/// Override a root text run by component ID, including unnamed runs. Invalid IDs
+/// return false.
 #export_name("setTextRunByIdRive")
 pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
   guard h.active is Some(p) else { return false }
@@ -247,6 +281,8 @@ pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
 }
 
 ///|
+/// Return evaluated root text in request order. Invalid or missing IDs occupy
+/// null slots. An invalid input array returns an empty array.
 #export_name("textRunsByIdsRive")
 pub fn text_runs_by_ids(h : Handle, ids_json : String) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -268,6 +304,8 @@ pub fn text_runs_by_ids(h : Handle, ids_json : String) -> String {
 }
 
 ///|
+/// Enumerate the requested instance as JSON. The empty path selects the root. An
+/// unresolved instance produces an empty array.
 #export_name("vmPropertiesRive")
 pub fn vm_properties(h : Handle, path : String) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -275,6 +313,8 @@ pub fn vm_properties(h : Handle, path : String) -> String {
 }
 
 ///|
+/// Read a property by slash-separated path. The JSON `value` is null for an
+/// unresolved property.
 #export_name("vmGetRive")
 pub fn vm_get(h : Handle, path : String) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
@@ -285,6 +325,8 @@ pub fn vm_get(h : Handle, path : String) -> String {
 }
 
 ///|
+/// Write a finite number through a view-model path. Use a zero-second frame to
+/// evaluate pending changes.
 #export_name("vmSetNumberRive")
 pub fn vm_set_number(h : Handle, path : String, value : Double) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -295,6 +337,8 @@ pub fn vm_set_number(h : Handle, path : String, value : Double) -> String {
 }
 
 ///|
+/// Write through the view model so later binding updates can still control the
+/// text run.
 #export_name("vmSetStringRive")
 pub fn vm_set_string(h : Handle, path : String, value : String) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -305,6 +349,8 @@ pub fn vm_set_string(h : Handle, path : String, value : String) -> String {
 }
 
 ///|
+/// Write a boolean through a view-model path. A missing property or type mismatch
+/// returns an error string.
 #export_name("vmSetBooleanRive")
 pub fn vm_set_boolean(h : Handle, path : String, value : Bool) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -315,6 +361,8 @@ pub fn vm_set_boolean(h : Handle, path : String, value : Bool) -> String {
 }
 
 ///|
+/// Write a packed unsigned ARGB color with alpha in the high byte. Success
+/// returns an empty string.
 #export_name("vmSetColorRive")
 pub fn vm_set_color(h : Handle, path : String, argb : UInt32) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -325,6 +373,8 @@ pub fn vm_set_color(h : Handle, path : String, argb : UInt32) -> String {
 }
 
 ///|
+/// Set an enum property by zero-based member index. Invalid indices return an
+/// error string.
 #export_name("vmSetEnumRive")
 pub fn vm_set_enum(h : Handle, path : String, index : Int32) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -335,6 +385,7 @@ pub fn vm_set_enum(h : Handle, path : String, index : Int32) -> String {
 }
 
 ///|
+/// Set an enum by its exact member name. Unknown names return an error string.
 #export_name("vmSetEnumNameRive")
 pub fn vm_set_enum_name(h : Handle, path : String, name : String) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -345,6 +396,8 @@ pub fn vm_set_enum_name(h : Handle, path : String, name : String) -> String {
 }
 
 ///|
+/// Increment the trigger count for a view-model path. The player processes
+/// listeners on its next tick.
 #export_name("vmTriggerRive")
 pub fn vm_trigger(h : Handle, path : String) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -355,6 +408,8 @@ pub fn vm_trigger(h : Handle, path : String) -> String {
 }
 
 ///|
+/// Bind a blank instance when `blank` is set. Otherwise use the named instance or
+/// the default for an empty name.
 #export_name("resetViewModelRive")
 pub fn reset_view_model(h : Handle, name : String, blank : Bool) -> String {
   guard h.active is Some(p) else { return "No active artboard" }
@@ -365,6 +420,8 @@ pub fn reset_view_model(h : Handle, name : String, blank : Bool) -> String {
 }
 
 ///|
+/// Return an evaluated scalar in the JSON `value` field. Use an empty path for
+/// the root and a slash-separated path for a nested board.
 #export_name("componentPropRive")
 pub fn component_prop(
   h : Handle,

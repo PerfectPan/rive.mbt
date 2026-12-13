@@ -1,4 +1,6 @@
 ///|
+/// Keyframe positions for one property on an artboard-local target. Frame numbers
+/// use the owning timeline's frame rate.
 #derive(ToJson)
 pub struct TrackInfo {
   target : Int32
@@ -8,6 +10,8 @@ pub struct TrackInfo {
 }
 
 ///|
+/// Authored timing in frames. Use `fps` to convert frame distances to seconds and
+/// the work area bounds to locate playable content.
 #derive(ToJson)
 pub struct TimelineInfo {
   name : String
@@ -22,6 +26,8 @@ pub struct TimelineInfo {
 }
 
 ///|
+/// A state machine declared on an artboard. A nonempty `unsupported` explains why
+/// selecting this machine fails.
 #derive(ToJson)
 pub struct MachineInfo {
   name : String
@@ -32,6 +38,8 @@ pub struct MachineInfo {
 }
 
 ///|
+/// Selection metadata for one artboard. A default machine of `-1` means the file
+/// names no default. Check each machine separately for unsupported features.
 #derive(ToJson)
 pub struct BoardInfo {
   name : String
@@ -67,6 +75,8 @@ priv struct Board {
 }
 
 ///|
+/// File metadata available before playback. Artboard and asset indices refer to
+/// the same movie for the lifetime of its players.
 #derive(ToJson)
 pub struct Info {
   version : String

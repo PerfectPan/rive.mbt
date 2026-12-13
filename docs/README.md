@@ -14,5 +14,5 @@
 ## 仓库中的其他入口
 
 - [根 README](../README.md)提供离线预览和可运行的 MoonBit 示例。[独立调用方](../tools/check-consumer.mjs)直接编译其中的示例。
-- [根包](../pkg.generated.mbti)、[播放器](../player/pkg.generated.mbti)和 [JS 桥接层](../bridge/pkg.generated.mbti)的公开签名由 MoonBit 生成。
+- [根包](../pkg.generated.mbti)、[播放器](../player/pkg.generated.mbti)和 [JS 桥接层](../bridge/pkg.generated.mbti)的公开签名由 MoonBit 生成。运行 `moon doc --serve` 可在本地查阅带注释的 API 文档。
 - [贡献指南](../CONTRIBUTING.md)管理协作和交付流程。[仓库指令](../AGENTS.md)说明如何定位改动并选择测试。

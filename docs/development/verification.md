@@ -4,13 +4,15 @@
 
 | 目标 | 命令 | 能发现的问题 |
 | --- | --- | --- |
-| 离线检查核心 | `npm run verify:core` | 格式、JS 编译警告、生成接口漂移，以及 JS、Wasm-GC 和 Native 单元测试失败。无需 npm 依赖和上游检出。 |
+| 离线检查核心 | `npm run verify:core` | 格式、JS 编译警告、生成接口漂移、公开接口缺少文档，以及 JS、Wasm-GC 和 Native 单元测试失败。无需 npm 依赖和上游检出。 |
 | 验证 JS 宿主 | `npm test` | JS 核心和构建后的桥接层是否一致，样本、交互与绘制断言是否通过。 |
 | 比较指定画面 | `npm run test:upstream` | 与官方 Canvas 在相同输入和时刻的像素差异。 |
 | 遍历所有样本 | `npm run test:corpus` | 导入、元数据、可选状态机和取帧异常。 |
 | 验证公开接口 | `npm run test:consumer` | 独立模块能否在三个后端运行 README 示例和外部调用方测试。 |
 
 `moon info` 会写入各包的 `pkg.generated.mbti`。[接口检查](../../tools/check-interfaces.mjs)以 Git 暂存区为基准，列出发生变化和新增的接口文件。先检查 `git diff -- '*.mbti'` 和 `git status --short`。预期的接口变化连同源码一起暂存，再重跑验证。意外导出的符号应在源码中修正。
+
+`moon doc` 把根包、播放器和 JS 桥接层的 API 文档生成到 `_build/doc/PerfectPan/rive/`。检查根据编译器输出定位缺少说明的公开类型、错误、函数和方法。用 `///` 注释说明调用者从签名看不出的行为，例如时间单位、坐标系、返回空值的条件或状态变化。
 
 ## 上游版本与素材
 

@@ -1,4 +1,6 @@
 ///|
+/// A snapshot of one player. Render `draws` in order. Layer indices align
+/// `clips`, `frames` and `rates`, with `-1` for no active clip.
 #derive(ToJson)
 pub struct Picture {
   draws : Array[Draw]
@@ -14,6 +16,8 @@ pub struct Picture {
 }
 
 ///|
+/// Playback state for one selected artboard. Create separate players from a movie
+/// for independent inputs, clocks, poses and event queues.
 pub struct Player {
   priv board : Board
   priv frame : Frame
@@ -904,6 +908,8 @@ pub fn Player::vm_get(self : Player, path : String) -> VmValue? {
 }
 
 ///|
+/// Write a finite number at a slash-separated property path. Call `advance(0.0)`
+/// to apply pending bindings without advancing time.
 pub fn Player::vm_set_number(
   self : Player,
   path : String,
@@ -913,6 +919,8 @@ pub fn Player::vm_set_number(
 }
 
 ///|
+/// Update a string binding at the given path. A direct text-run override still
+/// takes precedence when the frame is drawn.
 pub fn Player::vm_set_string(
   self : Player,
   path : String,
@@ -922,6 +930,8 @@ pub fn Player::vm_set_string(
 }
 
 ///|
+/// Write a boolean to a view-model property by path. Use `input` instead
+/// when addressing a state-machine input by index.
 pub fn Player::vm_set_boolean(
   self : Player,
   path : String,
@@ -931,6 +941,8 @@ pub fn Player::vm_set_boolean(
 }
 
 ///|
+/// Write a packed `0xAARRGGBB` color. Use the high byte for opacity, including
+/// when setting a fully opaque color.
 pub fn Player::vm_set_color(
   self : Player,
   path : String,
@@ -940,6 +952,8 @@ pub fn Player::vm_set_color(
 }
 
 ///|
+/// Select an enum value by zero-based index. A negative index or one outside a
+/// known definition raises an error.
 pub fn Player::vm_set_enum(
   self : Player,
   path : String,
@@ -949,6 +963,8 @@ pub fn Player::vm_set_enum(
 }
 
 ///|
+/// Select an enum member by exact name. Raises if the definition or member is
+/// missing, leaving the prior value intact.
 pub fn Player::vm_set_enum_name(
   self : Player,
   path : String,
@@ -1026,6 +1042,8 @@ pub fn Player::component_value(
 }
 
 ///|
+/// Read the evaluated property as a JSON scalar. Missing values and binary blobs
+/// return JSON null. Use `component_value` for the typed result.
 pub fn Player::component_prop_json(
   self : Player,
   name : String,

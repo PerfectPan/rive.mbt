@@ -30,6 +30,8 @@ fn empty_media() -> Media {
 }
 
 ///|
+/// An indexed texture mesh. Each triangle uses the same three indices into the
+/// position and texture-coordinate arrays.
 #derive(ToJson)
 pub struct MeshDraw {
   /// Deformed positions in the Image's space, or in artboard space when skinned.
@@ -43,6 +45,8 @@ pub struct MeshDraw {
 }
 
 ///|
+/// Image placement and sampling instructions. Resolve `asset` in the file-wide
+/// asset list and fetch the bytes separately from the frame.
 #derive(ToJson)
 pub struct ImageDraw {
   /// Index into the file's asset list.

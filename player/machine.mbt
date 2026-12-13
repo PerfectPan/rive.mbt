@@ -1,4 +1,6 @@
 ///|
+/// A numeric, boolean or trigger input. A nonempty `range` describes blend
+/// thresholds for controls and does not restrict numeric input.
 #derive(ToJson)
 pub struct InputInfo {
   name : String
@@ -52,6 +54,8 @@ priv struct Layer {
 }
 
 ///|
+/// A direct input action for pointer down, up or click on a target component.
+/// Other listener actions run inside the player.
 #derive(ToJson)
 pub struct Listener {
   target : Int32

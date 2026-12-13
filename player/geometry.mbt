@@ -207,6 +207,8 @@ fn Frame::vertices(
 }
 
 ///|
+/// Affine transform in Canvas order. A point `(u, v)` maps to `(a*u + c*v + x,
+/// b*u + d*v + y)`.
 #derive(ToJson)
 pub struct Matrix {
   a : Double

@@ -15,6 +15,8 @@ const MAX_SETTLE_PASSES : Int32 = 8
 const MAX_LOOP_CALLBACK_WRAPS : Int32 = 64
 
 ///|
+/// A sampled event payload field. Use `kind` to select `number`, `boolean` or
+/// `text` (for a string).
 #derive(ToJson)
 pub struct EventProperty {
   name : String
@@ -25,6 +27,8 @@ pub struct EventProperty {
 }
 
 ///|
+/// An event declared on an artboard. Use the reported event for the values in
+/// effect when the event fires.
 #derive(ToJson)
 pub struct EventInfo {
   id : Int32
@@ -36,6 +40,8 @@ pub struct EventInfo {
 }
 
 ///|
+/// An event instance with its source path and evaluated properties. The host
+/// decides whether to act on a link or an audio request.
 #derive(ToJson)
 pub struct ReportedEvent {
   id : Int32

@@ -7,6 +7,8 @@ const MAX_VM_DEPTH : Int32 = 16
 const MAX_VM_INSTANCES : Int32 = 512
 
 ///|
+/// A property declaration. Enum names are in index order. For a nested model,
+/// `ref_view_model` identifies its definition in the file.
 #derive(ToJson)
 pub struct ViewModelPropInfo {
   name : String
@@ -16,6 +18,8 @@ pub struct ViewModelPropInfo {
 }
 
 ///|
+/// The properties and named instances declared by a model. Read current property
+/// values from a player bound to an instance.
 #derive(ToJson)
 pub struct ViewModelInfo {
   name : String
@@ -24,6 +28,8 @@ pub struct ViewModelInfo {
 }
 
 ///|
+/// A snapshot tagged by `kind`. For enums, read the index and resolved name. For
+/// triggers, compare counts to observe new pulses.
 #derive(ToJson)
 pub struct VmValue {
   kind : String
@@ -37,6 +43,8 @@ pub struct VmValue {
 }
 
 ///|
+/// One property of the requested instance. Join the instance path and `name` with
+/// a slash to address the property from the root.
 #derive(ToJson)
 pub struct VmPropertyEntry {
   name : String

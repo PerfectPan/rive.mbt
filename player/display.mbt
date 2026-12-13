@@ -1,4 +1,6 @@
 ///|
+/// A packed ARGB color at a normalized position from zero to one. A solid paint
+/// uses one stop at zero.
 #derive(ToJson)
 pub struct Stop {
   offset : Double
@@ -6,6 +8,8 @@ pub struct Stop {
 }
 
 ///|
+/// A fill or stroke for a draw. Use the draw's outline when `paths` is absent. A
+/// present but empty array paints no paths.
 #derive(ToJson)
 pub struct Paint {
   /// Zero denotes a fill. A visible stroke always has a positive width.
@@ -25,6 +29,8 @@ pub struct Paint {
 }
 
 ///|
+/// A mask in artboard space. Apply it before the draw transform, using the
+/// specified fill rule for its contours.
 #derive(ToJson)
 pub struct ClipPath {
   paths : Array[Contour]
@@ -32,6 +38,8 @@ pub struct ClipPath {
 }
 
 ///|
+/// One entry in paint order. Root components retain their local ID. Nested draws
+/// use `-1` to avoid collisions with root hit targets.
 #derive(ToJson)
 pub struct Draw {
   masks : Array[ClipPath]
@@ -45,6 +53,8 @@ pub struct Draw {
 }
 
 ///|
+/// Joint and tip in root artboard coordinates after constraints and nested
+/// transforms. Draw an overlay from `(x, y)` to `(tip_x, tip_y)`.
 #derive(ToJson)
 pub struct Bone {
   x : Double

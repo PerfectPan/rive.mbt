@@ -8,6 +8,8 @@ priv struct BlendSource {
 }
 
 ///|
+/// One sampled source in a state-machine layer. Direct blends apply weights in
+/// order and need not sum to one.
 #derive(ToJson)
 pub struct Contribution {
   layer : Int32
