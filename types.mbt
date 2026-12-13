@@ -83,6 +83,61 @@ pub(all) struct RivFile {
 }
 
 ///|
+/// Keyframe interpolation mode (`InterpolatingKeyFrameBase::interpolationType`).
+/// Official Rive wire values: 0 = hold, 1 = linear, 2 = cubic, 3 = elastic.
+#derive(Eq, Debug)
+pub(all) enum Interpolation {
+  Hold
+  Linear
+  Cubic
+  Elastic
+}
+
+///|
+/// Resolved keyframe interpolator curve referenced by `interpolatorId`.
+#derive(Eq, Debug)
+pub(all) enum Interpolator {
+  CubicEase(x1~ : Double, y1~ : Double, x2~ : Double, y2~ : Double)
+  CubicValue(x1~ : Double, y1~ : Double, x2~ : Double, y2~ : Double)
+  Elastic(easing~ : Int32, amplitude~ : Double, period~ : Double)
+}
+
+///|
+/// A single keyframe on a property animation track.
+#derive(Eq, Debug)
+pub(all) struct Key {
+  frame : Int32
+  value : RivValue
+  interpolation : Interpolation
+  interpolator : Interpolator?
+}
+
+///|
+/// Keyframes targeting one property of one artboard component.
+#derive(Eq, Debug)
+pub(all) struct Track {
+  target : Int32
+  property : Int32
+  keys : Array[Key]
+}
+
+///|
+/// A decoded linear animation timeline bound to a zero-based artboard index.
+#derive(Eq, Debug)
+pub(all) struct Clip {
+  artboard : Int32
+  name : String
+  fps : Int32
+  duration : Int32
+  loop_mode : Int32
+  speed : Double
+  start_frame : Int32
+  end_frame : Int32
+  quantize : Bool
+  tracks : Array[Track]
+}
+
+///|
 /// Human-readable type name for a decoded object.
 pub fn RivObject::name(self : RivObject) -> String {
   type_name(self.kind)
@@ -98,4 +153,25 @@ pub fn RivObject::get(self : RivObject, key : Int32) -> RivValue? {
 /// Concise one-line summary of a decoded `.riv` file for inspection.
 pub fn RivFile::summary(self : RivFile) -> String {
   "RIVE \{self.major}.\{self.minor} (file_id=\{self.file_id}, toc=\{self.toc.length()}, objects=\{self.objects.length()})"
+}
+
+///|
+/// Construct a `Key` with optional interpolation metadata (defaults to `Hold`).
+pub fn Key::new(
+  frame : Int32,
+  value : RivValue,
+  interpolation~ : Interpolation = Hold,
+  interpolator~ : Interpolator? = None,
+) -> Key {
+  { frame, value, interpolation, interpolator, }
+}
+
+///|
+/// Duration of the active work area in seconds before any speed multiplier.
+pub fn Clip::duration_seconds(self : Clip) -> Double {
+  if self.fps <= 0 {
+    0.0
+  } else {
+    (self.end_frame - self.start_frame).to_double() / self.fps.to_double()
+  }
 }

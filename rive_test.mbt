@@ -114,6 +114,34 @@ fn expect_decode_err(data : Bytes) -> @rive.DecodeError raise {
 }
 
 ///|
+fn assert_close(
+  actual : Double,
+  expected : Double,
+  tol~ : Double = 1.0e-5,
+) -> Unit raise {
+  let diff = (actual - expected).abs()
+  if diff > tol {
+    fail("expected \{expected} (+/- \{tol}), got \{actual} (diff=\{diff})")
+  }
+}
+
+///|
+fn expect_float(v : @rive.RivValue?) -> Double raise {
+  match v {
+    Some(Float32(x)) => x
+    _ => fail("expected Some(Float32(_)), got \{@debug.to_string(v)}")
+  }
+}
+
+///|
+fn expect_color(v : @rive.RivValue?) -> UInt32 raise {
+  match v {
+    Some(Color(c)) => c
+    _ => fail("expected Some(Color(_)), got \{@debug.to_string(v)}")
+  }
+}
+
+///|
 test "varuint boundary values and 64-bit file_id" {
   let cases : Array[UInt64] = [
     0UL, 1UL, 127UL, 128UL, 16383UL, 16384UL, 0xFFFF_FFFFUL, 0x1_0000_0000UL, 0xFFFF_FFFF_FFFF_FFFFUL,
@@ -352,4 +380,394 @@ test "ToC 8-bit-per-u32 packing, high 24 bits ignored, and unknown object preser
   assert_true(obj.get(k3) == Some(Color(0xFF11_2233U)))
   assert_true(obj.get(k4) == Some(Float32(-12.25)))
   assert_true(obj.get(k5) == Some(Blob(b"\xFF\x00\xFE")))
+}
+
+///|
+test "decode all schema value kinds and multi-artboard animations with interpolators" {
+  let b = BinBuilder::new()
+  b.write_header(7, 0, 777UL, [])
+
+  // Backboard (kind 23)
+  b.write_varuint(23)
+  b.write_varuint(0)
+
+  // --- Artboard 0 ---
+  // slot 0: Artboard (kind 1)
+  b.write_varuint(1)
+  b.write_varuint(4) // Component.name (string)
+  b.write_string("BoardA")
+  b.write_varuint(0)
+
+  // slot 1: Node (kind 2)
+  b.write_varuint(2)
+  b.write_varuint(13) // x (f32)
+  b.write_f32_le(10.0)
+  b.write_varuint(0)
+
+  // DataBind (kind 446) MUST NOT increment artboard component slot!
+  b.write_varuint(446)
+  b.write_varuint(0)
+
+  // slot 2: CubicEaseInterpolator (kind 28)
+  b.write_varuint(28)
+  b.write_varuint(63) // x1
+  b.write_f32_le(0.25)
+  b.write_varuint(64) // y1
+  b.write_f32_le(0.1)
+  b.write_varuint(65) // x2
+  b.write_f32_le(0.25)
+  b.write_varuint(66) // y2
+  b.write_f32_le(1.0)
+  b.write_varuint(0)
+
+  // slot 3: CubicValueInterpolator (kind 138)
+  b.write_varuint(138)
+  b.write_varuint(63)
+  b.write_f32_le(0.3)
+  b.write_varuint(64)
+  b.write_f32_le(20.0)
+  b.write_varuint(65)
+  b.write_f32_le(0.7)
+  b.write_varuint(66)
+  b.write_f32_le(80.0)
+  b.write_varuint(0)
+
+  // LinearAnimation 0 on Artboard 0 (tests multi-byte UTF-8 name, bool Flag, explicit values)
+  b.write_varuint(31)
+  b.write_varuint(55) // name
+  b.write_string("移动Move")
+  b.write_varuint(56) // fps
+  b.write_varuint(30)
+  b.write_varuint(57) // duration
+  b.write_varuint(60)
+  b.write_varuint(59) // loop
+  b.write_varuint(1)
+  b.write_varuint(62) // enableWorkArea (bool -> Flag)
+  b.write_byte(1)
+  b.write_varuint(0)
+
+  // KeyedObject target=1
+  b.write_varuint(25)
+  b.write_varuint(51)
+  b.write_varuint(1)
+  b.write_varuint(0)
+
+  // KeyedProperty prop=13 (x)
+  b.write_varuint(26)
+  b.write_varuint(53)
+  b.write_varuint(13)
+  b.write_varuint(0)
+
+  // Out-of-order keyframes to verify stable sorting: frame 30 before frame 0
+  // KeyFrameDouble at frame 30 (value=100.0, linear)
+  b.write_varuint(30)
+  b.write_varuint(67)
+  b.write_varuint(30)
+  b.write_varuint(68)
+  b.write_varuint(1)
+  b.write_varuint(70)
+  b.write_f32_le(100.0)
+  b.write_varuint(0)
+
+  // KeyFrameDouble at frame 0 (omitted frame=0 & value=0.0 defaults; cubic referencing slot 2)
+  b.write_varuint(30)
+  b.write_varuint(68)
+  b.write_varuint(2) // cubic
+  b.write_varuint(69)
+  b.write_varuint(2) // slot 2 = CubicEaseInterpolator
+  b.write_varuint(0)
+
+  // KeyFrameDouble at frame 60 (value=200.0)
+  b.write_varuint(30)
+  b.write_varuint(67)
+  b.write_varuint(60)
+  b.write_varuint(70)
+  b.write_f32_le(200.0)
+  b.write_varuint(0)
+
+  // StateMachine (kind 53) closes the active LinearAnimation context
+  b.write_varuint(53)
+  b.write_varuint(55)
+  b.write_string("SM")
+  b.write_varuint(0)
+  // Stray KeyedObject after StateMachine must NOT attach to the previous clip
+  b.write_varuint(25)
+  b.write_varuint(51)
+  b.write_varuint(99)
+  b.write_varuint(0)
+
+  // --- Artboard 1 ---
+  // slot 0: Artboard 1
+  b.write_varuint(1)
+  b.write_varuint(4)
+  b.write_string("BoardB")
+  b.write_varuint(0)
+
+  // LinearAnimation on Artboard 1 (omitted fps/duration/loop -> defaults 60/60/0)
+  b.write_varuint(31)
+  b.write_varuint(55)
+  b.write_string("Tint")
+  b.write_varuint(0)
+
+  // KeyedObject target=0 (default omitted)
+  b.write_varuint(25)
+  b.write_varuint(0)
+
+  // KeyedProperty prop=37 (SolidColor.colorValue)
+  b.write_varuint(26)
+  b.write_varuint(53)
+  b.write_varuint(37)
+  b.write_varuint(0)
+
+  // KeyFrameColor at frame 0 -> red, linear
+  b.write_varuint(37)
+  b.write_varuint(68)
+  b.write_varuint(1)
+  b.write_varuint(88)
+  b.write_u32_le(0xFFFF_0000U)
+  b.write_varuint(0)
+
+  // KeyFrameColor at frame 10 -> blue
+  b.write_varuint(37)
+  b.write_varuint(67)
+  b.write_varuint(10)
+  b.write_varuint(88)
+  b.write_u32_le(0xFF00_00FFU)
+  b.write_varuint(0)
+
+  // FileAssetContents (bytes property 212 has field_kind == 5)
+  b.write_varuint(106)
+  b.write_varuint(212)
+  b.write_varuint(4)
+  b.write_bytes(b"\x89PNG")
+  b.write_varuint(0)
+
+  let file = @rive.decode(b.to_bytes())
+  assert_eq(file.summary(), "RIVE 7.0 (file_id=777, toc=0, objects=21)")
+  assert_eq(file.objects[1].name(), "Artboard")
+  assert_true(file.objects[6].get(62) == Some(Flag(true)))
+  assert_true(file.objects[20].get(212) == Some(Blob(b"\x89PNG")))
+
+  let clips = @rive.animations(file)
+  assert_eq(clips.length(), 2)
+
+  // Clip 0 belongs to artboard 0
+  let c0 = clips[0]
+  assert_eq(c0.artboard, 0)
+  assert_eq(c0.name, "移动Move")
+  assert_eq(c0.fps, 30)
+  assert_eq(c0.duration, 60)
+  assert_eq(c0.loop_mode, 1)
+  assert_close(c0.duration_seconds(), 2.0)
+  assert_eq(c0.tracks.length(), 1)
+  let t0 = c0.tracks[0]
+  assert_eq(t0.target, 1)
+  assert_eq(t0.property, 13)
+  assert_eq(t0.keys.length(), 3)
+  assert_eq(t0.keys[0].frame, 0)
+  assert_eq(t0.keys[1].frame, 30)
+  assert_eq(t0.keys[2].frame, 60)
+  assert_true(t0.keys[0].interpolation == Cubic)
+  match t0.keys[0].interpolator {
+    Some(CubicEase(x1~, y1~, x2~, y2~)) => {
+      assert_close(x1, 0.25)
+      assert_close(y1, 0.1)
+      assert_close(x2, 0.25)
+      assert_close(y2, 1.0)
+    }
+    other =>
+      fail(
+        "expected Some(CubicEase(0.25, 0.1, 0.25, 1.0)), got \{@debug.to_string(other)}",
+      )
+  }
+  // Sample midpoint of cubic segment [0, 30] and linear segment [30, 60]
+  let mid_cubic = expect_float(@rive.sample(t0, 15.0))
+  assert_true(mid_cubic > 50.0 && mid_cubic < 100.0)
+  assert_close(expect_float(@rive.sample(t0, 45.0)), 150.0)
+
+  // Clip 1 belongs to artboard 1 with default fps=60, duration=60, loop=0
+  let c1 = clips[1]
+  assert_eq(c1.artboard, 1)
+  assert_eq(c1.name, "Tint")
+  assert_eq(c1.fps, 60)
+  assert_eq(c1.duration, 60)
+  assert_eq(c1.loop_mode, 0)
+  assert_eq(c1.tracks.length(), 1)
+  let t1 = c1.tracks[0]
+  assert_eq(t1.target, 0)
+  assert_eq(t1.property, 37)
+  // Color midpoint between 0xFFFF0000 and 0xFF0000FF: R=128 (0x80), B=128 (0x80)
+  assert_eq(expect_color(@rive.sample(t1, 5.0)), 0xFF80_0080U)
+}
+
+///|
+test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, discrete" {
+  // Empty track & NaN
+  let empty : @rive.Track = { target: 0, property: 13, keys: [], }
+  assert_true(@rive.sample(empty, 0.0) == None)
+
+  // Single keyframe clamps everywhere except NaN
+  let single : @rive.Track = {
+    target: 0,
+    property: 13,
+    keys: [@rive.Key::new(10, Float32(42.0))],
+  }
+  assert_true(@rive.sample(single, -5.0) == Some(Float32(42.0)))
+  assert_true(@rive.sample(single, 10.0) == Some(Float32(42.0)))
+  assert_true(@rive.sample(single, 99.0) == Some(Float32(42.0)))
+  assert_true(@rive.sample(single, 0.0 / 0.0) == None)
+
+  // Multi-segment: [10..20] Hold, [20..40] Linear, [40..60] CubicEase default
+  let multi : @rive.Track = {
+    target: 1,
+    property: 13,
+    keys: [
+      @rive.Key::new(10, Float32(10.0), interpolation=Hold),
+      @rive.Key::new(20, Float32(50.0), interpolation=Linear),
+      @rive.Key::new(
+        40,
+        Float32(90.0),
+        interpolation=Cubic,
+        interpolator=Some(CubicEase(x1=0.42, y1=0.0, x2=0.58, y2=1.0)),
+      ),
+      @rive.Key::new(60, Float32(190.0), interpolation=Hold),
+    ],
+  }
+  // Clamping before first and after last
+  assert_close(expect_float(@rive.sample(multi, 0.0)), 10.0)
+  assert_close(expect_float(@rive.sample(multi, 10.0)), 10.0)
+  // Hold segment stays at 10.0 up to just before 20.0, then steps at 20.0
+  assert_close(expect_float(@rive.sample(multi, 19.999)), 10.0)
+  assert_close(expect_float(@rive.sample(multi, 20.0)), 50.0)
+  // Linear segment [20..40]: 25% -> 60, 50% -> 70, 75% -> 80
+  assert_close(expect_float(@rive.sample(multi, 25.0)), 60.0)
+  assert_close(expect_float(@rive.sample(multi, 30.0)), 70.0)
+  assert_close(expect_float(@rive.sample(multi, 35.0)), 80.0)
+  assert_close(expect_float(@rive.sample(multi, 40.0)), 90.0)
+  // Symmetric ease-in-out on [40..60]: midpoint = 140, slower near ends
+  assert_close(expect_float(@rive.sample(multi, 50.0)), 140.0, tol=1.0e-4)
+  let q1 = expect_float(@rive.sample(multi, 45.0))
+  let q3 = expect_float(@rive.sample(multi, 55.0))
+  assert_true(q1 > 90.0 && q1 < 115.0)
+  assert_true(q3 > 165.0 && q3 < 190.0)
+  assert_close(q1 - 90.0 + (q3 - 90.0), 100.0, tol=1.0e-3)
+  assert_close(expect_float(@rive.sample(multi, 60.0)), 190.0)
+  assert_close(expect_float(@rive.sample(multi, 120.0)), 190.0)
+
+  // Flat-slope cubic triggers binary subdivision fallback without NaN
+  let flat_cubic : @rive.Track = {
+    target: 0,
+    property: 13,
+    keys: [
+      @rive.Key::new(
+        0,
+        Float32(0.0),
+        interpolation=Cubic,
+        interpolator=Some(CubicEase(x1=0.0, y1=0.0, x2=0.0, y2=1.0)),
+      ),
+      @rive.Key::new(10, Float32(100.0)),
+    ],
+  }
+  let v_flat = expect_float(@rive.sample(flat_cubic, 5.0))
+  assert_true(!v_flat.is_nan() && v_flat > 50.0 && v_flat <= 100.0)
+
+  // CubicValue uses absolute y1/y2 control points directly in value space
+  let cubic_val : @rive.Track = {
+    target: 0,
+    property: 13,
+    keys: [
+      @rive.Key::new(
+        0,
+        Float32(0.0),
+        interpolation=Cubic,
+        interpolator=Some(
+          CubicValue(x1=0.333333, y1=100.0, x2=0.666667, y2=100.0),
+        ),
+      ),
+      @rive.Key::new(10, Float32(0.0)),
+    ],
+  }
+  // B(0.5) = 0 + 3*0.25*0.5*100 + 3*0.25*0.5*100 + 0 = 75.0
+  assert_close(expect_float(@rive.sample(cubic_val, 5.0)), 75.0, tol=1.0e-3)
+
+  // Color overshoot from cubic y > 1.0 clamps channels cleanly to [0, 255]
+  let overshoot_color : @rive.Track = {
+    target: 0,
+    property: 37,
+    keys: [
+      @rive.Key::new(
+        0,
+        Color(0xFF00_8000U),
+        interpolation=Cubic,
+        interpolator=Some(CubicEase(x1=0.3, y1=-1.0, x2=0.7, y2=2.0)),
+      ),
+      @rive.Key::new(10, Color(0xFFFF_FFFFU)),
+    ],
+  }
+  let c_late = expect_color(@rive.sample(overshoot_color, 8.0))
+  assert_eq((c_late >> 24) & 0xFFU, 0xFFU)
+  assert_eq((c_late >> 8) & 0xFFU, 0xFFU)
+
+  // Elastic interpolator: easeOut (period=0 fallback), easeIn, easeInOut, amplitude < 1
+  let elastic_out : @rive.Track = {
+    target: 0,
+    property: 13,
+    keys: [
+      @rive.Key::new(
+        0,
+        Float32(0.0),
+        interpolation=Elastic,
+        interpolator=Some(Elastic(easing=1, amplitude=1.0, period=0.0)),
+      ),
+      @rive.Key::new(10, Float32(100.0)),
+    ],
+  }
+  let e_mid = expect_float(@rive.sample(elastic_out, 5.0))
+  assert_true(!e_mid.is_nan())
+
+  let elastic_in_out : @rive.Track = {
+    target: 0,
+    property: 13,
+    keys: [
+      @rive.Key::new(
+        0,
+        Float32(0.0),
+        interpolation=Elastic,
+        interpolator=Some(Elastic(easing=2, amplitude=0.5, period=0.4)),
+      ),
+      @rive.Key::new(10, Float32(100.0)),
+    ],
+  }
+  let e_q1 = expect_float(@rive.sample(elastic_in_out, 2.5))
+  let e_q3 = expect_float(@rive.sample(elastic_in_out, 7.5))
+  assert_true(!e_q1.is_nan() && !e_q3.is_nan())
+
+  // ±Infinity clamp cleanly to first/last keyframes
+  assert_close(expect_float(@rive.sample(multi, -1.0 / 0.0)), 10.0)
+  assert_close(expect_float(@rive.sample(multi, 1.0 / 0.0)), 190.0)
+
+  // Discrete value (Flag) holds even if interpolation is Linear
+  let discrete : @rive.Track = {
+    target: 0,
+    property: 62,
+    keys: [
+      @rive.Key::new(0, Flag(false), interpolation=Linear),
+      @rive.Key::new(10, Flag(true)),
+    ],
+  }
+  assert_true(@rive.sample(discrete, 5.0) == Some(Flag(false)))
+  assert_true(@rive.sample(discrete, 10.0) == Some(Flag(true)))
+
+  // Duplicate-frame keyframes: segment (10, 20) interpolates from the LAST key at frame 10
+  let dup_frames : @rive.Track = {
+    target: 0,
+    property: 13,
+    keys: [
+      @rive.Key::new(0, Float32(0.0), interpolation=Linear),
+      @rive.Key::new(10, Float32(10.0), interpolation=Hold),
+      @rive.Key::new(10, Float32(100.0), interpolation=Linear),
+      @rive.Key::new(20, Float32(200.0)),
+    ],
+  }
+  assert_close(expect_float(@rive.sample(dup_frames, 15.0)), 150.0)
 }

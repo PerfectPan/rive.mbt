@@ -82,3 +82,21 @@ test "defensive caps reject excessive ToC entries, objects, and properties" {
   let ok_prop = decode_bounded(bytes_prop, 10, 10, 6)
   assert_eq(ok_prop.objects.length(), 1)
 }
+
+///|
+test "stable O(n log n) sort preserves equal-frame order on large reversed input" {
+  let keys : Array[Key] = []
+  for i = 500; i >= 1; i = i - 1 {
+    keys.push(Key::new(i, Float32(i.to_double())))
+  }
+  keys.push(Key::new(50, Float32(5001.0)))
+  keys.push(Key::new(50, Float32(5002.0)))
+  sort_keys_by_frame(keys)
+  assert_eq(keys.length(), 502)
+  assert_eq(keys[0].frame, 1)
+  assert_eq(keys[501].frame, 500)
+  // Original relative order for equal frame 50 is preserved: 50.0, 5001.0, 5002.0
+  assert_true(keys[49].value == Float32(50.0))
+  assert_true(keys[50].value == Float32(5001.0))
+  assert_true(keys[51].value == Float32(5002.0))
+}

@@ -6,9 +6,13 @@ import {
 }
 
 // Values
+pub fn animations(RivFile) -> Array[Clip]
+
 pub fn decode(Bytes) -> RivFile raise DecodeError
 
 pub fn property_name(Int32) -> String
+
+pub fn sample(Track, Double) -> RivValue?
 
 pub fn type_name(Int32) -> String
 
@@ -27,6 +31,45 @@ pub suberror DecodeError {
 pub impl Show for DecodeError
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Clip {
+  artboard : Int32
+  name : String
+  fps : Int32
+  duration : Int32
+  loop_mode : Int32
+  speed : Double
+  start_frame : Int32
+  end_frame : Int32
+  quantize : Bool
+  tracks : Array[Track]
+}
+pub fn Clip::duration_seconds(Self) -> Double
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Interpolation {
+  Hold
+  Linear
+  Cubic
+  Elastic
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Interpolator {
+  CubicEase(x1~ : Double, y1~ : Double, x2~ : Double, y2~ : Double)
+  CubicValue(x1~ : Double, y1~ : Double, x2~ : Double, y2~ : Double)
+  Elastic(easing~ : Int32, amplitude~ : Double, period~ : Double)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Key {
+  frame : Int32
+  value : RivValue
+  interpolation : Interpolation
+  interpolator : Interpolator?
+}
+pub fn Key::new(Int32, RivValue, interpolation? : Interpolation, interpolator? : Interpolator?) -> Self
+
 #derive(Eq, @debug.Debug)
 pub(all) struct RivFile {
   major : Int32
@@ -53,6 +96,13 @@ pub(all) enum RivValue {
   Color(UInt32)
   Blob(Bytes)
   Flag(Bool)
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Track {
+  target : Int32
+  property : Int32
+  keys : Array[Key]
 }
 
 // Type aliases
