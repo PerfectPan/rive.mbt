@@ -2,7 +2,7 @@
 
 ## Development Setup
 
-Use MoonBit 1.0.0-rc2, Node.js 20 or later, Git, and a C compiler. The [CI workflow](.github/workflows/ci.yml) pins the Linux toolchain.
+Use MoonBit `1.0.0-rc2+ca74ebe6d`, Node.js 20 or later, Git, and a C compiler. The full suite also needs Python 3.9 or later for the wire dictionary. The [CI workflow](.github/workflows/ci.yml) pins the Linux toolchain.
 
 ```sh
 npm ci --ignore-scripts
@@ -31,7 +31,7 @@ During initial development the maintainer lands focused, signed commits directly
 
 ## Required Checks
 
-Run `npm run verify` before pushing. It checks MoonBit formatting, builds the JS host, runs the tests on JS, Wasm-GC and Native, compares selected frames against the official renderer, and scans the pinned corpus. Use `moon info` to regenerate interface files and inspect the diff after changing the public API.
+Use `npm run verify:core` for an offline iteration on the MoonBit packages. Run `npm run verify` before pushing. It includes the core checks, generated dictionary, JS host, downstream workspace and upstream comparisons. See [verification](docs/development/verification.md) for focused checks and how to read their results.
 
 Install the `PerfectPan/gh-repo-checks` GitHub CLI extension to run `gh repo-checks repository`. The local pre-commit hook checks the staged diff. For a pull request, use `gh repo-checks pr-title` and `gh repo-checks pr-body` to validate the title and description.
 
@@ -142,7 +142,7 @@ Install local hooks after cloning or creating a repository from this template:
 ./scripts/install-git-hooks.sh
 ```
 
-The pre-commit hook runs `git diff --cached --check` and `gh repo-checks repository --staged` before a commit is created; without the extension it warns and skips the repository check. Hooks are a local guardrail; CI and branch protection remain the authoritative enforcement because hooks can be missing or bypassed.
+The [pre-commit hook](.githooks/pre-commit) checks whitespace and repository hygiene on the staged changes. If the extension is missing, the hook warns and skips the repository check. Staging MoonBit code or manifests also triggers a JS type check of the working tree. It leaves generated interfaces untouched. Run the full suite separately before pushing.
 
 If `core.hooksPath` is already set to another path, `scripts/install-git-hooks.sh` fails instead of overwriting it. Re-run with `--force` only after confirming the existing hooks can be replaced or moved into `.githooks`.
 

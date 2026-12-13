@@ -48,7 +48,7 @@ fn tune(data : Bytes) -> @player.Picture raise {
 npm run verify
 ```
 
-需要 Git 和本地 C 编译器。首次运行会在仓库外获取固定版本的 [Rive 参考实现](https://github.com/rive-app/rive-runtime/tree/d3a30b84d72cb40da768504f835a9514f287bc18)。也可运行 `git submodule update --init --depth 1 vendor/rive-runtime`，或通过 `RIVE_RUNTIME_DIR` 指定相同版本的检出。后续测试可离线复跑。
+完整验证需要 Git 检出、本地 C 编译器和 Python 3.9 或更高版本。首次运行会在仓库外获取固定版本的 [Rive 参考实现](https://github.com/rive-app/rive-runtime/tree/d3a30b84d72cb40da768504f835a9514f287bc18)。也可以[复用本地检出](docs/development/verification.md#上游版本与素材)。只想检查 MoonBit 核心时可运行 `npm run verify:core`，无需下载上游样本或安装 npm 依赖。
 
 - **导入测试**按官方 C++ 的结果核对 641 份文件，其中 640 份应载入，1 份应拒绝。还会比较画板名称、尺寸以及时间线和状态机名单。
 - **行为测试**在 JS、Wasm-GC 和 Native 上验证核心和独立调用方。另有 JS 宿主检查遍历每个有效画板、每条时间线和每个已支持的状态机，单列仍不支持的功能。

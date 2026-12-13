@@ -30,3 +30,6 @@ if (managed && !existsSync(checkout)) {
 }
 const files = inspectCheckout(checkout);
 console.log("Rive", revision, "·", files.size, "verified fixture entries ·", checkout);
+if (process.argv.includes("--check-schema")) {
+  execFileSync("python3", ["tools/generate_schema.py", "--check", checkout], { stdio: "inherit" });
+}

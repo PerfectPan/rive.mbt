@@ -1,6 +1,16 @@
 # 兼容性验证
 
-在仓库根目录执行 `npm ci --ignore-scripts` 和 `npm run verify`。需要 Git、Node.js、MoonBit 和本地 C 编译器。首次运行会获取[上游项目](https://github.com/rive-app/rive-runtime)，后续使用同一份检出。构建离线页面仅需 `npm run build`，不需要下载测试文件。
+在 Git 检出根目录操作。工具版本和安装步骤见[贡献指南](../../CONTRIBUTING.md#development-setup)。先按改动选一项检查，交付前运行 `npm run verify`。
+
+| 目标 | 命令 | 能发现的问题 |
+| --- | --- | --- |
+| 离线检查核心 | `npm run verify:core` | 格式、JS 编译警告、生成接口漂移，以及 JS、Wasm-GC 和 Native 单元测试失败。无需 npm 依赖和上游检出。 |
+| 验证 JS 宿主 | `npm test` | JS 核心和构建后的桥接层是否一致，样本、交互与绘制断言是否通过。 |
+| 比较指定画面 | `npm run test:upstream` | 与官方 Canvas 在相同输入和时刻的像素差异。 |
+| 遍历所有样本 | `npm run test:corpus` | 导入、元数据、可选状态机和取帧异常。 |
+| 验证公开接口 | `npm run test:consumer` | 独立模块能否在三个后端运行 README 示例和外部调用方测试。 |
+
+`moon info` 会写入各包的 `pkg.generated.mbti`。[接口检查](../../tools/check-interfaces.mjs)以 Git 暂存区为基准，列出发生变化和新增的接口文件。先检查 `git diff -- '*.mbti'` 和 `git status --short`。预期的接口变化连同源码一起暂存，再重跑验证。意外导出的符号应在源码中修正。
 
 ## 上游版本与素材
 
@@ -10,7 +20,15 @@
 git submodule update --init --depth 1 vendor/rive-runtime
 ```
 
-测试验证 Git 提交、`tests` 目录树和每个输入的 Git blob。升级上游时，同步更新子模块指针、快照版本、[类型字典生成器](../../tools/generate_schema.py)和参考结果。不要把下载的文件加入父仓库。
+测试验证 Git 提交、`tests` 目录树和每个输入的 Git blob。下载的文件保留在独立检出中。升级时先核对并暂存子模块指针，同步更新快照中的提交和测试目录树、[对照文件摘要](../../test/upstream-hashes.json)、[原生导入基准](#重新生成基准)和[第三方声明](../../THIRD_PARTY_NOTICES.md)。
+
+`npm run fixtures -- --check-schema` 会从同一份检出的 C++ 头文件重新计算[属性字典](../../schema.mbt)，逐字节比较且不写回。若提交与暂存的子模块指针不一致，或生成头文件有本地修改，[生成器](../../tools/generate_schema.py)会停止。确认版本和字段变化后，用实际的上游路径替换下方示例路径。
+
+```sh
+python3 tools/generate_schema.py /work/rive-runtime
+git diff -- schema.mbt
+npm run fixtures -- --check-schema
+```
 
 ## 原生导入基准
 
@@ -41,13 +59,15 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 ## 验收范围
 
-- `npm test` 检查固定输入和参考端，运行 JS 目标的 MoonBit 测试、离线构建和 Node 集成测试。[行为用例](../../test/official.test.mjs)按上游断言检查时钟、骨骼、事件、绘制、布局和数据绑定。修改行为时先复现失败，再验证修复及相邻的无效输入。
-- `npm run test:corpus` 逐个核对导入结果，比较整个目录的元数据摘要。它为每个有效画板测试默认选择、每条时间线和每个可用状态机，分别检查初始读取、推进 0 秒与推进 0.123 秒。画板有时间线时，默认选择和显式选第一条时间线可能得到同一画面。帧数统计取帧次数。暂不支持的状态机会单独计数，并验证选择它们会返回错误。文件中的脚本不执行。
-- `npm run test:upstream` 对照[官方 Canvas 和测试场景](../../tools/check-upstream.mjs)。检查每个样本帧的 RGBA 通道平均绝对误差，以及任一通道差值超过 8 的像素比例。测试要求参考画面有可见像素。几何、事件或文本断言通过不能代替图像对照。
-- `npm run test:consumer` 在临时目录创建一个独立的 MoonBit 模块，使用 `moon.work` 引用当前检出。它在三种后端通过公开接口运行[调用方测试](../../test/consumer_test.mbt)，覆盖真实指针坐标、嵌套布局、混合权重、IK 端点及损坏文件。外部输入只注入临时目录，退出时删除。
-- `npm run verify` 组合上述检查并增加格式、Wasm-GC 和 Native 测试。浏览器交互仍需在构建后的 `index.html` 中验证。
+[全量扫描](../../tools/check-corpus.mjs)对每个有效画板分别运行默认选择、每条时间线和每个可用状态机。每次选择后读取初始画面，再推进 0 秒和 0.123 秒。默认选择和显式选择第一条时间线可能得到相同画面，报告中的 `frames` 统计取帧次数。脚本样本只验证载入与宿主取帧，文件内的脚本不会执行。
 
-`_build/reports/corpus.json` 记录每份文件的状态和警告。没有首帧绘制命令可能源于空白画板、非视觉测试或功能缺失。排查元数据差异时，对比同目录下的 `native-*.json` 与 `moonbit-*.json`。
+`_build/reports/corpus.json` 按文件保留状态和警告。没有首帧绘制命令可能源于空白画板、非视觉测试或功能缺失。若元数据摘要有差异，可[生成原生明细](#重新生成基准)后对比同目录下的 `native-*.json` 与 `moonbit-*.json`。
+
+[固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
+
+[外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，按 `README.mbt.md` 加载[根 README](../../README.md#在-moonbit-中使用) 中标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune`，还会检查指针交互、嵌套布局、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
+
+浏览器交互需要手动验证。修改预览时，双击新构建的 `index.html`，在断网状态下播放示例，暂停后拖动进度条，编辑绑定并检查画面。再拖入一个损坏文件，确认出现提示且原画面仍能播放。报告实际测试的浏览器和交互。
 
 ## 处理回归
 

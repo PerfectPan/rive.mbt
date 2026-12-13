@@ -14,3 +14,7 @@ else
   printf 'pre-commit: gh repo-checks is not installed; skipping repository checks\n' >&2
   printf 'pre-commit: install it with: gh extension install PerfectPan/gh-repo-checks\n' >&2
 fi
+
+if ! git diff --cached --quiet -- '*.mbt' '*.mbt.md' moon.mod moon.pkg '*/moon.pkg'; then
+  moon check --target js --deny-warn --no-mbti
+fi

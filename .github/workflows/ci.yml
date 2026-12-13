@@ -42,9 +42,5 @@ jobs:
           moon -C "$HOME/.moon/lib/core" bundle --warn-list -a --all
           moon -C "$HOME/.moon/lib/core" bundle --warn-list -a --target wasm-gc
       - run: npm ci --ignore-scripts
-      - name: Verify the runtime, host, upstream assets and rendered frames
+      - name: Verify the runtime, generated files, host and upstream comparisons
         run: npm run verify
-      - name: Check generated MoonBit interfaces
-        run: |
-          moon info
-          git diff --exit-code -- '*.mbti'
