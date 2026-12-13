@@ -307,27 +307,17 @@ fn Frame::draw_with(
     return None
   }
   let paints : Array[Paint] = []
-  let masks : Array[ClipPath] = inherited_masks.copy()
+  let masks = if id > 0 {
+    f.ancestor_masks(id, offset, inherited_masks, overrides)
+  } else {
+    inherited_masks.copy()
+  }
   for child in f.children[id] {
     match f.objects[child].kind {
       20 | 24 =>
         if f.paint(child, id, paths) is Some(paint) {
           paints.push(paint)
         }
-      42 => {
-        // The mask's outline is in artboard space. Even an invisible paint
-        // may supply geometry for another shape's clipping path.
-        let source = int_field(f.objects[child], 92, -1)
-        if f.num(child, 94, 1) != 0 &&
-          f.objects.get(source) is Some(obj) &&
-          obj.kind == 3 {
-          let (matrix, _) = f.world_with(source, offset, overrides)
-          masks.push({
-            paths: f.outline(source, matrix, offset, overrides),
-            evenodd: f.num(child, 93, 0) == 1,
-          })
-        }
-      }
       _ => ()
     }
   }

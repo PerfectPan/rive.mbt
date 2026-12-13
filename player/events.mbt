@@ -1081,23 +1081,11 @@ fn Frame::hit_shape(
   if paths.is_empty() {
     return false
   }
-  if !point_in_masks(world_pt, inherited_masks) {
+  let masks = f.ancestor_masks(
+    id, content_transform, inherited_masks, overrides,
+  )
+  if !point_in_masks(world_pt, masks) {
     return false
-  }
-  // Check shape-local clip masks in root artboard space.
-  for child in f.children[id] {
-    if f.objects[child].kind == 42 {
-      let source = int_field(f.objects[child], 92, -1)
-      if f.num(child, 94, 1) != 0 &&
-        f.objects.get(source) is Some(obj) &&
-        obj.kind == 3 {
-        let (matrix, _) = f.world_with(source, content_transform, overrides)
-        let mask_paths = f.outline(source, matrix, content_transform, overrides)
-        if !point_in_contours(world_pt, mask_paths, f.num(child, 93, 0) == 1) {
-          return false
-        }
-      }
-    }
   }
   let local_p = draw_transform.invert_or_identity().apply(world_pt)
   let mut has_paint = false
@@ -1266,8 +1254,9 @@ fn dispatch_pointer_artboard(
   let mut any_hit = false
   let mut any_fired = false
 
-  // Front-to-back traversal: slot 1 is drawn last (topmost).
-  for id in 1..<frame.objects.length() {
+  let drawables = frame.ordered_drawables(board.order)
+  for i = drawables.length() - 1; i >= 0; i = i - 1 {
+    let id = drawables[i]
     let kind = frame.objects[id].kind
     if (int_field(frame.objects[id], 129, 0) & 1) != 0 {
       continue
@@ -1284,8 +1273,8 @@ fn dispatch_pointer_artboard(
       guard nested_by_id.get(id) is Some(idx) else { continue }
       let inst = nested[idx]
       let (nested_world, _) = frame.world_with(id, content_transform, overrides)
-      let child_masks = collect_masks(
-        frame, id, content_transform, effective_masks, overrides,
+      let child_masks = frame.ancestor_masks(
+        id, content_transform, effective_masks, overrides,
       )
       let child_origin = if inst.spec.origin_override >= 0 {
         let oid = inst.spec.origin_override

@@ -59,6 +59,7 @@ priv struct Board {
   nested : Array[NestedSpec]
   events : Map[Int32, EventSpec]
   media : Media
+  order : DrawOrderPlan
   info : BoardInfo
 }
 
@@ -159,6 +160,8 @@ fn board_from(
         | 44
         | 45
         | 46
+        | 48
+        | 49
         | 51
         | 52
         | 81
@@ -217,15 +220,16 @@ fn board_from(
     guard parent < objects.length() else { fail("missing parent component") }
     if objects[i].kind == 42 {
       let source = int_field(objects[i], 92, -1)
-      if (
-          objects[parent].kind != 3 &&
-          objects[parent].kind != 92 &&
-          objects[parent].kind != 100 &&
-          objects[parent].kind != 134
-        ) ||
-        !(objects.get(source) is Some(s) && s.kind == 3) {
+      if !(source > 0 &&
+        objects.get(source) is Some(s) &&
+        is_clip_source_kind(s.kind)) {
         warnings.insert("GroupClip")
       }
+      if int_field(objects[i], 93, 0) > 1 {
+        warnings.insert("ClockwiseFill")
+      }
+    } else if objects[i].kind == 20 && int_field(objects[i], 40, 0) > 1 {
+      warnings.insert("ClockwiseFill")
     } else if objects[i].kind == 1039 && objects[parent].kind != 92 {
       warnings.insert("ComponentOrigin")
     }
@@ -305,6 +309,7 @@ fn board_from(
     })
   }
   let meshes = mesh_plans(frame, assets, warnings)
+  let order = build_draw_order(objects, children, warnings)
   let nested = extract_nested(objects, children, warnings)
   let (events, event_infos) = extract_events(objects, children)
   let (texts, text_styles, text_runs) = collect_text_runs(objects)
@@ -341,6 +346,7 @@ fn board_from(
     nested,
     events,
     media: { assets, meshes, },
+    order,
     info,
   }
 }

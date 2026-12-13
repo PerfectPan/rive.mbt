@@ -6,7 +6,7 @@ import { compare } from "./reference.mjs";
 const STR_PROPS = new Set([4, 55, 138, 246, 248]);
 const COLOR_PROPS = new Set([37, 38, 88]);
 const UINT_PROPS = new Set([
-  5, 23, 32, 40, 41, 48, 49, 51, 53, 56, 57, 59, 67, 68, 69, 129, 141, 149,
+  5, 23, 32, 40, 41, 48, 49, 51, 53, 56, 57, 59, 67, 68, 69, 92, 93, 94, 129, 141, 149,
   151, 152, 155, 156, 158, 160, 181, 196, 197, 198, 201, 224, 225, 227, 228,
   236, 237, 238, 245, 249, 389, 392, 393, 399, 400, 408, 468, 535, 962, 965,
   980,
@@ -293,4 +293,31 @@ test("bad event references and invalid nested paths fail safely without crashing
   assert.equal(m.nestedInput("NoSuch/Path", "X"), null);
   assert.throws(() => m.setNestedInput("NoSuch", "X", 1), /unknown nested/);
   assert.throws(() => m.fireNestedTrigger("NoSuch", "X"), /unknown nested/);
+});
+
+test("a group mask blocks pointer listeners on the obscured part of a shape", () => {
+  const b = new Builder("Clipped", 200, 100);
+  const mask = b.rect(0, 50, 50, 70, 90, 0);
+  const group = b.add(2, { 5: 0 });
+  b.add(42, { 5: group, 92: mask.shape, 94: 1 });
+  const button = b.rect(group, 100, 50, 180, 90, 0xffd14312);
+  const event = b.add(128, { 4: "Visible", 5: 0 });
+  b.raw(31, { 55: "Rest", 56: 60, 57: 60 });
+  b.raw(53, { 55: "Controls" });
+  b.raw(57);
+  b.raw(61, { 149: 0 });
+  b.raw(62);
+  b.raw(63);
+  b.raw(65, { 151: 0 });
+  b.raw(64);
+  b.raw(114, { 224: button.shape, 225: 2 });
+  b.raw(168, { 389: event });
+  const m = new Movie(pack([b]));
+  m.select(0, -1, 0);
+  m.pointerDown(150, 50);
+  assert.deepEqual(m.takeEvents(), []);
+  m.pointerUp(150, 50);
+  m.pointerDown(50, 50);
+  assert.deepEqual(m.takeEvents().map((e) => e.name), ["Visible"]);
+  m.dispose();
 });

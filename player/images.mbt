@@ -268,7 +268,7 @@ fn Frame::image_draw(
     return None
   }
   let image = f.objects[id]
-  let masks = collect_masks(f, id, offset, inherited_masks, overrides)
+  let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
   let (mesh, transform) = match media.meshes.get(id) {
     Some(spec) => {
       let mesh = f.mesh_draw(spec, overrides)

@@ -1105,32 +1105,6 @@ fn clip_rect(w : Double, h : Double, m : Matrix) -> ClipPath {
 }
 
 ///|
-fn collect_masks(
-  f : Frame,
-  id : Int32,
-  offset : Matrix,
-  inherited : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-) -> Array[ClipPath] {
-  let masks : Array[ClipPath] = inherited.copy()
-  for child in f.children[id] {
-    if f.objects[child].kind == 42 {
-      let source = int_field(f.objects[child], 92, -1)
-      if f.num(child, 94, 1) != 0 &&
-        f.objects.get(source) is Some(obj) &&
-        obj.kind == 3 {
-        let (matrix, _) = f.world_with(source, offset, overrides)
-        masks.push({
-          paths: f.outline(source, matrix, offset, overrides),
-          evenodd: f.num(child, 93, 0) == 1,
-        })
-      }
-    }
-  }
-  masks
-}
-
-///|
 fn display_artboard(
   f : Frame,
   nested : Array[NestedInstance],
@@ -1143,6 +1117,7 @@ fn display_artboard(
   out : Array[Draw],
   bones_out : Array[Bone],
   media~ : Media = empty_media(),
+  order~ : DrawOrderPlan = empty_draw_order(),
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
   if board_alpha <= 0.0 {
@@ -1176,7 +1151,7 @@ fn display_artboard(
     is Some(bg) {
     out.push(bg)
   }
-  for id = f.objects.length() - 1; id >= 1; id = id - 1 {
+  for id in f.ordered_drawables(order) {
     let kind = f.objects[id].kind
     if kind == 3 {
       if (int_field(f.objects[id], 129, 0) & 1) != 0 {
@@ -1221,8 +1196,8 @@ fn display_artboard(
       if combined_alpha <= 0.0 {
         continue
       }
-      let child_masks = collect_masks(
-        f, id, content_transform, effective_masks, overrides,
+      let child_masks = f.ancestor_masks(
+        id, content_transform, effective_masks, overrides,
       )
       let child_origin = if inst.spec.origin_override >= 0 {
         let oid = inst.spec.origin_override
@@ -1242,6 +1217,7 @@ fn display_artboard(
         out,
         bones_out,
         media=inst.board.media,
+        order=inst.board.order,
       )
     }
   }

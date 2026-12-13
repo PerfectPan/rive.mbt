@@ -512,6 +512,7 @@ pub fn Player::picture(self : Player) -> Picture {
     draws,
     bones,
     media=self.board.media,
+    order=self.board.order,
   )
   {
     draws,

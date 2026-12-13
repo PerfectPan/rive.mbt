@@ -414,7 +414,7 @@ fn Frame::text_draw_with(
     return None
   }
 
-  let masks = collect_masks(f, id, offset, inherited_masks, overrides)
+  let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
   let paragraphs = split_runs_into_paragraphs(run_entries)
   let text_draw : TextDraw = {
     align: f.num(id, 281, 0.0).to_int(),
