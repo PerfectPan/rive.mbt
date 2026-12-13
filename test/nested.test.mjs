@@ -247,7 +247,7 @@ test("deep 3-level nesting with forward artboard references matches official pix
   validPixels(await compare(bytes, { board: 0, steps: [{}, { dt: .15 }, { dt: .25 }, { dt: .35 }] }));
 });
 
-test("invalid nesting graphs are rejected safely and unsupported nested features emit warnings", () => {
+test("nested cycles and invalid references preserve valid siblings and emit warnings", () => {
   // Mutual cycle: boards stay loadable, cyclic edges isolated with warning.
   const a = new Board("A", 50, 50);
   a.add(92, { 5: 0, 197: 1 });
@@ -279,10 +279,22 @@ test("invalid nesting graphs are rejected safely and unsupported nested features
   incoming.select(1);
   assert.equal(incoming.picture().draws.length, 1);
 
-  // Out of bounds
-  const bad = new Board("Bad", 50, 50);
-  bad.add(92, { 5: 0, 197: 9 });
-  assert.throws(() => new Movie(bad.bytes()), /range/);
+  // Explicit out-of-range 197 is isolated with NestedArtboardMissing: keeps
+  // host draws and valid sibling children, never maps to board 0 or inflates instances.
+  const badHost = new Board("BadHost", 80, 80);
+  badHost.rect(0, 20, 20, 16, 16, 0, "FF0000");
+  badHost.add(92, { 5: 0, 197: 9 });
+  badHost.add(92, { 5: 0, 13: 30, 14: 30, 197: 1 });
+  const goodChild = new Board("GoodChild", 30, 30);
+  goodChild.rect(0, 15, 15, 10, 10, 0, "0000FF");
+  const isolated = new Movie(packBoards([badHost, goodChild]));
+  assert.ok(isolated.info.boards[0].warnings.includes("NestedArtboardMissing"));
+  isolated.select(0);
+  const isoPic = isolated.picture();
+  assert.equal(isoPic.draws.length, 2);
+  assert.equal(isoPic.draws.filter((d) => d.id >= 0).length, 1);
+  assert.equal(isoPic.draws.filter((d) => d.id === -1).length, 1);
+  isolated.dispose();
 
   // Bottom-up depth 19 rejected
   const bottomUp = [];
@@ -371,9 +383,48 @@ test("an unassigned artboard slot never falls back to the first artboard", () =>
   child.paint(0, "F37A34");
   const parent = new Board("Parent", 200, 100);
   parent.add(92, { 5: 0, 13: 120 });
+  parent.add(92, { 5: 0, 13: 110, 197: 0xffffffff });
   parent.add(92, { 5: 0, 13: 40, 197: 0 });
   const movie = new Movie(packBoards([child, parent]));
   movie.select(1);
   assert.deepEqual(movie.picture().draws.map((draw) => draw.transform.x), [40]);
   movie.dispose();
+});
+
+test("explicit out-of-range NestedArtboard 197 is isolated without hijacking board 0, inflating budget, or hiding warnings", async () => {
+  const host = new Board("Host", 160, 100);
+  host.rect(0, 35, 50, 30, 30, 0, "D32F2F");
+  // Explicit out-of-range 197=5 (must NOT map to board 0 or count against instance limit)
+  host.add(92, { 5: 0, 13: 80, 14: 20, 197: 5 });
+  // Sibling valid NestedArtboard pointing to board 1
+  host.add(92, { 5: 0, 13: 95, 14: 30, 197: 1 });
+
+  const child = new Board("Child", 40, 40);
+  child.rect(0, 20, 20, 24, 24, 0, "1976D2");
+
+  const bytes = packBoards([host, child]);
+  validPixels(await compare(bytes, { steps: [{}] }));
+
+  const m = new Movie(bytes);
+  assert.ok(m.info.boards[0].warnings.includes("NestedArtboardMissing"));
+  assert.ok(!m.info.boards[1].warnings.includes("NestedArtboardMissing"));
+  m.select(0);
+  const pic = m.picture();
+  // Only host's red rect (id >= 0) and valid child's blue rect (id === -1) — zero fake draws.
+  assert.equal(pic.draws.length, 2);
+  assert.equal(pic.draws.filter((d) => d.id >= 0).length, 1);
+  assert.equal(pic.draws.filter((d) => d.id === -1).length, 1);
+  m.dispose();
+
+  // Many missing references (300 > MAX_NESTED_INSTANCES=256) do NOT inflate valid instance budget.
+  const many = new Board("ManyMissing", 80, 80);
+  many.rect(0, 40, 40, 20, 20, 0, "388E3C");
+  for (let i = 0; i < 300; i++) {
+    many.add(92, { 5: 0, 197: 99 });
+  }
+  const mm = new Movie(many.bytes());
+  assert.ok(mm.info.boards[0].warnings.includes("NestedArtboardMissing"));
+  mm.select(0);
+  assert.equal(mm.picture().draws.length, 1);
+  mm.dispose();
 });

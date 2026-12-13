@@ -23,4 +23,4 @@ test("official fixtures: draw rules, clipping and path effects", () => paint(loa
 test("official fixtures: row, column, wrapping, alignment and nested layout grids", () => layout(load));
 test("official fixtures: path following and solo visibility", () => path(load));
 test("official fixtures: large files, many artboards and zero-sized library assets", () => limits(load));
-test("official fixtures: empty blend sources", () => nullable(load));
+test("official fixtures: empty blend sources and unresolved library references", () => nullable(load));

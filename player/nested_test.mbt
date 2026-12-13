@@ -269,7 +269,7 @@ test "nesting depth limit holds for both top-down and bottom-up artboard orders"
 }
 
 ///|
-test "cyclic nested references are isolated with warning while out-of-range and exponential expansion fail" {
+test "cyclic and missing references are isolated while excessive expansion fails" {
   // Self cycle: board 0 -> board 0 (kept loadable, cyclic edge pruned with warning)
   let self_cycle : Array[Byte] = []
   riv_header(self_cycle)
@@ -322,18 +322,27 @@ test "cyclic nested references are isolated with warning while out-of-range and 
   assert_eq(p0_draws[0].transform.y, 25.0)
   assert_eq(incoming_movie.play(board=1).picture().draws.length(), 1)
 
-  // Out-of-range artboardId
+  // Explicit out-of-range artboardId (197=5 on a 2-board file) is isolated as
+  // an empty placeholder with "NestedArtboardMissing", preserving host draws
+  // and sibling valid nested artboards without mapping to board 0 or expanding.
   let oob : Array[Byte] = []
   riv_header(oob)
   emit_artboard(oob, 100.0, 100.0)
+  emit_rect(oob, 0U, 20.0, 20.0, 10.0, 10.0, 0xffff0000U, 1U)
   emit_nested(oob, 0U, 5U, 0.0, 0.0, 1.0, -1.0, false)
-  let oob_err = try {
-    ignore(@player.load(Bytes::from_array(oob)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
-  assert_true(oob_err.contains("range"))
+  emit_nested(oob, 0U, 1U, 40.0, 40.0, 1.0, -1.0, false)
+  emit_artboard(oob, 40.0, 40.0)
+  emit_rect(oob, 0U, 10.0, 10.0, 8.0, 8.0, 0xff0000ffU, 1U)
+  let oob_movie = @player.load(Bytes::from_array(oob))
+  assert_true(
+    oob_movie.info.boards[0].warnings.contains("NestedArtboardMissing"),
+  )
+  let oob_pic = oob_movie.play(board=0).picture()
+  // Exactly 2 draws: board 0's own rect (id=1) + valid child board 1's rect (id=-1).
+  // Invalid 197=5 must not map to board 0 or emit extra draws.
+  assert_eq(oob_pic.draws.length(), 2)
+  assert_eq(oob_pic.draws.filter(d => d.id >= 0).length(), 1)
+  assert_eq(oob_pic.draws.filter(d => d.id == -1).length(), 1)
 
   // Exponential DAG: 9 layers where each board references the next twice = 1022 instances > 256.
   let dag : Array[Byte] = []

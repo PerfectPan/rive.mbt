@@ -113,7 +113,8 @@ fn extract_nested(
     }
     // An omitted artboardId (197) is an unassigned nested slot in Rive.
     // Skip it rather than rejecting the file as an out-of-range reference.
-    if !obj.props.contains(197) {
+    if !obj.props.contains(197) ||
+      obj.props.get(197) is Some(@rive.Uint(0xffff_ffffU)) {
       continue
     }
     let artboard_id = int_field(obj, 197, -1)
@@ -182,9 +183,40 @@ fn extract_nested(
 }
 
 ///|
+/// Isolate explicit out-of-range NestedArtboard references (`artboard_id >= count`)
+/// before graph traversal or any board-array read, matching BackboardImporter's
+/// skip-when-missing lookup without fabricating content or mapping to board 0.
+/// Unassigned slots have no edge and were excluded during extraction.
+fn filter_missing_nested_refs(
+  boards : Array[Board],
+  extra_warnings : Array[Array[String]],
+) -> Unit {
+  let count = boards.length()
+  for i in 0..<count {
+    let nested = boards[i].nested
+    if nested.is_empty() {
+      continue
+    }
+    let valid : Array[NestedSpec] = []
+    let mut missing = false
+    for spec in nested {
+      if spec.artboard_id < 0 || spec.artboard_id >= count {
+        missing = true
+      } else {
+        valid.push(spec)
+      }
+    }
+    if missing {
+      extra_warnings[i].push("NestedArtboardMissing")
+      boards[i] = { ..boards[i], nested: valid, }
+    }
+  }
+}
+
+///|
 /// Validate nested artboard references across all artboards in a movie before
-/// allocating any runtime instances. Rejects out-of-range artboard indices,
-/// isolates self-loops and mutual cycles by pruning edges inside each strongly
+/// allocating any runtime instances. Isolates missing artboard indices and
+/// self-loops and mutual cycles by pruning edges inside each strongly
 /// connected component (with a warning) while keeping non-cyclic references
 /// intact, and enforces depth and total expanded instance count limits.
 fn validate_nesting(
@@ -192,7 +224,7 @@ fn validate_nesting(
 ) -> (Array[Bool], Array[Array[String]]) raise {
   let count = boards.length()
   let extra_warnings : Array[Array[String]] = Array::makei(count, fn(_) { [] })
-  // Reject out-of-range references before SCC cycle pruning.
+  filter_missing_nested_refs(boards, extra_warnings)
   for i in 0..<count {
     for spec in boards[i].nested {
       let target = spec.artboard_id

@@ -5,10 +5,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { corpus, revision } from "../test/upstream/snapshot.mjs";
 import { Movie } from "../web/runtime.mjs";
 
-const unsupported = new Map([
-  ["nested artboard reference out of range", ["library_with_text_and_image.riv"]],
-].flatMap(([reason, files]) => files.map((file) => [file, reason])));
-
 function checkFrame(picture) {
   for (const draw of picture.draws) {
     const { a, b, c, d, x, y } = draw.transform;
@@ -24,17 +20,7 @@ function checkFrame(picture) {
   }
 }
 
-function inspect(data, file, group) {
-  let doc;
-  try {
-    doc = new Movie(data);
-  } catch (e) {
-    const reason = e.message.replace(/^.*?FAILED: /, "");
-    if (e.constructor === Error && group === "unit_tests" && unsupported.get(file) === reason) {
-      return { status: "unsupported", reason };
-    }
-    throw e;
-  }
+function inspect(doc) {
   const boards = doc.info.boards;
   const warnings = new Set();
   let machines = 0, supportedMachines = 0;
@@ -70,18 +56,15 @@ for (const suite of corpus()) {
   const rows = [];
   for (const file of suite.files) {
     try {
-      rows.push({ file, ...inspect(suite.read(file), file, suite.name) });
+      const doc = new Movie(suite.read(file));
+      try {
+        rows.push({ file, ...inspect(doc) });
+      } finally {
+        doc.dispose();
+      }
     } catch (error) {
       rows.push({ file, status: "unexpected-error", reason: error.message });
       failures.push(suite.name + "/" + file + " " + error.message);
-    }
-  }
-  if (suite.name === "unit_tests") {
-    for (const [file, reason] of unsupported) {
-      const row = rows.find((r) => r.file === file);
-      if (row?.status === "loaded" || !row) {
-        failures.push("Recheck the obsolete exception for " + file + " (" + reason + ")");
-      }
     }
   }
   const count = (pred) => rows.filter(pred).length;
@@ -90,7 +73,6 @@ for (const suite of corpus()) {
     loaded: count((x) => x.status === "loaded"),
     withInitialDraws: count((x) => x.firstDraws > 0),
     withoutWarnings: count((x) => x.warnings?.length === 0),
-    unsupported: count((x) => x.status === "unsupported"),
     errors: count((x) => x.status === "unexpected-error"),
   };
   console.log(suite.name, JSON.stringify(summary));
