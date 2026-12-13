@@ -176,12 +176,14 @@ fn board_from(
   callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
   assets~ : Array[FileAsset] = [],
   vm_catalog~ : VmCatalog = empty_vm_catalog(),
+  file_interpolators~ : Array[@rive.Interpolator] = [],
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
   let bone_ids : Array[Int32] = []
   let machines : Array[Machine] = []
   let bindings : Array[ComponentBindSpec] = []
   let nested_paths : Map[Int32, Array[Int32]] = Map([])
+  let artboard_interpolators : Map[Int32, @rive.Interpolator] = Map([])
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
   let mut has_solo = false
@@ -237,6 +239,9 @@ fn board_from(
         continue
       }
       objects.push(obj)
+      if @rive.parse_interpolator(obj) is Some(interp) {
+        artboard_interpolators[objects.length() - 1] = interp
+      }
       if obj.kind == 40 || obj.kind == 41 {
         bone_ids.push(objects.length() - 1)
       } else if obj.kind == 147 {
@@ -306,6 +311,7 @@ fn board_from(
         | 163
         | 164
         | 165
+        | 174
         | 407
         | 409
         | 420
@@ -405,6 +411,7 @@ fn board_from(
     fail("invalid artboard size")
   }
   for m in machines {
+    m.resolve_interpolators(objects, artboard_interpolators, file_interpolators)
     m.validate(clips.length())
     if m.unsupported_listener {
       warnings.insert("Listener")
@@ -518,12 +525,20 @@ pub fn load(data : Bytes) -> Movie raise {
   let assets = collect_assets(source.objects)
   let (font_list, font_assets) = extract_font_assets(assets)
   let vm_catalog = extract_vm_catalog(source.objects)
+  let file_interpolators : Array[@rive.Interpolator] = []
   let groups : Array[Array[@rive.RivObject]] = []
   let mut in_board = false
+  let mut seen_board = false
   for obj in source.objects {
     if obj.kind == 1 {
       groups.push([])
       in_board = true
+      seen_board = true
+    } else if !seen_board {
+      if @rive.parse_interpolator(obj) is Some(interp) {
+        file_interpolators.push(interp)
+      }
+      continue
     } else if obj.kind == 435 ||
       obj.kind == 438 ||
       is_data_converter_kind(obj.kind) ||
@@ -570,6 +585,7 @@ pub fn load(data : Bytes) -> Movie raise {
       assets~,
       vm_catalog~,
       callbacks=all_callbacks[i],
+      file_interpolators~,
     )
     total_components += b.info.components
     guard total_components <= MAX_TOTAL_COMPONENTS else {

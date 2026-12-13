@@ -1,3 +1,8 @@
+// Mirrors verifiable assertions for transition interpolation, early-exit reversal
+// continuity, BlendState1DViewModel (528), and BlendAnimationDirect data binding:
+// - state_machine_test.cpp:
+//   - "Early exit reversal out of a blend state with reset" (early_exit_reversal_blend.riv)
+//   - "Early exit reversal with an elastic curve" (early_exit_reversal_blend_elastic.riv)
 // - advance_blend_mode.riv (direct data binding driven by VM blend-value)
 // - db_health_tracker.riv (BlendState1DViewModel driven by VM properties)
 // - joel_signed.riv (Character direct data binding driven by aim/walk/full)
@@ -6,13 +11,69 @@ import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
 import { compare } from "../reference.mjs";
 
+const approx = (a, b, eps = 1e-2) =>
+  assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (±${eps})`);
+
 function boardIndex(movie, name) {
   const idx = movie.info.boards.findIndex((b) => b.name === name);
   assert.ok(idx >= 0, `artboard not found: ${name}`);
   return idx;
 }
 
+function expectSmoothBlendReversal(bytes, checkedFrames, label) {
+  const m = new Movie(bytes);
+  assert.deepEqual(m.info.boards[0].warnings, [], `${label}: unexpected warnings`);
+  assert.equal(m.info.boards[0].machines[0].unsupported, "", `${label}: machine must be supported`);
+  m.select(0, -1, 0);
+
+  const boxX = () => {
+    const x = m.componentProp("box", 13);
+    assert.equal(typeof x, "number", `${label}: missing box.x property`);
+    return x;
+  };
+
+  const frame = 1 / 60;
+  m.picture(frame);
+  approx(boxX(), 20.0, 0.25);
+
+  m.input(0, 1);
+  for (let i = 0; i < 15; i++) {
+    m.picture(frame);
+  }
+  const halfway = boxX();
+  assert.ok(halfway > 60 && halfway < 160, `${label}: expected halfway in (60, 160), got ${halfway}`);
+
+  m.input(0, 0);
+  let previous = halfway;
+  let largestStep = 0;
+  for (let i = 0; i < 45; i++) {
+    m.picture(frame);
+    const cur = boxX();
+    if (i < checkedFrames) {
+      largestStep = Math.max(largestStep, Math.abs(cur - previous));
+    }
+    previous = cur;
+  }
+  assert.ok(
+    largestStep < 180 / 30 + 0.5,
+    `${label}: discontinuous reversal jump! largestStep=${largestStep} (limit ${180 / 30 + 0.5})`,
+  );
+  approx(boxX(), 20.0, 0.25);
+}
+
 export async function verify(load) {
+  // 1. early_exit_reversal_blend.riv: smooth reversal out of a blend state with reset
+  {
+    const bytes = load("early_exit_reversal_blend.riv");
+    expectSmoothBlendReversal(bytes, 45, "early_exit_reversal_blend");
+  }
+
+  // 2. early_exit_reversal_blend_elastic.riv: elastic transition curve + smooth early-exit reversal
+  {
+    const bytes = load("early_exit_reversal_blend_elastic.riv");
+    expectSmoothBlendReversal(bytes, 5, "early_exit_reversal_blend_elastic");
+  }
+
   // 3. advance_blend_mode.riv: direct data binding in child-vm & main-vms + pixel parity with bind: true
   {
     const bytes = load("advance_blend_mode.riv");

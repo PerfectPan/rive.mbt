@@ -22,6 +22,9 @@ priv struct Arc {
   duration : Double
   exit_time : Double
   exit_source : Int32
+  interpolation : @rive.Interpolation
+  interpolator_id : Int32
+  mut interpolator : @rive.Interpolator?
   conditions : Array[Condition]
   vm_conditions : Array[VmConditionSpec]
   fire_actions : Array[FireAction]
@@ -240,15 +243,27 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
         fail("transition without state")
       }
-      if int_field(obj, 349, 1) != 1 || obj.props.contains(350) {
-        m.unsupported = "transition interpolation"
+      let raw_interp = int_field(obj, 349, 1)
+      let interpolation : @rive.Interpolation = match raw_interp {
+        0 => @rive.Hold
+        1 => @rive.Linear
+        2 => @rive.Cubic
+        3 => @rive.Elastic
+        _ => {
+          m.unsupported = "transition interpolation"
+          @rive.Linear
+        }
       }
+      let interpolator_id = int_field(obj, 350, -1)
       state.edges.push({
         to: int_field(obj, 151, -1),
         flags: int_field(obj, 152, 0),
         duration: number(obj.props.get(158), 0),
         exit_time: number(obj.props.get(160), 0),
         exit_source: int_field(obj, 171, -1),
+        interpolation,
+        interpolator_id,
+        interpolator: None,
         conditions: [],
         vm_conditions: [],
         fire_actions: [],
@@ -548,6 +563,38 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
 }
 
 ///|
+fn Machine::resolve_interpolators(
+  m : Machine,
+  objects : Array[@rive.RivObject],
+  artboard_interpolators : Map[Int32, @rive.Interpolator],
+  file_interpolators : Array[@rive.Interpolator],
+) -> Unit {
+  if !m.unsupported.is_empty() {
+    return
+  }
+  for layer in m.layers {
+    for state in layer.states {
+      for arc in state.edges {
+        let id = arc.interpolator_id
+        if id < 0 {
+          continue
+        }
+        match artboard_interpolators.get(id) {
+          Some(interp) => arc.interpolator = Some(interp)
+          None =>
+            if objects.get(id) is Some(obj) && obj.kind == 972 {
+              m.unsupported = "ScriptedInterpolator"
+              return
+            } else if id < file_interpolators.length() {
+              arc.interpolator = Some(file_interpolators[id])
+            }
+        }
+      }
+    }
+  }
+}
+
+///|
 fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
   if !m.unsupported.is_empty() {
     return
@@ -620,12 +667,14 @@ priv struct Cursor {
   mut previous : Int32
   mut previous_time : Double
   mut hold : Bool
+  mut mix_from : Double
   mut active_transition : Arc?
   mut transition_completed : Bool
   clip_clock : ClipClock
   vm_consumed : Map[(Int32, Int32), UInt64]
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
+  mut transition_reset : Map[(Int32, Int32), @rive.RivValue]
 }
 
 ///|
@@ -638,12 +687,14 @@ fn Cursor::new(layer : Layer) -> Cursor {
     previous: -1,
     previous_time: 0,
     hold: false,
+    mix_from: 1.0,
     active_transition: None,
     transition_completed: true,
     clip_clock: ClipClock::new(),
     vm_consumed: Map([]),
     reset_pose: Map([]),
     last_reset: Map([]),
+    transition_reset: Map([]),
   }
 }
 
@@ -726,12 +777,25 @@ fn Cursor::advance(c : Cursor, dt : Double) -> Arc? {
   let mut completed : Arc? = None
   if c.progress >= c.duration {
     c.previous = -1
+    c.mix_from = 1.0
+    c.transition_reset.clear()
     if !c.transition_completed {
       c.transition_completed = true
       completed = c.active_transition
     }
   }
   completed
+}
+
+///|
+fn Cursor::can_interrupt(c : Cursor, next_arc : Arc) -> Bool {
+  if c.previous < 0 {
+    return true
+  }
+  match c.active_transition {
+    Some(active) => (active.flags & 32) != 0 || (next_arc.flags & 32) != 0
+    None => (next_arc.flags & 32) != 0
+  }
 }
 
 ///|
@@ -762,7 +826,7 @@ fn Cursor::transition(
     is Some((arc, touched)) else {
     return None
   }
-  if c.previous >= 0 && (arc.flags & 32) == 0 {
+  if !c.can_interrupt(arc) {
     return None
   }
   for cond in arc.conditions {
@@ -770,6 +834,9 @@ fn Cursor::transition(
       used_triggers.insert(cond.input)
     }
   }
+  let was_mixing = !c.transition_completed &&
+    c.duration > 0.0 &&
+    c.progress < c.duration
   for t in touched {
     c.vm_consumed[(t.0, t.1)] = t.2
   }
@@ -784,6 +851,7 @@ fn Cursor::transition(
   c.hold = (arc.flags & 16) != 0
   c.active_transition = Some(arc)
   c.transition_completed = c.duration <= 0.0
+  c.mix_from = if !c.transition_completed && was_mixing { 0.0 } else { 1.0 }
   c.elapsed = 0.0
   c.clip_clock.reset()
   c.selected = arc.to

@@ -196,7 +196,8 @@ fn parse_interpolation(raw : Int32) -> Interpolation {
 }
 
 ///|
-fn parse_interpolator(obj : RivObject) -> Interpolator? {
+/// Parse an interpolator core object (`28`, `138`, `163`, `174`) into `Interpolator`.
+pub fn parse_interpolator(obj : RivObject) -> Interpolator? {
   match obj.kind {
     TYPE_CUBIC_EASE_INTERPOLATOR =>
       Some(
@@ -756,18 +757,37 @@ fn eval_float_segment(
 }
 
 ///|
+/// Evaluate a normalized easing curve (`factor` in `[0, 1]`) using the shared
+/// Bezier / Elastic math used by keyframe tracks and state-machine transitions.
+pub fn ease_factor(
+  interpolation : Interpolation,
+  interpolator : Interpolator?,
+  factor : Double,
+) -> Double {
+  match interpolator {
+    Some(CubicEase(x1~, y1~, x2~, y2~)) =>
+      cubic_ease_factor(x1, y1, x2, y2, factor)
+    Some(CubicValue(_)) => factor
+    Some(Elastic(easing~, amplitude~, period~)) =>
+      elastic_factor(easing, amplitude, period, factor)
+    None =>
+      match interpolation {
+        Hold => if factor >= 1.0 { 1.0 } else { 0.0 }
+        Linear => factor
+        Cubic => cubic_ease_factor(0.42, 0.0, 0.58, 1.0, factor)
+        Elastic => elastic_factor(1, 1.0, 1.0, factor)
+      }
+  }
+}
+
+///|
 fn eval_factor_segment(from : Key, f : Double) -> Double {
   match from.interpolator {
-    Some(CubicEase(x1~, y1~, x2~, y2~)) => cubic_ease_factor(x1, y1, x2, y2, f)
-    Some(CubicValue(_)) => f
-    Some(Elastic(easing~, amplitude~, period~)) =>
-      elastic_factor(easing, amplitude, period, f)
+    Some(_) => ease_factor(from.interpolation, from.interpolator, f)
     None =>
       match from.interpolation {
         Hold => 0.0
-        Linear => f
-        Cubic => cubic_ease_factor(0.42, 0.0, 0.58, 1.0, f)
-        Elastic => elastic_factor(1, 1.0, 1.0, f)
+        _ => ease_factor(from.interpolation, None, f)
       }
   }
 }

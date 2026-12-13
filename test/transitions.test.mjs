@@ -64,6 +64,73 @@ function encodeRiv(records) {
   return Uint8Array.from(data);
 }
 
+test("cubic and elastic transition curves with early-exit reversal match official pixels", async () => {
+  for (const mode of ["cubic", "elastic"]) {
+    const isElastic = mode === "elastic";
+    const records = [
+      [23, {}],
+      [1, { 4: "CurveBoard", 7: 260, 8: 100, 236: 0 }],
+      // Paint the artboard behind the moving square. A foreground rectangle
+      // would hide bad interpolation, and elastic overshoot can leave the board.
+      [3, { 5: 0, 13: 130, 14: 50 }],
+      [7, { 5: 1, 20: 260, 21: 100 }],
+      [20, { 5: 0 }],
+      [18, { 5: 3, 37: 0xff0f172a }],
+      // Slot 5..8: animated square ("box")
+      [3, { 4: "box", 5: 0, 13: 40, 14: 50 }],
+      [7, { 5: 5, 20: 36, 21: 36 }],
+      [20, { 5: 5 }],
+      [18, { 5: 7, 37: 0xff38bdf8 }],
+      // Slot 9: CubicEaseInterpolator (28) or ElasticInterpolator (174)
+      isElastic
+        ? [174, { 5: 0, 405: 1, 406: 1.2, 407: 0.4 }]
+        : [28, { 5: 0, 63: 0.25, 64: 0.9, 65: 0.2, 66: 1.0 }],
+      // Clip 0: Left (x=40)
+      [31, { 55: "Left", 56: 60, 57: 60, 59: 0 }],
+      [25, { 51: 5 }],
+      [26, { 53: 13 }],
+      [30, { 67: 0, 68: 0, 70: 40 }],
+      // Clip 1: Right (x=200)
+      [31, { 55: "Right", 56: 60, 57: 60, 59: 0 }],
+      [25, { 51: 5 }],
+      [26, { 53: 13 }],
+      [30, { 67: 0, 68: 0, 70: 200 }],
+      // SM 0: bool "go" drives 500ms interpolated transitions with enableEarlyExit (flags=32)
+      [53, { 55: "SM" }],
+      [59, { 138: "go", 141: 0 }],
+      [57, {}],
+      [61, { 149: 0 }],
+      [65, { 151: 1, 152: 32, 158: 500, 349: isElastic ? 3 : 2, 350: 9 }],
+      [71, { 155: 0, 156: 0 }],
+      [61, { 149: 1 }],
+      [65, { 151: 0, 152: 32, 158: 500, 349: isElastic ? 3 : 2, 350: 9 }],
+      [71, { 155: 0, 156: 1 }],
+      [62, {}],
+      [63, {}],
+      [65, { 151: 0 }],
+      [64, {}],
+    ];
+    const bytes = encodeRiv(records);
+    const m = new Movie(bytes);
+    assert.deepEqual(m.info.boards[0].warnings, []);
+    assert.equal(m.info.boards[0].machines[0].unsupported, "");
+    const metrics = await compare(bytes, {
+      machine: 0,
+      steps: [
+        { dt: 0.05 },
+        { dt: 0.12, input: [0, 1] },
+        { dt: 0.1 },
+        { dt: 0.08, input: [0, 0] },
+        { dt: 0.15 },
+        { dt: 0.35 },
+      ],
+    });
+    for (const [i, r] of metrics.entries()) {
+      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ mode, i, ...r }));
+    }
+  }
+});
+
 test("BlendState1DViewModel (528) and direct VM blend (77 source=2) match official pixels", async () => {
   const records = [
     [23, {}],

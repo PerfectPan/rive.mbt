@@ -35,4 +35,4 @@ test("official fixtures: Solo, nested layout and two-way binding", () => soloBin
 test("official fixtures: reject malformed blend modes and retain valid siblings", () => invalid(load));
 test("official fixtures: clockwise fills, holes and mirrored clipping", () => winding(load));
 test("official fixtures: live controls, pointer dispatch and event history", () => preview(load));
-test("official fixtures: view-model-driven blends", () => transitions(load));
+test("official fixtures: interrupted transitions and view-model-driven blends", () => transitions(load));

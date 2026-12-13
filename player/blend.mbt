@@ -230,6 +230,53 @@ fn Frame::value(self : Frame, id : Int32, prop : Int32) -> @rive.RivValue {
 }
 
 ///|
+/// Snapshot the live blended pose of all properties keyed by the departing and
+/// entering states so an interrupted early-exit transition mixes continuously
+/// from the exact mid-blend pose without jumping.
+fn snapshot_transition_reset(
+  board : Board,
+  frame : Frame,
+  from_state : State,
+  to_state : State,
+  cur : Cursor,
+) -> Unit {
+  let snap : Map[(Int32, Int32), @rive.RivValue] = Map([])
+  for st in [from_state, to_state] {
+    if st.sources.is_empty() {
+      if board.clips.get(st.clip) is Some(clip) {
+        for track in clip.tracks {
+          let key = (track.target, track.property)
+          if !snap.contains(key) {
+            snap[key] = frame.value(track.target, track.property)
+          }
+        }
+      }
+    } else {
+      for src in st.sources {
+        if board.clips.get(src.clip) is Some(clip) {
+          for track in clip.tracks {
+            let key = (track.target, track.property)
+            if !snap.contains(key) {
+              snap[key] = frame.value(track.target, track.property)
+            }
+          }
+        }
+      }
+    }
+  }
+  cur.transition_reset = snap
+}
+
+///|
+fn transition_ease(arc : Arc, factor : Double) -> Double {
+  if arc.interpolator is Some(_) || arc.interpolation != @rive.Linear {
+    @rive.ease_factor(arc.interpolation, arc.interpolator, factor)
+  } else {
+    factor
+  }
+}
+
+///|
 fn paint_state_pose(
   board : Board,
   frame : Frame,
@@ -248,7 +295,7 @@ fn paint_state_pose(
   if state.sources.is_empty() {
     guard clips.get(state.clip) is Some(c) else { return (-1, 0) }
     let at = frame_time(time, c, scrubbing, state.speed)
-    if mix > 0 {
+    if mix != 0.0 {
       frame.apply_clip(c, at, mix)
     }
     return (state.clip, at)
@@ -265,7 +312,7 @@ fn paint_state_pose(
     guard clips.get(child.clip) is Some(clip) else { continue }
     let at = frame_time(time, clip, scrubbing, state.speed)
     let weight = weights[i] * mix
-    if weight > 0 {
+    if weight != 0.0 {
       frame.apply_clip(clip, at, weight)
     }
     if contributions is Some(list) {
@@ -294,23 +341,41 @@ fn evaluate_layer_pose(
 ) -> (Int32, Double) {
   let mut mix = 1.0
   if layer.states.get(cur.previous) is Some(prev) && cur.duration > 0 {
-    ignore(
-      paint_state_pose(
-        board,
-        frame,
-        values,
-        scrubbing,
-        prev,
-        cur.previous_time,
-        1.0,
-        i,
-        cur.last_reset,
-        contributions,
-        store,
-        vm_context,
-      ),
-    )
-    mix = (cur.progress / cur.duration).clamp(min=0, max=1)
+    for k, v in cur.transition_reset {
+      frame.pose[k] = v
+    }
+    let raw_mix = (cur.progress / cur.duration).clamp(min=0, max=1)
+    let (from_mix, eased_mix) = match cur.active_transition {
+      Some(arc) => {
+        // Zero stays zero: elastic curves can map 0 slightly above it.
+        let fm = if cur.mix_from == 0.0 {
+          0.0
+        } else {
+          transition_ease(arc, cur.mix_from)
+        }
+        (fm, transition_ease(arc, raw_mix))
+      }
+      None => (cur.mix_from, raw_mix)
+    }
+    if from_mix != 0.0 {
+      ignore(
+        paint_state_pose(
+          board,
+          frame,
+          values,
+          scrubbing,
+          prev,
+          cur.previous_time,
+          from_mix,
+          i,
+          cur.last_reset,
+          contributions,
+          store,
+          vm_context,
+        ),
+      )
+    }
+    mix = eased_mix
   }
   paint_state_pose(
     board,
@@ -419,10 +484,15 @@ fn evaluate_machine_pose(
           is Some((from_idx, arc)) else {
           break
         }
+        let from_state = layer.states[from_idx]
+        let to_state = layer.states[cur.selected]
+        if !cur.transition_completed {
+          snapshot_transition_reset(board, frame, from_state, to_state, cur)
+        } else {
+          cur.transition_reset.clear()
+        }
         if !scrubbing {
           if queue is Some(q) {
-            let from_state = layer.states[from_idx]
-            let to_state = layer.states[cur.selected]
             execute_fire_actions(
               board,
               frame,
@@ -494,8 +564,7 @@ fn evaluate_machine_pose(
         if contributions is Some(list) {
           list.truncate(before)
         }
-        let state = layer.states[cur.selected]
-        enter_state_pose(board, frame, state, cur)
+        enter_state_pose(board, frame, to_state, cur)
         result = evaluate_layer_pose(
           board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
         )
@@ -530,7 +599,7 @@ fn machine_can_transition(
     let state = layer.states[cur.selected]
     if cur.next(board, frame, layer, values, state, clips, store, vm_context)
       is Some((arc, _)) {
-      if cur.previous < 0 || (arc.flags & 32) != 0 {
+      if cur.can_interrupt(arc) {
         return true
       }
     }

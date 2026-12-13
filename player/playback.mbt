@@ -201,6 +201,8 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     c.previous = -1
     c.progress = c.duration
     c.transition_completed = true
+    c.mix_from = 1.0
+    c.transition_reset.clear()
     if self.machine is Some(m) {
       let state = m.layers[i].states[c.selected]
       if self.board.clips.get(state.clip) is Some(clip) {
@@ -304,7 +306,8 @@ fn crossfade(
       for offset in [0, 8, 16, 24] {
         let x = ((a >> offset) & 255U).to_double()
         let y = ((b >> offset) & 255U).to_double()
-        color = color | ((x + (y - x) * mix).round().to_uint() << offset)
+        let v = (x + (y - x) * mix).clamp(min=0.0, max=255.0)
+        color = color | (v.round().to_uint() << offset)
       }
       @rive.Color(color)
     }
@@ -319,10 +322,13 @@ fn Frame::apply_clip(
   at : Double,
   weight : Double,
 ) -> Unit {
+  if weight == 0.0 {
+    return
+  }
   for track in c.tracks {
     if @rive.sample(track, at) is Some(value) {
       let k = (track.target, track.property)
-      f.pose[k] = if weight < 1.0 {
+      f.pose[k] = if weight != 1.0 {
         crossfade(f.value(track.target, track.property), value, weight)
       } else {
         value

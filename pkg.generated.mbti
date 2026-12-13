@@ -12,6 +12,10 @@ pub fn callbacks(RivFile) -> Array[CallbackTrack]
 
 pub fn decode(Bytes) -> RivFile raise DecodeError
 
+pub fn ease_factor(Interpolation, Interpolator?, Double) -> Double
+
+pub fn parse_interpolator(RivObject) -> Interpolator?
+
 pub fn property_name(Int32) -> String
 
 pub fn sample(Track, Double) -> RivValue?
