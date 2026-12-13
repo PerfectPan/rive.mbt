@@ -365,3 +365,15 @@ test("NestedSimpleAnimation ping-pong, reverse speeds, work area and large steps
     }
   }
 });
+
+test("an unassigned artboard slot never falls back to the first artboard", () => {
+  const child = new Board("Child", 32, 32);
+  child.paint(0, "F37A34");
+  const parent = new Board("Parent", 200, 100);
+  parent.add(92, { 5: 0, 13: 120 });
+  parent.add(92, { 5: 0, 13: 40, 197: 0 });
+  const movie = new Movie(packBoards([child, parent]));
+  movie.select(1);
+  assert.deepEqual(movie.picture().draws.map((draw) => draw.transform.x), [40]);
+  movie.dispose();
+});

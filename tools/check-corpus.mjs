@@ -6,17 +6,7 @@ import { corpus, revision } from "../test/upstream/snapshot.mjs";
 import { Movie } from "../web/runtime.mjs";
 
 const unsupported = new Map([
-  ["nested artboard reference out of range", [
-    "bindable_artboard_nesty.riv",
-    "data_binding_test_3.riv",
-    "databind_external_artboard_main.riv",
-    "entry.riv",
-    "library_with_text_and_image.riv",
-    "magic_alley_db_reduced_export.riv",
-    "quiet_hosting_rows.riv",
-    "stateful_artboard_swap.riv",
-    "text_opacity_modifier.riv",
-  ]],
+  ["nested artboard reference out of range", ["library_with_text_and_image.riv"]],
   ["invalid blend animation", ["joel_v3.riv", "rewards_demo.riv"]],
   ["invalid artboard count", ["layout/matrix/matrix.riv", "layout/matrix/matrix_font.riv"]],
   ["invalid artboard size", [

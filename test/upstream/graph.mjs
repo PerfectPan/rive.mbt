@@ -36,3 +36,23 @@ export function verify(load){
   self.select(1);
   assert.equal(self.picture().draws.length,1);
 }
+
+export function verifyUnassigned(load) {
+  for (const [file, count, name] of [
+    ["entry.riv", 2, "New Artboard"],
+    ["bindable_artboard_nesty.riv", 1, "Artboard"],
+    ["data_binding_test_3.riv", 15, "main-1"],
+    ["databind_external_artboard_main.riv", 1, "Main"],
+    ["magic_alley_db_reduced_export.riv", 2, "Artboard"],
+    ["quiet_hosting_rows.riv", 4, "Main"],
+    ["stateful_artboard_swap.riv", 3, "Main"],
+    ["text_opacity_modifier.riv", 2, "Artboard"],
+  ]) {
+    const doc = new Movie(load(file));
+    assert.equal(doc.info.boards.length, count, file);
+    assert.equal(doc.info.boards[0].name, name, file);
+    doc.select(0);
+    assert.ok(Array.isArray(doc.picture().draws), file);
+    doc.dispose();
+  }
+}

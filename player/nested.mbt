@@ -101,6 +101,11 @@ fn extract_nested(
     if blend != 3 {
       warnings.insert("NestedBlendMode")
     }
+    // An omitted artboardId (197) is an unassigned nested slot in Rive.
+    // Skip it rather than rejecting the file as an out-of-range reference.
+    if !obj.props.contains(197) {
+      continue
+    }
     let artboard_id = int_field(obj, 197, -1)
     let mut origin_override = -1
     let animations : Array[NestedAnimSpec] = []
