@@ -819,6 +819,48 @@ fn riv_value_to_data_val(val : @rive.RivValue, target_kind : String) -> DataVal 
 }
 
 ///|
+/// Preserve the concrete source scalar type when a `ToSource` or `TwoWay` bind
+/// carries a converter (for example `DataConverterToString` writing a number
+/// into a string property), while keeping direct converterless writes strictly
+/// typed by `riv_value_to_data_val`.
+fn riv_value_to_source_input(
+  val : @rive.RivValue,
+  target_kind : String,
+  has_converter : Bool,
+) -> DataVal {
+  let direct = riv_value_to_data_val(val, target_kind)
+  if !has_converter || !(direct is Empty) {
+    return direct
+  }
+  match val {
+    @rive.Float32(v) => Number(v)
+    @rive.Text(s) => Text(s)
+    @rive.Flag(b) => Boolean(b)
+    @rive.Color(c) => Color(c)
+    _ => Empty
+  }
+}
+
+///|
+fn convert_bind_val(
+  store : VmStore,
+  context : Array[Int32],
+  conv_id : Int32,
+  input : DataVal,
+  bind_flags : Int32,
+  is_main~ : Bool,
+) -> DataVal {
+  if conv_id < 0 {
+    return input
+  }
+  if is_main {
+    apply_converter(store, context, conv_id, input, bind_flags, 0)
+  } else {
+    reverse_converter(store, context, conv_id, input, bind_flags, 0)
+  }
+}
+
+///|
 fn VmStore::find_enum_index(
   self : VmStore,
   enum_id : Int32,
@@ -848,13 +890,13 @@ fn apply_bind_to_target(
     return
   }
   let raw = read_cell_data_val(cell, inst_id, prop_idx)
-  let converted = apply_converter(
+  let converted = convert_bind_val(
     store,
     context,
     bind.converter_id,
     raw,
     bind.flags,
-    0,
+    is_main=(bind.flags & 1) == 0,
   )
   // Solo (147) property 296 (activeComponentId) expects a component ID, while
   // data binding drives it by 0-based option index (number) or option name (string/enum).
@@ -918,26 +960,30 @@ fn apply_bind_to_source(
     if cur_dv is Empty {
       return
     }
-    let rev = reverse_converter(
+    let rev = convert_bind_val(
       store,
       context,
       bind.converter_id,
       cur_dv,
       bind.flags,
-      0,
+      is_main=(bind.flags & 1) == 1,
     )
     write_cell_data_val(store, inst_id, prop_idx, rev)
     return
   }
   let cur_rv = frame.value(bind.target, bind.property)
-  let cur_dv = riv_value_to_data_val(cur_rv, cell.kind)
-  let rev = reverse_converter(
+  let cur_dv = riv_value_to_source_input(
+    cur_rv,
+    cell.kind,
+    bind.converter_id >= 0,
+  )
+  let rev = convert_bind_val(
     store,
     context,
     bind.converter_id,
     cur_dv,
     bind.flags,
-    0,
+    is_main=(bind.flags & 1) == 1,
   )
   write_cell_data_val(store, inst_id, prop_idx, rev)
 }
@@ -958,7 +1004,9 @@ fn apply_board_bindings(
     let seq_before = store.seq
     for idx, bind in board.bindings {
       let once = (bind.flags & 4) != 0
-      if once && applied_once.contains(idx) {
+      let is_nested_wb = !board.nested_vm_writeback_targets.is_empty() &&
+        board.nested_vm_writeback_targets.contains((bind.target, bind.property))
+      if once && applied_once.contains(idx) && !is_nested_wb {
         continue
       }
       guard store.resolve_bind_path(context, bind.source_path, bind.flags)
@@ -977,7 +1025,13 @@ fn apply_board_bindings(
         }
         match bind_sync.get(idx) {
           None => {
-            let src_first = (bind.flags & 8) != 0 || (bind.flags & 1) == 0
+            // Why: local 437 writeback targets match DataBind::sourceToTargetRunsFirst
+            // (bit 3 only), while non-437 binds keep legacy flags=2 source-first behavior.
+            let src_first = if is_nested_wb {
+              (bind.flags & 8) != 0
+            } else {
+              (bind.flags & 8) != 0 || (bind.flags & 1) == 0
+            }
             if src_first {
               apply_bind_to_target(
                 frame, store, context, bind, inst_id, prop_idx, cell,
@@ -989,7 +1043,15 @@ fn apply_board_bindings(
             }
           }
           Some((last_seq, last_val)) =>
-            if cell.changed_seq != last_seq {
+            if once && is_nested_wb {
+              // Why: DataBind::source only skips subscribing to source updates
+              // when bindsOnce() is set; target-to-source observation stays active.
+              if cur_val != last_val {
+                apply_bind_to_source(
+                  frame, store, context, bind, inst_id, prop_idx, cell,
+                )
+              }
+            } else if cell.changed_seq != last_seq {
               apply_bind_to_target(
                 frame, store, context, bind, inst_id, prop_idx, cell,
               )

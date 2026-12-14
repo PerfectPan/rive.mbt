@@ -178,3 +178,61 @@ export async function verifyKeyedTrigger(load) {
   }
   assertStrictPixels("stateful trigger", await compare(bytes, { machine: 0, bind: true, steps }));
 }
+
+export function verifyNestedWriteback(load) {
+  const bytes = load("bidirectional_stateful_property.riv");
+  const m = new Movie(bytes), peer = new Movie(bytes);
+  try {
+    for (const player of [m, peer]) {
+      player.select(0, -1, 0);
+      player.picture(0.1);
+      player.picture(0.1);
+    }
+    const check = (expected, player = m) => {
+      assert.equal(player.vmGet("boundNum").number, expected);
+      assert.deepEqual(player.textRunsByIds([9]), [String(expected)]);
+      assert.deepEqual(player.picture().draws, player.picture().draws);
+    };
+    check(12);
+    // Why: pointer delivery settles immediately. Advance the reference by
+    // zero after each pointer event before comparing the timed update.
+    for (const [x, y, immediate, after] of [
+      [175, 175, 100, 100], [450, 450, 150, 150],
+      [175, 175, 100, 100], [450, 450, 150, 150],
+      [450, 50, 50, 60],
+    ]) {
+      m.pointerDown(x, y);
+      m.pointerUp(x, y);
+      check(immediate);
+      m.picture(0.1);
+      check(after);
+    }
+    assert.equal(m.vmGet("outerBool").boolean, true);
+    for (const value of [80, 100, 120, 140, 150]) {
+      m.picture(0.2);
+      check(value);
+    }
+    for (const [t, value] of [[0.25, 75], [0.75, 125], [0, 50]]) {
+      m.picture(t, true);
+      check(value);
+    }
+    check(12, peer);
+    peer.pointerDown(175, 175);
+    peer.pointerUp(175, 175);
+    check(100, peer);
+    // Why: rebuilding the pose for a seek must not look like an edit to a
+    // property that has no track in the current state.
+    for (const t of [0.2, 0, 0.35]) {
+      peer.picture(t, true);
+      check(100, peer);
+      peer.picture(0.1);
+      check(100, peer);
+    }
+    m.resetViewModel();
+    check(12);
+    assert.equal(m.vmGet("outerBool").boolean, false);
+  } finally {
+    m.dispose();
+    peer.dispose();
+  }
+}

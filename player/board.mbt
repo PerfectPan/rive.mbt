@@ -80,6 +80,8 @@ priv struct Board {
   global_vm_ids : Array[Int32]
   manifest : Manifest
   nested_vms : Map[Int32, NestedHostVmSpec]
+  nested_vm_writeback_targets : Set[(Int32, Int32)]
+  has_nested_vm_writeback : Bool
   nested_path_relative : Set[Int32]
   info : BoardInfo
 }
@@ -571,7 +573,9 @@ fn board_from(
   }
   let meshes = mesh_plans(frame, assets, warnings)
   let order = build_draw_order(objects, children, warnings)
-  let nested_vms = extract_nested_vms(objects, children, global_vm_ids)
+  let (nested_vms, nested_vm_writeback_targets) = extract_nested_vms(
+    objects, children, global_vm_ids, bindings,
+  )
   let nested = extract_nested(
     objects, children, nested_paths, nested_vms, bindings, warnings,
   )
@@ -624,6 +628,8 @@ fn board_from(
     global_vm_ids,
     manifest,
     nested_vms,
+    nested_vm_writeback_targets,
+    has_nested_vm_writeback: !nested_vm_writeback_targets.is_empty(),
     nested_path_relative,
     media: { assets, meshes, },
     order,
@@ -740,6 +746,13 @@ pub fn load(data : Bytes) -> Movie raise {
   }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   validate_list_override_boards(boards, extra_warnings)
+  let mut any_nested_vm_writeback = false
+  for b in boards {
+    if b.has_nested_vm_writeback {
+      any_nested_vm_writeback = true
+      break
+    }
+  }
   for i in 0..<boards.length() {
     let b = boards[i]
     let merged : Set[String] = Set::from_array(b.info.warnings)
@@ -748,6 +761,7 @@ pub fn load(data : Bytes) -> Movie raise {
     }
     boards[i] = {
       ..b,
+      has_nested_vm_writeback: any_nested_vm_writeback,
       info: {
         ..b.info,
         nested_playing: nested_flags[i],

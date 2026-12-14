@@ -234,6 +234,41 @@ fn Player::sync_lists(self : Player) -> Bool {
 }
 
 ///|
+fn Player::flush_nested_vm_writebacks(
+  self : Player,
+  ctx : Array[Int32],
+) -> Bool {
+  if !self.board.has_nested_vm_writeback ||
+    (self.nested.is_empty() && self.lists.is_empty()) {
+    return false
+  }
+  flush_nested_local_vm_writebacks_tree(
+    self.frame,
+    self.nested,
+    self.lists,
+    self.vm_store,
+    ctx,
+  )
+}
+
+///|
+fn Player::apply_nested_vm_writebacks(
+  self : Player,
+  ctx : Array[Int32],
+) -> Unit {
+  if self.flush_nested_vm_writebacks(ctx) {
+    apply_board_bindings(
+      self.board,
+      self.frame,
+      self.vm_store,
+      ctx,
+      self.applied_once,
+      self.bind_sync,
+    )
+  }
+}
+
+///|
 fn Player::vm_context(self : Player) -> Array[Int32] {
   let ctx : Array[Int32] = []
   if self.vm_root >= 0 {
@@ -334,7 +369,13 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
       }
     }
   }
-  self.frame.pose.clear()
+  clear_pose_for_seek(
+    self.board,
+    self.frame,
+    self.nested,
+    self.applied_once,
+    self.bind_sync,
+  )
   for _, st in self.text_inputs {
     st.dragging = false
   }
@@ -365,6 +406,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     self.vm_store,
     ctx,
   )
+  self.apply_nested_vm_writebacks(ctx)
   self.sync_focus_state()
 }
 
@@ -499,6 +541,9 @@ fn Player::evaluate(
   self.active_frames.clear()
   self.contributions.clear()
   let ctx = self.vm_context()
+  if tick is Some(_) {
+    ignore(self.flush_nested_vm_writebacks(ctx))
+  }
   apply_board_bindings(
     self.board,
     self.frame,
@@ -724,6 +769,7 @@ fn Player::evaluate(
       ) {
       events_mutated = true
     }
+    self.apply_nested_vm_writebacks(ctx)
     ignore(self.sync_lists())
     // Sync focus flags, eligibility and bounds after root + nested advances,
     // then apply pending focus requests, resolve virtualized reveals, and
@@ -775,6 +821,7 @@ fn Player::evaluate(
         local_pending,
         bubble_out,
       )
+      self.apply_nested_vm_writebacks(ctx)
     }
     // If event, VM or focus listeners updated inputs/triggers/focus during this
     // tick, settle state machines with bounded passes so chained transitions
@@ -913,6 +960,7 @@ fn Player::evaluate(
           local_pending,
           bubble_out,
         )
+        self.apply_nested_vm_writebacks(ctx)
         self.sync_focus_state()
         if self.focus.drain_pending(true) {
           focus_changed = true
@@ -964,6 +1012,7 @@ fn Player::evaluate(
           local_pending,
           bubble_out,
         )
+        ignore(self.flush_nested_vm_writebacks(ctx))
       }
     }
   }
@@ -1581,7 +1630,7 @@ pub fn Player::reset_view_model(
     cur.vm_consumed.clear()
   }
   for inst in self.nested {
-    inst.release_view_models(self.nested_budget)
+    inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))
   }
   release_component_lists_view_models(self.lists, self.nested_budget)
   self.focus.reveal_target = None

@@ -108,6 +108,7 @@ test("official fixtures: animated list path ranges, offsets and a single item", 
 test("official fixtures: nested cards rewrap after filtering", () => verifyWrappedCards(load));
 
 test("official fixtures: stateful child overrides track parent values", () => globals.verifyLocalValues(load));
+test("official fixtures: nested updates reach their bound parent", () => globals.verifyNestedWriteback(load));
 test("official fixtures: keyed callbacks trigger the nested model", () => globals.verifyKeyedTrigger(load));
 test("official fixtures: global trigger from a nested badge", () => globals.verifyGlobalSignal(load));
 test("official fixtures: global defaults and partial overrides", () => globals.verifyGlobalDefaults(load));

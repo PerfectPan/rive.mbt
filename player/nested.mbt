@@ -1187,6 +1187,18 @@ fn NestedInstance::settle(
   if queue is Some(q) {
     q.focus.active_scope = prev_scope
   }
+  if self.board.has_nested_vm_writeback &&
+    (!self.nested.is_empty() || !self.lists.is_empty()) {
+    ignore(
+      flush_nested_local_vm_writebacks_tree(
+        self.frame,
+        self.nested,
+        self.lists,
+        store,
+        child_ctx,
+      ),
+    )
+  }
   apply_board_bindings(
     self.board,
     self.frame,
@@ -1419,6 +1431,18 @@ fn NestedInstance::advance(
   if queue is Some(q) {
     q.focus.active_scope = prev_scope
   }
+  if self.board.has_nested_vm_writeback &&
+    (!self.nested.is_empty() || !self.lists.is_empty()) {
+    ignore(
+      flush_nested_local_vm_writebacks_tree(
+        self.frame,
+        self.nested,
+        self.lists,
+        store,
+        child_ctx,
+      ),
+    )
+  }
   apply_board_bindings(
     self.board,
     self.frame,
@@ -1472,7 +1496,13 @@ fn NestedInstance::advance(
 
 ///|
 fn NestedInstance::reset(self : NestedInstance) -> Unit {
-  self.frame.pose.clear()
+  clear_pose_for_seek(
+    self.board,
+    self.frame,
+    self.nested,
+    self.applied_once,
+    self.bind_sync,
+  )
   restore_joystick_overrides(self.frame, self.joystick_overrides)
   self.pointer_state.clear()
   for scroll in self.scrolls {
@@ -1485,14 +1515,6 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
     st.dragging = false
   }
   restore_text_inputs_pose(self.frame, self.text_inputs)
-  self.applied_once.clear()
-  self.bind_sync.clear()
-  if self.local_active_vm is Some(rt) {
-    reset_nested_vm_sync(rt)
-  }
-  for rt in self.local_global_vms {
-    reset_nested_vm_sync(rt)
-  }
   self.cumulated_seconds = 0.0
   for anim in self.animations {
     match anim.runtime {
@@ -1531,7 +1553,11 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
 fn NestedInstance::release_view_models(
   self : NestedInstance,
   budget : Ref[Int32],
+  parent_frame~ : Frame? = None,
 ) -> Unit {
+  if self.local_active_vm is Some(rt) && parent_frame is Some(pf) {
+    clear_nested_vm_parent_writebacks(rt, pf)
+  }
   self.vm_inst_id = -1
   self.local_active_vm = None
   self.local_global_vms.clear()
@@ -1546,7 +1572,7 @@ fn NestedInstance::release_view_models(
     }
   }
   for child in self.nested {
-    child.release_view_models(budget)
+    child.release_view_models(budget, parent_frame=Some(self.frame))
   }
   release_component_lists_view_models(self.lists, budget)
 }
@@ -1712,6 +1738,18 @@ fn NestedInstance::seek(
       own_collapsed,
       store,
       child_ctx,
+    )
+  }
+  if self.board.has_nested_vm_writeback &&
+    (!self.nested.is_empty() || !self.lists.is_empty()) {
+    ignore(
+      flush_nested_local_vm_writebacks_tree(
+        self.frame,
+        self.nested,
+        self.lists,
+        store,
+        child_ctx,
+      ),
     )
   }
   apply_board_bindings(
