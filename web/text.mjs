@@ -1,6 +1,4 @@
-// Standard-API Canvas2D text layout, font decoding and rendering helper.
-// Uses only browser/Canvas2D standard APIs (FontFace, document.fonts, measureText,
-// fillText, strokeText, clip). Never loads third-party runtimes or network fonts.
+// Canvas text uses embedded or locally available fonts. Never fetch font data.
 
 const FALLBACK_STACK = 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
 
@@ -177,6 +175,11 @@ export function getFontState(movie) {
   return s && !s.disposed ? s : null;
 }
 
+// Why: measuring at a large size keeps pixel rounding from accumulating across lines.
+const METRIC_SIZE = 4096;
+// Why: above 2^24 adjacent sizes can map to the same Float32.
+const MAX_FIT_SIZE = 1 << 24;
+
 function buildFontString(style, size, fontMap) {
   const safeSize = Math.max(0.5, size);
   const weight = Math.max(100, Math.min(1000, Math.round(style.font_weight || 400)));
@@ -185,6 +188,35 @@ function buildFontString(style, size, fontMap) {
   const family = fontMap && style.font_asset_id >= 0 ? fontMap.get(style.font_asset_id) : null;
   const familyList = family ? `"${family}", ${FALLBACK_STACK}` : FALLBACK_STACK;
   return `${slope}${weight} ${safeSize}px ${familyList}`;
+}
+
+// Why: skip quotes and escapes that would break the CSS string for a font axis.
+const VALID_AXIS_TAG = /^[\x20\x21\x23-\x5b\x5d-\x7e]{4}$/;
+
+function buildVariationSettings(style) {
+  const axes = [];
+  for (const { tag, value } of style.axes || []) {
+    if (tag === "wght" || tag === "slnt" || tag === "ital") continue;
+    if (typeof tag !== "string" || !VALID_AXIS_TAG.test(tag)) continue;
+    if (!Number.isFinite(value)) continue;
+    axes.push(`"${tag}" ${value}`);
+  }
+  return axes.length ? axes.join(", ") : "normal";
+}
+
+function applyStyleFont(ctx, fontStr, variation) {
+  ctx.font = fontStr;
+  // Why: automatic optical sizing can override the authored optical size during fitting.
+  if ("fontOpticalSizing" in ctx) ctx.fontOpticalSizing = "none";
+  if ("fontVariationSettings" in ctx) {
+    // Why: invalid CSS leaves the previous value in effect.
+    ctx.fontVariationSettings = "normal";
+    if (variation !== "normal") ctx.fontVariationSettings = variation;
+  }
+}
+
+function positiveOr(value, fallback) {
+  return typeof value === "number" && value > 0 ? value : fallback;
 }
 
 function isWhitespaceChar(ch) {
@@ -216,31 +248,40 @@ function splitGraphemes(text) {
   return Array.from(text);
 }
 
-function measureTextAdvance(ctx, text, letterSpacing) {
-  if (!text) return 0;
-  const base = ctx.measureText(text).width;
-  if (!letterSpacing) return base;
-  const count = splitGraphemes(text).length;
-  return base + letterSpacing * count;
+// Why: a cache shared between draws could outlive a font registration or its context.
+function emMetrics(ctx, style, fontMap, variation, emCache) {
+  const fontStr = buildFontString(style, METRIC_SIZE, fontMap);
+  const key = `${fontStr}|${variation}`;
+  const cached = emCache.get(key);
+  if (cached) return cached;
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  applyStyleFont(ctx, fontStr, variation);
+  const box = ctx.measureText("Hg中");
+  const ascent = positiveOr(box.fontBoundingBoxAscent, positiveOr(box.actualBoundingBoxAscent, METRIC_SIZE * 0.8));
+  const descent = positiveOr(box.fontBoundingBoxDescent, positiveOr(box.actualBoundingBoxDescent, METRIC_SIZE * 0.2));
+  const cap = positiveOr(ctx.measureText("H").actualBoundingBoxAscent, ascent);
+  const ex = positiveOr(ctx.measureText("x").actualBoundingBoxAscent, ascent);
+  const metrics = {
+    ascent: ascent / METRIC_SIZE,
+    descent: descent / METRIC_SIZE,
+    cap: cap / METRIC_SIZE,
+    ex: ex / METRIC_SIZE,
+  };
+  emCache.set(key, metrics);
+  return metrics;
 }
 
-function measureStyleMetrics(ctx, style, scale, fontMap) {
-  const fontSize = Math.max(0.5, (style.font_size || 12) * scale);
+function measureStyleMetrics(ctx, style, scale, fontMap, emCache) {
+  const fontSize = Math.min(MAX_FIT_SIZE, Math.max(0.5, (style.font_size || 12) * scale));
+  const variation = buildVariationSettings(style);
+  const em = emMetrics(ctx, style, fontMap, variation, emCache);
   const fontStr = buildFontString(style, fontSize, fontMap);
-  ctx.font = fontStr;
-  const m = ctx.measureText("Hg中");
-  let naturalAscent =
-    typeof m.fontBoundingBoxAscent === "number" && m.fontBoundingBoxAscent > 0
-      ? m.fontBoundingBoxAscent
-      : typeof m.actualBoundingBoxAscent === "number" && m.actualBoundingBoxAscent > 0
-        ? m.actualBoundingBoxAscent
-        : fontSize * 0.8;
-  let naturalDescent =
-    typeof m.fontBoundingBoxDescent === "number" && m.fontBoundingBoxDescent > 0
-      ? m.fontBoundingBoxDescent
-      : typeof m.actualBoundingBoxDescent === "number" && m.actualBoundingBoxDescent > 0
-        ? m.actualBoundingBoxDescent
-        : fontSize * 0.2;
+  // Why: some hosts stop scaling glyph metrics for very large sizes.
+  const measureSize = Math.min(fontSize, METRIC_SIZE);
+  const measureFontStr = measureSize === fontSize ? fontStr : buildFontString(style, measureSize, fontMap);
+  const naturalAscent = em.ascent * fontSize;
+  const naturalDescent = em.descent * fontSize;
 
   const customLineHeight =
     style.line_height >= 0 ? style.line_height * scale : -1;
@@ -254,12 +295,25 @@ function measureStyleMetrics(ctx, style, scale, fontMap) {
   }
   return {
     fontStr,
+    variation,
+    measureFontStr,
+    ratio: fontSize / measureSize,
     fontSize,
     letterSpacing: (style.letter_spacing || 0) * scale,
+    em,
     naturalAscent,
     ascent,
     descent,
   };
+}
+
+function measureTextAdvance(ctx, text, sm) {
+  if (!text) return 0;
+  applyStyleFont(ctx, sm.measureFontStr, sm.variation);
+  const base = ctx.measureText(text).width * sm.ratio;
+  if (!sm.letterSpacing) return base;
+  const count = splitGraphemes(text).length;
+  return base + sm.letterSpacing * count;
 }
 
 /**
@@ -358,11 +412,8 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
   if (tokens.length === 0) {
     return [finalizeVisualLine([], stylesMetrics, false)];
   }
-  const measureToken = (tok) => {
-    const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
-    ctx.font = sm.fontStr;
-    return measureTextAdvance(ctx, tok.text, sm.letterSpacing);
-  };
+  const measureToken = (tok) =>
+    measureTextAdvance(ctx, tok.text, stylesMetrics[tok.style] ?? stylesMetrics[0]);
 
   if (!(maxWidth > 0 && Number.isFinite(maxWidth))) {
     const chunks = [];
@@ -384,10 +435,9 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
 
   const splitTokenByChars = (tok) => {
     const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
-    ctx.font = sm.fontStr;
     const chars = splitGraphemes(tok.text);
     for (const ch of chars) {
-      const cw = measureTextAdvance(ctx, ch, sm.letterSpacing);
+      const cw = measureTextAdvance(ctx, ch, sm);
       if (chunks.length > 0 && lineWidth + cw > maxWidth) {
         flushLine();
       }
@@ -447,9 +497,9 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
  * Lay out a TextDraw at the given font scale, computing line positions, box
  * dimensions, ellipsis, and alignment offsets.
  */
-function layoutTextAtScale(ctx, textDraw, scale, fontMap) {
+function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
   const stylesMetrics = textDraw.styles.map((s) =>
-    measureStyleMetrics(ctx, s, scale, fontMap),
+    measureStyleMetrics(ctx, s, scale, fontMap, emCache),
   );
   const autoWidth = textDraw.sizing === 0;
   const fixedSize = textDraw.sizing === 2;
@@ -522,10 +572,16 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap) {
     totalHeight -= shift;
   }
 
+  let topTrim = 0;
+  let bottomTrim = 0;
+  if (!fixedSize) {
+    [topTrim, bottomTrim] = verticalTrim(ctx, textDraw, allLines, stylesMetrics);
+  }
+
   const boxWidth = autoWidth ? maxWidth : Math.max(0, textDraw.width);
   const boxHeight = fixedSize
     ? Math.max(0, textDraw.height)
-    : Math.max(0, totalHeight - minY);
+    : Math.max(0, totalHeight - minY - topTrim - bottomTrim);
 
   // Align lines horizontally within boxWidth.
   const alignWidth = autoWidth ? maxWidth : boxWidth;
@@ -561,33 +617,113 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap) {
     totalHeight: totalHeight - minY,
     boxWidth,
     boxHeight,
+    topTrim,
+    bottomTrim,
   };
 }
 
-function solveFitFontScale(ctx, textDraw, fontMap) {
-  if (textDraw.sizing === 0) return 1;
-  const maxBoxWidth = Math.max(0, textDraw.width);
-  const maxBoxHeight =
-    textDraw.sizing === 2 ? Math.max(0, textDraw.height) : Infinity;
-  let maxSize = 0;
-  for (const s of textDraw.styles) {
-    if (s.font_size > maxSize) maxSize = s.font_size;
-  }
-  if (!(maxSize > 0) || !(maxBoxWidth > 0)) return 1;
+function lineStyles(line, styleCount) {
+  const used = new Set();
+  for (const chunk of line.chunks) used.add(chunk.style);
+  if (used.size === 0 && styleCount > 0) used.add(0);
+  return used;
+}
 
+function lineInkExtents(ctx, line, stylesMetrics) {
+  let top = Infinity;
+  let bottom = -Infinity;
+  for (const chunk of line.chunks) {
+    if (chunk.isSpace) continue;
+    const sm = stylesMetrics[chunk.style];
+    applyStyleFont(ctx, sm.measureFontStr, sm.variation);
+    const m = ctx.measureText(chunk.text);
+    top = Math.min(top, -positiveOr(m.actualBoundingBoxAscent, 0) * sm.ratio);
+    bottom = Math.max(bottom, positiveOr(m.actualBoundingBoxDescent, 0) * sm.ratio);
+  }
+  return top < bottom ? [top, bottom] : null;
+}
+
+// Why: trim changes the outer bounds without changing the distance between baselines.
+function verticalTrim(ctx, textDraw, lines, stylesMetrics) {
+  const top = textDraw.vertical_trim_top | 0;
+  const bottom = textDraw.vertical_trim_bottom | 0;
+  let topTrim = 0;
+  let bottomTrim = 0;
+  if (lines.length === 0 || (top === 0 && bottom === 0)) return [0, 0];
+
+  const first = lines[0];
+  if (top !== 0 && first.chunks.length > 0) {
+    if (top === 3) {
+      // Why: an overhanging outline can increase the box height.
+      const ink = lineInkExtents(ctx, first, stylesMetrics);
+      if (ink) topTrim = first.baseline + ink[0] - first.top;
+    } else {
+      let edge = 0;
+      for (const i of lineStyles(first, stylesMetrics.length)) {
+        const sm = stylesMetrics[i];
+        edge = Math.max(edge, (top === 1 ? sm.em.cap : sm.em.ex) * sm.fontSize);
+      }
+      topTrim = Math.max(0, first.baseline - edge - first.top);
+    }
+  }
+
+  if (bottom !== 0) {
+    let last = null;
+    for (let i = lines.length - 1; i >= 0 && !last; i--) {
+      if (lines[i].chunks.length > 0) last = lines[i];
+    }
+    if (last) {
+      const descentBand = last.bottom - last.baseline;
+      if (bottom === 1) {
+        bottomTrim = Math.max(0, descentBand);
+      } else if (bottom === 3) {
+        const ink = lineInkExtents(ctx, last, stylesMetrics);
+        if (ink) bottomTrim = descentBand - ink[1];
+      } else {
+        let descent = 0;
+        for (const i of lineStyles(last, stylesMetrics.length)) {
+          descent = Math.max(descent, stylesMetrics[i].naturalDescent);
+        }
+        bottomTrim = Math.max(0, descentBand - descent);
+      }
+    }
+  }
+  return [topTrim, bottomTrim];
+}
+
+function solveFitFontScale(ctx, textDraw, fontMap, emCache) {
+  if (textDraw.sizing === 0) return 1;
+  const boxWidth = textDraw.width;
+  const boxHeight = textDraw.sizing === 2 ? textDraw.height : Infinity;
+  let maxSize = 0;
+  for (const para of textDraw.paragraphs) {
+    for (const { segments } of para.lines) {
+      for (const { style, text } of segments) {
+        if (!text) continue;
+        const size = textDraw.styles[style]?.font_size;
+        if (size === Infinity) return 1;
+        if (Number.isNaN(size)) continue;
+        maxSize = Math.max(maxSize, size);
+      }
+    }
+  }
+  if (maxSize <= 1) return 1;
+
+  const trimmed = textDraw.sizing !== 2;
   const fits = (topSize) => {
-    const scale = topSize / maxSize;
-    const layout = layoutTextAtScale(ctx, textDraw, scale, fontMap);
-    return layout.maxWidth <= maxBoxWidth + 0.5 && layout.totalHeight <= maxBoxHeight + 0.5;
+    const layout = layoutTextAtScale(ctx, textDraw, topSize / maxSize, fontMap, emCache);
+    const height = layout.totalHeight -
+      (trimmed ? layout.topTrim + layout.bottomTrim : 0);
+    return layout.maxWidth <= boxWidth && height <= boxHeight;
   };
 
-  let hi = Math.max(1, Math.floor(maxSize));
-  if (fits(hi)) return 1;
+  let hi = Math.min(Math.floor(maxSize), MAX_FIT_SIZE);
+  if (fits(hi)) return hi / maxSize;
   let lo = 1;
   hi--;
   let best = 1;
   while (lo <= hi) {
-    const mid = (lo + hi) >> 1;
+    const mid = lo + Math.floor((hi - lo) / 2);
     if (fits(mid)) {
       best = mid;
       lo = mid + 1;
@@ -603,8 +739,7 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
   const lastChunk = line.chunks[line.chunks.length - 1];
   const styleIdx = lastChunk ? lastChunk.style : 0;
   const sm = stylesMetrics[styleIdx] ?? stylesMetrics[0];
-  ctx.font = sm.fontStr;
-  const ellWidth = measureTextAdvance(ctx, "...", sm.letterSpacing);
+  const ellWidth = measureTextAdvance(ctx, "...", sm);
 
   const out = [];
   let x = 0;
@@ -615,12 +750,11 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
       continue;
     }
     const csm = stylesMetrics[chunk.style] ?? stylesMetrics[0];
-    ctx.font = csm.fontStr;
     const chars = splitGraphemes(chunk.text);
     let kept = "";
     let keptW = 0;
     for (const ch of chars) {
-      const cw = measureTextAdvance(ctx, ch, csm.letterSpacing);
+      const cw = measureTextAdvance(ctx, ch, csm);
       if (x + keptW + cw + ellWidth > maxWidth) break;
       kept += ch;
       keptW += cw;
@@ -658,11 +792,20 @@ export function drawText(ctx, shape, helpers, fontMap) {
   const td = shape.text;
   if (!td || !td.styles?.length || !td.paragraphs?.length) return;
 
+  ctx.save();
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+
+  const emCache = new Map();
   const fitFontScale =
-    td.overflow === 5 ? solveFitFontScale(ctx, td, fontMap) : 1;
-  const layout = layoutTextAtScale(ctx, td, fitFontScale, fontMap);
-  const { stylesMetrics, lines, minY, maxWidth, totalHeight, boxWidth, boxHeight } = layout;
-  if (lines.length === 0) return;
+    td.overflow === 5 ? solveFitFontScale(ctx, td, fontMap, emCache) : 1;
+  const layout = layoutTextAtScale(ctx, td, fitFontScale, fontMap, emCache);
+  const { stylesMetrics, lines, minY, maxWidth, totalHeight, boxWidth, boxHeight, topTrim } =
+    layout;
+  if (lines.length === 0) {
+    ctx.restore();
+    return;
+  }
 
   const fixedBox = td.sizing === 2;
   let scale = 1;
@@ -704,12 +847,17 @@ export function drawText(ctx, shape, helpers, fontMap) {
     yOffset = -boxHeight * (td.origin_y || 0) + vAlignOffset;
   }
 
-  ctx.save();
-
-  // Overflow: 2 = clipped (clip to local box)
+  // Why: a fixed box clips in place while a trimmed automatic box follows its alignment.
   if (td.overflow === 2 && boxWidth > 0 && boxHeight > 0) {
+    const slack = fixedBox
+      ? 0
+      : td.vertical_align === 1
+        ? (totalHeight - boxHeight) / 2
+        : td.vertical_align === 2
+          ? totalHeight - boxHeight
+          : 0;
     const clipX = -boxWidth * (td.origin_x || 0);
-    const clipY = minY - boxHeight * (td.origin_y || 0);
+    const clipY = minY - boxHeight * (td.origin_y || 0) + slack;
     ctx.beginPath();
     ctx.rect(clipX, clipY, boxWidth, boxHeight);
     ctx.clip();
@@ -760,9 +908,6 @@ export function drawText(ctx, shape, helpers, fontMap) {
     }
   }
 
-  ctx.textBaseline = "alphabetic";
-  ctx.textAlign = "left";
-
   for (const line of renderLines) {
     const isRtl = line.direction === "rtl";
     ctx.direction = isRtl ? "rtl" : "ltr";
@@ -779,7 +924,8 @@ export function drawText(ctx, shape, helpers, fontMap) {
         cursorX += chunk.width + (line.justifyGap || 0) * count;
         continue;
       }
-      ctx.font = sm.fontStr;
+      applyStyleFont(ctx, sm.fontStr, sm.variation);
+      const baseline = line.baseline - topTrim;
       for (const paint of style.paints) {
         ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
         ctx.globalAlpha = shape.opacity * paint.opacity;
@@ -787,10 +933,10 @@ export function drawText(ctx, shape, helpers, fontMap) {
         if (paint.width > 0) {
           ctx.strokeStyle = fillOrStroke;
           helpers.strokeOptions(ctx, paint);
-          drawTextString(ctx, chunk.text, cursorX, line.baseline, sm.letterSpacing, true);
+          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, true);
         } else {
           ctx.fillStyle = fillOrStroke;
-          drawTextString(ctx, chunk.text, cursorX, line.baseline, sm.letterSpacing, false);
+          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, false);
         }
       }
       cursorX += chunk.width;

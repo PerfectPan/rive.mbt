@@ -324,3 +324,12 @@ test "navigation mounts the next row and releases the old focus" {
   p.clear_focus()
   assert_false(p.has_focus())
 }
+
+///|
+test "renderers receive the two text trim edges separately" {
+  let movie = @player.load(@hex.decode(trimmed_text))
+  let p = movie.play()
+  guard p.picture().draws[0].text is Some(text) else { fail("expected text") }
+  assert_eq(text.vertical_trim_top, 2)
+  assert_eq(text.vertical_trim_bottom, 1)
+}

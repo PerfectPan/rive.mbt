@@ -95,6 +95,24 @@ test "split_runs_into_paragraphs splits LF/CRLF paragraphs, U+2028 soft lines, a
 }
 
 ///|
+test "text trim keeps animated edges independent of the packed field" {
+  let f = txt_frame([txt_obj(1, []), txt_obj(134, [(1026, @rive.Uint(257U))])])
+  assert_eq(f.text_trim(1), (1, 1))
+  f.pose[(1, 1027)] = @rive.Uint(2U)
+  assert_eq(f.text_trim(1), (2, 1))
+  f.pose[(1, 1028)] = @rive.Uint(0U)
+  assert_eq(f.text_trim(1), (2, 0))
+  f.pose[(1, 1027)] = @rive.Uint(0x1FFU)
+  assert_eq(f.text_trim(1), (255, 0))
+  f.pose.clear()
+  f.pose[(1, 1026)] = @rive.Uint(0x0302U)
+  assert_eq(f.text_trim(1), (2, 3))
+  f.pose.clear()
+  f.objects[1].props.remove(1026)
+  assert_eq(f.text_trim(1), (0, 0))
+}
+
+///|
 test "text_draw_with resolves TextStylePaint, TextStyle(573), axes, paints, masks, opacity and bad refs" {
   let wght_tag : UInt32 = (0x77U << 24) | (0x67U << 16) | (0x68U << 8) | 0x74U
   let slnt_tag : UInt32 = (0x73U << 24) | (0x6CU << 16) | (0x6EU << 8) | 0x74U

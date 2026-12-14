@@ -171,6 +171,29 @@ test("embedded FontAsset indexing, no per-frame bytes, FontFace lifecycle/dispos
   }
 });
 
+test("a malformed axis tag cannot keep the preceding style's optical size", () => {
+  const b = new Board("Axes", 400, 80);
+  const text = b.add(134, { 5: 0 });
+  for (const [i, tag] of ["opsz", 'a"bc', "opsz"].entries()) {
+    const style = b.add(137, { 5: text, 274: 28 });
+    b.paint(style, "288674");
+    b.add(144, { 5: style, 289: Buffer.from(tag).readUInt32BE(), 288: 20 + i });
+    b.add(135, { 5: text, 272: style, 268: "word" + i });
+  }
+  const m = new Movie(b.bytes());
+  try {
+    m.select(0);
+    const ctx = createCanvas(400, 80).getContext("2d");
+    const axes = [];
+    ctx.fillText = () => axes.push(ctx.fontVariationSettings);
+    drawFrame(ctx, m.board, m.picture());
+    assert.deepEqual(axes, ['"opsz" 20', "normal", '"opsz" 22']);
+    assert.equal(ctx.fontVariationSettings, "normal");
+  } finally {
+    m.dispose();
+  }
+});
+
 test("text layout modes: alignment, origin, lineHeight, letterSpacing, wrap, clip, ellipsis, fit, fitFontSize, multi-style, stroke, Unicode/CJK and RTL", () => {
   const makeAlignMovie = (align) => {
     const b = new Board("Align", 300, 100);

@@ -331,6 +331,8 @@ pub struct TextDraw {
   height : Double
   paragraph_spacing : Double
   fit_from_baseline : Bool
+  vertical_trim_top : Int32
+  vertical_trim_bottom : Int32
   styles : Array[TextStyleDraw]
   paragraphs : Array[TextParagraphDraw]
 }

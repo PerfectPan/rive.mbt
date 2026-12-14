@@ -26,6 +26,22 @@ export async function verifyEmbeddedFonts(load) {
   }
 }
 
+export async function verifyFontFit(load) {
+  const update = (vm, m) => {
+    vm.trigger("trigger").trigger();
+    m.vmTrigger("trigger");
+  };
+  // Why: each trigger changes a different combination of text, box height
+  // and overflow. A single seek never exercises the refit after a change.
+  const steps = [{ dt: 0.1 }, ...Array.from({ length: 7 }, () => ({ dt: 0.1, update }))];
+  const frames = await compare(load("fit_font_size_test.riv"), {
+    machine: 0, bind: true, embeddedFonts: true, steps,
+  });
+  for (const [i, frame] of frames.entries()) {
+    assert.ok(frame.mean < 2 && frame.fraction < 0.06, "fit step " + i + " " + JSON.stringify(frame));
+  }
+}
+
 function makeCanvas(width, height) {
   const canvas = globalThis.document.createElement("canvas");
   canvas.width = width;

@@ -337,6 +337,8 @@ fn Frame::text_input_draws(
           height: slot_h,
           paragraph_spacing: 0.0,
           fit_from_baseline: false,
+          vertical_trim_top: 0,
+          vertical_trim_bottom: 0,
           styles: [style_draw],
           paragraphs,
         }

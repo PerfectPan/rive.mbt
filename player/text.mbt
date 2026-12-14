@@ -100,6 +100,12 @@ pub struct TextDraw {
   height : Double
   paragraph_spacing : Double
   fit_from_baseline : Bool
+  /// Upper edge of an auto-sized box. Zero keeps the natural ascent.
+  /// Values 1, 2 and 3 use the cap height, x-height or first line's ink.
+  vertical_trim_top : Int32
+  /// Lower edge of an auto-sized box. Zero keeps the full line.
+  /// Values 1, 2 and 3 use the baseline, natural descent or last line's ink.
+  vertical_trim_bottom : Int32
   styles : Array[TextStyleDraw]
   paragraphs : Array[TextParagraphDraw]
 }
@@ -339,6 +345,18 @@ fn split_runs_into_paragraphs(
 }
 
 ///|
+// Why: bindings and keyframes can override either byte without replacing
+// the other edge of the packed trim value.
+fn Frame::text_trim(f : Frame, id : Int32) -> (Int32, Int32) {
+  let packed = f.uint(id, 1026, 0U)
+  fn edge(key : Int32, from_packed : UInt32) -> Int32 {
+    (f.uint(id, key, from_packed) & 0xFFU).reinterpret_as_int()
+  }
+
+  (edge(1027, packed & 0xFFU), edge(1028, (packed >> 8) & 0xFFU))
+}
+
+///|
 /// Build a Draw command for a Text (134) node, preserving transforms, opacity,
 /// nesting and ClippingShape masks.
 fn Frame::text_draw_with(
@@ -435,6 +453,7 @@ fn Frame::text_draw_with(
     }
     None => (authored_sizing, authored_w, authored_h)
   }
+  let (trim_top, trim_bottom) = f.text_trim(id)
   let text_draw : TextDraw = {
     align: f.num(id, 281, 0.0).to_int(),
     vertical_align: f.num(id, 685, 0.0).to_int(),
@@ -449,6 +468,8 @@ fn Frame::text_draw_with(
     height: effective_h,
     paragraph_spacing: f.num(id, 371, 0.0),
     fit_from_baseline: f.num(id, 703, 1.0) != 0.0,
+    vertical_trim_top: trim_top,
+    vertical_trim_bottom: trim_bottom,
     styles,
     paragraphs,
   }

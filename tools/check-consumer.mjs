@@ -3,7 +3,19 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Board } from "./artboards/format.mjs";
 import { load } from "../test/upstream/snapshot.mjs";
+
+// Why: the upstream trim scene embeds 10 MiB of fonts. This check only needs
+// a text node whose two trim edges differ across the public package boundary.
+function trimmedText() {
+  const board = new Board("Trim", 100, 80);
+  const text = board.add(134, { 5: 0, 1026: 0x0102 });
+  const style = board.add(137, { 5: text, 274: 20 });
+  board.paint(style, "112233");
+  board.add(135, { 5: text, 268: "Hg", 272: style });
+  return Buffer.from(board.bytes());
+}
 
 // Use a separate workspace so the consumer cannot access private symbols.
 // Inject verified inputs only into this disposable module. This also avoids
@@ -34,6 +46,7 @@ import {
   copyFileSync(join(root, "test/consumer_test.mbt"), join(client, "consumer_test.mbt"));
   const files = {
     radio: readFileSync(join(root, "examples/radio.riv")),
+    trimmed_text: trimmedText(),
     light_switch: load("light_switch.riv"),
     solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
     grid_placement: load("layout/grid_placement_bound.riv"),
