@@ -64,22 +64,11 @@ function withoutText(movie, picture, fonts) {
   return canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
 }
 
-// The first and last rows where at least `least` of `columns` differ from
-// `bare` by more than a rounding of a channel.
-function inkRows(pixels, bare, width, height, columns = [0, width], least = 1) {
-  let top = -1;
-  let bottom = -1;
-  for (let y = 0; y < height; y++) {
-    let count = 0;
-    for (let x = columns[0]; x < columns[1]; x++) {
-      const i = (y * width + x) * 4;
-      if ([0, 1, 2, 3].some((k) => Math.abs(pixels[i + k] - bare[i + k]) > 8)) count++;
-    }
-    if (count < least) continue;
-    if (top < 0) top = y;
-    bottom = y;
+function firstInkRow(pixels, bare, width) {
+  for (let i = 0; i < pixels.length; i++) {
+    if (Math.abs(pixels[i] - bare[i]) > 8) return Math.floor(i / (4 * width));
   }
-  return [top, bottom];
+  return -1;
 }
 
 export async function verifyOpacity(load) {
@@ -148,7 +137,7 @@ export async function verifyTranslation(load) {
     assert.deepEqual([group.flags, group.x, group.rotation, group.scale_x, group.scale_y], [4, 0, 0, 1, 1]);
     // The keyframes take y to -192 over 60 frames at 60 fps, then hold.
     assert.ok(Math.abs(group.y + Math.min(at, 32) * 6) < 1e-3, `frame ${at}: y ${group.y}`);
-    const [top] = inkRows(pixels, withoutText(movie, picture, fonts), canvas.width, canvas.height);
+    const top = firstInkRow(pixels, withoutText(movie, picture, fonts), canvas.width);
     assert.ok(top >= 0, `frame ${at} must draw the text`);
     tops.push(top);
   };
@@ -206,13 +195,12 @@ export async function verifyCoverage(load) {
   });
   assert.ok(eased.mean < 0.5 && eased.fraction < 0.012, JSON.stringify(eased));
 
-  // The lines of one run turn by 0.4346 rad, each character about its own
-  // advance. Over the words of that run the ink then reaches lower than the
-  // baseline and starts higher, where the unturned text keeps one band.
-  let grown;
+  // Why: the fallback flag emoji advances by different amounts on different
+  // hosts. Check the transform at each fillText call so the neighboring runs
+  // cannot enter or leave the measurement as the emoji's width changes.
   const [turned] = await compare(load("test_modifier_run.riv"), {
     machine: 0, embeddedFonts: true,
-    steps: [{ inspect({ movie, picture, canvas, pixels, fonts }) {
+    steps: [{ inspect({ movie, picture, canvas, fonts }) {
       assert.deepEqual(movie.board.warnings, []);
       const modifiers = textOf(picture, 1).modifiers;
       const [group] = modifiers.groups;
@@ -220,20 +208,24 @@ export async function verifyCoverage(load) {
       near(coverageOf(modifiers, ["text for first run🇺🇳line separator🇺🇳text for second run"]), expand([
         [18, 0], [16, 1], [21, 0],
       ]), "lines of a run");
-      const bare = withoutText(movie, picture, fonts);
-      const plain = { ...picture, draws: picture.draws.map((draw) => draw.text ? { ...draw, text: { ...draw.text, modifiers: undefined } } : draw) };
-      const canvas2 = createCanvas(canvas.width, canvas.height);
-      drawFrame(canvas2.getContext("2d"), movie.board, plain, fonts);
-      const still = canvas2.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-      // A stray fallback glyph at each end of the range is left out of the count.
-      const words = [262, 372];
-      const [top, bottom] = inkRows(pixels, bare, canvas.width, canvas.height, words, 5);
-      const [was, until] = inkRows(still, bare, canvas.width, canvas.height, words, 5);
-      assert.ok(was > 0 && until > was, "the unturned words must be visible");
-      grown = [was - top, bottom - until];
+      const context = createCanvas(canvas.width, canvas.height).getContext("2d");
+      const flat = [], rotated = [];
+      const cos = Math.cos(group.rotation), sin = Math.sin(group.rotation);
+      context.fillText = text => {
+        const { a, b, c, d } = context.getTransform();
+        if (Math.abs(b) < 1e-6) {
+          near([a, b, c, d], [1, 0, 0, 1], text);
+          flat.push(text);
+        } else {
+          near([a, b, c, d], [cos, sin, -sin, cos], text);
+          rotated.push(text);
+        }
+      };
+      drawFrame(context, movie.board, picture, fonts);
+      assert.equal(rotated.join(""), "🇺🇳lineseparator");
+      assert.equal(flat.join(""), "textforfirstrun🇺🇳textforsecondrun");
     } }],
   });
-  assert.ok(grown[0] >= 1 && grown[1] >= 1, `the turned words grew by ${grown} rows`);
   assert.ok(turned.mean < 1.15 && turned.fraction < 0.014, JSON.stringify(turned));
 }
 
