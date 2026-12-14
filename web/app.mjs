@@ -12,6 +12,12 @@ import {
   syncTextRunControls,
   wheelToBoardScroll,
 } from "./preview-logic.mjs";
+import {
+  boardBoundsToStageRect,
+  createSceneInputController,
+  resolveGlobalShortcut,
+} from "./preview-input.mjs";
+import { createSemanticPanel } from "./semantic-panel.mjs";
 import koi from "../examples/koi.riv";
 import airship from "../examples/airship.riv";
 import orbit from "../examples/orbit.riv";
@@ -35,6 +41,9 @@ let lastTime = 0, autoClock = 0, selectedTrack = -2, trackRate = 0;
 let showBones = false, hasBones = false;
 let vmControls = [];
 let textRunControls = [], textRunIds = [];
+let enteringCanvasByPointer = false;
+let lastTabNav = { reverse: false, at: 0 };
+let inAnimationFrame = false;
 const eventLog = new EventLog({ limit: 12 });
 
 function renderCanvas() {
@@ -155,6 +164,9 @@ function open(entry) {
     next.dispose();
     throw error;
   }
+  // Clear leaving scene focus and pending keys before switching to the new file,
+  // so the incoming file's default focus is preserved intact.
+  leaveScene();
   activeFonts?.dispose();
   movie?.dispose();
   movie = next;
@@ -253,7 +265,9 @@ function buildBindings() {
   vmControls = [];
   ui.bindings.replaceChildren();
   const fields = collectViewModelFields(movie);
-  ui.bindingsPanel.hidden = fields.length === 0;
+  const hasFields = fields.length > 0;
+  ui.bindingsPanel.hidden = !hasFields;
+  ui.vmPrivacyNote.hidden = !(hasFields && movie?.hasFocusNodes?.());
   fields.forEach((field, idx) => {
     const row = document.createElement("div");
     row.className = "vm-row";
@@ -515,6 +529,7 @@ function applySelection(what, picture) {
   buildInputs();
   buildTextRuns();
   buildBindings();
+  semanticPanel.reset();
   sizeCanvas();
   show(picture);
   refreshNote();
@@ -586,6 +601,98 @@ function setInput(i, value) {
   if (!playing && !reduced && !continuous) setPlaying(true);
   show(reduced && !continuous ? movie.picture(1) : movie.picture());
 }
+const sceneInput = createSceneInputController({
+  getMovie: () => movie,
+  getProxy: () => ui.textProxy,
+  onActiveChange(isActive) {
+    ui.stage.classList.toggle("stage-focused", isActive);
+    if (!isActive) ui.focusRing.hidden = true;
+  },
+  onRefresh({ kind, handled }) {
+    if (!movie || !board) return;
+    if (handled && (kind === "key" || kind === "text" || kind === "focus")) {
+      ui.auto.checked = false;
+      autoClock = 0;
+    }
+    show(movie.picture());
+  },
+});
+const semanticPanel = createSemanticPanel({
+  panel: ui.semanticsPanel,
+  list: ui.semanticsList,
+  getMovie: () => movie,
+  guard,
+  onAction() {
+    if (!movie || !board) return;
+    ui.auto.checked = false;
+    autoClock = 0;
+    show(movie.picture());
+  },
+});
+function leaveScene() {
+  sceneInput.reset({ clearSceneFocus: true });
+  if (document.activeElement === ui.textProxy) {
+    ui.textProxy.blur();
+  }
+}
+function syncFocusRing() {
+  if (!movie || !board || !sceneInput.isActive()) {
+    ui.focusRing.hidden = true;
+    return;
+  }
+  const bounds = movie.hasFocus() ? movie.focusBounds() : null;
+  const rect = boardBoundsToStageRect(
+    bounds,
+    ui.stage.getBoundingClientRect(),
+    board.width,
+    board.height,
+  );
+  if (!rect) {
+    ui.focusRing.hidden = true;
+    return;
+  }
+  ui.focusRing.hidden = false;
+  ui.focusRing.style.left = rect.left + "px";
+  ui.focusRing.style.top = rect.top + "px";
+  ui.focusRing.style.width = rect.width + "px";
+  ui.focusRing.style.height = rect.height + "px";
+}
+function focusCanvasByPointer() {
+  if (document.activeElement === ui.textProxy) return;
+  enteringCanvasByPointer = true;
+  try {
+    ui.textProxy.focus({ preventScroll: true });
+  } finally {
+    enteringCanvasByPointer = false;
+  }
+}
+function snapshotSceneFocus() {
+  if (!movie || !board) return "";
+  if (!movie.hasFocus()) return "none";
+  const bounds = movie.focusBounds();
+  return bounds ? bounds.join(",") : "focused";
+}
+ui.textProxy.addEventListener(
+  "focus",
+  guard(() => {
+    const reverse = !enteringCanvasByPointer && lastTabNav.reverse && Date.now() - lastTabNav.at < 500;
+    sceneInput.focus({ byPointer: enteringCanvasByPointer, reverse });
+  }),
+);
+ui.textProxy.addEventListener("blur", guard(() => sceneInput.blur()));
+ui.textProxy.addEventListener("keydown", guard((e) => { sceneInput.keydown(e); }));
+ui.textProxy.addEventListener("keyup", guard((e) => { sceneInput.keyup(e); }));
+ui.textProxy.addEventListener("compositionstart", guard(() => sceneInput.compositionstart()));
+ui.textProxy.addEventListener("compositionend", guard((e) => { sceneInput.compositionend(e); }));
+ui.textProxy.addEventListener("beforeinput", guard((e) => { sceneInput.beforeinput(e); }));
+ui.textProxy.addEventListener("input", guard((e) => { sceneInput.input(e); }));
+ui.canvas.addEventListener("mousedown", (e) => {
+  if (e.button !== 0) return;
+  // Why: <canvas> itself is non-focusable, so default mousedown would blur
+  // #textProxy back to <body> right after pointerdown focuses it.
+  e.preventDefault();
+  focusCanvasByPointer();
+});
 const pointerBridge = createPointerBridge({
   getMovie: () => movie,
   getBoard: () => board,
@@ -615,8 +722,21 @@ const pointerBridge = createPointerBridge({
   },
 });
 ui.canvas.onpointermove = guard((e) => pointerBridge.move(e));
-ui.canvas.onpointerdown = guard((e) => pointerBridge.down(e));
-ui.canvas.onpointerup = guard((e) => pointerBridge.up(e));
+ui.canvas.onpointerdown = guard((e) => {
+  if (e.isPrimary !== false && e.button === 0) focusCanvasByPointer();
+  const before = snapshotSceneFocus();
+  pointerBridge.down(e);
+  if (movie && board && snapshotSceneFocus() !== before) {
+    show(movie.picture());
+  }
+});
+ui.canvas.onpointerup = guard((e) => {
+  const before = snapshotSceneFocus();
+  pointerBridge.up(e);
+  if (movie && board && snapshotSceneFocus() !== before) {
+    show(movie.picture());
+  }
+});
 ui.canvas.onpointercancel = guard((e) => pointerBridge.cancel(e));
 ui.canvas.onpointerleave = guard(() => pointerBridge.leave());
 ui.canvas.onlostpointercapture = guard((e) => {
@@ -716,6 +836,8 @@ function show(picture) {
   syncTextRuns();
   syncBindings();
   drainEvents();
+  syncFocusRing();
+  semanticPanel.sync({ inAnimationFrame });
 }
 function updateMix(sources) {
   ui.mixPanel.hidden = !sources.length;
@@ -765,7 +887,12 @@ function loop(now) {
         movie.input(0, param.kind === "trigger" ? 1 : 1 - activePicture.inputs[0]);
       }
     }
-    show(movie.picture(elapsed));
+    inAnimationFrame = true;
+    try {
+      show(movie.picture(elapsed));
+    } finally {
+      inAnimationFrame = false;
+    }
     if (ended()) setPlaying(false);
   } catch (e) {
     setPlaying(false);
@@ -789,12 +916,14 @@ ui.next.onclick = guard(() => step(1));
 ui.reset.onclick = guard(() => {
   const wasPlaying = playing;
   autoClock = 0;
+  leaveScene();
   pointerBridge.reset();
   discardEvents();
   const first = select(movie, Number(ui.boards.value), mode);
   buildInputs();
   buildTextRuns();
   buildBindings();
+  semanticPanel.reset();
   show(first);
   setPlaying(wasPlaying);
 });
@@ -808,11 +937,13 @@ ui.vmReset.onclick = guard(() => {
 });
 ui.eventsClear.onclick = clearEventLog;
 ui.boards.onchange = guard(() => {
+  leaveScene();
   discardEvents();
   const index = Number(ui.boards.value), first = firstMode(movie.info.boards[index]);
   applySelection(first, select(movie, index, first));
 });
 ui.tracks.onchange = guard(() => {
+  leaveScene();
   discardEvents();
   const what = ui.tracks.value;
   applySelection(what, select(movie, Number(ui.boards.value), what));
@@ -825,6 +956,7 @@ ui.enlarge.onclick = () => {
   if (board && activePicture) {
     sizeCanvas();
     renderCanvas();
+    syncFocusRing();
   }
 };
 ui.bonesToggle.onclick = () => {
@@ -879,18 +1011,39 @@ window.addEventListener("pagehide", (event) => {
   activeFonts?.dispose();
   movie?.dispose();
 });
+window.addEventListener("blur", guard(() => {
+  if (sceneInput.isActive()) sceneInput.blur();
+}));
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (e.key === "Tab") {
+      lastTabNav = { reverse: Boolean(e.shiftKey), at: Date.now() };
+    }
+  },
+  true,
+);
 window.addEventListener(
   "keydown",
   guard((e) => {
-    if (e.key === "Escape" && ui.viewer.classList.contains("expanded")) ui.enlarge.click();
-    if (e.target.closest("input,select,button,textarea") || e.altKey || e.metaKey || e.ctrlKey) return;
-    if (e.key === " ") {
+    const action = resolveGlobalShortcut(e, {
+      sceneProxy: ui.textProxy,
+      sceneFocused: sceneInput.hasSceneFocus(),
+      isExpanded: ui.viewer.classList.contains("expanded"),
+      isComposing: sceneInput.isComposing(),
+    });
+    if (action === "exit-expand") {
+      e.preventDefault();
+      ui.enlarge.click();
+    } else if (action === "toggle-play") {
       e.preventDefault();
       toggle();
-    }
-    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    } else if (action === "step-prev") {
       e.preventDefault();
-      step(e.key === "ArrowLeft" ? -1 : 1);
+      step(-1);
+    } else if (action === "step-next") {
+      e.preventDefault();
+      step(1);
     }
   }),
 );
@@ -898,6 +1051,7 @@ new ResizeObserver(() => {
   if (board && activePicture) {
     sizeCanvas();
     renderCanvas();
+    syncFocusRing();
   }
 }).observe(ui.stage);
 document.addEventListener("visibilitychange", () => {

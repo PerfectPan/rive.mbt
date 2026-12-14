@@ -93,7 +93,15 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
 
-[离线构建](../../tools/build.mjs)会检查模板中的样式、脚本和许可声明插入位置，拒绝把第三方 JS 依赖打进预览。浏览器交互需要手动验证。修改预览时，双击新构建的 `index.html`，在断网状态下播放示例，暂停后拖动进度条，编辑绑定并检查画面。再拖入一个损坏文件，确认出现提示且原画面仍能播放。报告实际测试的浏览器和交互。
+## 离线预览
+
+[离线构建](../../tools/build.mjs)会检查模板中的样式、脚本和许可声明插入位置，拒绝把第三方 JS 依赖打进预览。[宿主测试](../../test/upstream/preview-input.mjs)把按键、文字和语义操作送到真实播放器。[面板测试](../../test/semantic-panel.test.mjs)用简化的 DOM 检查按钮更新和切换后的失效行为。实际浏览器产生的事件顺序仍需手动检查。
+
+打开新构建的 `index.html`，在浏览器中只将测试标签页设为离线。报告实际使用的浏览器、操作和未覆盖的平台。
+
+1. 播放示例，暂停后拖动进度条，编辑绑定并核对画面。拖入损坏的 `solar-system.riv`，确认提示出现且原画面仍能继续播放。
+2. 用 `text_input_tray.riv` 检查进入和离开画布、粘贴、组合文字和退格。暂停时通过 Tab 进入输入框，确认空格只插入文字。切到普通表单后，输入不能传回画板。
+3. 用 `semantic/tabtest.riv` 在侧栏选择 Parent 和 Child。检查选中项、按钮焦点和 `enumProperty`，然后切换画板或文件，确认旧操作消失。
 
 ## 处理回归
 

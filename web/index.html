@@ -55,6 +55,17 @@
     </div>
     <div class="stage" id="stage">
       <canvas id="canvas" aria-label="当前动画"></canvas>
+      <div class="focus-ring" id="focusRing" aria-hidden="true" hidden></div>
+      <input
+        type="text"
+        id="textProxy"
+        class="stage-input"
+        autocomplete="off"
+        autocorrect="off"
+        autocapitalize="off"
+        spellcheck="false"
+        aria-label="当前动画画布，可按 Tab 或键盘操作"
+      >
       <div class="notice" id="alert" role="alert" hidden><span id="message"></span><button id="dismiss" class="icon" aria-label="关闭消息"><svg><use href="#close"/></svg></button></div>
     </div>
     <section class="transport" aria-label="播放控制">
@@ -115,7 +126,14 @@
         <h2>数据绑定</h2>
         <button type="button" class="ghost-btn" id="vmReset">复原</button>
       </div>
+      <p class="panel-hint" id="vmPrivacyNote" hidden>数据绑定可能显示输入原文，请勿输入真实密码。</p>
       <div id="bindings"></div>
+    </section>
+    <section class="panel-sub" id="semanticsPanel" hidden>
+      <div class="section-head">
+        <h2>语义操作</h2>
+      </div>
+      <div id="semanticsList"></div>
     </section>
     <section class="panel-sub" id="eventsPanel" hidden>
       <div class="section-head">

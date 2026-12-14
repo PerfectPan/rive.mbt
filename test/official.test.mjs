@@ -20,6 +20,7 @@ import { verify as soloBinding } from "./upstream/solo-binding.mjs";
 import { verify as invalid } from "./upstream/invalid.mjs";
 import { verify as winding } from "./upstream/winding.mjs";
 import { verify as preview } from "./upstream/preview.mjs";
+import * as controls from "./upstream/preview-input.mjs";
 import { verify as transitions } from "./upstream/transitions.mjs";
 import { verify as hitLayout } from "./upstream/hit-layout.mjs";
 import { verify as curveIds } from "./upstream/curve-ids.mjs";
@@ -90,3 +91,9 @@ test("official fixtures: list pixels and row machine transitions", () => rows.ve
 test("official fixtures: joystick axes, inversion and nested timeline remapping", () => joystick.verifyAxes(load));
 test("official fixtures: bound joystick values and rendered positions", () => joystick.verifyBoundAxes(load));
 test("official fixtures: keyframe bindings in timelines and state machines", () => joystick.verifyBoundFrames(load));
+
+test("offline preview: scene navigation and physical key phases", () => controls.verifyNavigation(load));
+test("offline preview: committed Unicode text and focus changes", () => controls.verifyCommittedText(load));
+test("offline preview: unclaimed input still refreshes bindings", () => controls.verifyTextListeners(load));
+test("offline preview: paste data arriving with the input event", () => controls.verifyPasteFallback(load));
+test("offline preview: selection-scoped semantic controls", () => controls.verifySemanticControls(load));

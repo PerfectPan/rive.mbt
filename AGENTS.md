@@ -18,6 +18,7 @@ ownership, step order and failure boundaries.
 | A drag clicks a hidden row or settles at a different offset | [scroll input](player/scroll_input.mbt), [scroll geometry](player/scroll_layout.mbt), [physics](player/scroll_physics.mbt) | Using wall time for a deterministic comparison or advancing on a frame read |
 | A key or semantic action reaches the wrong instance | [focus tree](player/focus_tree.mbt), [keyboard dispatch](player/keyboard.mbt), [semantic actions](player/semantic_action.mbt) | Reusing a local component ID across nested instances or sending a second pointer click |
 | A field edits twice or the caret lands outside its viewport | [text dispatch](player/text_input.mbt), [editor](player/text_input_state.mbt), [field geometry](player/text_input_draw.mbt) | Inferring committed text from key codes or equating a listener's return value with a binding change |
+| Tab traps the user, a paste disappears or the sidebar activates the wrong target | [browser input](web/preview-input.mjs), [semantic panel](web/semantic-panel.mjs), [host fixtures](test/upstream/preview-input.mjs) | Clearing the incoming scene's focus or keeping action keys from the previous selection |
 | A JS call or the offline page behaves differently | [exports](bridge/exports.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
 
 Keep decoding and playback portable across JS, Wasm-GC and Native. The JS-only
