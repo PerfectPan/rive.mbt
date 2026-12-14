@@ -35,6 +35,7 @@ import {
     radio: readFileSync(join(root, "examples/radio.riv")),
     light_switch: load("light_switch.riv"),
     solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
+    grid_placement: load("layout/grid_placement_bound.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),
   };

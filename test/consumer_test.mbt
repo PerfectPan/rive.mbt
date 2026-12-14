@@ -36,6 +36,24 @@ test "a bound Solo keeps its selected page inside the parent layout" {
 }
 
 ///|
+test "grid placement follows the signed column and span of each player" {
+  let movie = @player.load(@hex.decode(grid_placement))
+  let first = movie.play()
+  let second = movie.play()
+  second.vm_set_number("span", 2.0)
+  second.advance(0.0)
+  for (column, x) in [(-1.0, 100.0), (-2.0, 0.0), (2.0, 100.0)] {
+    first.vm_set_number("column", column)
+    first.vm_set_number("span", 1.0)
+    first.advance(0.0)
+    let cell = first.picture().layouts[1]
+    assert_eq(cell.x, x)
+    assert_eq(cell.width, 100.0)
+    assert_eq(second.picture().layouts[1].width, 200.0)
+  }
+}
+
+///|
 test "native, JS and Wasm-GC expose authored IK endpoints across the package boundary" {
   let movie = @player.load(@hex.decode(two_bone_ik))
   let player = movie.play(clip=0)

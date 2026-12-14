@@ -140,6 +140,69 @@ export function verifyStack(load) {
   assert.deepEqual(fill[1], [0, 0, 200, 40]);
   assert.deepEqual(hug[0], [0, 0, 200, 200]);
   assert.deepEqual(hug[1], [0, 0, 120, 40]);
-  assert.ok(sizes.info.boards.find((b) => b.name === "NestedInGrid").warnings.includes("LayoutGrid"));
+  for (const [name, expected] of [["NestedInGrid", fill], ["HugInGrid", hug]]) {
+    assert.deepEqual(select(sizes, name), expected, name);
+    assert.ok(!sizes.board.warnings.includes("LayoutGrid"), name);
+  }
   sizes.dispose();
+}
+
+// Why: grid_2x2 and grid_auto_rows have a zero-sized container and occupied
+// tracks. The layout boxes preserve information that the clipped image loses.
+export function verifyGrid(load) {
+  function boxes(movie) {
+    return movie.picture(0).layouts.map(({ x, y, width, height }) => [x, y, width, height]);
+  }
+  for (const [file, expected] of [
+    ["grid_2x2", [[0, 0, 100, 50], [100, 0, 100, 50], [0, 50, 200, 50]]],
+    ["grid_auto_rows", [
+      [0, 0, 100, 50], [100, 0, 100, 50],
+      [0, 50, 100, 40], [100, 50, 100, 40], [0, 90, 100, 40],
+    ]],
+    ["grid_track_types", [[0, 0, 60, 50], [60, 0, 50, 50], [110, 0, 90, 50]]],
+  ]) {
+    const movie = new Movie(load(`layout/${file}.riv`));
+    try {
+      movie.select(0);
+      assert.deepEqual(boxes(movie).slice(1), expected, file);
+      for (const kind of ["LayoutGrid", "GridTrack", "GridItemPlacement"]) {
+        assert.ok(!movie.board.warnings.includes(kind), `${file}: ${kind}`);
+      }
+    } finally {
+      movie.dispose();
+    }
+  }
+
+  const content = new Movie(load("layout/grid_min_content.riv"));
+  try {
+    const container = [0, 0, 400, 400];
+    const rigid = [0, 0, 600, 40];
+    for (const [name, expected] of [
+      ["ReflowGrid", [
+        container, [0, 0, 150, 40], [150, 0, 150, 40], [0, 40, 150, 40], [150, 40, 150, 40],
+      ]],
+      ["RigidGrid", [[0, 0, 600, 400], rigid]],
+      ["MinMaxGrid", [container, rigid]],
+      ["WrapRigidGrid", [container, rigid]],
+    ]) {
+      content.select(content.info.boards.findIndex((b) => b.name === name));
+      assert.deepEqual(boxes(content), [container, ...expected], name);
+      assert.ok(!content.board.warnings.includes("LayoutGrid"), name);
+    }
+  } finally {
+    content.dispose();
+  }
+
+  const bound = new Movie(load("layout/grid_placement_bound.riv"));
+  try {
+    bound.select(0);
+    assert.ok(!bound.board.warnings.includes("LayoutGrid"));
+    for (const [column, span, x, width] of [[1, 2, 0, 200], [2, 1, 100, 100], [-2, 1, 0, 100], [-1, 1, 100, 100]]) {
+      bound.vmSetNumber("column", column);
+      bound.vmSetNumber("span", span);
+      assert.deepEqual(boxes(bound)[1], [x, 0, width, 50]);
+    }
+  } finally {
+    bound.dispose();
+  }
 }

@@ -424,7 +424,43 @@ test("Stack uses the same aligned, offset boxes for drawing and pointer hits", a
   movie.dispose();
 });
 
-test("unsupported layout modes (Grid, Scroll) emit warnings and render safely", () => {
+test("Grid uses the last column for both a painted cell and its listener", async () => {
+  const board = new Board("Grid input", 200, 120);
+  board.paint(0, "131925");
+  const { id } = addLayoutBox(board, 0, "Grid", {
+    width: 200, height: 120, style: { 1059: 1, 498: 8, 625: 1 },
+  });
+  board.add(1058, { 5: id, 1062: 1, 1063: 20, 1064: 2, 1065: 80 });
+  board.add(1058, { 5: id, 1062: 3, 1063: 1 });
+  for (let i = 0; i < 2; i++) board.add(1058, { 5: id, 1061: 1, 1062: 1, 1063: 60 });
+  const cell = addLayoutBox(board, id, "Target", { fill: "f97316", style: { 655: 1, 656: 1 } });
+  // Why: signed grid lines use ZigZag encoding on the wire. Column -1 and row 2 become 1 and 4.
+  board.add(1068, { 5: cell.id, 1047: 1, 1048: 4 });
+  board.add(53, { 55: "Press" });
+  board.add(59, { 138: "pressed", 141: 0 });
+  board.add(57);
+  board.add(63);
+  board.add(114, { 224: cell.id, 225: 2 });
+  board.add(117, { 227: 0, 228: 1 });
+
+  const bytes = board.bytes();
+  const movie = new Movie(bytes);
+  try {
+    movie.select(0, -1, 0);
+    const { x, y, width, height } = movie.picture(0).layouts[1];
+    assert.deepEqual([x, y, width, height], [88, 60, 112, 60]);
+    assertStrictPixels("Grid input", await compare(bytes, { machine: 0 }));
+    assert.equal(movie.pointerDown(84, 90), false);
+    movie.pointerUp(84, 90);
+    assert.equal(movie.picture().inputs[0], 0);
+    assert.equal(movie.pointerDown(90, 90), true);
+    assert.equal(movie.picture().inputs[0], 1);
+  } finally {
+    movie.dispose();
+  }
+});
+
+test("a grid without tracks and scroll without a constraint retain their warnings", () => {
   const b = new Board("WarnLayout", 200, 100);
   addLayoutBox(b, 0, "GridBox", {
     width: 80, height: 40, fill: "64748b",

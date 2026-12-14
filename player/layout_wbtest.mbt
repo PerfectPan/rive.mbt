@@ -441,7 +441,7 @@ test "a hugging stack uses the widest and tallest children plus padding" {
 }
 
 ///|
-test "unsupported layout modes (Grid, Scroll) emit clear warnings while Stack does not" {
+test "a grid without tracks and scroll without a constraint warn independently of Stack" {
   let warnings : Set[String] = Set([])
   validate_layout_warnings(
     [

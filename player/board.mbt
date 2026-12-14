@@ -330,7 +330,9 @@ fn board_from(
         | 507
         | 548
         | 573
-        | 1039 => ()
+        | 1039
+        | 1058
+        | 1068 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(
@@ -375,6 +377,16 @@ fn board_from(
       let pk = objects[parent].kind
       if pk != 92 && pk != 409 && pk != 451 && pk != 452 {
         warnings.insert("ComponentOrigin")
+      }
+    } else if objects[i].kind == 1058 {
+      let pk = objects[parent].kind
+      if pk != 1 && pk != 409 {
+        warnings.insert("GridTrack")
+      }
+    } else if objects[i].kind == 1068 {
+      let pk = objects[parent].kind
+      if pk != 409 && pk != 452 {
+        warnings.insert("GridItemPlacement")
       }
     }
     children[parent].push(i)

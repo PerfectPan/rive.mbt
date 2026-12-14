@@ -54,6 +54,7 @@ priv struct LayoutStyle {
   direction : Int32 // 0=inherit, 1=ltr, 2=rtl
   flex_wrap : Int32 // 0=nowrap, 1=wrap, 2=wrap-rev
   alignment_type : Int32 // 0..11 LayoutAlignmentType
+  justify_items : Int32 // YGJustify: 7=Stretch, 1=Center, 8=Start, 9=End
   justify_self : Int32 // YGJustify: 6=Auto, 1=Center, 8=Start, 9=End
   w_scale : Int32 // 0=fixed, 1=fill, 2=hug
   h_scale : Int32
@@ -124,6 +125,7 @@ fn default_layout_style() -> LayoutStyle {
     direction: 0,
     flex_wrap: 0,
     alignment_type: 0,
+    justify_items: 7,
     justify_self: 6,
     w_scale: 0,
     h_scale: 0,
@@ -213,6 +215,7 @@ fn Frame::read_layout_style(f : Frame, id : Int32) -> LayoutStyle {
     direction: f.num(sid, 599, 0.0).to_int(),
     flex_wrap: f.num(sid, 604, 0.0).to_int(),
     alignment_type: f.num(sid, 632, 0.0).to_int(),
+    justify_items: f.num(sid, 1045, 7.0).to_int(),
     justify_self: f.num(sid, 1046, 6.0).to_int(),
     w_scale: f.num(sid, 655, 0.0).to_int(),
     h_scale: f.num(sid, 656, 0.0).to_int(),
@@ -291,16 +294,84 @@ fn has_layout_nodes(objects : Array[@rive.RivObject]) -> Bool {
 }
 
 ///|
-/// Emit honest warnings for unsupported layout features (Grid, Scroll).
+/// Emit honest warnings for unsupported layout features (empty/invalid Grid, Scroll).
 fn validate_layout_warnings(
   objects : Array[@rive.RivObject],
   warnings : Set[String],
 ) -> Unit {
+  let grid_track_owners : Set[Int32] = Set([])
+  let grid_track_counts : Map[(Int32, Int32), Int32] = Map([])
+  for obj in objects {
+    if obj.kind == 1058 {
+      let coll_u = match obj.props.get(1061) {
+        Some(@rive.Uint(u)) => u
+        _ => 0U
+      }
+      let t_type_u = match obj.props.get(1062) {
+        Some(@rive.Uint(u)) => u
+        _ => 0U
+      }
+      let max_type_u = match obj.props.get(1064) {
+        Some(@rive.Uint(u)) => u
+        _ => 0U
+      }
+      let val_bad = match obj.props.get(1063) {
+        Some(@rive.Float32(v)) => !v.is_finite()
+        _ => false
+      }
+      let max_val_bad = match obj.props.get(1065) {
+        Some(@rive.Float32(v)) => !v.is_finite()
+        _ => false
+      }
+      let owner = int_field(obj, 5, -1)
+      let coll = if coll_u <= 3U { coll_u.reinterpret_as_int() } else { -1 }
+      let count = grid_track_counts.get((owner, coll)).unwrap_or(0) + 1
+      grid_track_counts[(owner, coll)] = count
+      if coll_u > 3U ||
+        t_type_u > 3U ||
+        max_type_u > 4U ||
+        val_bad ||
+        max_val_bad ||
+        count > MAX_GRID_TRACKS {
+        warnings.insert("LayoutGrid")
+      } else {
+        grid_track_owners.insert(owner)
+      }
+    } else if obj.kind == 1068 {
+      let col = match obj.props.get(1047) {
+        Some(@rive.Uint(u)) => zigzag_decode_u32(u)
+        _ => 0
+      }
+      let row = match obj.props.get(1048) {
+        Some(@rive.Uint(u)) => zigzag_decode_u32(u)
+        _ => 0
+      }
+      let cspan_bad = match obj.props.get(1049) {
+        Some(@rive.Uint(u)) => u > MAX_GRID_SPAN.reinterpret_as_uint()
+        _ => false
+      }
+      let rspan_bad = match obj.props.get(1050) {
+        Some(@rive.Uint(u)) => u > MAX_GRID_SPAN.reinterpret_as_uint()
+        _ => false
+      }
+      if col > MAX_GRID_LINE ||
+        col < -MAX_GRID_LINE ||
+        row > MAX_GRID_LINE ||
+        row < -MAX_GRID_LINE ||
+        cspan_bad ||
+        rspan_bad {
+        warnings.insert("LayoutGrid")
+      }
+    }
+  }
   for obj in objects {
     if obj.kind == 420 {
       let ltype = int_field(obj, 1059, 0)
       if ltype == 1 {
-        warnings.insert("LayoutGrid")
+        let owner = int_field(obj, 5, -1)
+        if !grid_track_owners.contains(owner) {
+          warnings.insert("LayoutGrid")
+        }
       } else if ltype > 2 {
         warnings.insert("LayoutType")
       }
@@ -1108,6 +1179,7 @@ fn solve_container_layout(
     return
   }
 
+  let is_grid = style.layout_type == 1
   let is_stack = style.layout_type == 2
   let (stack_horiz, stack_vert) = stack_alignment(style.alignment_type)
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
@@ -1126,6 +1198,7 @@ fn solve_container_layout(
   )
 
   let flow_items : Array[FlexItem] = []
+  let grid_flow_specs : Array[ChildSpec] = []
   let abs_specs : Array[ChildSpec] = []
 
   for cid in child_ids {
@@ -1138,6 +1211,10 @@ fn solve_container_layout(
     }
     if spec.style.position_type == 2 {
       abs_specs.push(spec)
+      continue
+    }
+    if is_grid {
+      grid_flow_specs.push(spec)
       continue
     }
     let (base_w, base_h) = resolve_child_base_size(
@@ -1358,6 +1435,28 @@ fn solve_container_layout(
       min_cross,
       max_cross,
     })
+  }
+
+  if is_grid {
+    solve_grid_container(
+      f,
+      id,
+      style,
+      box_w,
+      bor_start + pad_start,
+      content_y,
+      inner_w,
+      inner_h,
+      gap_h,
+      gap_v,
+      is_ltr,
+      grid_flow_specs,
+      nested,
+      nested_by_id,
+      collapsed,
+      sol,
+      depth,
+    )
   }
 
   // Partition flow items into lines.
