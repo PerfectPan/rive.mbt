@@ -113,6 +113,7 @@ pub struct Movie {
 
 ///|
 fn is_supported_converter_kind(kind : Int32) -> Bool {
+  kind == 177 ||
   kind == 489 ||
   kind == 490 ||
   kind == 499 ||
@@ -256,7 +257,8 @@ fn board_from(
               is_supported_list_converter(vm_catalog, converter_id, 0)
             } else {
               match vm_catalog.converters.get(converter_id) {
-                Some(c) if is_supported_converter_kind(c.kind) => true
+                Some(c) if is_supported_converter_kind(c.kind) =>
+                  !c.template_unsupported
                 _ => false
               }
             }
@@ -492,7 +494,8 @@ fn board_from(
     }
     for conv_id in kb.converter_ids {
       match vm_catalog.converters.get(conv_id) {
-        Some(c) if is_supported_converter_kind(c.kind) => ()
+        Some(c) if is_supported_converter_kind(c.kind) &&
+          !c.template_unsupported => ()
         _ => warnings.insert("DataConverter")
       }
     }
@@ -505,6 +508,7 @@ fn board_from(
     children,
     pose: {},
     text_overrides: {},
+    template_once: Map([]),
     constraints,
     bone_ids,
     has_solo,
@@ -688,7 +692,9 @@ pub fn load(data : Bytes) -> Movie raise {
       obj.kind == 438 ||
       is_scroll_physics_kind(obj.kind) ||
       is_data_converter_kind(obj.kind) ||
-      obj.kind == 498 {
+      obj.kind == 498 ||
+      obj.kind == 157 ||
+      obj.kind == 176 {
       in_board = false
       continue
     }

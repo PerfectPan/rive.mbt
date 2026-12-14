@@ -99,7 +99,12 @@ pub fn Movie::play(
     Some(m) => m.layers.map(layer => Cursor::new(layer, focus~, scope=0))
     None => []
   }
-  let frame = { ..b.frame, pose: {}, text_overrides: {}, }
+  let frame = {
+    ..b.frame,
+    pose: {},
+    text_overrides: {},
+    template_once: Map([]),
+  }
   let budget : Ref[Int32] = Ref(0)
   let next_scope : Ref[Int32] = Ref(1)
   let (nested, nested_by_id) = build_nested_instances(
@@ -1686,6 +1691,7 @@ pub fn Player::reset_view_model(
   self.vm_globals = next_globals
   self.applied_once.clear()
   self.bind_sync.clear()
+  self.frame.template_once.clear()
   self.vm_listener_consumed.clear()
   for cur in self.cursors {
     cur.vm_consumed.clear()

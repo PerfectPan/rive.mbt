@@ -241,8 +241,18 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
     frames: [6],
   }
   let board = board_from(objs, [clip], callbacks=[[cb]])
-  let frame = { ..board.frame, pose: {}, text_overrides: {}, }
-  let peer_frame = { ..board.frame, pose: {}, text_overrides: {}, }
+  let frame = {
+    ..board.frame,
+    pose: {},
+    text_overrides: {},
+    template_once: {},
+  }
+  let peer_frame = {
+    ..board.frame,
+    pose: {},
+    text_overrides: {},
+    template_once: {},
+  }
   let queue = EventQueue::new()
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []

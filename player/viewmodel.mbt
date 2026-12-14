@@ -58,6 +58,35 @@ priv struct VmEnumDef {
 }
 
 ///|
+/// A `DataBind` (446/447) record on a string template. `target` is `-1` for
+/// the template's own properties, otherwise its argument's index.
+priv struct ConverterBindSpec {
+  target : Int32
+  property : Int32
+  flags : Int32
+  mut converter_id : Int32
+  source_path : Array[Int32]
+}
+
+///|
+priv struct StringTemplateArgDef {
+  kind : Int32
+  name : String
+  number_val : Double
+  text_val : String
+}
+
+///|
+/// `DataConverterStringTemplate (177)`: its delimiters, arguments in file
+/// order and the binds written on them.
+priv struct StringTemplateDef {
+  open_delimiter : String
+  close_delimiter : String
+  args : Array[StringTemplateArgDef]
+  binds : Array[ConverterBindSpec]
+}
+
+///|
 priv struct VmConverterDef {
   kind : Int32
   op_type : Int32
@@ -78,6 +107,13 @@ priv struct VmConverterDef {
   view_model_id : Int32
   group_items : Array[Int32]
   source_path : Array[Int32]
+  template : StringTemplateDef?
+  /// Whether evaluating this converter can reach a string template through
+  /// group items, so only those chains pay for template state and budgets.
+  mut reaches_template : Bool
+  /// The chain reaches a string template through a converter that is missing
+  /// or unsupported; the template falls back to the raw value.
+  mut template_unsupported : Bool
 }
 
 ///|
@@ -321,6 +357,19 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     515 => 100.0
     _ => 1.0
   }
+  let open_delimiter = match obj.props.get(485) {
+    Some(@rive.Text(s)) => s
+    _ => "${"
+  }
+  let close_delimiter = match obj.props.get(486) {
+    Some(@rive.Text(s)) => s
+    _ => "}"
+  }
+  let template : StringTemplateDef? = if obj.kind == 177 {
+    Some({ open_delimiter, close_delimiter, args: [], binds: [], })
+  } else {
+    None
+  }
   {
     kind: obj.kind,
     op_type: int_field(obj, 682, default_op_type),
@@ -341,6 +390,146 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     view_model_id: int_field(obj, 816, -1),
     group_items: [],
     source_path: prop_path_bytes(obj, 711),
+    template,
+    reaches_template: false,
+    template_unsupported: false,
+  }
+}
+
+///|
+/// Visits the backward searches for cyclic template binds may make in total;
+/// past it the evaluation's own path check remains the guard.
+const MAX_TEMPLATE_GRAPH_WORK : Int32 = 16384
+
+///|
+fn link_predecessors(
+  predecessors : Array[Array[Int32]],
+  to : Int32,
+  from : Int32,
+) -> Unit {
+  if to >= 0 && to < predecessors.length() {
+    predecessors[to].push(from)
+  }
+}
+
+///|
+/// Mark `start` and every converter that can reach it.
+fn sweep_predecessors(
+  predecessors : Array[Array[Int32]],
+  start : Int32,
+  marked : Array[Bool],
+) -> Unit {
+  if start < 0 || start >= marked.length() || marked[start] {
+    return
+  }
+  let pending : Array[Int32] = [start]
+  marked[start] = true
+  while pending.length() > 0 {
+    guard pending.pop() is Some(id) else { break }
+    for before in predecessors[id] {
+      if !marked[before] {
+        marked[before] = true
+        pending.push(before)
+      }
+    }
+  }
+}
+
+///|
+fn references_missing_converter(conv : VmConverterDef, count : Int32) -> Bool {
+  let missing_item = conv.group_items.exists(fn(item) { item >= count })
+  match conv.template {
+    Some(tpl) =>
+      missing_item || tpl.binds.exists(fn(bind) { bind.converter_id >= count })
+    None => missing_item
+  }
+}
+
+///|
+/// Mirror `resolveConverterDataBinds`: a bind on a string template whose
+/// converter leads back to that template is left without one, since each bind
+/// clones the converter it uses. Also mark the chains that can reach a
+/// template, so only they pay for template state and a work budget, and those
+/// of them that depend on a missing or unsupported converter. A file without
+/// a string template costs one pass over its converters.
+fn resolve_template_binds(converters : Array[VmConverterDef]) -> Unit {
+  let count = converters.length()
+  let templates : Array[Int32] = []
+  for i, conv in converters {
+    if conv.kind == 177 {
+      templates.push(i)
+    }
+  }
+  if templates.is_empty() {
+    return
+  }
+  // Edges run from a converter to its group items and to the converters its
+  // binds use; `predecessors` holds them backwards.
+  let predecessors : Array[Array[Int32]] = Array::makei(count, fn(_) { [] })
+  for i, conv in converters {
+    for item in conv.group_items {
+      link_predecessors(predecessors, item, i)
+    }
+    if conv.template is Some(tpl) {
+      for bind in tpl.binds {
+        link_predecessors(predecessors, bind.converter_id, i)
+      }
+    }
+  }
+  let reaches : Array[Bool] = Array::makei(count, fn(_) { false })
+  for id in templates {
+    sweep_predecessors(predecessors, id, reaches)
+  }
+  let broken : Array[Bool] = Array::makei(count, fn(_) { false })
+  for i, conv in converters {
+    if !is_supported_converter_kind(conv.kind) ||
+      references_missing_converter(conv, count) {
+      sweep_predecessors(predecessors, i, broken)
+    }
+  }
+  // Only a converter that reaches a template can lead back to one.
+  let mut work = MAX_TEMPLATE_GRAPH_WORK
+  for i in templates {
+    guard converters[i].template is Some(tpl) else { continue }
+    let uses_template_converter = tpl.binds.exists(fn(bind) {
+      bind.converter_id >= 0 &&
+      bind.converter_id < count &&
+      reaches[bind.converter_id]
+    })
+    if !uses_template_converter {
+      continue
+    }
+    // Every converter from which this template can be reached.
+    let leads_back : Set[Int32] = Set([])
+    let queue : Array[Int32] = [i]
+    leads_back.insert(i)
+    let mut exhausted = false
+    while queue.length() > 0 {
+      if work <= 0 {
+        exhausted = true
+        break
+      }
+      work -= 1
+      guard queue.pop() is Some(id) else { break }
+      for before in predecessors[id] {
+        if !leads_back.contains(before) {
+          leads_back.insert(before)
+          queue.push(before)
+        }
+      }
+    }
+    if exhausted {
+      break
+    }
+    for bind in tpl.binds {
+      if bind.converter_id >= 0 && leads_back.contains(bind.converter_id) {
+        bind.converter_id = -1
+      }
+    }
+  }
+  for i, conv in converters {
+    conv.reaches_template = reaches[i]
+    conv.template_unsupported = reaches[i] && broken[i]
   }
 }
 
@@ -352,6 +541,10 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
   let models : Array[VmModelDef] = []
   let mut cur_enum : VmEnumDef? = None
   let mut cur_group : VmConverterDef? = None
+  // Arguments and binds are written right after their template, and a bind
+  // record belongs to the argument written before it, or to the template.
+  let mut cur_template : StringTemplateDef? = None
+  let mut cur_template_target : Int32 = -1
   let mut cur_model : VmModelDef? = None
   let mut cur_inst : VmInstanceTemplate? = None
   let mut cur_list_val : VmTemplateVal? = None
@@ -364,6 +557,8 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       in_artboard = true
       seen_artboard = true
       cur_enum = None
+      cur_group = None
+      cur_template = None
       cur_model = None
       cur_inst = None
       cur_list_val = None
@@ -383,11 +578,13 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
     if is_data_converter_kind(kind) {
       let conv = parse_converter(obj)
       converters.push(conv)
-      if kind == 499 {
-        cur_group = Some(conv)
-      } else {
-        cur_group = None
-      }
+      cur_group = if kind == 499 { Some(conv) } else { None }
+      cur_template = conv.template
+      cur_template_target = -1
+      // Why: converters belong to the file, as in `load`. Without this an
+      // artboard read earlier kept the flag set, and the arguments and binds
+      // written after the template were taken for the artboard's and skipped.
+      in_artboard = false
       continue
     }
     if kind == 498 {
@@ -396,11 +593,37 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       }
       continue
     }
+    // Arguments that follow no string template, or no converter at all, fail
+    // to import upstream and are discarded.
+    if !in_artboard && cur_template is Some(tpl) {
+      if kind == 176 || kind == 157 {
+        tpl.args.push({
+          kind,
+          name: text(obj, 481),
+          number_val: number(obj.props.get(483), 0.0),
+          text_val: text(obj, 482),
+        })
+        cur_template_target = tpl.args.length() - 1
+        continue
+      }
+      if kind == 446 || kind == 447 {
+        tpl.binds.push({
+          target: cur_template_target,
+          property: int_field(obj, 586, -1),
+          flags: int_field(obj, 587, 0),
+          converter_id: int_field(obj, 660, -1),
+          source_path: prop_path_bytes(obj, 588),
+        })
+        continue
+      }
+    }
+    cur_template = None
     if kind == 438 {
       in_artboard = false
       let def : VmEnumDef = { values: [], }
       enums.push(def)
       cur_enum = Some(def)
+      cur_group = None
       cur_model = None
       cur_inst = None
       cur_list_val = None
@@ -423,6 +646,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       }
       models.push(def)
       cur_model = Some(def)
+      cur_group = None
       cur_inst = None
       cur_list_val = None
       cur_enum = None
@@ -522,6 +746,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       }
     }
   }
+  resolve_template_binds(converters)
   { enums, converters, interpolators, models, }
 }
 

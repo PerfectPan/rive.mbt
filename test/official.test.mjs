@@ -19,6 +19,7 @@ import { verifyParticipants, verifyMatrix } from "./upstream/participants.mjs";
 import { verify as path } from "./upstream/path.mjs";
 import { verify as limits } from "./upstream/limits.mjs";
 import { verify as nullable } from "./upstream/nullable.mjs";
+import { verifyTemplate } from "./upstream/string-template.mjs";
 import { verify as viewmodel } from "./upstream/viewmodel.mjs";
 import { verify as soloBinding } from "./upstream/solo-binding.mjs";
 import { verify as invalid } from "./upstream/invalid.mjs";
@@ -63,6 +64,7 @@ test("official fixtures: layout participants in the pinned shape, text and image
 test("official fixtures: path following and solo visibility", () => path(load));
 test("official fixtures: large files, many artboards and zero-sized library assets", () => limits(load));
 test("official fixtures: empty blend sources and unresolved library references", () => nullable(load));
+test("official fixtures: format a string template from live arguments", () => verifyTemplate(load));
 test("official fixtures: view models, triggers, bound properties and conditions", () => viewmodel(load));
 test("official fixtures: Solo, nested layout and two-way binding", () => soloBinding(load));
 test("official fixtures: reject malformed blend modes and retain valid siblings", () => invalid(load));

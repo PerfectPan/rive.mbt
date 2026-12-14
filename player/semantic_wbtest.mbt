@@ -22,6 +22,7 @@ test "resolve_semantic_state_flags merges bit overrides and tri-state check fiel
       ((1, 996), @rive.Flag(true)), // isExpanded = true (bit 0)
     ]),
     text_overrides: Map([]),
+    template_once: Map([]),
     constraints: [],
     bone_ids: [],
     has_solo: false,
@@ -173,6 +174,7 @@ test "infer_text_semantic_label truncates at full code points across runs" {
     children: [[1], [2, 3, 4], [], [], []],
     pose: Map([]),
     text_overrides: Map([]),
+    template_once: Map([]),
     constraints: [],
     bone_ids: [],
     has_solo: false,
@@ -196,6 +198,7 @@ test "infer_text_semantic_label truncates at full code points across runs" {
     children: [[1], [2], []],
     pose: Map([]),
     text_overrides: Map([]),
+    template_once: Map([]),
     constraints: [],
     bone_ids: [],
     has_solo: false,

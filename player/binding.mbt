@@ -281,69 +281,6 @@ fn remove_trailing_zeros_str(s : String) -> String {
 }
 
 ///|
-fn format_with_commas(s : String) -> String {
-  let len = s.length()
-  let start = if len > 0 && (s[0] == '-' || s[0] == '+') { 1 } else { 0 }
-  let mut dot = len
-  for i in start..<len {
-    if s[i] == '.' {
-      dot = i
-      break
-    }
-  }
-  let int_len = dot - start
-  if int_len <= 3 {
-    return s
-  }
-  let buf = StringBuilder()
-  if start == 1 {
-    buf.write_char(s[0].to_int().unsafe_to_char())
-  }
-  for i in 0..<int_len {
-    if i > 0 && (int_len - i) % 3 == 0 {
-      buf.write_char(',')
-    }
-    buf.write_char(s[start + i].to_int().unsafe_to_char())
-  }
-  if dot < len {
-    for i in dot..<len {
-      buf.write_char(s[i].to_int().unsafe_to_char())
-    }
-  }
-  buf.to_string()
-}
-
-///|
-fn format_fixed_decimals(value : Double, decimals : Int32) -> String {
-  let d = if decimals < 0 { 0 } else if decimals > 12 { 12 } else { decimals }
-  if !value.is_finite() {
-    return "0"
-  }
-  let neg = value < 0.0
-  let abs_v = value.abs()
-  let scale = @math.pow(10.0, d.to_double())
-  // Match C printf("%.*f") half-away/nearest rounding on standard floats.
-  let scaled = (abs_v * scale + 0.5).floor().to_int64()
-  let scale_i = scale.round().to_int64()
-  let int_part = if d == 0 { scaled } else { scaled / scale_i }
-  let frac_part = if d == 0 { 0L } else { scaled % scale_i }
-  let buf = StringBuilder()
-  if neg && (int_part != 0L || frac_part != 0L) {
-    buf.write_char('-')
-  }
-  buf.write_string(int_part.to_string())
-  if d > 0 {
-    buf.write_char('.')
-    let frac_str = frac_part.to_string()
-    for _ in 0..<(d - frac_str.length()) {
-      buf.write_char('0')
-    }
-    buf.write_string(frac_str)
-  }
-  buf.to_string()
-}
-
-///|
 fn hex_byte_upper(v : Int32) -> String {
   let digits = "0123456789ABCDEF"
   let hi = (v >> 4) & 0xF
@@ -543,6 +480,11 @@ fn parse_double_simple(raw : String) -> Double {
 }
 
 ///|
+/// Run `input` through converter `conv_id`. A chain that reaches a string
+/// template gets a `scope`: it charges every step to one work budget and cuts
+/// a group that is already on this path. Board bindings pass the artboard
+/// instance's, so their `Once` binds keep their captures; callers without
+/// instance state share a temporary one across the whole chain.
 fn apply_converter(
   store : VmStore,
   context : Array[Int32],
@@ -550,6 +492,7 @@ fn apply_converter(
   input : DataVal,
   bind_flags : Int32,
   depth : Int32,
+  scope~ : ConverterScope? = None,
 ) -> DataVal {
   if conv_id < 0 || depth > MAX_CONVERTER_DEPTH {
     return input
@@ -557,10 +500,45 @@ fn apply_converter(
   guard store.catalog.converters.get(conv_id) is Some(conv) else {
     return input
   }
+  let scope : ConverterScope? = if scope is None && conv.reaches_template {
+    Some({ once: None, site: -1, budget: MAX_TEMPLATE_WORK, path: [], })
+  } else {
+    scope
+  }
+  if scope is Some(sc) {
+    if !sc.spend(TEMPLATE_STEP_COST) {
+      return input
+    }
+  }
   match conv.kind {
+    177 =>
+      match (conv.template, input) {
+        (Some(tpl), Text(template_text)) =>
+          eval_string_template_converter(
+            store,
+            context,
+            conv_id,
+            tpl,
+            template_text,
+            depth,
+            scope.unwrap(),
+          )
+        _ => Text("")
+      }
     499 => {
+      let cyclic = match scope {
+        Some(sc) => !sc.enter(conv_id)
+        None => false
+      }
+      if cyclic {
+        return input
+      }
       let mut cur = input
       for item_id in conv.group_items {
+        // An exhausted budget leaves the remaining items unconverted.
+        if scope is Some(sc) && sc.budget < TEMPLATE_STEP_COST {
+          break
+        }
         cur = apply_converter(
           store,
           context,
@@ -568,7 +546,11 @@ fn apply_converter(
           cur,
           bind_flags,
           depth + 1,
+          scope~,
         )
+      }
+      if scope is Some(sc) {
+        sc.leave()
       }
       cur
     }
@@ -610,15 +592,15 @@ fn apply_converter(
       match input {
         Number(v) => {
           let mut out = if (conv.flags & 1) != 0 {
-            format_fixed_decimals(v, conv.decimals)
+            format_fixed_decimals_f32(v, conv.decimals)
           } else {
-            format_fixed_decimals(v, 6)
+            format_fixed_decimals_f32(v, 6)
           }
           if (conv.flags & 2) != 0 {
             out = remove_trailing_zeros_str(out)
           }
           if (conv.flags & 4) != 0 {
-            out = format_with_commas(out)
+            out = format_template_thousands(out)
           }
           Text(out)
         }
@@ -849,15 +831,38 @@ fn convert_bind_val(
   input : DataVal,
   bind_flags : Int32,
   is_main~ : Bool,
+  scope~ : ConverterScope? = None,
 ) -> DataVal {
   if conv_id < 0 {
     return input
   }
   if is_main {
-    apply_converter(store, context, conv_id, input, bind_flags, 0)
+    apply_converter(store, context, conv_id, input, bind_flags, 0, scope~)
   } else {
     reverse_converter(store, context, conv_id, input, bind_flags, 0)
   }
+}
+
+///|
+/// The evaluation state of a board binding's converter, or `None` when its
+/// chain cannot reach a string template and so needs none.
+fn bind_converter_scope(
+  frame : Frame,
+  store : VmStore,
+  bind : ComponentBindSpec,
+  bind_idx : Int32,
+) -> ConverterScope? {
+  guard bind.converter_id >= 0 &&
+    store.catalog.converters.get(bind.converter_id) is Some(conv) &&
+    conv.reaches_template else {
+    return None
+  }
+  Some({
+    once: Some(frame.template_once),
+    site: bind_idx,
+    budget: MAX_TEMPLATE_WORK,
+    path: [],
+  })
 }
 
 ///|
@@ -882,6 +887,7 @@ fn apply_bind_to_target(
   store : VmStore,
   context : Array[Int32],
   bind : ComponentBindSpec,
+  bind_idx : Int32,
   inst_id : Int32,
   prop_idx : Int32,
   cell : VmCell,
@@ -897,6 +903,7 @@ fn apply_bind_to_target(
     raw,
     bind.flags,
     is_main=(bind.flags & 1) == 0,
+    scope=bind_converter_scope(frame, store, bind, bind_idx),
   )
   // Solo (147) property 296 (activeComponentId) expects a component ID, while
   // data binding drives it by 0-based option index (number) or option name (string/enum).
@@ -1034,7 +1041,7 @@ fn apply_board_bindings(
             }
             if src_first {
               apply_bind_to_target(
-                frame, store, context, bind, inst_id, prop_idx, cell,
+                frame, store, context, bind, idx, inst_id, prop_idx, cell,
               )
             } else {
               apply_bind_to_source(
@@ -1053,7 +1060,7 @@ fn apply_board_bindings(
               }
             } else if cell.changed_seq != last_seq {
               apply_bind_to_target(
-                frame, store, context, bind, inst_id, prop_idx, cell,
+                frame, store, context, bind, idx, inst_id, prop_idx, cell,
               )
             } else if cur_val != last_val {
               apply_bind_to_source(
@@ -1070,7 +1077,7 @@ fn apply_board_bindings(
         bind_sync[idx] = (cell.changed_seq, after_val)
       } else if to_target {
         apply_bind_to_target(
-          frame, store, context, bind, inst_id, prop_idx, cell,
+          frame, store, context, bind, idx, inst_id, prop_idx, cell,
         )
       } else if to_source {
         let cur_val = if bind.target >= 0 &&

@@ -109,29 +109,7 @@ test "refuses_nested_list_row isolates same-source cycles and respects depth cap
 test "extract_component_lists preserves warnings for unsupported list setups" {
   let catalog : VmCatalog = {
     enums: [],
-    converters: [
-      {
-        kind: 568,
-        op_type: 0,
-        op_value: 1.0,
-        flags: 0,
-        decimals: 0,
-        color_format: "",
-        trim_type: 1,
-        pad_length: 1,
-        pad_text: "",
-        pad_type: 0,
-        min_in: 1.0,
-        max_in: 1.0,
-        min_out: 1.0,
-        max_out: 1.0,
-        interpolation_type: 1,
-        interpolator_id: -1,
-        view_model_id: 0,
-        group_items: [],
-        source_path: [],
-      },
-    ],
+    converters: [parse_converter(wb_obj(568, [(816, @rive.Uint(0U))]))],
     interpolators: [],
     models: [{ name: "Item", properties: [], instances: [], }],
   }

@@ -53,6 +53,7 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
     children,
     pose: {},
     text_overrides: {},
+    template_once: {},
     constraints,
     bone_ids,
     has_solo,

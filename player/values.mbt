@@ -4,6 +4,9 @@ priv struct Frame {
   children : Array[Array[Int32]]
   pose : Map[(Int32, Int32), @rive.RivValue]
   text_overrides : Map[Int32, String]
+  /// Values captured by `Once` binds on string templates, keyed by the board
+  /// binding, the template and the bind's slot in it.
+  template_once : Map[(Int32, Int32, Int32), DataVal]
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
   has_solo : Bool
