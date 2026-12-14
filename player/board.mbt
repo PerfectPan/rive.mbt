@@ -129,6 +129,7 @@ fn is_supported_converter_kind(kind : Int32) -> Bool {
   kind == 531 ||
   kind == 532 ||
   kind == 535 ||
+  kind == 536 ||
   kind == 591 ||
   kind == 617
 }
@@ -260,7 +261,7 @@ fn board_from(
             } else {
               match vm_catalog.converters.get(converter_id) {
                 Some(c) if is_supported_converter_kind(c.kind) =>
-                  !c.template_unsupported
+                  !c.chain_unsupported
                 _ => false
               }
             }
@@ -509,8 +510,8 @@ fn board_from(
     }
     for conv_id in kb.converter_ids {
       match vm_catalog.converters.get(conv_id) {
-        Some(c) if is_supported_converter_kind(c.kind) &&
-          !c.template_unsupported => ()
+        Some(c) if is_supported_converter_kind(c.kind) && !c.chain_unsupported =>
+          ()
         _ => warnings.insert("DataConverter")
       }
     }

@@ -346,7 +346,7 @@ fn clear_pose_for_seek(
   frame : Frame,
   nested : Array[NestedInstance],
   applied_once : Set[Int32],
-  bind_sync : Map[Int32, (UInt64, @rive.RivValue)],
+  bind_sync : Map[Int32, BindSync],
 ) -> Unit {
   if frame.pose.is_empty() {
     return

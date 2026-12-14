@@ -73,6 +73,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 状态机每次取帧后，扫描会检查失焦的实例是否仍然暴露焦点框，以及有效焦点框的边界是否有限、有序。[焦点用例](../../test/upstream/focus.mjs)通过按键、点击和导航验证状态切换。对混有脚本的样本，分别验证普通输入的响应与脚本属性保持不变。
 
+[公式用例](../../test/upstream/formula.mjs)分别核对 `data_binding_test.riv` 的输出文字、`text_follow_path_shape_length.riv` 的可用宽度和 `data_viz_demo.riv` 各项的数值与占比。改动公式解析时还应检查[字节流和分组用例](../../test/formula.test.mjs)，包括缺失的组成员和重复引用。
+
 [字符串模板用例](../../test/upstream/string-template.mjs)在 `string_template.riv` 上分别改动消息、姓名和分数，从组件读取展开后的值。用[列表行用例](../../test/string-template.test.mjs)区分换序和复用。两者都能让同一路径指向不同的项，只有复用需要重新读取一次性参数。
 
 [文字编辑对照](../../test/upstream/editing.mjs)向官方 Web 运行时和本实现发送同一串按键与已提交文本。每步对比接收结果、焦点和绑定值。另行检查光标、选区与遮蔽输出。这里验证的是编辑行为，字形测量、系统输入法和各浏览器的组合事件仍需单独检查。

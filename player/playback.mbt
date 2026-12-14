@@ -55,7 +55,7 @@ pub struct Player {
   priv mut vm_root : Int32
   priv mut vm_globals : Array[Int32]
   priv applied_once : Set[Int32]
-  priv bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
+  priv bind_sync : Map[Int32, BindSync]
   priv vm_listener_consumed : Map[(Int32, Int32), UInt64]
   priv layout_anim : LayoutAnimState
   priv mut in_tick : Bool

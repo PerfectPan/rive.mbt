@@ -33,22 +33,23 @@ export async function verify(load) {
     assert.equal(formatDisplayNumber(initial), "1.1");
     assert.equal(Math.fround(Number(formatDisplayNumber(initial))), initial);
 
-    // artboard-5 result-run-1 shows the evaluated binding ("1.1"), not the authored "text"
+    // artboard-5 result-run-1 reads formula_input through the formula
+    // "{Input} + 10" and a to-string converter, not the authored "text".
     const runs5 = movie.board.text_runs;
     const r1Idx = runs5.findIndex((r) => r.name === "result-run-1");
     assert.ok(r1Idx >= 0, "Expected result-run-1 on artboard-5");
     assert.equal(runs5[r1Idx].text, "text");
-    assert.equal(runTexts(movie)[r1Idx], "1.1");
+    assert.equal(runTexts(movie)[r1Idx], "11.1");
 
     assert.equal(applyViewModelEdit(movie, "number", "formula_input", 42.5), true);
     movie.picture(0);
     assert.ok(Math.abs(movie.vmGet("formula_input").number - 42.5) < 1e-4);
-    assert.equal(runTexts(movie)[r1Idx], "42.5");
+    assert.equal(runTexts(movie)[r1Idx], "52.5");
 
     movie.resetViewModel();
     movie.picture(0);
     assert.ok(Math.abs(movie.vmGet("formula_input").number - initial) < 1e-4);
-    assert.equal(runTexts(movie)[r1Idx], "1.1");
+    assert.equal(runTexts(movie)[r1Idx], "11.1");
 
     // artboard-1: bound_text_run starts as "bound text" (not static "unbound text"),
     // tracks VM edits (including empty string) and reset, and keeps user text override priority
@@ -89,7 +90,7 @@ export async function verify(load) {
 
     // Switching back to artboard-5 re-reads that board's own runs.
     movie.select(0, -1, 0);
-    assert.equal(runTexts(movie)[r1Idx], "1.1");
+    assert.equal(runTexts(movie)[r1Idx], "11.1");
     movie.dispose();
   }
 

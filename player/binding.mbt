@@ -481,11 +481,12 @@ fn parse_double_simple(raw : String) -> Double {
 }
 
 ///|
-/// Run `input` through converter `conv_id`. A chain that reaches a string
-/// template gets a `scope`: it charges every step to one work budget and cuts
-/// a group that is already on this path. Board bindings pass the artboard
-/// instance's, so their `Once` binds keep their captures; callers without
-/// instance state share a temporary one across the whole chain.
+/// Run `input` through converter `conv_id`. A chain that reads binds (a
+/// string template, a formula or a bound parameter) gets a `scope`: it
+/// charges every step to one work budget and cuts a converter that is already
+/// on this path. Board bindings pass the artboard instance's, so their `Once`
+/// binds keep their captures; callers without instance state share a
+/// temporary one across the whole chain.
 fn apply_converter(
   store : VmStore,
   context : Array[Int32],
@@ -501,13 +502,9 @@ fn apply_converter(
   guard store.catalog.converters.get(conv_id) is Some(conv) else {
     return input
   }
-  let scope : ConverterScope? = if scope is None && conv.reaches_template {
-    Some({ once: None, site: -1, budget: MAX_TEMPLATE_WORK, path: [], })
-  } else {
-    scope
-  }
+  let scope = converter_scope(conv, scope)
   if scope is Some(sc) {
-    if !sc.spend(TEMPLATE_STEP_COST) {
+    if !sc.spend(CONVERTER_STEP_COST) {
       return input
     }
   }
@@ -520,6 +517,7 @@ fn apply_converter(
             context,
             conv_id,
             tpl,
+            conv.binds,
             template_text,
             depth,
             scope.unwrap(),
@@ -537,7 +535,7 @@ fn apply_converter(
       let mut cur = input
       for item_id in conv.group_items {
         // An exhausted budget leaves the remaining items unconverted.
-        if scope is Some(sc) && sc.budget < TEMPLATE_STEP_COST {
+        if scope is Some(sc) && sc.budget < CONVERTER_STEP_COST {
           break
         }
         cur = apply_converter(
@@ -555,15 +553,30 @@ fn apply_converter(
       }
       cur
     }
-    500 | 516 | 517 => {
-      let operand = if conv.kind == 517 {
-        match store.resolve_id_path(context, conv.source_path) {
-          Some((iid, pid)) => store.instances[iid].cells[pid].number
-          None => conv.op_value
-        }
-      } else {
-        conv.op_value
+    536 =>
+      match conv.formula {
+        Some(formula) if !formula.unsupported =>
+          eval_formula_converter(
+            store,
+            context,
+            conv_id,
+            conv,
+            formula,
+            input,
+            depth,
+            scope~,
+          )
+        _ => input
       }
+    500 | 516 | 517 => {
+      let operand = operation_operand(
+        store,
+        context,
+        conv_id,
+        conv,
+        depth,
+        scope~,
+      )
       match input {
         Number(v) => Number(apply_arith_op(conv.op_type, v, operand))
         UintVal(u) =>
@@ -640,6 +653,7 @@ fn apply_converter(
         store.catalog.interpolators,
         input,
         reverse=false,
+        bounds=range_mapper_bounds(store, context, conv_id, conv, depth, scope~),
       )
     591 =>
       match input {
@@ -667,6 +681,7 @@ fn reverse_converter(
   input : DataVal,
   bind_flags : Int32,
   depth : Int32,
+  scope~ : ConverterScope? = None,
 ) -> DataVal {
   if conv_id < 0 || depth > MAX_CONVERTER_DEPTH {
     return input
@@ -674,10 +689,27 @@ fn reverse_converter(
   guard store.catalog.converters.get(conv_id) is Some(conv) else {
     return input
   }
+  let scope = converter_scope(conv, scope)
+  if scope is Some(sc) {
+    if !sc.spend(CONVERTER_STEP_COST) {
+      return input
+    }
+  }
   match conv.kind {
     499 => {
+      let cyclic = match scope {
+        Some(sc) => !sc.enter(conv_id)
+        None => false
+      }
+      if cyclic {
+        return input
+      }
       let mut cur = input
       for i = conv.group_items.length() - 1; i >= 0; i = i - 1 {
+        // An exhausted budget leaves the remaining items unconverted.
+        if scope is Some(sc) && sc.budget < CONVERTER_STEP_COST {
+          break
+        }
         cur = reverse_converter(
           store,
           context,
@@ -685,19 +717,38 @@ fn reverse_converter(
           cur,
           bind_flags,
           depth + 1,
+          scope~,
         )
+      }
+      if scope is Some(sc) {
+        sc.leave()
       }
       cur
     }
-    500 | 516 | 517 => {
-      let operand = if conv.kind == 517 {
-        match store.resolve_id_path(context, conv.source_path) {
-          Some((iid, pid)) => store.instances[iid].cells[pid].number
-          None => conv.op_value
-        }
-      } else {
-        conv.op_value
+    536 =>
+      match conv.formula {
+        Some(formula) if !formula.unsupported =>
+          eval_formula_converter(
+            store,
+            context,
+            conv_id,
+            conv,
+            formula,
+            input,
+            depth,
+            scope~,
+          )
+        _ => input
       }
+    500 | 516 | 517 => {
+      let operand = operation_operand(
+        store,
+        context,
+        conv_id,
+        conv,
+        depth,
+        scope~,
+      )
       match input {
         Number(v) => Number(reverse_arith_op(conv.op_type, v, operand))
         _ => input
@@ -719,8 +770,125 @@ fn reverse_converter(
         _ => Boolean(false)
       }
     519 =>
-      apply_range_mapper(conv, store.catalog.interpolators, input, reverse=true)
+      apply_range_mapper(
+        conv,
+        store.catalog.interpolators,
+        input,
+        reverse=true,
+        bounds=range_mapper_bounds(store, context, conv_id, conv, depth, scope~),
+      )
     _ => input
+  }
+}
+
+///|
+/// Value of number property `property` of converter `conv`: what its binds
+/// read in this evaluation, or else the value the file wrote.
+fn bound_number(
+  store : VmStore,
+  context : Array[Int32],
+  conv_id : Int32,
+  conv : VmConverterDef,
+  property : Int32,
+  authored : Double,
+  depth : Int32,
+  scope~ : ConverterScope?,
+) -> Double {
+  let mut value = authored
+  if scope is Some(sc) {
+    for slot, bind in conv.binds {
+      if bind.target < 0 && bind.property == property {
+        match
+          eval_converter_bind(store, context, conv_id, slot, bind, depth, sc) {
+          Some(Number(bound)) => value = bound
+          _ => ()
+        }
+      }
+    }
+  }
+  value
+}
+
+///|
+/// Operand of an operation converter: its own value, or for a view model
+/// operation the value it names. A bind on its value property replaces both.
+fn operation_operand(
+  store : VmStore,
+  context : Array[Int32],
+  conv_id : Int32,
+  conv : VmConverterDef,
+  depth : Int32,
+  scope~ : ConverterScope?,
+) -> Double {
+  let authored = if conv.kind == 517 {
+    match store.resolve_id_path(context, conv.source_path) {
+      Some((iid, pid)) => store.instances[iid].cells[pid].number
+      None => conv.op_value
+    }
+  } else {
+    conv.op_value
+  }
+  bound_number(store, context, conv_id, conv, 681, authored, depth, scope~)
+}
+
+///|
+/// Input and output bounds of a range mapper as its binds wrote them, or
+/// `None` when it has no bind, so the file's own values are used.
+fn range_mapper_bounds(
+  store : VmStore,
+  context : Array[Int32],
+  conv_id : Int32,
+  conv : VmConverterDef,
+  depth : Int32,
+  scope~ : ConverterScope?,
+) -> (Double, Double, Double, Double)? {
+  if conv.binds.is_empty() {
+    None
+  } else {
+    Some(
+      (
+        bound_number(
+          store,
+          context,
+          conv_id,
+          conv,
+          716,
+          conv.min_in,
+          depth,
+          scope~,
+        ),
+        bound_number(
+          store,
+          context,
+          conv_id,
+          conv,
+          717,
+          conv.max_in,
+          depth,
+          scope~,
+        ),
+        bound_number(
+          store,
+          context,
+          conv_id,
+          conv,
+          718,
+          conv.min_out,
+          depth,
+          scope~,
+        ),
+        bound_number(
+          store,
+          context,
+          conv_id,
+          conv,
+          719,
+          conv.max_out,
+          depth,
+          scope~,
+        ),
+      ),
+    )
   }
 }
 
@@ -730,12 +898,17 @@ fn apply_range_mapper(
   interpolators : Array[@rive.Interpolator?],
   input : DataVal,
   reverse~ : Bool,
+  bounds~ : (Double, Double, Double, Double)? = None,
 ) -> DataVal {
   guard input is Number(input_val) else { return Number(0.0) }
-  let (min_in, max_in, min_out, max_out) = if reverse {
-    (conv.min_out, conv.max_out, conv.min_in, conv.max_in)
-  } else {
-    (conv.min_in, conv.max_in, conv.min_out, conv.max_out)
+  let (min_in, max_in, min_out, max_out) = match bounds {
+    Some(b) => if reverse { (b.2, b.3, b.0, b.1) } else { b }
+    None =>
+      if reverse {
+        (conv.min_out, conv.max_out, conv.min_in, conv.max_in)
+      } else {
+        (conv.min_in, conv.max_in, conv.min_out, conv.max_out)
+      }
   }
   if min_out == max_out {
     return Number(min_out)
@@ -840,29 +1013,35 @@ fn convert_bind_val(
   if is_main {
     apply_converter(store, context, conv_id, input, bind_flags, 0, scope~)
   } else {
-    reverse_converter(store, context, conv_id, input, bind_flags, 0)
+    reverse_converter(store, context, conv_id, input, bind_flags, 0, scope~)
   }
 }
 
 ///|
 /// The evaluation state of a board binding's converter, or `None` when its
-/// chain cannot reach a string template and so needs none.
+/// chain reaches nothing that calls another converter and so needs none.
 fn bind_converter_scope(
   frame : Frame,
   store : VmStore,
   bind : ComponentBindSpec,
   bind_idx : Int32,
+  track_inputs~ : Bool = false,
 ) -> ConverterScope? {
   guard bind.converter_id >= 0 &&
     store.catalog.converters.get(bind.converter_id) is Some(conv) &&
-    conv.reaches_template else {
+    conv.needs_scope else {
     return None
   }
   Some({
     once: Some(frame.template_once),
     site: bind_idx,
-    budget: MAX_TEMPLATE_WORK,
+    budget: MAX_CONVERTER_WORK,
     path: [],
+    inputs: if track_inputs {
+      Some([])
+    } else {
+      None
+    },
   })
 }
 
@@ -883,6 +1062,36 @@ fn VmStore::find_enum_index(
 }
 
 ///|
+/// Each cell a converter chain read during one board binding evaluation, with
+/// the change counter of the value it read.
+type BindInputs = Array[(Int32, Int32, UInt64)]
+
+///|
+/// What a two-way or to-source board binding last wrote: the source's change
+/// counter, the target's value afterwards, and the cells its converter read.
+priv struct BindSync {
+  source_seq : UInt64
+  target_value : @rive.RivValue
+  inputs : BindInputs
+}
+
+///|
+/// Whether every cell a converter chain read still holds the value it read.
+fn bind_inputs_current(store : VmStore, inputs : BindInputs) -> Bool {
+  for (inst_id, prop_idx, seq) in inputs {
+    match store.get_inst(inst_id) {
+      Some(inst) =>
+        match inst.cells.get(prop_idx) {
+          Some(read) => if read.changed_seq != seq { return false }
+          None => return false
+        }
+      None => return false
+    }
+  }
+  true
+}
+
+///|
 fn apply_bind_to_target(
   frame : Frame,
   store : VmStore,
@@ -892,10 +1101,17 @@ fn apply_bind_to_target(
   inst_id : Int32,
   prop_idx : Int32,
   cell : VmCell,
-) -> Unit {
+) -> BindInputs {
   if bind.target < 0 || bind.target >= frame.objects.length() {
-    return
+    return []
   }
+  let scope = bind_converter_scope(
+    frame,
+    store,
+    bind,
+    bind_idx,
+    track_inputs=true,
+  )
   let raw = read_cell_data_val(cell, inst_id, prop_idx)
   let converted = convert_bind_val(
     store,
@@ -904,7 +1120,7 @@ fn apply_bind_to_target(
     raw,
     bind.flags,
     is_main=(bind.flags & 1) == 0,
-    scope=bind_converter_scope(frame, store, bind, bind_idx),
+    scope~,
   )
   // Solo (147) property 296 (activeComponentId) expects a component ID, while
   // data binding drives it by 0-based option index (number) or option name (string/enum).
@@ -930,7 +1146,7 @@ fn apply_bind_to_target(
       }
       _ => ()
     }
-    return
+    return []
   }
   // Why: a run's styleId (272) bound to an artboard property names a file
   // artboard, not a component ID. Writing it would point the run at an
@@ -938,10 +1154,15 @@ fn apply_bind_to_target(
   if frame.objects[bind.target].kind == 135 &&
     bind.property == 272 &&
     cell.kind == "artboard" {
-    return
+    return []
   }
   if data_val_to_riv_value(converted) is Some(rv) {
     frame.pose[(bind.target, bind.property)] = rv
+  }
+  if scope is Some(sc) {
+    sc.read_cells()
+  } else {
+    []
   }
 }
 
@@ -951,12 +1172,13 @@ fn apply_bind_to_source(
   store : VmStore,
   context : Array[Int32],
   bind : ComponentBindSpec,
+  bind_idx : Int32,
   inst_id : Int32,
   prop_idx : Int32,
   cell : VmCell,
-) -> Unit {
+) -> BindInputs {
   if bind.target < 0 || bind.target >= frame.objects.length() {
-    return
+    return []
   }
   if frame.objects[bind.target].kind == 147 && bind.property == 296 {
     let cur_dv : DataVal = match cell.kind {
@@ -974,7 +1196,7 @@ fn apply_bind_to_source(
       _ => Empty
     }
     if cur_dv is Empty {
-      return
+      return []
     }
     let rev = convert_bind_val(
       store,
@@ -985,8 +1207,15 @@ fn apply_bind_to_source(
       is_main=(bind.flags & 1) == 1,
     )
     write_cell_data_val(store, inst_id, prop_idx, rev)
-    return
+    return []
   }
+  let scope = bind_converter_scope(
+    frame,
+    store,
+    bind,
+    bind_idx,
+    track_inputs=true,
+  )
   let cur_rv = frame.value(bind.target, bind.property)
   let cur_dv = riv_value_to_source_input(
     cur_rv,
@@ -1000,8 +1229,14 @@ fn apply_bind_to_source(
     cur_dv,
     bind.flags,
     is_main=(bind.flags & 1) == 1,
+    scope~,
   )
   write_cell_data_val(store, inst_id, prop_idx, rev)
+  if scope is Some(sc) {
+    sc.read_cells()
+  } else {
+    []
+  }
 }
 
 ///|
@@ -1011,7 +1246,7 @@ fn apply_board_bindings(
   store : VmStore,
   context : Array[Int32],
   applied_once : Set[Int32],
-  bind_sync : Map[Int32, (UInt64, @rive.RivValue)],
+  bind_sync : Map[Int32, BindSync],
 ) -> Unit {
   if context.is_empty() || board.bindings.is_empty() {
     return
@@ -1039,7 +1274,10 @@ fn apply_board_bindings(
         } else {
           @rive.Uint(0U)
         }
-        match bind_sync.get(idx) {
+        let last = bind_sync.get(idx)
+        // Upstream marks a bind dirty again when the source of a converter
+        // input changes, even if neither side of the bind did.
+        let ran : BindInputs? = match last {
           None => {
             // Why: local 437 writeback targets match DataBind::sourceToTargetRunsFirst
             // (bit 3 only), while non-437 binds keep legacy flags=2 source-first behavior.
@@ -1048,33 +1286,53 @@ fn apply_board_bindings(
             } else {
               (bind.flags & 8) != 0 || (bind.flags & 1) == 0
             }
-            if src_first {
-              apply_bind_to_target(
-                frame, store, context, bind, idx, inst_id, prop_idx, cell,
-              )
-            } else {
-              apply_bind_to_source(
-                frame, store, context, bind, inst_id, prop_idx, cell,
-              )
-            }
+            Some(
+              if src_first {
+                apply_bind_to_target(
+                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                )
+              } else {
+                apply_bind_to_source(
+                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                )
+              },
+            )
           }
-          Some((last_seq, last_val)) =>
+          Some(synced) =>
             if once && is_nested_wb {
               // Why: DataBind::source only skips subscribing to source updates
               // when bindsOnce() is set; target-to-source observation stays active.
-              if cur_val != last_val {
-                apply_bind_to_source(
-                  frame, store, context, bind, inst_id, prop_idx, cell,
+              if cur_val != synced.target_value {
+                Some(
+                  apply_bind_to_source(
+                    frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                  ),
                 )
+              } else {
+                None
               }
-            } else if cell.changed_seq != last_seq {
-              apply_bind_to_target(
-                frame, store, context, bind, idx, inst_id, prop_idx, cell,
+            } else if cell.changed_seq != synced.source_seq {
+              Some(
+                apply_bind_to_target(
+                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                ),
               )
-            } else if cur_val != last_val {
-              apply_bind_to_source(
-                frame, store, context, bind, inst_id, prop_idx, cell,
+            } else if cur_val != synced.target_value {
+              Some(
+                apply_bind_to_source(
+                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                ),
               )
+            } else if !bind_inputs_current(store, synced.inputs) {
+              // A converter input changed: the converter belongs to the
+              // source side, so its result goes to the target again.
+              Some(
+                apply_bind_to_target(
+                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                ),
+              )
+            } else {
+              None
             }
         }
         let after_val = if bind.target >= 0 &&
@@ -1083,10 +1341,24 @@ fn apply_board_bindings(
         } else {
           @rive.Uint(0U)
         }
-        bind_sync[idx] = (cell.changed_seq, after_val)
+        let inputs = match ran {
+          Some(read) => read
+          None =>
+            match last {
+              Some(synced) => synced.inputs
+              None => []
+            }
+        }
+        bind_sync[idx] = {
+          source_seq: cell.changed_seq,
+          target_value: after_val,
+          inputs,
+        }
       } else if to_target {
-        apply_bind_to_target(
-          frame, store, context, bind, idx, inst_id, prop_idx, cell,
+        ignore(
+          apply_bind_to_target(
+            frame, store, context, bind, idx, inst_id, prop_idx, cell,
+          ),
         )
       } else if to_source {
         let cur_val = if bind.target >= 0 &&
@@ -1097,13 +1369,19 @@ fn apply_board_bindings(
         }
         let should_push = match bind_sync.get(idx) {
           None => true
-          Some((_, last_val)) => cur_val != last_val
+          Some(synced) =>
+            cur_val != synced.target_value ||
+            !bind_inputs_current(store, synced.inputs)
         }
         if should_push {
-          apply_bind_to_source(
-            frame, store, context, bind, inst_id, prop_idx, cell,
+          let inputs = apply_bind_to_source(
+            frame, store, context, bind, idx, inst_id, prop_idx, cell,
           )
-          bind_sync[idx] = (cell.changed_seq, cur_val)
+          bind_sync[idx] = {
+            source_seq: cell.changed_seq,
+            target_value: cur_val,
+            inputs,
+          }
         }
       }
       if once {

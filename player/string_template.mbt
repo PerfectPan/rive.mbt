@@ -9,17 +9,21 @@ const MAX_TEMPLATE_OUTPUT_LEN : Int32 = 65536
 const MAX_TEMPLATE_SEGMENTS : Int32 = 4096
 
 ///|
-/// Work units of one evaluation of a converter chain, so nested templates and
-/// shared groups cannot repeat each other without bound.
-const MAX_TEMPLATE_WORK : Int32 = 8192
+/// Work units of one evaluation of a converter chain, so nested templates,
+/// shared groups and formulas cannot repeat each other without bound. A
+/// formula step costs one, and no formula that fits the object limit of a
+/// file has more of them than this.
+const MAX_CONVERTER_WORK : Int32 = 262144
 
 ///|
-/// A converter step costs more than a segment or a bind: chains legitimately
-/// have a few steps and thousands of segments.
-const TEMPLATE_STEP_COST : Int32 = 64
+/// A converter step costs 2048 and a bind 256, so a template segment or a
+/// formula step costs a fraction of one: a chain legitimately has a few steps
+/// and tens of thousands of segments or steps, and one evaluation gets at
+/// most 128 steps.
+const CONVERTER_STEP_COST : Int32 = 2048
 
 ///|
-const TEMPLATE_BIND_COST : Int32 = 8
+const CONVERTER_BIND_COST : Int32 = 256
 
 ///|
 priv enum TemplateSegmentKind {
@@ -40,15 +44,59 @@ priv struct TemplateSegment {
 }
 
 ///|
-/// State of one evaluation of a converter chain that reaches a string
-/// template. `once` holds the values its `Once` binds captured and belongs to
-/// the artboard instance; it is `None` when the caller keeps no instance state.
+/// State of one evaluation of a converter chain that reads binds. `once`
+/// holds the values its `Once` binds captured and belongs to the artboard
+/// instance; it is `None` when the caller keeps no instance state. `inputs`
+/// collects each cell the binds read with the change counter of the value it
+/// read, when the caller keeps them to tell whether a later frame must
+/// evaluate the chain again.
 priv struct ConverterScope {
   once : Map[(Int32, Int32, Int32), DataVal]?
   site : Int32
   mut budget : Int32
-  /// Templates and groups being evaluated, to cut a path that returns to one.
+  /// Converters being evaluated, to cut a path that returns to one.
   path : Array[Int32]
+  inputs : Array[(Int32, Int32, UInt64)]?
+}
+
+///|
+/// The scope an evaluation of `conv` runs in: the caller's, or a temporary
+/// one when its chain reaches a template, a formula, a group or a bind and
+/// the caller keeps no instance state.
+fn converter_scope(
+  conv : VmConverterDef,
+  scope : ConverterScope?,
+) -> ConverterScope? {
+  if scope is Some(_) || !conv.needs_scope {
+    scope
+  } else {
+    Some({
+      once: None,
+      site: -1,
+      budget: MAX_CONVERTER_WORK,
+      path: [],
+      inputs: None,
+    })
+  }
+}
+
+///|
+/// The cells a scope's binds read, each once, for the next frame to compare.
+fn ConverterScope::read_cells(
+  self : ConverterScope,
+) -> Array[(Int32, Int32, UInt64)] {
+  let out : Array[(Int32, Int32, UInt64)] = []
+  if self.inputs is Some(inputs) {
+    let seen : Set[(Int32, Int32)] = Set([])
+    for input in inputs {
+      let cell = (input.0, input.1)
+      if !seen.contains(cell) {
+        seen.insert(cell)
+        out.push(input)
+      }
+    }
+  }
+  out
 }
 
 ///|
@@ -278,10 +326,11 @@ fn parse_string_template(
 }
 
 ///|
-/// Source value of a bind on a string template after its converter. `None`
-/// keeps the authored value: for binds that only write to the source, paths
-/// that do not resolve and an exhausted budget.
-fn eval_template_bind(
+/// Source value of a bind on a converter, a template argument or a formula
+/// value token, after its converter. `None` keeps the authored value: for
+/// binds that only write to the source, paths that do not resolve and an
+/// exhausted budget.
+fn eval_converter_bind(
   store : VmStore,
   context : Array[Int32],
   conv_id : Int32,
@@ -312,7 +361,12 @@ fn eval_template_bind(
     }
     return None
   }
-  if !scope.spend(TEMPLATE_BIND_COST) {
+  if scope.inputs is Some(inputs) {
+    inputs.push(
+      (inst_id, prop_idx, store.instances[inst_id].cells[prop_idx].changed_seq),
+    )
+  }
+  if !scope.spend(CONVERTER_BIND_COST) {
     return None
   }
   let cell = store.instances[inst_id].cells[prop_idx]
@@ -368,6 +422,7 @@ fn eval_string_template_converter(
   context : Array[Int32],
   conv_id : Int32,
   tpl : StringTemplateDef,
+  binds : Array[ConverterBindSpec],
   template_text : String,
   depth : Int32,
   scope : ConverterScope,
@@ -386,8 +441,8 @@ fn eval_string_template_converter(
     tpl.args[i].text_val
   })
   // Arguments are read on every convert.
-  for slot, bind in tpl.binds {
-    let value = eval_template_bind(
+  for slot, bind in binds {
+    let value = eval_converter_bind(
       store, context, conv_id, slot, bind, depth, scope,
     )
     if bind.target < 0 {

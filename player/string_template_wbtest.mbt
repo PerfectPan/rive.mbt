@@ -584,9 +584,9 @@ test "a template inside a converter group expands between the other items" {
   let player = tpl_play(file)
   assert_eq(tpl_result(player), "7.5")
   let converters = player.vm_store.catalog.converters
-  assert_true(converters[3].reaches_template)
-  assert_false(converters[0].reaches_template)
-  assert_false(converters[3].template_unsupported)
+  assert_true(converters[3].needs_scope)
+  assert_false(converters[0].needs_scope)
+  assert_false(converters[3].chain_unsupported)
 }
 
 ///|
@@ -608,9 +608,9 @@ test "a bind whose converter leads back to its template runs without one" {
   let player = tpl_play(file)
   let converters = player.vm_store.catalog.converters
   // Both binds lead back to the template they sit on, so neither converts.
-  assert_eq(converters[0].template.unwrap().binds[0].converter_id, -1)
-  assert_eq(converters[1].template.unwrap().binds[0].converter_id, -1)
-  assert_true(converters[2].reaches_template)
+  assert_eq(converters[0].binds[0].converter_id, -1)
+  assert_eq(converters[1].binds[0].converter_id, -1)
+  assert_true(converters[2].needs_scope)
   assert_eq(tpl_result(player), "8.25")
 }
 
@@ -695,7 +695,7 @@ test "arguments without a template and missing sources are skipped" {
   let converters = player.vm_store.catalog.converters
   assert_eq(converters.length(), 2)
   assert_true(converters[0].template is None)
-  assert_eq(converters[1].template.unwrap().binds.length(), 1)
+  assert_eq(converters[1].binds.length(), 1)
   assert_eq(tpl_result(player), "Text Text Text")
   player.vm_set_string("player", "changed")
   player.advance(0.0)

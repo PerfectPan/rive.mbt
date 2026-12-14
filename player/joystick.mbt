@@ -386,7 +386,7 @@ fn apply_board_joysticks(
   store : VmStore,
   vm_context : Array[Int32],
   applied_once : Set[Int32],
-  bind_sync : Map[Int32, (UInt64, @rive.RivValue)],
+  bind_sync : Map[Int32, BindSync],
   refresh_remaps~ : Bool = true,
   depth~ : Int32 = 0,
 ) -> Unit {

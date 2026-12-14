@@ -124,7 +124,7 @@ priv struct StyleInstance {
   /// The list item between the style's view model and the host's data.
   item_inst_id : Int32
   applied_once : Set[Int32]
-  bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
+  bind_sync : Map[Int32, BindSync]
   machine : NestedMachineState?
   pointer : PointerState
 }

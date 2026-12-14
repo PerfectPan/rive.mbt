@@ -102,7 +102,7 @@ priv struct NestedInstance {
   mut vm_inst_id : Int32
   list_row_key : Int32
   applied_once : Set[Int32]
-  bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
+  bind_sync : Map[Int32, BindSync]
   mut cumulated_seconds : Double
   focus_scope_id : Int32
   focus : FocusManager
