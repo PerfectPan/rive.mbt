@@ -61,6 +61,8 @@
 
 网格布局（Grid）支持固定值、百分比、分数单位（`fr`）、自动轨道和 `minmax`。行列从 1 开始，0 表示自动放置，−1 表示最后一条显式轨道。用数值绑定修改位置或跨度后，调用 `advance(0.0)` 再读取布局框。缺少轨道或轨道配置超出支持范围时检查 `LayoutGrid` 警告。
 
+布局组件启用裁剪时，直接附着的填充和描边都受自身轮廓裁剪。独立前景层（`ForegroundLayoutDrawable`）使用同一轮廓和变换，可以画到该组件边界之外，仍受外层容器裁剪。
+
 [Canvas 适配器](../../web/canvas.mjs)按绘制指令渲染。[图片模块](../../web/images.mjs)处理 PNG、JPEG、WebP 以及网格变形。[文字模块](../../web/text.mjs)负责浏览器字体加载和测量。字体与图片共用文件级资源编号，二进制内容通过 `font_bytes` 和 `asset_bytes` 单独获取。
 
 [JS 宿主](../../web/runtime.mjs)使用 `new Movie(bytes)` 和 `select(board, clip, machine)`，未指定的索引传 −1。`picture()` 读取，`picture(dt)` 推进，`picture(seconds, true)` 定位。图片准备完成时 `ready()` 返回的 Promise 会结束，`imageIssues()` 提供缺失或解码失败的资源。可通过 `setImage` 提供缺失的图片。替换文件时调用 `dispose()` 释放图片资源，另行释放宿主持有的字体注册。

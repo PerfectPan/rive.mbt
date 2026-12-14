@@ -1846,7 +1846,11 @@ fn layout_box_contour(
 }
 
 ///|
-/// Build Draw command for a LayoutComponent (409) container background/stroke.
+/// Build Draw command for a LayoutComponent (409) background/stroke or its
+/// ForegroundLayoutDrawable (513) child (`paint_source >= 0`).
+/// Why: Matches `LayoutComponent::drawProxy` and `ForegroundLayoutDrawable::draw`:
+/// direct paints on 409 share its own `clip` (196), while 513 inherits the
+/// parent 409's outline, transform, opacity and blend mode without its own clip.
 fn Frame::layout_draw_with(
   f : Frame,
   id : Int32,
@@ -1857,18 +1861,19 @@ fn Frame::layout_draw_with(
   inherited_masks : Array[ClipPath],
   is_root : Bool,
   overrides : Map[Int32, Matrix],
+  paint_source~ : Int32 = -1,
 ) -> Draw? {
   let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
   let opacity = own_alpha * parent_alpha
   if opacity <= 0.0 {
     return None
   }
-  let transform = offset.concat(local_world)
   let box_path = layout_box_contour(f, id, w, h, identity())
   let paths = [box_path]
   let paints : Array[Paint] = []
   let no_area = w <= 0.0 || h <= 0.0
-  for child in f.children[id] {
+  let source = if paint_source >= 0 { paint_source } else { id }
+  for child in f.children[source] {
     match f.objects[child].kind {
       20 | 24 =>
         if f.paint(child, id, paths) is Some(paint) {
@@ -1883,8 +1888,19 @@ fn Frame::layout_draw_with(
   if paints.is_empty() {
     return None
   }
-  let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
-  let out_id = if is_root { id } else { -1 }
+  let transform = offset.concat(local_world)
+  let masks = f.ancestor_masks(source, offset, inherited_masks, overrides)
+  if paint_source < 0 &&
+    id != 0 &&
+    f.objects[id].kind == 409 &&
+    f.num(id, 196, 0.0) != 0.0 &&
+    !no_area {
+    masks.push({
+      paths: [layout_box_contour(f, id, w, h, transform)],
+      evenodd: false,
+    })
+  }
+  let out_id = if is_root { source } else { -1 }
   Some({
     id: out_id,
     transform,

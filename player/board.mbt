@@ -328,6 +328,7 @@ fn board_from(
         | 452
         | 506
         | 507
+        | 513
         | 548
         | 573
         | 1039
@@ -373,6 +374,8 @@ fn board_from(
       warnings.insert("DashPath")
     } else if objects[i].kind == 507 && objects[parent].kind != 506 {
       warnings.insert("Dash")
+    } else if objects[i].kind == 513 && objects[parent].kind != 409 {
+      warnings.insert("ForegroundLayoutDrawable")
     } else if objects[i].kind == 1039 {
       let pk = objects[parent].kind
       if pk != 92 && pk != 409 && pk != 451 && pk != 452 {

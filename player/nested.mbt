@@ -1639,6 +1639,35 @@ fn display_artboard(
           id, bw, bh, content_transform, board_alpha, masks, is_root, overrides,
         )
       }
+      513 => {
+        let parent_id = int_field(f.objects[id], 5, -1)
+        if parent_id <= 0 ||
+          parent_id >= f.objects.length() ||
+          f.objects[parent_id].kind != 409 ||
+          is_collapsed(collapsed, parent_id) ||
+          layout.hidden.contains(parent_id) {
+          None
+        } else {
+          let (bw, bh) = match layout.boxes.get(parent_id) {
+            Some((_, _, bw, bh)) => (bw, bh)
+            None => (f.num(parent_id, 7, 0.0), f.num(parent_id, 8, 0.0))
+          }
+          let anc_masks = f.layout_masks(
+            parent_id, content_transform, effective_masks, overrides, layout,
+          )
+          f.layout_draw_with(
+            parent_id,
+            bw,
+            bh,
+            content_transform,
+            board_alpha,
+            anc_masks,
+            is_root,
+            overrides,
+            paint_source=id,
+          )
+        }
+      }
       92 | 451 | 452 => {
         display_nested_host(
           f, id, nested, nested_by_id, content_transform, board_alpha, masks, overrides,

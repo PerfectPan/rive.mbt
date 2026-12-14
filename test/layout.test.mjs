@@ -460,6 +460,38 @@ test("Grid uses the last column for both a painted cell and its listener", async
   }
 });
 
+test("layout clips apply to direct paints and stop before the foreground layer", async () => {
+  const board = new Board("Fractional clip", 160, 100);
+  board.paint(0, "131925");
+  const { id } = addLayoutBox(board, 0, "Container", {
+    width: 160, height: 100, clip: true, style: { 1059: 2, 632: 4 },
+  });
+  const cell = addLayoutBox(board, id, "Cell", {
+    width: 85, height: 57, clip: true, fill: "1083a5",
+  });
+  // Why: for an integer-aligned fill, omitting the component's own clip can
+  // produce identical pixels. Half-pixel edges expose the missing coverage.
+  assertStrictPixels("Fractional clip", await compare(board.bytes()));
+  const end = board.records.length;
+  board.paint(cell.id, "d65658", 4);
+  assertStrictPixels("Direct stroke", await compare(board.bytes()));
+
+  board.records.length = end;
+  const foreground = board.add(513, { 5: cell.id });
+  board.paint(foreground, "d65658", 4);
+  const movie = new Movie(board.bytes());
+  try {
+    movie.select(0);
+    assert.ok(!movie.board.warnings.includes("ForegroundLayoutDrawable"));
+    const draws = movie.picture(0).draws.filter(d => d.id === cell.id || d.id === foreground);
+    assert.deepEqual(draws.map(d => [d.paints[0].width, d.masks.length]), [[0, 2], [4, 1]]);
+    assert.deepEqual(draws[0].masks[0], draws[1].masks[0]);
+    assertStrictPixels("Foreground stroke", await compare(board.bytes()));
+  } finally {
+    movie.dispose();
+  }
+});
+
 test("a grid without tracks and scroll without a constraint retain their warnings", () => {
   const b = new Board("WarnLayout", 200, 100);
   addLayoutBox(b, 0, "GridBox", {
