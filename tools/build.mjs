@@ -21,10 +21,22 @@ const [source, css, notices, bundled] = await Promise.all([
 if (Object.keys(bundled.metafile.inputs).some((p) => p.includes("node_modules/"))) {
   throw Error("The local player must not bundle the reference runtime or third-party JS.");
 }
+// Why: a missing insertion point otherwise produces a successful build of a
+// blank page. Check the template before inserting any JS, CSS or license text.
+for (const [marker, location] of [
+  ["/* STYLE */", /<style\b[^>]*>\s*\/\* STYLE \*\/\s*<\/style>/],
+  ["/* BUNDLE */", /<script\b[^>]*>\s*\/\* BUNDLE \*\/\s*<\/script>/],
+  ["</body>", /<\/body>/],
+]) {
+  if (!location.test(source) || source.indexOf(marker) !== source.lastIndexOf(marker)) {
+    throw Error(`Expected exactly one correctly placed ${marker} in web/index.html`);
+  }
+}
 const js = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const output = source
-  .replace("/* STYLE */", () => css)
-  .replace("/* BUNDLE */", () => js)
-  .replace("</body>", () => "<!--\n" + notices + "-->\n</body>");
+const output = source.replace(/\/\* (STYLE|BUNDLE) \*\/|<\/body>/g, (marker, name) => {
+  if (name === "STYLE") return css;
+  if (name === "BUNDLE") return js;
+  return `<!--\n${notices}-->\n${marker}`;
+});
 await writeFile(new URL("index.html", base), output);
 console.log("Offline preview built at index.html");

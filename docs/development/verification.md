@@ -85,7 +85,7 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
 
-浏览器交互需要手动验证。修改预览时，双击新构建的 `index.html`，在断网状态下播放示例，暂停后拖动进度条，编辑绑定并检查画面。再拖入一个损坏文件，确认出现提示且原画面仍能播放。报告实际测试的浏览器和交互。
+[离线构建](../../tools/build.mjs)会检查模板中的样式、脚本和许可声明插入位置，拒绝把第三方 JS 依赖打进预览。浏览器交互需要手动验证。修改预览时，双击新构建的 `index.html`，在断网状态下播放示例，暂停后拖动进度条，编辑绑定并检查画面。再拖入一个损坏文件，确认出现提示且原画面仍能播放。报告实际测试的浏览器和交互。
 
 ## 处理回归
 
