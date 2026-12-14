@@ -1,6 +1,8 @@
 // Text style backgrounds (TextStyleBackground, 1069) and decorations
 // (TextStyleDecoration, 207) for Canvas2D rendering in web/text.mjs.
 
+import { adornmentPlacement, modifierParts } from "./text-modifier.mjs";
+
 const FALLBACK_FRAC = 1 / 18;
 // Why: Rive rounds orthogonal corners with a quarter-circle cubic.
 const KAPPA_90 = (4 / 3) * (Math.SQRT2 - 1);
@@ -420,16 +422,67 @@ function appendMergedSpan(list, x0, x1, baseline) {
 
 function paintCurrentPath(ctx, shape, helpers, paints) {
   for (const paint of paints) {
-    ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
-    ctx.globalAlpha = shape.opacity * paint.opacity;
-    const fillOrStroke = helpers.brush(ctx, paint);
-    if (paint.width > 0) {
-      ctx.strokeStyle = fillOrStroke;
-      helpers.strokeOptions(ctx, paint);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = fillOrStroke;
-      ctx.fill(paint.evenodd ? "evenodd" : "nonzero");
+    selectPaint(ctx, shape, helpers, paint, 1);
+    paintPath(ctx, paint);
+  }
+}
+
+// Make `paint` current at `opacity` times its own, over the traced path.
+function selectPaint(ctx, shape, helpers, paint, opacity) {
+  ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
+  ctx.globalAlpha = shape.opacity * paint.opacity * opacity;
+  const fillOrStroke = helpers.brush(ctx, paint);
+  if (paint.width > 0) {
+    ctx.strokeStyle = fillOrStroke;
+    helpers.strokeOptions(ctx, paint);
+  } else {
+    ctx.fillStyle = fillOrStroke;
+  }
+}
+
+function paintPath(ctx, paint) {
+  if (paint.width > 0) ctx.stroke();
+  else ctx.fill(paint.evenodd ? "evenodd" : "nonzero");
+}
+
+const corners = ([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+
+// Why: upstream draws its opaque bucket first for blend modes, then the others
+// ascending by opacity. Each holds what it joined and what it draws apart.
+function opacityPasses(joined, faded, apart) {
+  const passes = new Map();
+  if (joined.length) passes.set(1, { opacity: 1, items: joined, apart: [] });
+  for (const [opacity, items] of faded) {
+    passes.set(opacity, { opacity, items, apart: [] });
+  }
+  for (const entry of apart) {
+    let pass = passes.get(entry.state.opacity);
+    if (!pass) {
+      pass = { opacity: entry.state.opacity, items: [], apart: [] };
+      passes.set(entry.state.opacity, pass);
+    }
+    pass.apart.push(entry);
+  }
+  return [...passes.values()].sort((a, b) =>
+    a.opacity === 1 ? -1 : b.opacity === 1 ? 1 : a.opacity - b.opacity);
+}
+
+// Draw one pass of an adornment: its joined outline, then every item a
+// modifier transformed, each through the transform of its own character.
+function drawAdornmentPass(ctx, shape, helpers, paints, pass, radius) {
+  const contours = pass.items.length ? mergeRectsToContours(pass.items) : [];
+  for (const paint of paints) {
+    selectPaint(ctx, shape, helpers, paint, pass.opacity);
+    if (contours.length) {
+      traceRoundedContours(ctx, contours, radius);
+      paintPath(ctx, paint);
+    }
+    for (const entry of pass.apart) {
+      ctx.save();
+      ctx.transform(entry.state.a, entry.state.b, entry.state.c, entry.state.d, entry.state.e, entry.state.f);
+      traceRoundedContours(ctx, [corners(entry.item)], radius);
+      paintPath(ctx, paint);
+      ctx.restore();
     }
   }
 }
@@ -437,9 +490,12 @@ function paintCurrentPath(ctx, shape, helpers, paints) {
 /**
  * Inspect styles and collect per-style background rects and decoration spans
  * in a single pass over `renderLines`. Returns null when no style has any
- * active background or decoration.
+ * active background or decoration. With `modifiers`, a character one
+ * transformed or faded adds its rect to `apart` instead of the joined ones.
  */
-export function prepareTextAdornments(td, renderLines, stylesMetrics, countChars) {
+export function prepareTextAdornments(
+  td, renderLines, stylesMetrics, countChars, modifiers = null, measure = null,
+) {
   const styles = td.styles;
   let hasBackgrounds = false;
   let hasUnderlines = false;
@@ -466,6 +522,17 @@ export function prepareTextAdornments(td, renderLines, stylesMetrics, countChars
 
   const bgRects = needsBg.map((need) => (need ? [] : null));
   const decSpans = needsDec.map((need) => (need ? [] : null));
+  const split = modifiers ? { bg: [], dec: [] } : null;
+  for (let i = 0; i < styles.length; i++) {
+    split?.bg.push(needsBg[i] ? { faded: new Map(), apart: [] } : null);
+    split?.dec.push(needsDec[i] ? { faded: new Map(), apart: [] } : null);
+  }
+
+  const faded = (group, item, opacity) => {
+    const list = group.faded.get(opacity);
+    if (list) list.push(item);
+    else group.faded.set(opacity, [item]);
+  };
 
   for (const line of renderLines) {
     const isRtl = line.direction === "rtl";
@@ -478,11 +545,38 @@ export function prepareTextAdornments(td, renderLines, stylesMetrics, countChars
         : chunk.width;
       const sIdx = chunk.style;
       if (advance > 0 && sIdx >= 0 && sIdx < styles.length) {
-        if (bgRects[sIdx]) {
-          appendMergedRect(bgRects[sIdx], cursorX, line.top, cursorX + advance, line.bottom);
-        }
-        if (decSpans[sIdx]) {
-          appendMergedSpan(decSpans[sIdx], cursorX, cursorX + advance, line.baseline);
+        const parts = modifiers
+          ? modifierParts(
+            modifiers, chunk, cursorX, isRtl, (text) => measure(sIdx, text),
+            stylesMetrics[sIdx]?.letterSpacing || 0,
+          )
+          : null;
+        if (!parts) {
+          if (bgRects[sIdx]) {
+            appendMergedRect(bgRects[sIdx], cursorX, line.top, cursorX + advance, line.bottom);
+          }
+          if (decSpans[sIdx]) {
+            appendMergedSpan(decSpans[sIdx], cursorX, cursorX + advance, line.baseline);
+          }
+        } else {
+          for (const part of parts) {
+            const placement = adornmentPlacement(part.state);
+            if (placement === null) continue;
+            const state = typeof placement === "object" && "a" in placement ? placement : null;
+            const opacity = placement === "joined" ? 1 : placement.opacity;
+            if (bgRects[sIdx]) {
+              const rect = [part.x, line.top, part.x + part.width, line.bottom];
+              if (opacity === 1 && !state) appendMergedRect(bgRects[sIdx], ...rect);
+              else if (state) split.bg[sIdx].apart.push({ item: rect, state });
+              else faded(split.bg[sIdx], rect, opacity);
+            }
+            if (decSpans[sIdx]) {
+              const span = { x0: part.x, x1: part.x + part.width, baseline: line.baseline };
+              if (opacity === 1 && !state) appendMergedSpan(decSpans[sIdx], span.x0, span.x1, span.baseline);
+              else if (state) split.dec[sIdx].apart.push({ item: span, state });
+              else faded(split.dec[sIdx], span, opacity);
+            }
+          }
         }
       }
       cursorX += advance;
@@ -495,6 +589,7 @@ export function prepareTextAdornments(td, renderLines, stylesMetrics, countChars
     hasStrikethroughs,
     bgRects,
     decSpans,
+    split,
     stylesMetrics,
   };
 }
@@ -508,11 +603,20 @@ export function drawTextBackgrounds(ctx, shape, helpers, state) {
   for (let i = 0; i < styles.length; i++) {
     const bg = styles[i]?.background;
     const rects = state.bgRects[i];
-    if (!bg?.paints?.length || !rects?.length) continue;
-    const contours = mergeRectsToContours(rects);
-    if (contours.length === 0) continue;
-    traceRoundedContours(ctx, contours, bg.corner_radius);
-    paintCurrentPath(ctx, shape, helpers, bg.paints);
+    if (!bg?.paints?.length) continue;
+    if (!state.split) {
+      if (!rects?.length) continue;
+      const contours = mergeRectsToContours(rects);
+      if (contours.length === 0) continue;
+      traceRoundedContours(ctx, contours, bg.corner_radius);
+      paintCurrentPath(ctx, shape, helpers, bg.paints);
+      continue;
+    }
+    const apart = state.split.bg[i];
+    if (!apart || !(rects?.length || apart.faded.size || apart.apart.length)) continue;
+    for (const pass of opacityPasses(rects ?? [], apart.faded, apart.apart)) {
+      drawAdornmentPass(ctx, shape, helpers, bg.paints, pass, bg.corner_radius);
+    }
   }
 }
 
@@ -528,7 +632,9 @@ export function drawTextDecorations(ctx, shape, helpers, state, fontMetricsMap, 
     const style = styles[i];
     const spans = state.decSpans[i];
     const sm = state.stylesMetrics[i];
-    if (!style?.decorations?.length || !spans?.length || !sm) continue;
+    const apart = state.split?.dec[i];
+    if (!style?.decorations?.length || !sm) continue;
+    if (!(spans?.length || apart?.faded.size || apart?.apart.length)) continue;
     const ot =
       fontMetricsMap && style.font_asset_id >= 0
         ? fontMetricsMap.get(style.font_asset_id)
@@ -561,15 +667,23 @@ export function drawTextDecorations(ctx, shape, helpers, state, fontMetricsMap, 
       }
       if (!(height > 0)) continue;
       const offset = Number.isFinite(dec.offset) ? dec.offset : 0;
-      const barRects = [];
-      for (const span of spans) {
+      const barRect = (span) => {
         const top = span.baseline + position + offset;
-        barRects.push([span.x0, top, span.x1, top + height]);
+        return [span.x0, top, span.x1, top + height];
+      };
+      if (!apart) {
+        const contours = mergeRectsToContours(spans.map(barRect));
+        if (contours.length === 0) continue;
+        traceRoundedContours(ctx, contours, 0);
+        paintCurrentPath(ctx, shape, helpers, dec.paints);
+        continue;
       }
-      const contours = mergeRectsToContours(barRects);
-      if (contours.length === 0) continue;
-      traceRoundedContours(ctx, contours, 0);
-      paintCurrentPath(ctx, shape, helpers, dec.paints);
+      const joined = (spans ?? []).map(barRect);
+      const fadedDec = new Map([...apart.faded].map(([opacity, list]) => [opacity, list.map(barRect)]));
+      const movedDec = apart.apart.map((entry) => ({ state: entry.state, item: barRect(entry.item) }));
+      for (const pass of opacityPasses(joined, fadedDec, movedDec)) {
+        drawAdornmentPass(ctx, shape, helpers, dec.paints, pass, 0);
+      }
     }
   }
 }

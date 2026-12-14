@@ -326,7 +326,7 @@ test "navigation mounts the next row and releases the old focus" {
 }
 
 ///|
-test "renderers can read text trim, background and decoration paints" {
+test "renderers can read text trim, adornments and modifier ranges" {
   let movie = @player.load(@hex.decode(styled_text))
   let p = movie.play()
   guard p.picture().draws[0].text is Some(text) else { fail("expected text") }
@@ -341,4 +341,12 @@ test "renderers can read text trim, background and decoration paints" {
   assert_eq(strike.kind, 1)
   assert_eq(strike.thickness, 2.0)
   assert_eq(strike.paints[0].stops[0].argb, 0xFFCD1033U)
+  guard text.modifiers is Some(effects) else { fail("missing text ranges") }
+  let group = effects.groups[0]
+  assert_eq(group.flags, 36)
+  assert_eq(group.x, 4.0)
+  assert_eq(group.opacity, 0.5)
+  let range = group.ranges[0]
+  assert_eq(range.modify_to, 0.5)
+  assert_eq(range.run, [0, 2])
 }

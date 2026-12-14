@@ -5,6 +5,15 @@ import {
   prepareTextAdornments,
   readDecorationMetrics,
 } from "./text-adornment.mjs";
+import {
+  indexClusters,
+  isWhiteSpace,
+  isShift,
+  modifierParts,
+  peakOpacity,
+  prepareTextModifiers,
+  sameState,
+} from "./text-modifier.mjs";
 
 const FALLBACK_STACK = 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
 
@@ -237,17 +246,7 @@ function positiveOr(value, fallback) {
 }
 
 function isWhitespaceChar(ch) {
-  const cp = ch.codePointAt(0);
-  return (
-    cp <= 0x20 ||
-    cp === 0x0085 ||
-    cp === 0x1680 ||
-    (cp >= 0x2000 && cp <= 0x200b && cp !== 0x2007) ||
-    cp === 0x2028 ||
-    cp === 0x2029 ||
-    cp === 0x205f ||
-    cp === 0x3000
-  );
+  return isWhiteSpace(ch.codePointAt(0));
 }
 
 function isCjkOrBreakable(cp) {
@@ -393,9 +392,10 @@ function pushChunk(chunks, style, text, width, isSpace) {
 }
 
 function finalizeVisualLine(chunks, stylesMetrics, isFirstInParagraph) {
+  let droppedAfter = 0;
   // Trim trailing whitespace width from visual line width (matches Rive line breaker).
   while (chunks.length > 0 && chunks[chunks.length - 1].isSpace) {
-    chunks.pop();
+    droppedAfter += splitGraphemes(chunks.pop().text).length;
   }
   let width = 0;
   let realAscent = 0;
@@ -422,6 +422,7 @@ function finalizeVisualLine(chunks, stylesMetrics, isFirstInParagraph) {
     realAscent,
     ascent: isFirstInParagraph ? realAscent : ascent,
     descent,
+    droppedAfter,
   };
 }
 
@@ -443,9 +444,15 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
   const lines = [];
   let chunks = [];
   let lineWidth = 0;
+  // Why: range modifiers count the whitespace a line break leaves out, so the
+  // lines remember how much of it precedes them.
+  let leading = 0;
 
   const flushLine = () => {
-    lines.push(finalizeVisualLine(chunks, stylesMetrics, false));
+    const line = finalizeVisualLine(chunks, stylesMetrics, false);
+    line.droppedBefore = leading;
+    leading = 0;
+    lines.push(line);
     chunks = [];
     lineWidth = 0;
   };
@@ -468,6 +475,7 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
     if (tok.isSpace) {
       if (chunks.length === 0) {
         // Leading spaces after wrap are dropped unless explicit line start.
+        leading += splitGraphemes(tok.text).length;
         continue;
       }
       pushChunk(chunks, tok.style, tok.text, w, true);
@@ -530,12 +538,15 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
   let y = 0;
   let minY = 0;
   let firstOverallLine = true;
+  // The line a wrapped line broke from, counted over every paragraph, as the
+  // player counts them for range modifiers.
+  let explicit = 0;
 
   for (let pIdx = 0; pIdx < textDraw.paragraphs.length; pIdx++) {
     const para = textDraw.paragraphs[pIdx];
     let paraLines = [];
-    for (const explicitLine of para.lines) {
-      const tokens = tokenizeLine(explicitLine.segments);
+    for (const line of para.lines) {
+      const tokens = tokenizeLine(line.segments);
       const broken = breakLineTokens(
         ctx,
         tokens,
@@ -544,11 +555,15 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
         textDraw.word_break,
       );
       for (const vl of broken) {
+        vl.explicit = explicit;
         paraLines.push(vl);
       }
+      explicit++;
     }
     if (paraLines.length === 0) {
-      paraLines.push(finalizeVisualLine([], stylesMetrics, true));
+      const empty = finalizeVisualLine([], stylesMetrics, true);
+      empty.explicit = Math.max(0, explicit - 1);
+      paraLines.push(empty);
     }
 
     for (let li = 0; li < paraLines.length; li++) {
@@ -760,7 +775,10 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
 
   const out = [];
   let x = 0;
+  // The characters the ellipsis stands in for begin where the kept text ends.
+  let nextIndex;
   for (const chunk of line.chunks) {
+    nextIndex = chunk.clusters?.at(-1);
     if (x + chunk.width + ellWidth <= maxWidth) {
       out.push(chunk);
       x += chunk.width;
@@ -776,13 +794,21 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
       kept += ch;
       keptW += cw;
     }
+    const clusters = chunk.clusters?.filter((c) => c.start + c.text.length <= kept.length);
     if (kept) {
-      out.push({ style: chunk.style, text: kept, width: keptW, isSpace: chunk.isSpace });
+      out.push({ style: chunk.style, text: kept, width: keptW, isSpace: chunk.isSpace, clusters });
       x += keptW;
     }
+    nextIndex = clusters?.at(-1) ?? chunk.clusters?.[0];
     break;
   }
-  out.push({ style: styleIdx, text: "...", width: ellWidth, isSpace: false });
+  out.push({
+    style: styleIdx,
+    text: "...",
+    width: ellWidth,
+    isSpace: false,
+    clusters: indexClusters("...", (nextIndex?.index ?? 0) + (nextIndex?.count ?? 0)),
+  });
   return { ...line, chunks: out, width: x + ellWidth, justifyGap: 0 };
 }
 
@@ -799,6 +825,59 @@ function drawTextString(ctx, text, x, y, letterSpacing, isStroke) {
     else ctx.fillText(ch, cursor, y);
     cursor += ctx.measureText(ch).width + letterSpacing;
   }
+}
+
+// Draw the characters of one chunk a modifier changed. Consecutive characters
+// that share a state are still shaped as one string; each other one takes the
+// transform about the center of its own advance, as the upstream runtime does.
+// `once` replaces every visible character's opacity, for a paint that draws
+// the whole chunk alike.
+function drawModifiedString(ctx, chunk, parts, baseline, letterSpacing, isStroke, once) {
+  const alpha = ctx.globalAlpha;
+  let start = 0;
+  while (start < parts.length) {
+    const state = parts[start].state;
+    let end = start + 1;
+    while (end < parts.length && sameState(state, parts[end].state)) end++;
+    const first = parts[start];
+    const last = parts[end - 1];
+    const text = chunk.text.slice(first.start, last.start + last.text.length);
+    // A hidden character stays hidden. Every other takes the opacity of its
+    // paint, which draws the whole chunk alike when it has an outline effect.
+    const own = state === null ? 1 : state.opacity;
+    const opacity = once ?? own;
+    if (own > 0) {
+      if (state === null && opacity === 1) {
+        drawTextString(ctx, text, first.x, baseline, letterSpacing, isStroke);
+      } else if (state === null || (end - start > 1 && isShift(state))) {
+        // Why: a shift alone moves a run of characters alike, so it keeps its shaping.
+        ctx.save();
+        ctx.globalAlpha = alpha * Math.min(1, opacity);
+        if (state !== null) ctx.translate(state.e, state.f);
+        drawTextString(ctx, text, first.x, baseline, letterSpacing, isStroke);
+        ctx.restore();
+      } else {
+        for (let i = start; i < end; i++) {
+          const part = parts[i];
+          ctx.save();
+          ctx.globalAlpha = alpha * Math.min(1, opacity);
+          const cx = part.x + part.width / 2;
+          ctx.transform(
+            state.a,
+            state.b,
+            state.c,
+            state.d,
+            cx - (state.a * cx + state.c * baseline) + state.e,
+            baseline - (state.b * cx + state.d * baseline) + state.f,
+          );
+          drawTextString(ctx, part.text, part.x, baseline, letterSpacing, isStroke);
+          ctx.restore();
+        }
+      }
+    }
+    start = end;
+  }
+  ctx.globalAlpha = alpha;
 }
 
 /**
@@ -933,11 +1012,23 @@ export function drawText(ctx, shape, helpers, fontMap) {
       line.baseline -= topTrim;
     }
   }
+  // Why: text whose modifiers change nothing keeps its ordinary path.
+  const modifiers = td.modifiers ? prepareTextModifiers(td, layout.lines) : null;
+  const measure = modifiers
+    ? (style, text) => {
+      const sm = stylesMetrics[style] ?? stylesMetrics[0];
+      if (!sm) return 0;
+      applyStyleFont(ctx, sm.measureFontStr, sm.variation);
+      return ctx.measureText(text).width * sm.ratio;
+    }
+    : null;
   const adornments = prepareTextAdornments(
     td,
     renderLines,
     stylesMetrics,
     (text) => splitGraphemes(text).length,
+    modifiers,
+    measure,
   );
   const fontMetricsMap = fontMap ? fontMetricsByMap.get(fontMap) : null;
   if (adornments) {
@@ -961,19 +1052,38 @@ export function drawText(ctx, shape, helpers, fontMap) {
         cursorX += chunk.width + (line.justifyGap || 0) * count;
         continue;
       }
+      const parts = modifiers
+        ? modifierParts(modifiers, chunk, cursorX, isRtl, (text) => measure(chunk.style, text), sm.letterSpacing)
+        : null;
       applyStyleFont(ctx, sm.fontStr, sm.variation);
       const baseline = line.baseline;
       for (const paint of style.paints) {
         ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
         ctx.globalAlpha = shape.opacity * paint.opacity;
         const fillOrStroke = helpers.brush(ctx, paint);
-        if (paint.width > 0) {
+        const isStroke = paint.width > 0;
+        if (isStroke) {
           ctx.strokeStyle = fillOrStroke;
           helpers.strokeOptions(ctx, paint);
-          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, true);
         } else {
           ctx.fillStyle = fillOrStroke;
-          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, false);
+        }
+        // Why: a glyph paint carries `paths` only when an outline effect replaced
+        // the glyph outline. The host cannot rebuild that from shaped text, and
+        // upstream draws such an effect once, at the highest opacity of a glyph.
+        const once = Array.isArray(paint.paths) && modifiers
+          ? peakOpacity(modifiers, chunk.style, renderLines)
+          : undefined;
+        if (once === 0) continue;
+        if (parts) {
+          drawModifiedString(ctx, chunk, parts, baseline, sm.letterSpacing, isStroke, once);
+        } else if (once !== undefined && once !== 1) {
+          ctx.save();
+          ctx.globalAlpha *= once;
+          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, isStroke);
+          ctx.restore();
+        } else {
+          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, isStroke);
         }
       }
       cursorX += chunk.width;

@@ -101,6 +101,32 @@ fn text_style_draws(style : TextStyleDraw) -> Bool {
 }
 
 ///|
+// Why: a trim on a glyph paint needs the glyph outlines, which only the host's
+// shaper has. The text still draws, with whole glyphs, and the warning stays.
+fn validate_text_glyph_effect_warnings(
+  objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
+  warnings : Set[String],
+) -> Unit {
+  for i in 1..<objects.length() {
+    if !is_text_style_kind(objects[i].kind) {
+      continue
+    }
+    for paint in children[i] {
+      let kind = objects[paint].kind
+      if kind != 20 && kind != 24 {
+        continue
+      }
+      for effect in children[paint] {
+        if objects[effect].kind == 47 {
+          warnings.insert("TrimPath")
+        }
+      }
+    }
+  }
+}
+
+///|
 // Why: trim and dash effects need the glyph edges available only after host layout.
 fn validate_text_adornment_warnings(
   objects : Array[@rive.RivObject],

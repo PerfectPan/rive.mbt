@@ -364,6 +364,10 @@ fn board_from(
         | 144
         | 147
         | 148
+        | 158
+        | 159
+        // A TextModifier or TextTargetModifier by itself changes no glyph.
+        | 160
         | 163
         | 164
         | 165
@@ -376,6 +380,7 @@ fn board_from(
         | 506
         | 507
         | 513
+        | 546
         | 548
         | 569
         | 571
@@ -483,6 +488,8 @@ fn board_from(
     }
   }
   validate_text_adornment_warnings(objects, children, warnings)
+  validate_text_glyph_effect_warnings(objects, children, warnings)
+  validate_text_modifier_warnings(objects, warnings)
   validate_layout_warnings(objects, warnings)
   validate_participant_warnings(objects, warnings)
   let constraints = build_constraints(objects, children, warnings)

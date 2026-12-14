@@ -319,7 +319,7 @@ fn Frame::text_input_draws(
         } else {
           String::from_array(chars)
         }
-        let paragraphs = split_runs_into_paragraphs([(id, 0, display_str)])
+        let (paragraphs, _) = split_runs_into_paragraphs([(id, 0, display_str)])
         let effective_sizing = if multi && slot_w > 0.0 { 1 } else { 0 }
         let text_draw : TextDraw = {
           align,
@@ -343,6 +343,7 @@ fn Frame::text_input_draws(
           vertical_trim_bottom: 0,
           styles: [style_draw],
           paragraphs,
+          modifiers: None,
         }
         out.push({
           id: out_id,

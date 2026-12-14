@@ -349,11 +349,49 @@ pub struct TextDraw {
   vertical_trim_bottom : Int32
   styles : Array[TextStyleDraw]
   paragraphs : Array[TextParagraphDraw]
+  modifiers : TextModifiersDraw?
 }
 
 #derive(@json.ToJson)
 pub struct TextLineDraw {
   segments : Array[TextSegmentDraw]
+}
+
+#derive(@json.ToJson)
+pub struct TextModifierGroupDraw {
+  id : Int32
+  flags : Int32
+  x : Double
+  y : Double
+  rotation : Double
+  scale_x : Double
+  scale_y : Double
+  origin_x : Double
+  origin_y : Double
+  opacity : Double
+  ranges : Array[TextModifierRangeDraw]
+}
+
+#derive(@json.ToJson)
+pub struct TextModifierRangeDraw {
+  units : Int32
+  measure : Int32
+  mode : Int32
+  clamp : Bool
+  modify_from : Double
+  modify_to : Double
+  falloff_from : Double
+  falloff_to : Double
+  strength : Double
+  offset : Double
+  run : Array[Int32]
+  ease : Array[Double]
+}
+
+#derive(@json.ToJson)
+pub struct TextModifiersDraw {
+  groups : Array[TextModifierGroupDraw]
+  line_breaks : Array[Int32]
 }
 
 #derive(@json.ToJson)

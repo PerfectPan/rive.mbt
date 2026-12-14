@@ -17,7 +17,9 @@ function styledText() {
   board.paint(background, "ffd400");
   const strike = board.add(207, { 5: style, 1149: 1, 1150: 2 });
   board.paint(strike, "cd1033");
-  board.add(135, { 5: text, 268: "Hg", 272: style });
+  const run = board.add(135, { 5: text, 268: "Hg", 272: style });
+  const group = board.add(159, { 5: text, 335: 36, 322: 4, 324: 0.5 });
+  board.add(158, { 5: group, 336: 0.5, 378: run });
   return Buffer.from(board.bytes());
 }
 

@@ -77,7 +77,7 @@ test "extract_font_assets tracks global FileAsset indices and ignores pre-Backbo
 
 ///|
 test "split_runs_into_paragraphs splits LF/CRLF paragraphs, U+2028 soft lines, and detects RTL" {
-  let paragraphs = split_runs_into_paragraphs([
+  let (paragraphs, scalars) = split_runs_into_paragraphs([
     (1, 0, "Hello\u{2028}世界\r\nمرحبا "),
     (2, 1, "العالم\n第三段"),
   ])
@@ -93,6 +93,31 @@ test "split_runs_into_paragraphs splits LF/CRLF paragraphs, U+2028 soft lines, a
   inspect(paragraphs[1].lines[0].segments[1].style, content="1")
   inspect(paragraphs[2].direction, content="ltr")
   inspect(paragraphs[2].lines[0].segments[0].text, content="第三段")
+  // "Hello" + separator + 2 + CRLF + 6; then 6 + separator + 3.
+  inspect(scalars.runs.length(), content="2")
+  assert_eq(scalars.runs[0], (0, 16))
+  assert_eq(scalars.runs[1], (16, 26))
+  inspect(scalars.line_breaks.length(), content="4")
+  inspect(scalars.line_breaks[0], content="0")
+  inspect(scalars.line_breaks[1], content="1")
+  inspect(scalars.line_breaks[2], content="3")
+  inspect(scalars.line_breaks[3], content="4")
+}
+
+///|
+test "modifier character counts keep surrogate pairs and separators whole" {
+  let (_, scalars) = split_runs_into_paragraphs([
+    (7, 0, "a🇺🇳b"),
+    (8, 0, "\r\n\u{1F600}"),
+    (9, 0, ""),
+  ])
+  inspect(scalars.runs.length(), content="3")
+  assert_eq(scalars.runs[0], (0, 4))
+  assert_eq(scalars.runs[1], (4, 7))
+  assert_eq(scalars.runs[2], (7, 7))
+  inspect(scalars.line_breaks.length(), content="2")
+  inspect(scalars.line_breaks[0], content="0")
+  inspect(scalars.line_breaks[1], content="2")
 }
 
 ///|

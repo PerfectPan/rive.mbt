@@ -113,6 +113,9 @@ pub struct TextDraw {
   vertical_trim_bottom : Int32
   styles : Array[TextStyleDraw]
   paragraphs : Array[TextParagraphDraw]
+  /// Range modifiers that can change a character in this frame. Absent when the
+  /// text has none, or when they all leave every character as laid out.
+  modifiers : TextModifiersDraw?
 }
 
 ///|
@@ -250,6 +253,8 @@ fn Frame::resolve_text_style(
   for child in f.children[style_id] {
     match f.objects[child].kind {
       20 | 24 =>
+        // Why: a glyph paint reports an outline effect as present but empty
+        // `paths`. The host draws such a paint once, at the highest opacity.
         if f.paint(child, text_id, []) is Some(paint) {
           paints.push(paint)
         }
@@ -291,14 +296,19 @@ fn Frame::resolve_text_style(
 
 ///|
 /// Split runs across paragraph breaks (LF / CRLF) and forced soft line breaks
-/// (U+2028) into structured paragraphs and lines in MoonBit.
+/// (U+2028) into structured paragraphs and lines in MoonBit. Also locates every
+/// character for the range modifiers.
 fn split_runs_into_paragraphs(
   runs : Array[(Int32, Int32, String)],
-) -> Array[TextParagraphDraw] {
+) -> (Array[TextParagraphDraw], TextScalarMap) {
   let paragraphs : Array[TextParagraphDraw] = []
+  let run_spans : Array[(Int32, Int32)] = []
+  let line_breaks : Array[Int32] = []
   let mut cur_lines : Array[TextLineDraw] = []
   let mut cur_segs : Array[TextSegmentDraw] = []
   let buf : Array[Char] = []
+  let mut scalars = 0
+  let mut breaks = 0
 
   fn flush_buf(
     buf : Array[Char],
@@ -314,50 +324,48 @@ fn split_runs_into_paragraphs(
 
   for entry in runs {
     let (run_id, style_idx, content) = entry
+    let run_start = scalars
     let chars = content.to_array()
     let len = chars.length()
     let mut i = 0
     while i < len {
       let ch = chars[i]
-      if ch == '\r' {
+      if ch == '\r' || ch == '\n' || ch == '\u{2028}' {
         flush_buf(buf, cur_segs, style_idx, run_id)
         cur_lines.push({ segments: cur_segs, })
+        line_breaks.push(breaks)
         cur_segs = []
-        paragraphs.push({
-          direction: detect_direction(cur_lines),
-          lines: cur_lines,
-        })
-        cur_lines = []
-        if i + 1 < len && chars[i + 1] == '\n' {
-          i += 2
+        // A CRLF is one break of two separators.
+        let width = if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
+          2
         } else {
-          i += 1
+          1
         }
-      } else if ch == '\n' {
-        flush_buf(buf, cur_segs, style_idx, run_id)
-        cur_lines.push({ segments: cur_segs, })
-        cur_segs = []
-        paragraphs.push({
-          direction: detect_direction(cur_lines),
-          lines: cur_lines,
-        })
-        cur_lines = []
-        i += 1
-      } else if ch == '\u{2028}' {
-        flush_buf(buf, cur_segs, style_idx, run_id)
-        cur_lines.push({ segments: cur_segs, })
-        cur_segs = []
-        i += 1
+        scalars += width
+        breaks += width
+        if ch == '\u{2028}' {
+          i += 1
+        } else {
+          paragraphs.push({
+            direction: detect_direction(cur_lines),
+            lines: cur_lines,
+          })
+          cur_lines = []
+          i += width
+        }
       } else {
         buf.push(ch)
+        scalars += 1
         i += 1
       }
     }
     flush_buf(buf, cur_segs, style_idx, run_id)
+    run_spans.push((run_start, scalars))
   }
   cur_lines.push({ segments: cur_segs, })
+  line_breaks.push(breaks)
   paragraphs.push({ direction: detect_direction(cur_lines), lines: cur_lines, })
-  paragraphs
+  (paragraphs, { runs: run_spans, line_breaks, })
 }
 
 ///|
@@ -477,7 +485,7 @@ fn Frame::text_draw_with(
   }
 
   let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
-  let paragraphs = split_runs_into_paragraphs(run_entries)
+  let (paragraphs, scalars) = split_runs_into_paragraphs(run_entries)
   let authored_sizing = f.num(id, 284, 0.0).to_int()
   let authored_w = f.num(id, 285, 0.0)
   let authored_h = f.num(id, 286, 0.0)
@@ -515,6 +523,7 @@ fn Frame::text_draw_with(
     vertical_trim_bottom: trim_bottom,
     styles,
     paragraphs,
+    modifiers: f.text_modifiers(id, run_entries, scalars),
   }
   let out_id = if is_root { id } else { -1 }
   Some({
