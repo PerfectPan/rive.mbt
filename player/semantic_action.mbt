@@ -176,6 +176,8 @@ fn dispatch_semantic_along_path(
     let inst = nested[idx]
     let child_ctx = inst.effective_vm_context(store, vm_context)
     let child_path = join_source_path(source_path, nested_path_label(inst))
+    let prev_scope = queue.focus.active_scope
+    queue.focus.active_scope = inst.focus_scope_id
     let child_bubble = dispatch_semantic_along_path(
       inst.board,
       inst.frame,
@@ -191,6 +193,7 @@ fn dispatch_semantic_along_path(
       child_ctx,
       queue,
     )
+    queue.focus.active_scope = prev_scope
     if !child_bubble.is_empty() {
       for entry in machines {
         let (m, vals) = entry
@@ -282,6 +285,8 @@ pub fn Player::semantic_action(
     ) {
     return false
   }
+  let prev_scope = self.events.focus.active_scope
+  self.events.focus.active_scope = 0
   ignore(
     dispatch_semantic_along_path(
       self.board,
@@ -299,6 +304,7 @@ pub fn Player::semantic_action(
       self.events,
     ),
   )
+  self.events.focus.active_scope = prev_scope
   self.tick(0.0)
   true
 }
