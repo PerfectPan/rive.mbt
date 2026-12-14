@@ -53,6 +53,16 @@ export function load(name) {
   return readVerified(unitPrefix, name);
 }
 
+// Why: layout expectations live beside the binary fixtures. Read their
+// pinned Git objects directly so the .riv inventory still counts files only.
+export function loadLayoutExpect(name) {
+  assert.match(name, /^matrix(?:_image|_font)?$/);
+  ids ??= inspectCheckout(checkout);
+  return execFileSync("git", [
+    "-C", checkout, "cat-file", "blob", `${revision}:${unitPrefix}layout/matrix/${name}.expect`,
+  ], { encoding: "utf8" });
+}
+
 export function corpus() {
   ids ??= inspectCheckout(checkout);
   return [{ name: "unit_tests", prefix: unitPrefix }, { name: "web_scripting", prefix: webPrefix }].map((

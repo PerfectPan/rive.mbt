@@ -8,6 +8,7 @@ import { verify as text } from "./upstream/text.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
 import { verify as layout, verifyGrid, verifyStack } from "./upstream/layout.mjs";
+import { verifyParticipants, verifyMatrix } from "./upstream/participants.mjs";
 import { verify as path } from "./upstream/path.mjs";
 import { verify as limits } from "./upstream/limits.mjs";
 import { verify as nullable } from "./upstream/nullable.mjs";
@@ -36,6 +37,8 @@ test("official fixtures: draw rules, clipping and path effects", () => paint(loa
 test("official fixtures: flex rows, columns, wrapping and nested layouts", () => layout(load));
 test("official fixtures: Stack overlap and nested sizing in Stack and Grid", () => verifyStack(load));
 test("official fixtures: Grid placement, intrinsic sizing and live bindings", () => verifyGrid(load));
+test("official fixtures: participant sizes, hidden branches and nested groups", () => verifyParticipants(load));
+test("official fixtures: layout participants in the pinned shape, text and image matrices", () => verifyMatrix(load));
 test("official fixtures: path following and solo visibility", () => path(load));
 test("official fixtures: large files, many artboards and zero-sized library assets", () => limits(load));
 test("official fixtures: empty blend sources and unresolved library references", () => nullable(load));

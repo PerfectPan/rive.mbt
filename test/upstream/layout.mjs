@@ -129,8 +129,12 @@ export function verifyStack(load) {
     [0, 0, 40, 40],
     [0, 0, 40, 40],
   ]);
-  assert.deepEqual(select(nested, "MixedStack")[1], [0, 0, 40, 40]);
-  assert.ok(nested.board.warnings.includes("LayoutParticipant"));
+  assert.deepEqual(select(nested, "MixedStack"), [
+    [0, 0, 200, 200],
+    [0, 0, 200, 200],
+    [0, 0, 40, 40],
+  ]);
+  assert.ok(!nested.board.warnings.includes("LayoutParticipant"));
   nested.dispose();
 
   const sizes = new Movie(load("layout/nested_artboard_fill.riv"));

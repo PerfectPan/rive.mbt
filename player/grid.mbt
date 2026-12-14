@@ -18,6 +18,7 @@ fn measure_grid_item_min_content(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
 ) -> Double {
@@ -39,8 +40,10 @@ fn measure_grid_item_min_content(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
+      probing=true,
     )
     return (if is_col { bw } else { bh }) + mar
   }
@@ -53,7 +56,7 @@ fn measure_grid_item_min_content(
     Some(v) if v > 0.0 => v
     _ => 0.0
   }
-  if spec.is_nested_layout {
+  if spec.is_nested_layout || spec.is_participant {
     return explicit_min + mar
   }
   let st = spec.style
@@ -108,6 +111,7 @@ fn measure_grid_item_min_content(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )
@@ -137,6 +141,7 @@ fn resolve_grid_axis_tracks(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
 ) -> Array[Double] {
@@ -198,11 +203,42 @@ fn resolve_grid_axis_tracks(
         nested,
         nested_by_id,
         collapsed,
+        media,
         sol,
         depth + 1,
       )
-      if mc > base[idx] {
-        base[idx] = mc
+      // Why: CSS Grid §11.5 clamps an auto-sized item's content-based minimum
+      // by a finite fixed track growth limit (e.g. minmax(auto, 100px)) unless
+      // the item carries a fixed size or explicit min-size.
+      let scale = if is_col { item.spec.w_scale } else { item.spec.h_scale }
+      let eff_mc = if has_finite_limit[idx] && scale != 0 {
+        let min_opt = if is_col {
+          resolve_optional_unit(
+            item.spec.style.min_w,
+            item.spec.style.min_w_units,
+            avail_w,
+          )
+        } else {
+          resolve_optional_unit(
+            item.spec.style.min_h,
+            item.spec.style.min_h_units,
+            avail_h,
+          )
+        }
+        let mar = if is_col {
+          item.spec.mar_l + item.spec.mar_r
+        } else {
+          item.spec.mar_t + item.spec.mar_b
+        }
+        match min_opt {
+          Some(v) if v > 0.0 => mc.max(v + mar)
+          _ => mc.min(limit[idx])
+        }
+      } else {
+        mc
+      }
+      if eff_mc > base[idx] {
+        base[idx] = eff_mc
       }
       if has_finite_limit[idx] && limit[idx] < base[idx] {
         limit[idx] = base[idx]
@@ -216,8 +252,10 @@ fn resolve_grid_axis_tracks(
         nested,
         nested_by_id,
         collapsed,
+        media,
         sol,
         depth + 1,
+        probing=true,
       )
       let sz = if is_col {
         bw + item.spec.mar_l + item.spec.mar_r
@@ -258,6 +296,7 @@ fn resolve_grid_axis_tracks(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )
@@ -425,6 +464,7 @@ fn solve_grid_container(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
 ) -> Unit {
@@ -471,11 +511,11 @@ fn solve_grid_container(
 
   let col_sizes = resolve_grid_axis_tracks(
     f, col_defs, inner_w, gap_h, true, placed, inner_w, inner_h, nested, nested_by_id,
-    collapsed, sol, depth,
+    collapsed, media, sol, depth,
   )
   let row_sizes = resolve_grid_axis_tracks(
     f, row_defs, inner_h, gap_v, false, placed, inner_w, inner_h, nested, nested_by_id,
-    collapsed, sol, depth,
+    collapsed, media, sol, depth,
   )
 
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
@@ -559,6 +599,7 @@ fn solve_grid_container(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )
@@ -661,6 +702,7 @@ fn solve_grid_container(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )

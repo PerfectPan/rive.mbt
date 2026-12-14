@@ -71,6 +71,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [滚动用例](../../test/upstream/scroll.mjs)区分滚轮位移、拖动、松手后的速度、吸附位置和点击区域。复核拖动速度时，原生参考程序应设置 `rive::File::deterministicMode = true`，把累计推进的秒数作为 `pointerMove` 的时间戳。使用机器耗时会使相同位移产生不同的初速度。像素对照另用相同的滚轮输入比较初始、移动后和停稳的画面。
 
+[布局矩阵](../../test/upstream/participants.mjs)从同一 Git 修订读取 `layout/matrix/*.expect`，只取上游标为 `C` 的断言。先检查目标是否参与布局，再比较有直接依据的尺寸和文字变换。旋转后的图形外接框不能用来反推布局尺寸。`matrix_image.riv` 没有内嵌图片数据，图片适配的像素对照使用[测试构造的 PNG](../../test/participant.test.mjs)。
+
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
 [手柄用例](../../test/upstream/gamepad.mjs)向官方 Web 运行时和本实现提交同一批有效记录，比较设备状态与转换后的绑定值。错误批次只验证本实现的整批拒绝行为。上游解析器可能已经投递损坏记录之前的事件。测试使用合成的协议字节，无需连接实体手柄。

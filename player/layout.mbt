@@ -108,6 +108,7 @@ priv struct LayoutStyle {
   flex_basis_units : Int32
   aspect_ratio : Double
   intrinsically_sized : Bool
+  hug_unbounded : Bool
   link_corner_radius : Bool
   radius_tl : Double
   radius_tr : Double
@@ -179,6 +180,7 @@ fn default_layout_style() -> LayoutStyle {
     flex_basis_units: 3,
     aspect_ratio: 0.0,
     intrinsically_sized: false,
+    hug_unbounded: false,
     link_corner_radius: true,
     radius_tl: 0.0,
     radius_tr: 0.0,
@@ -269,6 +271,7 @@ fn Frame::read_layout_style(f : Frame, id : Int32) -> LayoutStyle {
     flex_basis_units: f.num(sid, 705, 3.0).to_int(),
     aspect_ratio: f.num(sid, 524, 0.0),
     intrinsically_sized: f.num(sid, 606, 0.0) != 0.0,
+    hug_unbounded: f.num(sid, 451, 0.0) != 0.0,
     link_corner_radius: f.num(sid, 639, 1.0) != 0.0,
     radius_tl: f.num(sid, 640, 0.0),
     radius_tr: f.num(sid, 641, 0.0),
@@ -286,7 +289,7 @@ fn is_layout_provider_kind(kind : Int32) -> Bool {
 fn has_layout_nodes(objects : Array[@rive.RivObject]) -> Bool {
   for i in 1..<objects.length() {
     let k = objects[i].kind
-    if k == 409 || k == 451 || k == 452 {
+    if k == 409 || k == 451 || k == 452 || k == 1066 {
       return true
     }
   }
@@ -399,16 +402,20 @@ fn collect_layout_children(
   container_id : Int32,
   collapsed : Array[Bool],
   out : Array[Int32],
+  depth~ : Int32 = 0,
 ) -> Unit {
+  if depth > MAX_PARTICIPANT_DESCEND_DEPTH {
+    return
+  }
   for child in f.children[container_id] {
     if is_collapsed(collapsed, child) {
       continue
     }
     let k = f.objects[child].kind
-    if is_layout_provider_kind(k) {
+    if is_layout_provider_kind(k) || f.participant_of(child) >= 0 {
       out.push(child)
     } else if k == 2 || k == 147 {
-      collect_layout_children(f, child, collapsed, out)
+      collect_layout_children(f, child, collapsed, out, depth=depth + 1)
     }
   }
 }
@@ -566,11 +573,12 @@ fn clamp_min_max(
 }
 
 ///|
-/// Effective sizing specification for a child node (409 or 452).
+/// Effective sizing specification for a child node (409, 452 or participant host).
 priv struct ChildSpec {
   id : Int32
   style : LayoutStyle
   is_nested_layout : Bool
+  is_participant : Bool
   w_val : Double
   h_val : Double
   w_units : Int32
@@ -596,6 +604,10 @@ fn read_child_spec(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
 ) -> ChildSpec {
+  let pid = f.participant_of(id)
+  if pid >= 0 {
+    return read_participant_spec(f, id, pid, parent_is_ltr)
+  }
   let obj = f.objects[id]
   let is_nested_layout = obj.kind == 452
   if is_nested_layout {
@@ -656,6 +668,7 @@ fn read_child_spec(
       id,
       style: base_style,
       is_nested_layout: true,
+      is_participant: false,
       w_val,
       h_val,
       w_units,
@@ -694,6 +707,7 @@ fn read_child_spec(
     id,
     style,
     is_nested_layout: false,
+    is_participant: false,
     w_val: f.num(id, 7, 0.0).max(0.0),
     h_val: f.num(id, 8, 0.0).max(0.0),
     w_units: style.w_units,
@@ -891,10 +905,12 @@ fn measure_container_hug(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  probing~ : Bool = false,
 ) -> (Double, Double) {
-  if sol.hug_memo.get(id) is Some(cached) {
+  if !probing && sol.hug_memo.get(id) is Some(cached) {
     return cached
   }
   if depth > 48 {
@@ -902,7 +918,9 @@ fn measure_container_hug(
   }
   let style = f.read_layout_style(id)
   if style.display_none {
-    sol.hug_memo[id] = (0.0, 0.0)
+    if !probing {
+      sol.hug_memo[id] = (0.0, 0.0)
+    }
     return (0.0, 0.0)
   }
   let is_ltr = match style.direction {
@@ -918,12 +936,39 @@ fn measure_container_hug(
     resolve_unit(style.pad_b, style.pad_b_units, avail_h) +
     resolve_unit(style.bor_t, style.bor_t_units, avail_h) +
     resolve_unit(style.bor_b, style.bor_b_units, avail_h)
+  let inner_w = (avail_w - pad_h).max(0.0)
+  let inner_h = (avail_h - pad_v).max(0.0)
   let child_ids : Array[Int32] = []
   collect_layout_children(f, id, collapsed, child_ids)
   if child_ids.is_empty() {
-    let (lw, lh) = measure_leaf_intrinsic(f, id)
-    let res = (lw + pad_h, lh + pad_v)
-    sol.hug_memo[id] = res
+    // Why: LayoutComponent::syncStyle only attaches a measure function to a
+    // leaf when it hugs or is flagged intrinsicallySized; a plain fill leaf
+    // with free child shapes keeps 0 content basis (padding/border only).
+    let measure_w = style.w_scale == 2 || style.intrinsically_sized
+    let measure_h = style.h_scale == 2 || style.intrinsically_sized
+    let (lw, lh) = if measure_w || measure_h {
+      measure_leaf_intrinsic(f, id)
+    } else {
+      (0.0, 0.0)
+    }
+    let clamped_w = if !measure_w {
+      0.0
+    } else if style.hug_unbounded || probing {
+      lw
+    } else {
+      lw.min(inner_w)
+    }
+    let clamped_h = if !measure_h {
+      0.0
+    } else if style.hug_unbounded || probing {
+      lh
+    } else {
+      lh.min(inner_h)
+    }
+    let res = (clamped_w + pad_h, clamped_h + pad_v)
+    if !probing {
+      sol.hug_memo[id] = res
+    }
     return res
   }
   let is_stack = style.layout_type == 2
@@ -931,8 +976,6 @@ fn measure_container_hug(
   let gap_h = resolve_unit(style.gap_h, style.gap_h_units, avail_w)
   let gap_v = resolve_unit(style.gap_v, style.gap_v_units, avail_h)
   let main_gap = if is_row { gap_h } else { gap_v }
-  let inner_w = (avail_w - pad_h).max(0.0)
-  let inner_h = (avail_h - pad_v).max(0.0)
   let mut sum_main = 0.0
   let mut max_cross = 0.0
   let mut max_w = 0.0
@@ -953,8 +996,10 @@ fn measure_container_hug(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
+      probing~,
     )
     let outer_w = cw + spec.mar_l + spec.mar_r
     let outer_h = ch + spec.mar_t + spec.mar_b
@@ -991,7 +1036,9 @@ fn measure_container_hug(
   } else {
     (max_cross + pad_h, sum_main + pad_v)
   }
-  sol.hug_memo[id] = res
+  if !probing {
+    sol.hug_memo[id] = res
+  }
   res
 }
 
@@ -1004,9 +1051,16 @@ fn resolve_child_base_size(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  probing~ : Bool = false,
 ) -> (Double, Double) {
+  if spec.is_participant {
+    return resolve_participant_base_size(
+      f, spec, parent_inner_w, parent_inner_h, media, collapsed, probing,
+    )
+  }
   let is_abs = spec.style.position_type == 2
   let is_legacy_hug = !spec.is_nested_layout &&
     spec.w_scale == 0 &&
@@ -1036,8 +1090,10 @@ fn resolve_child_base_size(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
+      probing~,
     )
     if w_opt is None {
       w_opt = Some(hw)
@@ -1046,13 +1102,26 @@ fn resolve_child_base_size(
       h_opt = Some(hh)
     }
   }
+  // Why: A filling NestedArtboardLayout (452) maps its axis to YGUnitAuto;
+  // falling back to its authored child artboard width/height would leak that
+  // default size into a parent container's auto flex-basis measurement.
   let mut w = match w_opt {
     Some(v) => v
-    None => spec.w_val
+    None =>
+      if spec.is_nested_layout && spec.w_scale == 1 {
+        0.0
+      } else {
+        spec.w_val
+      }
   }
   let mut h = match h_opt {
     Some(v) => v
-    None => spec.h_val
+    None =>
+      if spec.is_nested_layout && spec.h_scale == 1 {
+        0.0
+      } else {
+        spec.h_val
+      }
   }
   if spec.style.aspect_ratio > 0.0 {
     if w > 0.0 && h == 0.0 {
@@ -1114,6 +1183,7 @@ fn solve_container_layout(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
 ) -> Unit {
@@ -1151,26 +1221,10 @@ fn solve_container_layout(
   let inner_w = (box_w - pad_l - pad_r - bor_l - bor_r).max(0.0)
   let inner_h = (box_h - pad_t - pad_b - bor_t - bor_b).max(0.0)
 
-  // Propagate container size to direct Shape ParametricPath (4/7/8/51/52) and
-  // Text (134) children inside a LayoutComponent (409). Plain Node (2) groups
-  // act as content-sizing barriers, and root Artboard (0) never overrides free shapes.
   if id != 0 {
-    for child in f.children[id] {
-      if is_collapsed(collapsed, child) {
-        continue
-      }
-      let ck = f.objects[child].kind
-      if ck == 134 {
-        sol.text_slots[child] = (inner_w, inner_h, style.w_scale, style.h_scale)
-      } else if ck == 3 {
-        for sub in f.children[child] {
-          let sk = f.objects[sub].kind
-          if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
-            sol.path_sizes[sub] = (box_w, box_h)
-          }
-        }
-      }
-    }
+    propagate_content_size(
+      f, id, box_w, box_h, inner_w, inner_h, style, collapsed, sol, 0,
+    )
   }
 
   let child_ids : Array[Int32] = []
@@ -1225,6 +1279,7 @@ fn solve_container_layout(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )
@@ -1319,6 +1374,7 @@ fn solve_container_layout(
         nested,
         nested_by_id,
         collapsed,
+        media,
         sol,
         depth + 1,
       )
@@ -1339,9 +1395,27 @@ fn solve_container_layout(
     } else {
       None
     }
+    // Why: LayoutComponent::applyBaseStyle keeps flexBasis=Auto (default 3) for
+    // fill items so containers with children start from their content basis,
+    // whereas LayoutParticipant::applyBaseStyle forces flexBasis=0pt.
     let raw_main = match basis_opt {
       Some(b) => b.max(0.0)
-      None => if fill_main { 0.0 } else if is_row { base_w } else { base_h }
+      None =>
+        if fill_main {
+          if spec.is_participant ||
+            spec.is_nested_layout ||
+            spec.style.flex_basis_units != 3 {
+            0.0
+          } else if is_row {
+            base_w
+          } else {
+            base_h
+          }
+        } else if is_row {
+          base_w
+        } else {
+          base_h
+        }
     }
     let raw_cross = if is_row { base_h } else { base_w }
     let min_main = match
@@ -1454,6 +1528,7 @@ fn solve_container_layout(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth,
     )
@@ -1646,6 +1721,7 @@ fn solve_container_layout(
         nested,
         nested_by_id,
         collapsed,
+        media,
         sol,
         depth + 1,
       )
@@ -1668,6 +1744,7 @@ fn solve_container_layout(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )
@@ -1728,6 +1805,7 @@ fn solve_container_layout(
       nested,
       nested_by_id,
       collapsed,
+      media,
       sol,
       depth + 1,
     )
@@ -1746,14 +1824,19 @@ fn place_layout_child(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed : Array[Bool],
+  media : Media,
   sol : LayoutSolution,
   depth : Int32,
 ) -> Unit {
   let id = spec.id
-  sol.boxes[id] = (x, y, w, h)
   // Layout resolves containers before their descendants. Keep the overrides in
   // artboard space, matching the transforms computed by the constraint solver.
   let parent = parent_world_of(f, id, sol.transforms)
+  if spec.is_participant {
+    place_participant(f, spec, x, y, w, h, parent, media, collapsed, sol)
+    return
+  }
+  sol.boxes[id] = (x, y, w, h)
   if spec.is_nested_layout {
     sol.nested_sizes[id] = (w, h)
     // Compose translation slot on top of any local rotation/scale.
@@ -1780,14 +1863,14 @@ fn place_layout_child(
       y,
     })
     solve_container_layout(
-      f, id, w, h, parent_is_ltr, nested, nested_by_id, collapsed, sol, depth,
+      f, id, w, h, parent_is_ltr, nested, nested_by_id, collapsed, media, sol, depth,
     )
   }
 }
 
 ///|
 /// Solve layout for an artboard frame. Returns an empty solution for
-/// legacy artboards without LayoutComponent / NestedArtboardLayout / Leaf.
+/// legacy artboards without LayoutComponent / NestedArtboardLayout / Leaf / Participant.
 /// `scroll` maps a scrolling content LayoutComponent to the displacement of
 /// its direct layout children, in viewport space. The content itself and its
 /// solved boxes never move; only the children's transforms do, so hit testing
@@ -1801,14 +1884,24 @@ fn Frame::solve_layout(
   collapsed~ : Array[Bool] = [],
   scroll~ : Array[ScrollState] = [],
   scroll_bars~ : Array[ScrollBarState] = [],
+  media~ : Media = empty_media(),
 ) -> LayoutSolution {
   if !has_layout_nodes(f.objects) {
     return empty_layout_solution()
   }
   let sol = empty_layout_solution()
+  // Any display:none participant collapses its host subtree unconditionally.
+  for pid in 1..<f.objects.length() {
+    if f.objects[pid].kind == 1066 && f.num(pid, 596, 0.0).to_int() == 1 {
+      let host = int_field(f.objects[pid], 5, 0)
+      if host > 0 && host < f.objects.length() && f.participant_of(host) == pid {
+        mark_subtree_hidden(f, host, sol.hidden)
+      }
+    }
+  }
   sol.boxes[0] = (0.0, 0.0, board_w, board_h)
   solve_container_layout(
-    f, 0, board_w, board_h, true, nested, nested_by_id, collapsed, sol, 0,
+    f, 0, board_w, board_h, true, nested, nested_by_id, collapsed, media, sol, 0,
   )
   apply_scroll_offsets(f, sol, collapsed, scroll, scroll_bars)
   sol

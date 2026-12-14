@@ -1608,6 +1608,7 @@ fn display_artboard(
     nested,
     nested_by_id,
     collapsed~,
+    media~,
     scroll~,
     scroll_bars~,
   )
@@ -1618,11 +1619,20 @@ fn display_artboard(
   if !layout.boxes.is_empty() {
     for id in 1..<f.objects.length() {
       let k = f.objects[id].kind
-      if (k == 409 || k == 452) &&
+      if (k == 409 || k == 452 || is_participant_host_kind(k)) &&
         !layout.hidden.contains(id) &&
         !is_collapsed(collapsed, id) {
-        if layout.boxes.get(id) is Some((_, _, bw, bh)) {
-          let (world_m, _) = f.world_with(id, content_transform, overrides)
+        if layout.boxes.get(id) is Some((bx, by, bw, bh)) {
+          let (lx, ly) = if k == 409 || k == 452 {
+            let (world_m, _) = f.world_with(id, content_transform, overrides)
+            (world_m.x, world_m.y)
+          } else {
+            let parent_m = content_transform.concat(
+              parent_world_of(f, id, overrides),
+            )
+            let tl = parent_m.apply(pt(bx, by))
+            (tl.x, tl.y)
+          }
           layouts_out.push({
             id: if is_root {
               id
@@ -1630,8 +1640,8 @@ fn display_artboard(
               -1
             },
             name: text(f.objects[id], 4),
-            x: world_m.x,
-            y: world_m.y,
+            x: lx,
+            y: ly,
             width: bw,
             height: bh,
           })

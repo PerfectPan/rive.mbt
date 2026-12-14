@@ -1231,6 +1231,11 @@ fn Frame::hit_shape(
   if !point_in_masks(world_pt, masks) {
     return false
   }
+  let det = draw_transform.a * draw_transform.d -
+    draw_transform.b * draw_transform.c
+  if !det.is_finite() || det.abs() < 1.0e-12 {
+    return false
+  }
   let local_p = draw_transform.invert_or_identity().apply(world_pt)
   let mut cw_paths : Array[Contour]? = None
   let mut has_paint = false
@@ -1655,6 +1660,7 @@ fn dispatch_pointer_artboard(
     nested,
     nested_by_id,
     collapsed~,
+    media=board.media,
     scroll=scrolls,
     scroll_bars~,
   )

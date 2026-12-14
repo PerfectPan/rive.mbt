@@ -339,6 +339,7 @@ fn board_from(
         | 668
         | 1039
         | 1058
+        | 1066
         | 1068 => ()
         // The constraints stay in the component slots so parent and target
         // references resolve. extract_scroll / extract_scroll_bars own their warnings.
@@ -395,11 +396,6 @@ fn board_from(
       if pk != 1 && pk != 409 {
         warnings.insert("GridTrack")
       }
-    } else if objects[i].kind == 1068 {
-      let pk = objects[parent].kind
-      if pk != 409 && pk != 452 {
-        warnings.insert("GridItemPlacement")
-      }
     }
     children[parent].push(i)
     // Parents may appear later in a .riv stream. Validate the entire chain
@@ -415,6 +411,7 @@ fn board_from(
     }
   }
   validate_layout_warnings(objects, warnings)
+  validate_participant_warnings(objects, warnings)
   let constraints = build_constraints(objects, children, warnings)
   let scrolls = extract_scroll(objects, children, physics, warnings)
   let scroll_bars = extract_scroll_bars(objects, scrolls, warnings)

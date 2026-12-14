@@ -155,7 +155,14 @@ fn SemanticGeometry::new(
     parent_transform
   }
   let collapsed = frame.compute_collapsed()
-  let layout = frame.solve_layout(w, h, nested, nested_by_id, collapsed~)
+  let layout = frame.solve_layout(
+    w,
+    h,
+    nested,
+    nested_by_id,
+    collapsed~,
+    media=board.media,
+  )
   let n = frame.objects.length()
   {
     frame,
@@ -181,7 +188,8 @@ fn is_layout_display_none_in_chain(f : Frame, id : Int32) -> Bool {
   let mut at = id
   let mut depth = 0
   while at > 0 && depth < 128 {
-    if f.objects[at].kind == 409 && f.read_layout_style(at).display_none {
+    if (f.objects[at].kind == 409 && f.read_layout_style(at).display_none) ||
+      f.participant_display_none(at) {
       return true
     }
     at = int_field(f.objects[at], 5, 0)
