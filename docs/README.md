@@ -9,6 +9,7 @@
 | 怎样载入文件、播放动画、处理输入和绘制一帧？ | [运行时接口与支持范围](reference/runtime.md) |
 | 文件编号、播放器状态、绘制和命中测试如何关联？ | [从文件到交互画面](architecture/overview.md) |
 | 怎样复现兼容性问题、对照官方结果和更新固定版本？ | [兼容性验证](development/verification.md) |
+| 目前如何扩展布局与宿主输入？ | [布局与宿主输入计划](plans/0002-layout-and-input.md) |
 | 哪些设计仍在实施？ | [进行中的计划与模板](plans/) |
 
 ## 仓库中的其他入口
