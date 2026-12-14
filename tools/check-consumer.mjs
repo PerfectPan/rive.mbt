@@ -28,8 +28,9 @@ import {
   "moonbitlang/core/encoding/hex",
 } for "test"
 `);
-  // Why: the Markdown fence supplies tune() to the test, so a stale README fails the build.
+  // Why: the tests call the functions defined by the published Markdown examples.
   copyFileSync(join(root, "README.md"), join(client, "README.mbt.md"));
+  copyFileSync(join(root, "docs/guides/host-input.md"), join(client, "host-input.mbt.md"));
   copyFileSync(join(root, "test/consumer_test.mbt"), join(client, "consumer_test.mbt"));
   const files = {
     radio: readFileSync(join(root, "examples/radio.riv")),

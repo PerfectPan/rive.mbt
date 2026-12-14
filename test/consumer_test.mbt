@@ -96,7 +96,12 @@ test "scroll displacement is local to one player and shared with layout" {
   let p = movie.play(machine=0)
   let other = movie.play(machine=0)
   assert_false(p.scroll(-10.0, -10.0, 0.0, -50.0))
-  assert_true(p.scroll(50.0, 250.0, 0.0, -50.0))
+  let board = movie.info.boards[0]
+  let size = (1200.0, 1000.0)
+  let down = (0.0, 100.0)
+  assert_false(scroll_canvas(p, board, size, (30.0, 500.0), down))
+  assert_false(scroll_canvas(p, board, (0.0, 0.0), (0.0, 0.0), down))
+  assert_true(scroll_canvas(p, board, size, (600.0, 500.0), down))
   assert_true(p.scroll(50.0, 250.0, 0.0, -70.0))
   for (view, y) in [(p, -110.0), (other, 10.0)] {
     let boxes = view.picture().layouts

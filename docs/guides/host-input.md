@@ -1,0 +1,44 @@
+# 把宿主输入送到画板
+
+先按 [MoonBit 接入示例](../../README.md#在-moonbit-中使用)导入播放器。这里假设宿主居中显示整个画板，保持宽高比，画板以外留白。目标是让滚轮和指针都作用在用户看到的位置。
+
+## 选定交互实例
+
+载入文件后，在 `movie.info.boards` 中找到目标画板，检查要播放的状态机的 `unsupported` 是否为空。用 `movie.play(board=i, machine=j)` 创建播放器，保留这个实例处理后续输入。若同一个文件有多个预览窗口，各自调用一次 `play`。
+
+## 换算位置和位移
+
+从事件位置中减去画布左上角的位置，得到画布内坐标。把画布尺寸、坐标和滚轮增量统一为同一种像素单位。在浏览器中可以使用 CSS 像素。若滚轮事件以行或页为单位，先按宿主的行高或页面尺寸换算。
+
+```mbt check
+///|
+fn scroll_canvas(
+  player : @player.Player,
+  board : @player.BoardInfo,
+  canvas : (Double, Double),
+  point : (Double, Double),
+  delta : (Double, Double),
+) -> Bool {
+  guard board.width > 0 && board.height > 0 else { return false }
+  let scale = (canvas.0 / board.width).min(canvas.1 / board.height)
+  guard scale.is_finite() && scale > 0 else { return false }
+  let x = (point.0 - canvas.0 / 2) / scale + board.width / 2
+  let y = (point.1 - canvas.1 / 2) / scale + board.height / 2
+  guard x >= 0 && y >= 0 && x <= board.width && y <= board.height else {
+    return false
+  }
+  player.scroll(x, y, -delta.0 / scale, -delta.1 / scale)
+}
+```
+
+例如，500 × 500 的画板放在 1,200 × 1,000 的画布中，缩放倍数是 2，左右各留 100 像素。在画布中心向下滚动 100 像素，画板收到的位置是 `(250, 250)`，内容位移是 `(0, -50)`。返回 `true` 时阻止页面的默认滚动，返回 `false` 时交回宿主。
+
+指针按下、移动和抬起也使用上面的 `x` 和 `y`。开始拖动后，即使指针移到画板外，仍要送达对应的抬起或取消事件。松开时由播放器判断这是拖动还是点击。浏览器中的完整流程见[指针与滚轮处理](../../web/preview-logic.mjs)。
+
+## 显示处理结果
+
+1. 调用 `picture()` 可以立即重绘。暂停时也可以这样显示新的滚动位置。
+2. 读取 `take_events()`，把需要保留的事件交给宿主。下一次推进会清空上一轮事件。
+3. 播放期间按实际帧间隔调用 `advance(dt)`，再读取画面。拖动速度、回弹和吸附取决于这些以秒为单位的间隔。
+
+键盘事件按焦点路径分发。使用语义操作时，从当前实例取得节点键，直接传给 `semantic_action`。同一次操作只投递一次。其他坐标、键值和返回值见[输入、事件与数据绑定](../reference/runtime.md#输入事件与数据绑定)。

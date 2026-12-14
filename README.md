@@ -42,7 +42,7 @@ fn tune(data : Bytes) -> @player.Picture raise {
 }
 ```
 
-`picture.draws` 是有序绘制指令，`picture.bones` 给出关节和骨骼端点，`picture.contributions` 记录混合权重。完整接口见[运行时说明](docs/reference/runtime.md)。
+`picture.draws` 是有序绘制指令，`picture.bones` 给出关节和骨骼端点，`picture.contributions` 记录混合权重。接入交互时可参考[宿主输入指南](docs/guides/host-input.md)中的坐标换算示例。完整接口见[运行时说明](docs/reference/runtime.md)。
 
 ## 验证兼容性
 
