@@ -71,6 +71,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [文字编辑对照](../../test/upstream/editing.mjs)向官方 Web 运行时和本实现发送同一串按键与已提交文本。每步对比接收结果、焦点和绑定值。另行检查光标、选区与遮蔽输出。这里验证的是编辑行为，字形测量、系统输入法和各浏览器的组合事件仍需单独检查。
 
+扫描帧时也检查文字片段是否指向本帧内的有效样式，排版尺寸、字体轴和绘制参数是否为有限值。文字样式有自己的填充和描边，顶层绘制指令的画笔列表可以为空。
+
 [滚动用例](../../test/upstream/scroll.mjs)区分滚轮位移、拖动、松手后的速度、吸附位置和点击区域。复核拖动速度时，原生参考程序应设置 `rive::File::deterministicMode = true`，把累计推进的秒数作为 `pointerMove` 的时间戳。使用机器耗时会使相同位移产生不同的初速度。像素对照另用相同的滚轮输入比较初始、移动后和停稳的画面。
 
 [布局矩阵](../../test/upstream/participants.mjs)从同一 Git 修订读取 `layout/matrix/*.expect`，只取上游标为 `C` 的断言。先检查目标是否参与布局，再比较有直接依据的尺寸和文字变换。旋转后的图形外接框不能用来反推布局尺寸。`matrix_image.riv` 没有内嵌图片数据，图片适配的像素对照使用[测试构造的 PNG](../../test/participant.test.mjs)。

@@ -26,6 +26,33 @@ function checkPaths(paths) {
   }
 }
 
+function checkPaints(paints) {
+  for (const paint of paints) {
+    if (paint.paths) checkPaths(paint.paths);
+    assert.ok([paint.width, paint.opacity, ...paint.axis].every(Number.isFinite), "Invalid paint");
+    assert.ok(paint.stops.every(s => Number.isFinite(s.offset)), "Invalid color stop");
+  }
+}
+
+function checkText(text) {
+  assert.ok([text.origin_x, text.origin_y, text.width, text.height, text.paragraph_spacing]
+    .every(Number.isFinite), "Invalid text layout");
+  for (const style of text.styles) {
+    assert.ok([style.font_size, style.line_height, style.letter_spacing, style.font_weight, style.font_slant]
+      .every(Number.isFinite), "Invalid text metrics");
+    assert.ok(style.axes.every(axis => Number.isFinite(axis.value)), "Invalid font axis");
+    checkPaints(style.paints);
+  }
+  for (const paragraph of text.paragraphs) {
+    for (const line of paragraph.lines) {
+      for (const { style } of line.segments) {
+        assert.ok(Number.isInteger(style) && style >= 0 && style < text.styles.length,
+          `Invalid text style index ${style} for ${text.styles.length} styles`);
+      }
+    }
+  }
+}
+
 function checkFrame(picture, clipCount) {
   const validClip = (n) => Number.isInteger(n) && n >= 0 && n < clipCount;
   assert.ok(picture.clips.every((n) => n === -1 || validClip(n)), "Invalid active clip");
@@ -40,10 +67,8 @@ function checkFrame(picture, clipCount) {
     assert.ok([a, b, c, d, x, y, draw.opacity].every(Number.isFinite), "Invalid transform or opacity");
     checkPaths(draw.paths);
     for (const mask of draw.masks) checkPaths(mask.paths);
-    for (const paint of draw.paints) {
-      if (paint.paths) checkPaths(paint.paths);
-      assert.ok([paint.width, paint.opacity, ...paint.axis].every(Number.isFinite), "Invalid paint");
-    }
+    checkPaints(draw.paints);
+    if (draw.text) checkText(draw.text);
     const mesh = draw.image?.mesh;
     if (mesh) {
       assert.equal(mesh.positions.length, mesh.uvs.length);
