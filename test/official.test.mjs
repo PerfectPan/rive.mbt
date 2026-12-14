@@ -31,7 +31,8 @@ import { verify as invalid } from "./upstream/invalid.mjs";
 import { verify as winding } from "./upstream/winding.mjs";
 import { verify as preview } from "./upstream/preview.mjs";
 import * as controls from "./upstream/preview-input.mjs";
-import { verify as transitions } from "./upstream/transitions.mjs";
+import { verify as transitions, verifyStateReturn } from "./upstream/transitions.mjs";
+import { verify as boundTransitions } from "./upstream/bound-transitions.mjs";
 import { verify as hitLayout } from "./upstream/hit-layout.mjs";
 import { verify as curveIds } from "./upstream/curve-ids.mjs";
 import { verifyTabs, verifyVisibility, verifyLists, verifyWrappedCards } from "./upstream/semantic.mjs";
@@ -94,6 +95,8 @@ test("official fixtures: Solo, nested layout and two-way binding", () => soloBin
 test("official fixtures: reject malformed blend modes and retain valid siblings", () => invalid(load));
 test("official fixtures: clockwise fills, holes and mirrored clipping", () => winding(load));
 test("official fixtures: live controls, pointer dispatch and event history", () => preview(load));
+test("official fixtures: transition duration in nested artboards and list rows", () => boundTransitions(load));
+test("official fixtures: animation layers return during a running transition", () => verifyStateReturn(load));
 test("official fixtures: interrupted transitions and view-model-driven blends", () => transitions(load));
 test("official fixtures: layout hit regions, hidden targets and nested coordinates", () => hitLayout(load));
 test("official fixtures: authored interpolator references and invalid fallbacks", () => curveIds(load));

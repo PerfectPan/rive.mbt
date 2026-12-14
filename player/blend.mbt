@@ -305,11 +305,12 @@ fn paint_state_pose(
   contributions : Array[Contribution]?,
   store : VmStore,
   vm_context : Array[Int32],
+  clock~ : Float? = None,
 ) -> (Int32, Double) {
   let clips = board.clips
   if state.sources.is_empty() {
     guard clips.get(state.clip) is Some(c) else { return (-1, 0) }
-    let at = frame_time(time, c, scrubbing, state.speed)
+    let at = frame_time(time, c, scrubbing, state.speed, reference=clock)
     if mix != 0.0 {
       frame.apply_clip(
         c,
@@ -332,7 +333,7 @@ fn paint_state_pose(
   let mut selected = (-1, 0.0)
   for i, child in state.sources {
     guard clips.get(child.clip) is Some(clip) else { continue }
-    let at = frame_time(time, clip, scrubbing, state.speed)
+    let at = frame_time(time, clip, scrubbing, state.speed, reference=clock)
     let weight = weights[i] * mix
     if weight != 0.0 {
       frame.apply_clip(
@@ -369,22 +370,26 @@ fn evaluate_layer_pose(
   vm_context : Array[Int32],
 ) -> (Int32, Double) {
   let mut mix = 1.0
-  if layer.states.get(cur.previous) is Some(prev) && cur.duration > 0 {
-    for k, v in cur.transition_reset {
-      frame.pose[k] = v
-    }
-    let raw_mix = (cur.progress / cur.duration).clamp(min=0, max=1)
+  // Why: the values captured when a mix starts are restored until its
+  // transition completes, also after a duration of zero has ended the mix.
+  for k, v in cur.transition_reset {
+    frame.pose[k] = v
+  }
+  if cur.previous >= 0 &&
+    cur.mix < 1.0 &&
+    layer.states.get(cur.previous) is Some(prev) {
     let (from_mix, eased_mix) = match cur.active_transition {
-      Some(arc) => {
-        // Zero stays zero: elastic curves can map 0 slightly above it.
-        let fm = if cur.mix_from == 0.0 {
-          0.0
-        } else {
-          transition_ease(arc, cur.mix_from)
-        }
-        (fm, transition_ease(arc, raw_mix))
-      }
-      None => (cur.mix_from, raw_mix)
+      Some(arc) =>
+        (
+          if cur.mix_from == 0.0 {
+            // Zero stays zero: elastic curves can map 0 slightly above it.
+            0.0
+          } else {
+            transition_ease(arc, cur.mix_from)
+          },
+          transition_ease(arc, cur.mix),
+        )
+      None => (cur.mix_from, cur.mix)
     }
     if from_mix != 0.0 {
       ignore(
@@ -401,6 +406,7 @@ fn evaluate_layer_pose(
           contributions,
           store,
           vm_context,
+          clock=Some(cur.previous_time32),
         ),
       )
     }
@@ -419,6 +425,7 @@ fn evaluate_layer_pose(
     contributions,
     store,
     vm_context,
+    clock=Some(cur.elapsed32),
   )
 }
 
@@ -449,6 +456,7 @@ fn evaluate_machine_pose(
       None => 0
     }
     if tick is Some(dt) {
+      cur.refresh_transition(layer, board.clips, store, vm_context)
       if cur.advance(dt, state=layer.states[cur.selected], clips=board.clips)
         is Some(done_arc) &&
         !scrubbing {
@@ -502,6 +510,9 @@ fn evaluate_machine_pose(
       // applying a transition. Stop after index 100 even for a cyclic graph.
       let used_triggers : Set[Int32] = Set([])
       for _ in 0..<101 {
+        // Why: actions of a transition taken earlier in this frame can change
+        // the bound duration of the next one.
+        cur.refresh_transition(layer, board.clips, store, vm_context)
         guard cur.transition(
             board,
             frame,
@@ -618,7 +629,9 @@ fn evaluate_machine_pose(
         result = evaluate_layer_pose(
           board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
         )
-        if cur.duration > 0.0 {
+        // Why: `updateState` keeps searching within one frame only while the
+        // mix just started allows an early exit.
+        if !cur.can_interrupt() {
           break
         }
       }
@@ -648,8 +661,8 @@ fn machine_can_transition(
     let cur = cursors[i]
     let state = layer.states[cur.selected]
     if cur.next(board, frame, layer, values, state, clips, store, vm_context)
-      is Some((arc, _)) {
-      if cur.can_interrupt(arc) {
+      is Some(_) {
+      if cur.can_interrupt() {
         return true
       }
     }

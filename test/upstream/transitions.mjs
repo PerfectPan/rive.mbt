@@ -3,13 +3,15 @@
 // - state_machine_test.cpp:
 //   - "Early exit reversal out of a blend state with reset" (early_exit_reversal_blend.riv)
 //   - "Early exit reversal with an elastic curve" (early_exit_reversal_blend_elastic.riv)
+// - state_change_reuse_test.cpp:
+//   - "A layer going back to a state reuses its instance" (state_return_reuse.riv)
 // - advance_blend_mode.riv (direct data binding driven by VM blend-value)
 // - db_health_tracker.riv (BlendState1DViewModel driven by VM properties)
 // - joel_signed.riv (Character direct data binding driven by aim/walk/full)
 // - virtualize_blendmode.riv (child direct data binding driven by blending)
 import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
-import { compare } from "../reference.mjs";
+import { compare, official } from "../reference.mjs";
 
 const approx = (a, b, eps = 1e-2) =>
   assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (±${eps})`);
@@ -168,5 +170,69 @@ export async function verify(load) {
     for (const [i, r] of metrics.entries()) {
       assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ file: "virtualize_blendmode", i, ...r }));
     }
+  }
+}
+
+// state_change_reuse_test.cpp drives Main of state_return_reuse.riv frame by
+// frame. A layer takes no other transition until its mix ends, unless the mix
+// can be cut short, so Side and Cycle each return to the state they just left
+// while a mix is still running:
+// - Side goes Right at 10, back to Left mid mix at 15, Right at 33, Left at
+//   60, then Right at 120 and Left at 150.
+// - Cycle goes B at 20, C at 45, A at 70, B at 95, back to A mid mix at 100,
+//   B at 130 and A mid mix at 131.
+// The 160 frames here precede the segment that unbinds the view model.
+export async function verifyStateReturn(load) {
+  const bytes = load("state_return_reuse.riv");
+  const inputs = [
+    ["right", { 10: true, 15: false, 18: true, 60: false, 61: true, 62: false, 120: true, 150: false }],
+    ["step", { 20: 1, 45: 2, 70: 0, 95: 1, 100: 0, 130: 1, 131: 0 }],
+    ["flip", { 32: true, 34: false, 50: true, 54: false, 103: true, 104: false }],
+    ["target", { 30: 200, 100: 60 }],
+    ["level", { 40: 220 }],
+  ];
+  const m = new Movie(bytes);
+  const index = boardIndex(m, "Main");
+  const R = await official();
+  const source = await R.load(bytes, undefined, false);
+  const art = source.artboardByIndex(index);
+  const state = new R.StateMachineInstance(art.stateMachineByIndex(0), art);
+  const vm = source.defaultArtboardViewModel(art).defaultInstance();
+  state.bindViewModelInstance(vm);
+  state.advanceAndApply(0);
+  // These layers cover a reversal, an uninterrupted clip and a three-state cycle.
+  const shapes = [["Box", 1], ["Pin", 9], ["Dot", 13]]
+    .map(([name, id]) => [name, id, art.transformComponent(name)]);
+  m.select(index, -1, 0);
+  try {
+    for (let frame = 0; frame < 160; frame++) {
+      for (const [name, changes] of inputs) {
+        if (!(frame in changes)) continue;
+        const value = changes[frame];
+        if (typeof value === "boolean") {
+          vm.boolean(name).value = value;
+          m.vmSetBoolean(name, value);
+        } else {
+          vm.number(name).value = value;
+          m.vmSetNumber(name, value);
+        }
+      }
+      state.advanceAndApply(1 / 60);
+      const picture = m.picture(1 / 60);
+      for (const [name, id, shape] of shapes) {
+        const at = shape.worldTransform();
+        const { tx, ty } = at;
+        at.delete();
+        const { x, y } = picture.draws.find((d) => d.id === id).transform;
+        assert.ok(Math.abs(x - tx) < 0.01 && Math.abs(y - ty) < 0.01,
+          `frame ${frame} ${name}: (${x}, ${y}) vs official (${tx}, ${ty})`);
+      }
+    }
+  } finally {
+    m.dispose();
+    state.delete();
+    vm.delete();
+    art.delete();
+    source.delete();
   }
 }

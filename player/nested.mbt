@@ -1586,6 +1586,7 @@ fn NestedInstance::release_view_models(
       sm.vm_listener_consumed.clear()
       for c in sm.cursors {
         c.vm_consumed.clear()
+        c.forget_durations()
       }
     }
   }

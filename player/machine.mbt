@@ -18,10 +18,24 @@ priv struct Condition {
 }
 
 ///|
+/// A data bind on a transition's duration (`#158`). It is read per machine
+/// instance, so one transition can mix at different speeds in different
+/// players, nested artboards or list rows.
+priv struct DurationBind {
+  /// Index of this bind in its layer's cursors.
+  slot : Int32
+  once : Bool
+  flags : Int32
+  converter_id : Int32
+  source_path : Array[Int32]
+}
+
+///|
 priv struct Arc {
   to : Int32
   flags : Int32
   duration : Double
+  mut duration_bind : DurationBind?
   exit_time : Double
   exit_source : Int32
   interpolator_id : Int32
@@ -52,6 +66,7 @@ priv struct Layer {
   states : Array[State]
   mut entry : Int32
   mut any : Int32
+  mut duration_binds : Int32
 }
 
 ///|
@@ -214,7 +229,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.inputs.push({ name: text(obj, 138), kind: tag, initial, range: [], })
     }
     57 => {
-      m.layers.push({ states: [], entry: -1, any: -1, })
+      m.layers.push({ states: [], entry: -1, any: -1, duration_binds: 0, })
       m.last_component = 0
       m.cur_listener = None
       m.cur_bindable = None
@@ -338,6 +353,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         to: int_field(obj, 151, -1),
         flags: int_field(obj, 152, 0),
         duration: number(obj.props.get(158), 0),
+        duration_bind: None,
         exit_time: number(obj.props.get(160), 0),
         exit_source: int_field(obj, 171, -1),
         interpolator_id,
@@ -458,6 +474,26 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         } else {
           attach_bind_to_bindable(b, obj)
         }
+      } else if m.last_component == 2 &&
+        int_field(obj, 586, -1) == 158 &&
+        m.layers.last() is Some(layer) &&
+        layer.states.last() is Some(state) &&
+        state.edges.last() is Some(edge) {
+        // Why: a plain DataBind carries no source path, so a transition's
+        // bound duration stays at the property's default of zero.
+        let flags = int_field(obj, 587, 0)
+        edge.duration_bind = Some({
+          slot: layer.duration_binds,
+          once: (flags & 4) != 0,
+          flags,
+          converter_id: int_field(obj, 660, -1),
+          source_path: if kind == 447 {
+            prop_path_bytes(obj, 588)
+          } else {
+            []
+          },
+        })
+        layer.duration_binds += 1
       }
     643 => {
       let p = prop_path_bytes(obj, 920)
@@ -1189,10 +1225,18 @@ fn Condition::matches(
 priv struct Cursor {
   mut selected : Int32
   mut elapsed : Double
+  /// The same clock, added step by step in single precision as the reference
+  /// runtime's animation instance adds it. It is too imprecise to sample from,
+  /// but at a whole frame it says which side of a key the reference is on.
+  mut elapsed32 : Float
+  /// Seconds the active transition takes to mix. A data-bound duration is
+  /// read again at the start of every evaluation, so it can change mid-transition.
   mut duration : Double
-  mut progress : Double
+  /// How far the selected state has mixed over the departing one, 0 to 1.
+  mut mix : Double
   mut previous : Int32
   mut previous_time : Double
+  mut previous_time32 : Float
   mut hold : Bool
   mut mix_from : Double
   mut active_transition : Arc?
@@ -1202,6 +1246,10 @@ priv struct Cursor {
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
   mut transition_reset : Map[(Int32, Int32), @rive.RivValue]
+  /// Resolved durations in milliseconds of this layer's bound transitions
+  /// and the source cell each was last read from, indexed by `DurationBind::slot`.
+  bound_durations : Array[Double]
+  bound_sources : Array[(Int32, Int32)]
   /// Time beyond the end of the selected state's clip left by its last
   /// `advance`, offered to the next state by `transition`. Cleared by every
   /// advance, as `StateMachineLayerInstance::advance` clears it per frame.
@@ -1219,10 +1267,12 @@ fn Cursor::new(
   {
     selected: layer.entry,
     elapsed: 0,
+    elapsed32: Float::from_double(0.0),
     duration: 0,
-    progress: 0,
+    mix: 1.0,
     previous: -1,
     previous_time: 0,
+    previous_time32: Float::from_double(0.0),
     hold: false,
     mix_from: 1.0,
     active_transition: None,
@@ -1232,9 +1282,132 @@ fn Cursor::new(
     reset_pose: Map([]),
     last_reset: Map([]),
     transition_reset: Map([]),
+    bound_durations: Array::makei(layer.duration_binds, fn(_) { 0.0 }),
+    bound_sources: Array::makei(layer.duration_binds, fn(_) { (-1, -1) }),
     spilled: 0.0,
     focus,
     focus_scope: scope,
+  }
+}
+
+///|
+/// `resolvedDuration`: a bound value rounds to whole milliseconds and a
+/// negative one is zero. Values a 32-bit unsigned duration cannot hold clamp
+/// to its range instead of wrapping.
+fn bound_duration_ms(value : Double) -> Double {
+  let rounded = value.round()
+  if !(rounded >= 0.0) {
+    0.0
+  } else if rounded >= 4294967296.0 {
+    4294967295.0
+  } else {
+    rounded
+  }
+}
+
+///|
+/// Read this layer's bound transition durations for the current view-model
+/// context. A `Once` bind keeps the value it took when its source first
+/// resolved. A bind whose source does not resolve writes nothing, which leaves
+/// the previous value, or the default of zero before any write.
+fn Cursor::refresh_durations(
+  c : Cursor,
+  layer : Layer,
+  store : VmStore,
+  context : Array[Int32],
+) -> Unit {
+  if layer.duration_binds == 0 {
+    return
+  }
+  for state in layer.states {
+    for arc in state.edges {
+      guard arc.duration_bind is Some(bind) &&
+        bind.slot < c.bound_durations.length() else {
+        continue
+      }
+      // Why: a bind toward the source only never writes its target property.
+      if (bind.flags & 1) == 1 && (bind.flags & 2) == 0 {
+        continue
+      }
+      guard store.resolve_bind_path(context, bind.source_path, bind.flags)
+        is Some((inst_id, prop_idx)) else {
+        continue
+      }
+      let once = bind.once && c.bound_sources[bind.slot] == (inst_id, prop_idx)
+      if once {
+        continue
+      }
+      let cell = store.instances[inst_id].cells[prop_idx]
+      let converted = convert_bind_val(
+        store,
+        context,
+        bind.converter_id,
+        read_cell_data_val(cell, inst_id, prop_idx),
+        bind.flags,
+        is_main=(bind.flags & 1) == 0,
+      )
+      // Only a number can be written to the duration property.
+      if converted is Number(v) {
+        if bind.once {
+          c.bound_sources[bind.slot] = (inst_id, prop_idx)
+        }
+        c.bound_durations[bind.slot] = bound_duration_ms(v)
+      }
+    }
+  }
+}
+
+///|
+/// A fresh store reuses instance IDs, so a `Once` bind would otherwise keep
+/// the value it took from another instance.
+fn Cursor::forget_durations(c : Cursor) -> Unit {
+  for i, _ in c.bound_durations {
+    c.bound_durations[i] = 0.0
+    c.bound_sources[i] = (-1, -1)
+  }
+}
+
+///|
+/// The animation a state plays, in seconds, in the reference's single
+/// precision. Only an animation state has one; a blend state has none.
+fn State::animation_seconds(self : State, clips : Array[@rive.Clip]) -> Float {
+  if self.kind != 61 ||
+    self.sources.length() != 0 ||
+    clips.get(self.clip) is None ||
+    clips[self.clip].fps <= 0 {
+    return Float::from_double(0.0)
+  }
+  let clip = clips[self.clip]
+  let fps = Float::from_double(clip.fps.to_double())
+  Float::from_double(clip.end_frame.to_double()) / fps -
+  Float::from_double(clip.start_frame.to_double()) / fps
+}
+
+///|
+/// `resolvedMixTime`, computed in single precision as the reference does:
+/// whole milliseconds, or a percentage of the departing animation's duration.
+fn mix_seconds(
+  milliseconds : Double,
+  percentage : Bool,
+  animation : Float,
+) -> Double {
+  let duration = Float::from_double(milliseconds)
+  let time = if percentage {
+    duration / Float::from_double(100.0) * animation
+  } else {
+    duration / Float::from_double(1000.0)
+  }
+  time.to_double()
+}
+
+///|
+/// `resolvedDuration` in milliseconds: the value of this instance's data bind,
+/// or the authored duration.
+fn Cursor::duration_ms(c : Cursor, arc : Arc) -> Double {
+  match arc.duration_bind {
+    Some(bind) if bind.slot < c.bound_durations.length() =>
+      c.bound_durations[bind.slot]
+    _ => arc.duration
   }
 }
 
@@ -1385,31 +1558,77 @@ fn Cursor::advance(
 ) -> Arc? {
   c.spilled = cursor_spilled_time(c.elapsed, dt, state, clips)
   c.elapsed += dt
-  c.progress += dt
+  c.elapsed32 = c.elapsed32 + Float::from_double(dt)
   if !c.hold {
     c.previous_time += dt
+    c.previous_time32 = c.previous_time32 + Float::from_double(dt)
   }
   let mut completed : Arc? = None
-  if c.progress >= c.duration {
-    c.previous = -1
-    c.mix_from = 1.0
-    c.transition_reset.clear()
-    if !c.transition_completed {
-      c.transition_completed = true
-      completed = c.active_transition
+  if c.previous >= 0 {
+    if c.duration > 0.0 {
+      // Why: the reference adds each step's share to the mix it has, all in
+      // single precision, and completes only on exactly 1. A duration that
+      // changes mid-transition then rescales just the remaining mix, and the
+      // frame a mix ends on is the reference's even when the last share
+      // lands just short of 1.
+      let one = Float::from_double(1.0)
+      let mut next = Float::from_double(c.mix) +
+        Float::from_double(dt) / Float::from_double(c.duration)
+      if next > one {
+        next = one
+      } else if next < Float::from_double(0.0) {
+        next = Float::from_double(0.0)
+      }
+      c.mix = next.to_double()
+      if c.mix == 1.0 && !c.transition_completed {
+        c.previous = -1
+        c.mix_from = 1.0
+        c.transition_reset.clear()
+        c.transition_completed = true
+        completed = c.active_transition
+      }
+    } else {
+      // Why: a duration that becomes zero ends the mix without firing the
+      // transition's end. That waits for a duration that completes it.
+      c.mix = 1.0
     }
   }
   completed
 }
 
 ///|
-fn Cursor::can_interrupt(c : Cursor, next_arc : Arc) -> Bool {
-  if c.previous < 0 {
+/// Why: `updateState` blocks a search only while a mix that cannot exit
+/// early is in progress. The flag of the incoming transition says whether
+/// the mix it starts can later be cut short, not whether this one can.
+fn Cursor::can_interrupt(c : Cursor) -> Bool {
+  if c.previous < 0 || c.mix >= 1.0 || c.duration <= 0.0 {
     return true
   }
   match c.active_transition {
-    Some(active) => (active.flags & 32) != 0 || (next_arc.flags & 32) != 0
-    None => (next_arc.flags & 32) != 0
+    Some(active) => (active.flags & 32) != 0
+    None => true
+  }
+}
+
+///|
+/// Re-read the active transition's mix time. Its duration can be data-bound,
+/// so it is resolved again for the current view-model context.
+fn Cursor::refresh_transition(
+  c : Cursor,
+  layer : Layer,
+  clips : Array[@rive.Clip],
+  store : VmStore,
+  context : Array[Int32],
+) -> Unit {
+  c.refresh_durations(layer, store, context)
+  c.duration = match c.active_transition {
+    Some(arc) if c.previous >= 0 =>
+      mix_seconds(
+        c.duration_ms(arc),
+        (arc.flags & 2) != 0,
+        layer.states[c.previous].animation_seconds(clips),
+      )
+    _ => 0.0
   }
 }
 
@@ -1441,7 +1660,7 @@ fn Cursor::transition(
     is Some((arc, touched)) else {
     return None
   }
-  if !c.can_interrupt(arc) {
+  if !c.can_interrupt() {
     return None
   }
   for cond in arc.conditions {
@@ -1449,27 +1668,34 @@ fn Cursor::transition(
       used_triggers.insert(cond.input)
     }
   }
-  let was_mixing = !c.transition_completed &&
-    c.duration > 0.0 &&
-    c.progress < c.duration
+  let was_mixing = !c.transition_completed && c.mix < 1.0
   for t in touched {
     c.vm_consumed[(t.0, t.1)] = t.2
   }
-  c.duration = arc_time(
-    arc.duration,
+  let milliseconds = c.duration_ms(arc)
+  c.duration = mix_seconds(
+    milliseconds,
     (arc.flags & 2) != 0,
-    state.length(clips, arc.exit_source),
+    state.animation_seconds(clips),
   )
-  c.previous = if c.duration > 0 { old_selected } else { -1 }
+  c.previous = old_selected
   c.previous_time = c.elapsed
-  c.progress = 0.0
+  c.previous_time32 = c.elapsed32
+  c.mix = 0.0
   c.hold = (arc.flags & 16) != 0
   c.active_transition = Some(arc)
-  c.transition_completed = c.duration <= 0.0
+  c.transition_completed = milliseconds == 0.0
   c.mix_from = if !c.transition_completed && was_mixing { 0.0 } else { 1.0 }
+  // Why: `updateMix` takes a mix time of zero straight to a full mix without
+  // completing the transition, which is what a percentage of a state that
+  // has no animation comes to.
+  if c.duration == 0.0 {
+    c.mix = 1.0
+  }
   // Why: one step can cross several short states before the pose is read.
   let spill = c.spilled
   c.elapsed = spill
+  c.elapsed32 = Float::from_double(spill)
   c.clip_clock.reset()
   c.selected = arc.to
   c.spilled = cursor_spilled_time(0.0, spill, layer.states[arc.to], clips)

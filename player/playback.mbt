@@ -407,8 +407,9 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   }
   for i, c in self.cursors {
     c.elapsed = seconds
+    c.elapsed32 = Float::from_double(seconds)
     c.previous = -1
-    c.progress = c.duration
+    c.mix = 1.0
     c.transition_completed = true
     c.mix_from = 1.0
     c.transition_reset.clear()
@@ -500,11 +501,15 @@ pub fn Player::take_events(self : Player) -> Array[ReportedEvent] {
 }
 
 ///|
+/// Position in the clip for a clock at `seconds`. A state machine passes the
+/// same clock again in `reference`, accumulated the way the reference runtime's
+/// animation instance accumulates it, in single precision.
 fn frame_time(
   seconds : Double,
   clip : @rive.Clip,
   scrubbing : Bool,
   multiplier : Double,
+  reference~ : Float? = None,
 ) -> Double {
   let start = clip.start_frame.to_double()
   let end = clip.end_frame.to_double()
@@ -513,7 +518,26 @@ fn frame_time(
     return start
   }
   let rate = clip.speed * multiplier
-  let pos = seconds * clip.fps.to_double() * rate.abs()
+  let mut pos = seconds * clip.fps.to_double() * rate.abs()
+  // Why: a state clock adds its steps in double, which after steps of equal
+  // length can leave a whole frame a few ULPs short of it or past it. Either
+  // is too close to say whether a key on that frame was reached, so this
+  // follows the reference's single precision sum of the same steps, which lands
+  // on one side of it. Elsewhere the double position is the closer one.
+  if reference is Some(clock) &&
+    !scrubbing &&
+    rate.abs() == 1.0 &&
+    (pos - pos.round()).abs() < 1.0e-6 {
+    let whole = pos.round()
+    if clock * Float::from_double(clip.fps.to_double()) >=
+      Float::from_double(whole) {
+      pos = whole
+    } else {
+      // No keyframe lies this close to a whole frame, so it samples as the
+      // frame before.
+      pos = whole - 1.0e-6
+    }
+  }
   let turns = (pos / span).floor()
   let t = pos - turns * span
   let f = if scrubbing && (pos - span).abs() < 0.0000001 {
@@ -1757,6 +1781,7 @@ pub fn Player::reset_view_model(
   self.vm_listener_consumed.clear()
   for cur in self.cursors {
     cur.vm_consumed.clear()
+    cur.forget_durations()
   }
   for inst in self.nested {
     inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))
