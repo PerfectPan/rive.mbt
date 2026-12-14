@@ -674,7 +674,7 @@ fn place_participant(
 }
 
 ///|
-/// Propagate container size to non-participating Text (134) and Shape
+/// Propagate size to Text (134), TextInput (569) and Shape
 /// ParametricPath (4/7/8/51/52) children inside a LayoutComponent (409).
 /// Plain Node (2) groups act as barriers, while Solo (147) passes content
 /// sizing to its active child. Participating children own their own layout slot
@@ -715,7 +715,7 @@ fn propagate_content_size(
         sol,
         depth + 1,
       )
-    } else if ck == 134 {
+    } else if ck == 134 || ck == 569 {
       sol.text_slots[child] = (inner_w, inner_h, style.w_scale, style.h_scale)
     } else if ck == 3 {
       for sub in f.children[child] {

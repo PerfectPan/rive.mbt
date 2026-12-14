@@ -11,6 +11,7 @@ priv struct FocusConditionSpec {
 priv enum ListenerInvocation {
   InvNone
   InvKey(Bool)
+  InvText(String)
   InvFocus(Bool)
 }
 
@@ -26,6 +27,7 @@ priv struct FocusEventItem {
   scope_id : Int32
   target_id : Int32
   is_focus : Bool
+  by_traversal : Bool
 }
 
 ///|
@@ -70,6 +72,8 @@ priv struct FocusManager {
   queued_events : Array[FocusEventItem]
   captured_presses : Array[CapturedKeyPress]
   mut active_scope : Int32
+  mut is_traversing : Bool
+  mut focus_reaffirmed : Bool
 }
 
 ///|
@@ -83,6 +87,8 @@ fn FocusManager::new() -> FocusManager {
     queued_events: [],
     captured_presses: [],
     active_scope: 0,
+    is_traversing: false,
+    focus_reaffirmed: false,
   }
 }
 
@@ -217,7 +223,8 @@ fn build_focus_tree_visit(
   let recurse_parent = if direct_fd >= 0 {
     let mut captures = false
     for m in machines {
-      if machine_has_capture_keyboard(m, comp_id) {
+      if machine_has_capture_keyboard(m, comp_id) ||
+        machine_has_capture_text(m, comp_id) {
         captures = true
         break
       }
@@ -299,6 +306,7 @@ fn FocusManager::notify_focus_change(
       scope_id: n.scope_id,
       target_id: n.target_id,
       is_focus: false,
+      by_traversal: false,
     })
     cur = n.parent
   }
@@ -310,6 +318,7 @@ fn FocusManager::notify_focus_change(
       scope_id: n.scope_id,
       target_id: n.target_id,
       is_focus: true,
+      by_traversal: self.is_traversing,
     })
     cur = n.parent
   }
@@ -375,6 +384,9 @@ fn FocusManager::enqueue_pending(
 fn FocusManager::request_focus(self : FocusManager, node_id : Int32) -> Unit {
   if node_id < 0 || node_id >= self.nodes.length() {
     return
+  }
+  if node_id == self.primary {
+    self.focus_reaffirmed = true
   }
   if self.pending.is_empty() {
     self.set_focus(node_id)
@@ -454,6 +466,7 @@ fn sync_focus_artboard(
   is_root : Bool,
   origin_override : (Double, Double)?,
   size_override? : (Double, Double),
+  text_inputs~ : Map[Int32, TextInputState] = Map([]),
 ) -> Unit {
   let board_alpha = parent_alpha * frame.num(0, 18, 1.0).clamp(min=0.0, max=1.0)
   let (w, h) = match size_override {
@@ -477,6 +490,13 @@ fn sync_focus_artboard(
   let collapsed = frame.compute_collapsed()
   let layout = frame.solve_layout(w, h, nested, nested_by_id, collapsed~)
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  for tid, st in text_inputs {
+    if tid >= 0 &&
+      tid < frame.objects.length() &&
+      frame.objects[tid].kind == 569 {
+      st.wrap_width = frame.text_input_wrap_width(tid, layout)
+    }
+  }
 
   for node in fm.nodes {
     if node.scope_id != scope_id {
@@ -496,13 +516,16 @@ fn sync_focus_artboard(
       !frame.is_hidden_in_chain(tid)
 
     let target_kind = frame.objects[tid].kind
-    if target_kind == 409 || target_kind == 1 {
+    if target_kind == 409 || target_kind == 1 || target_kind == 569 {
       let (bw, bh, box_m) = if target_kind == 409 {
         let (lw, lh) = match layout.boxes.get(tid) {
           Some((_, _, bw, bh)) => (bw, bh)
           None => (frame.num(tid, 7, 0.0), frame.num(tid, 8, 0.0))
         }
         (lw, lh, world_m)
+      } else if target_kind == 569 {
+        let (tw, th) = frame.text_input_box(tid, layout)
+        (tw, th, world_m)
       } else {
         (w, h, bg_transform)
       }
@@ -569,13 +592,14 @@ fn sync_focus_artboard(
       false,
       child_origin,
       size_override?=child_size,
+      text_inputs=inst.text_inputs,
     )
   }
 }
 
 ///|
 fn Player::sync_focus_state(self : Player) -> Unit {
-  if self.focus.nodes.is_empty() {
+  if self.focus.nodes.is_empty() && self.text_inputs.is_empty() {
     return
   }
   sync_focus_artboard(
@@ -589,5 +613,6 @@ fn Player::sync_focus_state(self : Player) -> Unit {
     true,
     true,
     None,
+    text_inputs=self.text_inputs,
   )
 }

@@ -5,6 +5,7 @@ import { verify as graph, verifyUnassigned } from "./upstream/graph.mjs";
 import { verify as events } from "./upstream/events.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import { verify as text } from "./upstream/text.mjs";
+import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
 import { verify as layout, verifyGrid, verifyStack } from "./upstream/layout.mjs";
@@ -64,3 +65,9 @@ test("official fixtures: scroll pixels before input, after input and at rest", (
 test("official fixtures: list changes, shared model references and row indices", () => verifyModelLists(load));
 test("official fixtures: device snapshots, listener values and focus navigation", () => verifyGamepads(load));
 test("official fixtures: gamepad connection lifetime and failed batches", () => verifyBatches(load));
+
+test("official fixtures: key and text sequences against the reference editor", () => editing.verifyEdits(load));
+test("official fixtures: caret, selection, masking and binding updates", () => editing.verifyTextDrawing(load));
+test("official fixtures: text capture and unclaimed listener writes", () => editing.verifyTextRouting(load));
+test("official fixtures: point selection and Unicode paste limits", () => editing.verifyTextInteraction(load));
+test("official fixtures: viewport hits, host blur and scrolling through a field", () => editing.verifyFieldViewports(load));

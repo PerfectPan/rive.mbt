@@ -83,6 +83,9 @@ test "keyboard phases reach only the active focus path" {
   assert_true(p.key_input(65, modifiers=0, is_down=true, repeat=false))
   guard p.vm_get("hasKeyed") is Some(keyed) else { fail("missing key flag") }
   assert_true(keyed.boolean)
+  assert_false(p.text_input("汉字"))
+  guard p.vm_get("hasTexted") is Some(texted) else { fail("missing text flag") }
+  assert_true(texted.boolean)
   p.clear_focus()
   assert_false(p.key_input(65))
   assert_false(p.focus_target(-1))
@@ -171,4 +174,27 @@ test "raw inspection survives a drawable rejected by the playback API" {
     e => e.to_string()
   }
   assert_true(error.contains("invalid blend mode"))
+}
+
+///|
+test "editing keeps scalar boundaries and separates host shortcuts from modifiers" {
+  let movie = @player.load(@hex.decode(text_tray))
+  let p = movie.play(machine=0)
+  let peer = movie.play(machine=0)
+  assert_false(p.text_input("ignored"))
+  assert_true(p.focus_next())
+  assert_true(p.text_input("文🐬"))
+  assert_true(p.key_input(259))
+  p.advance(0.016)
+  guard p.vm_get("text") is Some(first) else { fail("missing text") }
+  assert_eq(first.text, "文")
+  assert_false(p.key_input(65, modifiers=2))
+  assert_false(p.key_input(65, modifiers=2, system_modifier=4))
+  assert_true(p.key_input(65, modifiers=2, system_modifier=2))
+  assert_true(p.text_input("替换"))
+  p.advance(0.016)
+  guard p.vm_get("text") is Some(next) else { fail("missing new text") }
+  guard peer.vm_get("text") is Some(other) else { fail("missing peer") }
+  assert_eq(next.text, "替换")
+  assert_eq(other.text, "")
 }

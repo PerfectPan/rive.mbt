@@ -1277,7 +1277,7 @@ fn eval_vm_condition(
 /// against the triggering `InputSource` and the bindable property's core type.
 /// Mirrors `ListenerViewModelChange::applyInputValue`: returns `None` when the
 /// invocation cannot supply the requested value, the bindable type disagrees,
-/// or the code is unsupported (e.g. text input `6` or unknown `> 11`).
+/// or the code is unknown (`> 11`).
 fn resolve_listener_input_value(
   input_value : UInt32,
   input_value_index : UInt32,
@@ -1308,6 +1308,11 @@ fn resolve_listener_input_value(
     5U =>
       match (bindable_kind, source) {
         (472, SrcKey(is_down)) => Some(Boolean(is_down))
+        _ => None
+      }
+    6U =>
+      match (bindable_kind, source) {
+        (471, SrcText(s)) => Some(Text(s))
         _ => None
       }
     7U =>

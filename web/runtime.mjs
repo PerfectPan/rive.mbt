@@ -15,7 +15,7 @@ import {
   hasFocusNodesRive,
   hasFocusRive,
   inputRive,
-  keyInputRive,
+  keyInputWithSystemRive,
   loadRive,
   nestedInputRive,
   pointerDownRive,
@@ -33,6 +33,7 @@ import {
   setTextRunRive,
   submitGamepadsRive,
   takeEventsRive,
+  textInputRive,
   textRunRive,
   textRunsByIdsRive,
   vmGetRive,
@@ -75,6 +76,17 @@ export function seekSeconds(track, rate, frame) {
   const t = Math.min(Math.max(frame, track.start_frame), track.end_frame);
   const distance = rate < 0 ? track.end_frame - t : t - track.start_frame;
   return distance / (track.fps * Math.abs(rate));
+}
+
+// Matches TextInput::systemModifier() in src/text/text_input.cpp:
+// Ctrl (2) on Windows, Meta (8) everywhere else. Browsers report
+// navigator.platform ("Win32"); Node falls back to process.platform ("win32").
+function hostSystemModifier() {
+  const platform = globalThis.navigator?.platform;
+  if (typeof platform === "string" && platform.length > 0) {
+    return platform.indexOf("Win") > -1 ? 2 : 8;
+  }
+  return globalThis.process?.platform === "win32" ? 2 : 8;
 }
 
 export const MAX_FILE_BYTES = 16 * 1024 * 1024;
@@ -161,13 +173,24 @@ export class Movie {
     if (!Number.isInteger(key) || key <= 0 || key > 0xffff) {
       return false;
     }
-    if (!Number.isInteger(modifiers) || modifiers < 0 || (modifiers & ~0xf) !== 0) {
+    if (!Number.isInteger(modifiers) || modifiers < 0 || modifiers > 15) {
       return false;
     }
     if (typeof isDown !== "boolean" || typeof repeat !== "boolean") {
       return false;
     }
-    return !!keyInputRive(this.#handle, key, modifiers, isDown, repeat);
+    return !!keyInputWithSystemRive(
+      this.#handle,
+      key,
+      modifiers,
+      isDown,
+      repeat,
+      hostSystemModifier(),
+    );
+  }
+  textInput(text) {
+    if (typeof text !== "string") return false;
+    return !!textInputRive(this.#handle, text);
   }
   scroll(x, y, dx, dy) {
     if (

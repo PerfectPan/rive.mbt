@@ -237,7 +237,7 @@ pub fn Player::focus_target(Self, Int32, path? : String) -> Bool
 pub fn Player::has_focus(Self) -> Bool
 pub fn Player::has_focus_nodes(Self) -> Bool
 pub fn Player::input(Self, Int32, Double) -> Unit raise
-pub fn Player::key_input(Self, Int32, modifiers? : Int32, is_down? : Bool, repeat? : Bool) -> Bool
+pub fn Player::key_input(Self, Int32, modifiers? : Int32, is_down? : Bool, repeat? : Bool, system_modifier? : Int32) -> Bool
 pub fn Player::nested_input(Self, String, String) -> Double?
 pub fn Player::picture(Self) -> Picture
 pub fn Player::pointer(Self, Int32, Int32) -> Bool
@@ -255,6 +255,7 @@ pub fn Player::set_text_run(Self, String, String, path? : Array[String]) -> Bool
 pub fn Player::set_text_run_by_id(Self, Int32, String) -> Bool
 pub fn Player::submit_gamepads(Self, Bytes) -> Bool
 pub fn Player::take_events(Self) -> Array[ReportedEvent]
+pub fn Player::text_input(Self, String) -> Bool
 pub fn Player::text_run(Self, String, path? : Array[String]) -> String?
 pub fn Player::text_run_by_id(Self, Int32) -> String?
 pub fn Player::vm_get(Self, String) -> VmValue?

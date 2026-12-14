@@ -125,6 +125,7 @@ fn is_supported_listener_type(kind : Int32) -> Bool {
   kind == 4 ||
   kind == 5 ||
   kind == 6 ||
+  kind == 8 ||
   kind == 11 ||
   kind == 13 ||
   kind == 14 ||
@@ -794,9 +795,28 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     }
     666 => {
       m.cur_semantic_trigger = None
-      m.unsupported_listener = true
+      m.cur_vm_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
+      match m.cur_listener {
+        Some(def) => {
+          let ev = int_field(obj, 965, 8)
+          if ev == 8 {
+            def.triggers.push({
+              kind: 8,
+              event_id: -1,
+              button: 0,
+              vm_path: [],
+              keys: [],
+              semantic_actions: [],
+              gamepads: [],
+            })
+          } else {
+            m.unsupported_listener = true
+          }
+        }
+        None => m.unsupported_listener = true
+      }
     }
     115 | 117 | 118 | 168 | 487 | 652 | 672 | 1037 => {
       m.cur_semantic_trigger = None

@@ -185,6 +185,7 @@ fn dispatch_nested_focus_event(
   scope_id : Int32,
   target_id : Int32,
   is_focus : Bool,
+  by_traversal : Bool,
   store : VmStore,
   queue : EventQueue,
 ) -> (Bool, Bool) {
@@ -195,6 +196,13 @@ fn dispatch_nested_focus_event(
       let prev_scope = queue.focus.active_scope
       queue.focus.active_scope = scope_id
       let mut any_fired = false
+      if inst.text_inputs.get(target_id) is Some(st) {
+        if is_focus {
+          st.on_focus(inst.frame, target_id, by_traversal)
+        } else {
+          st.on_blur()
+        }
+      }
       for anim in inst.animations {
         if anim.runtime is Machine(sm) {
           let (fired, _) = fire_focus_listeners_on_machine(
@@ -225,6 +233,7 @@ fn dispatch_nested_focus_event(
       scope_id,
       target_id,
       is_focus,
+      by_traversal,
       store,
       queue,
     )
@@ -247,6 +256,13 @@ fn Player::process_focus_events(self : Player) -> Bool {
   let mut any_fired = false
   for ev in batch {
     if ev.scope_id == 0 {
+      if self.text_inputs.get(ev.target_id) is Some(st) {
+        if ev.is_focus {
+          st.on_focus(self.frame, ev.target_id, ev.by_traversal)
+        } else {
+          st.on_blur()
+        }
+      }
       if self.machine is Some(m) {
         let prev_scope = self.events.focus.active_scope
         self.events.focus.active_scope = 0
@@ -276,6 +292,7 @@ fn Player::process_focus_events(self : Player) -> Bool {
         ev.scope_id,
         ev.target_id,
         ev.is_focus,
+        ev.by_traversal,
         self.vm_store,
         self.events,
       )
@@ -402,6 +419,7 @@ fn dispatch_nested_key_listeners(
   modifiers : Int32,
   is_down : Bool,
   repeat : Bool,
+  system_modifier : Int32,
   store : VmStore,
   queue : EventQueue,
 ) -> (Bool, Bool, Bool) {
@@ -413,6 +431,36 @@ fn dispatch_nested_key_listeners(
       queue.focus.active_scope = scope_id
       let mut any_claimed = false
       let mut any_ran = false
+      // Mirrors FocusData::keyInput: a TextInput's own editing runs once per
+      // key ahead of its listeners, only when at least one keyboard listener
+      // opted it in.
+      if phase == 0 &&
+        target_id >= 0 &&
+        target_id < inst.frame.objects.length() &&
+        inst.frame.objects[target_id].kind == 569 {
+        let mut opted_in = false
+        for anim in inst.animations {
+          if anim.runtime is Machine(sm) &&
+            machine_has_any_keyboard_listener(sm.machine, target_id) {
+            opted_in = true
+            break
+          }
+        }
+        if opted_in && inst.text_inputs.get(target_id) is Some(st) {
+          if st.handle_key(
+              inst.frame,
+              target_id,
+              key,
+              modifiers,
+              is_down,
+              st.wrap_width,
+              system_modifier~,
+            ) {
+            any_claimed = true
+            any_ran = true
+          }
+        }
+      }
       for anim in inst.animations {
         if anim.runtime is Machine(sm) {
           let (claimed, ran) = fire_keyboard_listeners_on_machine(
@@ -454,6 +502,7 @@ fn dispatch_nested_key_listeners(
       modifiers,
       is_down,
       repeat,
+      system_modifier,
       store,
       queue,
     )
@@ -473,6 +522,7 @@ fn Player::dispatch_node_key(
   modifiers : Int32,
   is_down : Bool,
   repeat : Bool,
+  system_modifier : Int32,
 ) -> (Bool, Bool) {
   let node = self.focus.nodes[node_id]
   let ctx = self.vm_context()
@@ -481,7 +531,29 @@ fn Player::dispatch_node_key(
       Some(m) => {
         let prev_scope = self.events.focus.active_scope
         self.events.focus.active_scope = 0
-        let res = fire_keyboard_listeners_on_machine(
+        let mut edit_claimed = false
+        let mut edit_ran = false
+        if phase == 0 &&
+          node.target_id >= 0 &&
+          node.target_id < self.frame.objects.length() &&
+          self.frame.objects[node.target_id].kind == 569 &&
+          machine_has_any_keyboard_listener(m, node.target_id) {
+          if self.text_inputs.get(node.target_id) is Some(st) {
+            if st.handle_key(
+                self.frame,
+                node.target_id,
+                key,
+                modifiers,
+                is_down,
+                st.wrap_width,
+                system_modifier~,
+              ) {
+              edit_claimed = true
+              edit_ran = true
+            }
+          }
+        }
+        let (claimed, ran) = fire_keyboard_listeners_on_machine(
           self.board,
           self.frame,
           m,
@@ -499,7 +571,7 @@ fn Player::dispatch_node_key(
           self.events,
         )
         self.events.focus.active_scope = prev_scope
-        res
+        (edit_claimed || claimed, edit_ran || ran)
       }
       None => (false, false)
     }
@@ -515,6 +587,7 @@ fn Player::dispatch_node_key(
       modifiers,
       is_down,
       repeat,
+      system_modifier,
       self.vm_store,
       self.events,
     )
@@ -566,11 +639,12 @@ fn Player::capture_key_to(
   modifiers : Int32,
   is_down : Bool,
   repeat : Bool,
+  system_modifier : Int32,
 ) -> (Int32, Bool) {
   let mut any_ran = false
   for nid in self.focus.capture_path(boundary) {
     let (claimed, ran) = self.dispatch_node_key(
-      nid, 1, key, modifiers, is_down, repeat,
+      nid, 1, key, modifiers, is_down, repeat, system_modifier,
     )
     if ran {
       any_ran = true
@@ -625,7 +699,10 @@ fn FocusManager::record_captured_press(
 
 ///|
 /// Dispatch a keyboard event along the active focus path using upstream Rive
-/// `Key` and `KeyModifiers` codes. Returns `true` when a focused listener
+/// `Key` and `KeyModifiers` codes. `system_modifier` selects the active
+/// platform shortcut modifier for `TextInput` editing (`2` = Ctrl on Windows,
+/// `8` = Meta elsewhere; default `8`), while keyboard listeners always observe
+/// the raw `modifiers`. Returns `true` when a focused listener or `TextInput`
 /// handled or claimed the key, or `false` so the host may continue handling it.
 pub fn Player::key_input(
   self : Player,
@@ -633,9 +710,11 @@ pub fn Player::key_input(
   modifiers~ : Int32 = 0,
   is_down~ : Bool = true,
   repeat~ : Bool = false,
+  system_modifier~ : Int32 = 8,
 ) -> Bool {
   if self.in_tick ||
     !is_valid_key_input(key, modifiers) ||
+    (system_modifier != 2 && system_modifier != 8) ||
     self.focus.nodes.is_empty() {
     return false
   }
@@ -649,7 +728,7 @@ pub fn Player::key_input(
       ignore(self.focus.captured_presses.remove(pressed_idx))
     }
     let (claimed_by, cap_ran) = self.capture_key_to(
-      -1, key, modifiers, is_down, repeat,
+      -1, key, modifiers, is_down, repeat, system_modifier,
     )
     if cap_ran {
       any_ran = true
@@ -669,7 +748,7 @@ pub fn Player::key_input(
       ignore(self.focus.captured_presses.remove(pressed_idx))
     }
     let (_, cap_ran) = self.capture_key_to(
-      boundary, key, modifiers, is_down, repeat,
+      boundary, key, modifiers, is_down, repeat, system_modifier,
     )
     if cap_ran ||
       any_ran ||
@@ -680,7 +759,7 @@ pub fn Player::key_input(
     return true
   } else {
     let (claimed_by, cap_ran) = self.capture_key_to(
-      -1, key, modifiers, is_down, repeat,
+      -1, key, modifiers, is_down, repeat, system_modifier,
     )
     if cap_ran {
       any_ran = true
@@ -698,7 +777,7 @@ pub fn Player::key_input(
   let mut cur = self.focus.primary
   while cur >= 0 {
     let (claimed, ran) = self.dispatch_node_key(
-      cur, 0, key, modifiers, is_down, repeat,
+      cur, 0, key, modifiers, is_down, repeat, system_modifier,
     )
     if ran {
       any_ran = true

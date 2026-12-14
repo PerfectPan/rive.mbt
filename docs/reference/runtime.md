@@ -51,9 +51,17 @@
 | `focus_target(id, path="")` | `focusTarget(id, path = "")` | 指定拥有焦点数据的组件 ID。嵌套路径按组件名称用斜线分隔。不可聚焦、已隐藏或不存在的目标不会接收焦点。 |
 | `clear_focus()` | `clearFocus()` | 清除焦点并处理失焦监听器。 |
 | `focus_bounds()` | `focusBounds()` | 返回根画板上的 `[minX, minY, maxX, maxY]`。没有焦点或焦点目标没有布局框时，MoonBit 返回空数组，JS 返回 `null`。 |
-| `key_input(key, modifiers=0, is_down=true, repeat=false)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | 返回按键是否被场景接收。重复按键传入按下状态和 `repeat=true`。抬起时传入 `false` 作为按下状态。 |
+| `key_input(key, modifiers=0, is_down=true, repeat=false, system_modifier=8)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | 返回按键是否被场景接收。重复按键传入按下状态和 `repeat=true`。抬起时传入 `false` 作为按下状态。 |
 
 按键使用 [Rive 键码](https://github.com/rive-app/rive-runtime/blob/d3a30b84d72cb40da768504f835a9514f287bc18/include/rive/input/focusable.hpp)，例如 A 为 65、Enter 为 257。修饰键按位组合，Shift 为 1，Ctrl 为 2，Alt 为 4，Meta 为 8。接收按键只表示匹配了输入规则，文件中的脚本动作仍然不会执行。
+
+### 文字输入
+
+宿主用 `text_input(text)` 或 JS 的 `textInput(text)` 发送已提交的字符串。输入框接收时返回 `true`，即使已达长度上限。仅监听文字的动作可以更新绑定并返回 `false`。宿主应按返回值决定是否继续处理事件，随后读取需要显示的绑定和画面。
+
+按键和文字分别投递。方向键、Home、End、退格、删除和选区操作使用按键接口。多行输入框可以用 Enter 换行。全选、撤销和重做使用系统修饰键。MoonBit 默认使用 Meta，Windows 宿主应指定 `system_modifier=2`。只接受 2 和 8。JS 按宿主平台选择。普通按键监听器总是看到原始修饰键。
+
+输入框在滚动视口中时，可以点击文字末尾的空白处放置光标。主键按下输入框外部会失焦。遮蔽字段的绘制输出使用圆点，绑定值仍包含原文。自定义调试面板或日志需要自行处理敏感值。
 
 ### 手柄
 
@@ -136,6 +144,7 @@
 | [网格](../../player/grid_tracks.mbt) | 每个方向最多解算 256 条轨道，包含隐式轨道。行列编号限制在 −256 到 256，每项在一个方向最多跨 64 条轨道。超限的动态数值会受限，导入警告只检查文件中的静态配置。 |
 | [语义树](../../player/semantic.mbt) | 每次查询最多收集 4,096 个节点，计入嵌套边界。遍历深度上限为 64，派生名称最多 4,096 个 UTF-16 码元。超出范围的节点可能不出现在结果中。 |
 | [手柄输入](../../player/gamepad_batch.mbt) | 每批最多 65,536 字节、1,024 条记录。每个播放器最多连接 64 台设备，每台最多 32 个按钮和 16 根轴。 |
+| [文字编辑](../../player/text_input_state.mbt) | 每个输入框最多 65,536 个 Unicode 标量值，文件还可以指定更小的字符或行数上限。撤销和重做共用最多 128 个快照，合计最多 262,144 个 UTF-16 码元。光标按标量值移动，组合字形可能需要多次退格。 |
 | [嵌套](../../player/nested.mbt) | 深度最多 16。实例数上限按可达引用数计算，最低 256，最高 4,096，限制小文件的成倍展开。 |
 | [视图模型](../../player/viewmodel.mbt) | 每个播放器当前的绑定最多展开 512 个实例，嵌套深度最多 16。重绑次数不占用新实例的额度。 |
 | [视图模型列表](../../player/viewmodel_list.mbt) | 每个列表最多 1,024 项，多个位置可以引用同一个实例。文件内预设列表超限时只保留前 1,024 项并报告 `ViewModelListLimit`。运行中插入失败时不会留下部分行。 |

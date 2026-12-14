@@ -874,6 +874,14 @@ fn measure_leaf_intrinsic(f : Frame, id : Int32) -> (Double, Double) {
       if th > max_h {
         max_h = th
       }
+    } else if k == 569 {
+      let (tw, th) = estimate_text_input_intrinsic(f, child)
+      if tw > max_w {
+        max_w = tw
+      }
+      if th > max_h {
+        max_h = th
+      }
     } else if k == 3 {
       for sub in f.children[child] {
         let sk = f.objects[sub].kind

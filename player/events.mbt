@@ -84,11 +84,12 @@ priv struct FireAction {
 ///|
 /// Unified invocation payload passed to `execute_listener_action` so
 /// `ListenerViewModelChange` (`ListenerInputValue` 453 / `inputValueIndex` 454)
-/// resolves pointer, keyboard, focus, and gamepad inputs through one path.
+/// resolves pointer, keyboard, text, focus, and gamepad inputs through one path.
 priv enum InputSource {
   SrcNone
   SrcPointer(Point, Point)
   SrcKey(Bool)
+  SrcText(String)
   SrcFocus(Bool)
   SrcGamepadConnected(GamepadSnapshot)
   SrcGamepadEvent(GamepadSnapshot, GamepadChange)
@@ -447,6 +448,7 @@ fn execute_listener_action(
             SrcNone =>
               match invocation {
                 InvKey(is_down) => SrcKey(is_down)
+                InvText(text) => SrcText(text)
                 InvFocus(is_focus) => SrcFocus(is_focus)
                 InvNone =>
                   match pointer_pos {
@@ -1627,6 +1629,8 @@ fn dispatch_pointer_artboard(
   scrolls~ : Array[ScrollState] = [],
   scroll_bars~ : Array[ScrollBarState] = [],
   scroll_clock~ : Double = 0.0,
+  text_inputs~ : Map[Int32, TextInputState] = Map([]),
+  hit_text_input_node~ : Ref[Int32] = Ref(-1),
 ) -> (Bool, Bool, Array[EventRecord]) {
   // Returns (any_hit, any_fired, bubble_events_to_parent).
   let local_pending : Array[EventRecord] = []
@@ -1736,6 +1740,56 @@ fn dispatch_pointer_artboard(
         any_hit = true
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
       }
+    } else if kind == 569 {
+      if action_kind == 2 && button == 0 {
+        if frame.hit_text_input(
+            id, content_transform, effective_masks, overrides, layout, world_pt,
+          )
+          is Some((local_p, bw, bh)) {
+          any_hit = true
+          record_hit_ancestors(frame, id, listener_targets, hit_targets)
+          if text_inputs.get(id) is Some(st) {
+            st.move_cursor_to_local(
+              frame,
+              id,
+              local_p.x,
+              local_p.y,
+              false,
+              bw,
+              bh,
+            )
+            st.dragging = true
+            any_fired = true
+          }
+          if queue.focus.node_by_target.get((queue.focus.active_scope, id))
+            is Some(nid) {
+            hit_text_input_node.val = nid
+            queue.focus.set_focus(nid)
+          }
+        }
+      } else if action_kind == 4 {
+        if text_inputs.get(id) is Some(st) && st.dragging {
+          if frame.text_input_world_to_local(
+              id, content_transform, overrides, layout, world_pt, true,
+            )
+            is Some((local_p, bw, bh)) {
+            st.move_cursor_to_local(
+              frame,
+              id,
+              local_p.x,
+              local_p.y,
+              true,
+              bw,
+              bh,
+            )
+            any_fired = true
+          }
+        }
+      } else if action_kind == 3 || action_kind == 1 {
+        if text_inputs.get(id) is Some(st) && st.dragging {
+          st.dragging = false
+        }
+      }
     } else if kind == 92 || kind == 451 || kind == 452 {
       guard nested_by_id.get(id) is Some(idx) else { continue }
       let inst = nested[idx]
@@ -1782,6 +1836,8 @@ fn dispatch_pointer_artboard(
         scrolls=inst.scrolls,
         scroll_bars=inst.scroll_bars,
         scroll_clock~,
+        text_inputs=inst.text_inputs,
+        hit_text_input_node~,
       )
       queue.focus.active_scope = prev_scope
       if c_hit {

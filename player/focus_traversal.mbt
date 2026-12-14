@@ -185,7 +185,10 @@ fn FocusManager::find_next_focusable(
     self.clear_focus()
     return false
   }
+  let prev_trav = self.is_traversing
+  self.is_traversing = true
   self.set_focus(next)
+  self.is_traversing = prev_trav
   true
 }
 
@@ -378,7 +381,10 @@ fn FocusManager::focus_direction(self : FocusManager, dir : Int32) -> Bool {
     }
   }
   if best >= 0 {
+    let prev_trav = self.is_traversing
+    self.is_traversing = true
     self.set_focus(best)
+    self.is_traversing = prev_trav
     true
   } else {
     false

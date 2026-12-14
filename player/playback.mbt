@@ -39,6 +39,7 @@ pub struct Player {
   priv pointer_state : PointerState
   priv scrolls : Array[ScrollState]
   priv scroll_bars : Array[ScrollBarState]
+  priv text_inputs : Map[Int32, TextInputState]
   priv mut scroll_clock : Double
   priv mut vm_store : VmStore
   priv mut vm_root : Int32
@@ -127,6 +128,7 @@ pub fn Movie::play(
     pointer_state: PointerState::new(),
     scrolls: build_scroll_states(b),
     scroll_bars: build_scroll_bar_states(b),
+    text_inputs: build_text_input_states(frame),
     scroll_clock: 0.0,
     vm_store,
     vm_root,
@@ -251,6 +253,10 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     }
   }
   self.frame.pose.clear()
+  for _, st in self.text_inputs {
+    st.dragging = false
+  }
+  restore_text_inputs_pose(self.frame, self.text_inputs)
   for s in self.scrolls {
     s.clear_gesture(self.frame, self.scroll_clock)
   }
@@ -401,6 +407,7 @@ fn Player::evaluate(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   let emit_queue : EventQueue? = if tick is Some(_) && !self.scrubbing {
     Some(self.events)
   } else {
@@ -495,6 +502,9 @@ fn Player::evaluate(
     self.active_frames.push(t)
   }
   if tick is Some(dt) {
+    if !self.scrubbing && dt > 0.0 && dt.is_finite() {
+      advance_text_inputs_blink(self.text_inputs, dt)
+    }
     if new_frame && dt > 0.0 && dt.is_finite() {
       self.scroll_clock += dt
     }
@@ -746,6 +756,7 @@ fn Player::evaluate(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   self.sync_focus_state()
 }
 
@@ -770,6 +781,7 @@ pub fn Player::picture(self : Player) -> Picture {
     order=self.board.order,
     scroll=self.scrolls,
     scroll_bars=self.scroll_bars,
+    text_inputs=self.text_inputs,
     layouts_out=layouts,
   )
   {
@@ -859,6 +871,11 @@ fn Player::dispatch_pointer_xy(
   }
   let ctx = self.vm_context()
   self.events.focus.active_scope = 0
+  let prev_focus = self.focus.primary
+  if action_kind == 2 && button == 0 {
+    self.focus.focus_reaffirmed = false
+  }
+  let hit_text_input_node : Ref[Int32] = Ref(-1)
   let (_, fired, _) = dispatch_pointer_artboard(
     self.board,
     self.frame,
@@ -881,13 +898,27 @@ fn Player::dispatch_pointer_xy(
     scrolls=self.scrolls,
     scroll_bars=self.scroll_bars,
     scroll_clock=self.scroll_clock,
+    text_inputs=self.text_inputs,
+    hit_text_input_node~,
   )
+  let hit_ti = hit_text_input_node.val >= 0
+  if action_kind == 2 &&
+    button == 0 &&
+    prev_focus >= 0 &&
+    self.focus.primary == prev_focus &&
+    self.focus.pending.is_empty() &&
+    !self.focus.focus_reaffirmed &&
+    hit_text_input_node.val != prev_focus &&
+    self.is_focus_node_text_input(prev_focus) {
+    self.focus.clear_focus()
+  }
   if fired ||
+    hit_ti ||
     !self.focus.pending.is_empty() ||
     !self.focus.queued_events.is_empty() {
     self.tick(0.0)
   }
-  fired
+  fired || hit_ti
 }
 
 ///|

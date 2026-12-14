@@ -143,6 +143,9 @@ fn is_drawable_base_kind(kind : Int32) -> Bool {
     | 559
     | 569
     | 570
+    | 571
+    | 572
+    | 574
     | 603 => true
     _ => false
   }
@@ -334,7 +337,11 @@ fn board_from(
         | 507
         | 513
         | 548
+        | 569
+        | 571
+        | 572
         | 573
+        | 574
         | 653
         | 668
         | 1039
@@ -386,6 +393,13 @@ fn board_from(
       warnings.insert("Dash")
     } else if objects[i].kind == 513 && objects[parent].kind != 409 {
       warnings.insert("ForegroundLayoutDrawable")
+    } else if (
+        objects[i].kind == 571 ||
+        objects[i].kind == 572 ||
+        objects[i].kind == 574
+      ) &&
+      objects[parent].kind != 569 {
+      warnings.insert(@rive.type_name(objects[i].kind))
     } else if objects[i].kind == 1039 {
       let pk = objects[parent].kind
       if pk != 92 && pk != 409 && pk != 451 && pk != 452 {

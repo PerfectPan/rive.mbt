@@ -32,6 +32,8 @@ pub fn has_focus_nodes(Handle) -> Bool
 
 pub fn key_input(Handle, Int32, Int32, Bool, Bool) -> Bool
 
+pub fn key_input_with_system(Handle, Int32, Int32, Bool, Bool, Int32) -> Bool
+
 pub fn load_rive(Bytes) -> Handle
 
 pub fn nested_input(Handle, String, String) -> String
@@ -69,6 +71,8 @@ pub fn set_value(Handle, Int32, Double) -> String
 pub fn submit_gamepads(Handle, Bytes) -> Bool
 
 pub fn take_events(Handle) -> String
+
+pub fn text_input(Handle, String) -> Bool
 
 pub fn text_run(Handle, String, String) -> String
 

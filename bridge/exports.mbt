@@ -598,7 +598,8 @@ pub fn focus_bounds(h : Handle) -> String {
 
 ///|
 /// Dispatch a keyboard event along the active focus path using upstream Rive
-/// `Key` and `KeyModifiers` codes. Returns `true` when handled by the scene.
+/// `Key` and `KeyModifiers` codes. Uses `Meta (8)` as the default `TextInput`
+/// shortcut modifier. Returns `true` when handled by the scene.
 #export_name("keyInputRive")
 pub fn key_input(
   h : Handle,
@@ -609,6 +610,33 @@ pub fn key_input(
 ) -> Bool {
   guard h.active is Some(p) else { return false }
   p.key_input(key, modifiers~, is_down~, repeat~)
+}
+
+///|
+/// Dispatch a keyboard event along the active focus path with an explicit host
+/// `system_modifier` (`2` = Ctrl on Windows, `8` = Meta elsewhere) for
+/// `TextInput` shortcuts while preserving raw `modifiers` for listeners.
+#export_name("keyInputWithSystemRive")
+pub fn key_input_with_system(
+  h : Handle,
+  key : Int32,
+  modifiers : Int32,
+  is_down : Bool,
+  repeat : Bool,
+  system_modifier : Int32,
+) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.key_input(key, modifiers~, is_down~, repeat~, system_modifier~)
+}
+
+///|
+/// Dispatch host-committed text along the active focus path. Returns `true`
+/// when a focused text input accepts the text, or `false` when unhandled or
+/// only observed by non-claiming listeners.
+#export_name("textInputRive")
+pub fn text_input(h : Handle, text : String) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.text_input(text)
 }
 
 ///|

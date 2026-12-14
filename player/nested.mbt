@@ -91,6 +91,7 @@ priv struct NestedInstance {
   animations : Array[NestedAnimState]
   scrolls : Array[ScrollState]
   scroll_bars : Array[ScrollBarState]
+  text_inputs : Map[Int32, TextInputState]
   mut vm_inst_id : Int32
   applied_once : Set[Int32]
   bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
@@ -543,6 +544,7 @@ fn build_nested_instances(
       animations,
       scrolls: build_scroll_states(target_board),
       scroll_bars: build_scroll_bar_states(target_board),
+      text_inputs: build_text_input_states(frame),
       vm_inst_id: -1,
       applied_once: Set([]),
       bind_sync: Map([]),
@@ -953,6 +955,7 @@ fn NestedInstance::settle(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   let prev_scope = match queue {
     Some(q) => {
       let prev = q.focus.active_scope
@@ -1054,6 +1057,7 @@ fn NestedInstance::settle(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   bubble_out
 }
 
@@ -1082,6 +1086,7 @@ fn NestedInstance::advance(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   let prev_scope = match queue {
     Some(q) => {
       let prev = q.focus.active_scope
@@ -1094,6 +1099,9 @@ fn NestedInstance::advance(
   let local_pending : Array[EventRecord] = []
   let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
   if !quantized_skip {
+    if local_dt > 0.0 {
+      advance_text_inputs_blink(self.text_inputs, local_dt)
+    }
     let mut has_machine = false
     let mut active_sm : NestedMachineState? = None
     for anim in self.animations {
@@ -1204,6 +1212,7 @@ fn NestedInstance::advance(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   if settle {
     let settled = self.settle(
       parent_frame, parent_path, store, parent_ctx, queue,
@@ -1225,6 +1234,10 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
   for bar in self.scroll_bars {
     bar.clear_gesture()
   }
+  for _, st in self.text_inputs {
+    st.dragging = false
+  }
+  restore_text_inputs_pose(self.frame, self.text_inputs)
   self.applied_once.clear()
   self.bind_sync.clear()
   self.cumulated_seconds = 0.0
@@ -1415,6 +1428,7 @@ fn NestedInstance::seek(
     self.applied_once,
     self.bind_sync,
   )
+  sync_text_inputs(self.frame, self.text_inputs)
   if settle {
     ignore(self.settle(parent_frame, "", store, parent_ctx, None))
   }
@@ -1556,6 +1570,7 @@ fn display_nested_host(
     size_override?=child_size,
     scroll=inst.scrolls,
     scroll_bars=inst.scroll_bars,
+    text_inputs=inst.text_inputs,
     layouts_out~,
   )
 }
@@ -1577,6 +1592,7 @@ fn display_artboard(
   size_override? : (Double, Double),
   scroll~ : Array[ScrollState] = [],
   scroll_bars~ : Array[ScrollBarState] = [],
+  text_inputs~ : Map[Int32, TextInputState] = Map([]),
   layouts_out~ : Array[LayoutBox] = [],
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
@@ -1737,6 +1753,21 @@ fn display_artboard(
             paint_source=id,
           )
         }
+      }
+      569 => {
+        f.text_input_draws(
+          id,
+          text_inputs.get(id),
+          content_transform,
+          board_alpha,
+          masks,
+          is_root,
+          overrides,
+          collapsed,
+          layout,
+          out,
+        )
+        None
       }
       92 | 451 | 452 => {
         display_nested_host(

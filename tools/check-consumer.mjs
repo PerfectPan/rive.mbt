@@ -39,15 +39,19 @@ import {
     grid_placement: load("layout/grid_placement_bound.riv"),
     semantic_tabs: load("semantic/tabtest.riv"),
     key_events: load("text_input_event.riv"),
+    text_tray: load("text_input_tray.riv"),
     scroll_view: load("layout/layout_scroll_vertical.riv"),
     list_changes: load("transition_self_comparator_test.riv"),
     listener_values: load("listener_input_values.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),
   };
-  const data = Object.entries(files).map(([id, bytes]) =>
-    `///|\nlet ${id} : String = "${bytes.toString("hex")}"\n`
-  );
+  // Why: font-bearing fixtures exceed the compiler's source column limit
+  // when encoded as one hex literal. Join chunks without inserting newlines.
+  const data = Object.entries(files).map(([id, bytes]) => {
+    const chunks = bytes.toString("hex").match(/.{1,16384}/g) ?? [""];
+    return `///|\nlet ${id} : String = [\n  ${chunks.map(c => `"${c}"`).join(",\n  ")},\n].join("")\n`;
+  });
   writeFileSync(join(client, "data_test.mbt"), data.join("\n"));
   for (const target of ["js", "wasm-gc", "native"]) {
     console.log("Downstream package on", target);
