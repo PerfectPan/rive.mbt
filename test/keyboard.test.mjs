@@ -3,6 +3,80 @@ import assert from "node:assert/strict";
 import { Movie } from "../web/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 
+// A v2 connect for device 0 followed by a single change to button 0.
+const press = Uint8Array.of(
+  2, 0, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 0,
+  1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 128, 63,
+);
+
+test("an invalid filter never becomes a wildcard or disables valid siblings", () => {
+  const max = 0xffffffff;
+  for (const [kind, specs, fired] of [
+    [17, [{ 1021: 99 }], 0], [17, [{ 1018: 99 }], 0],
+    [17, [{ 1021: max }], 0], [17, [{ 1019: max }], 0],
+    [15, [{ 971: 0x80000001, 972: 1 }], 0], [15, [{ 971: 65, 972: 1, 973: max }], 0],
+    [17, [{ 1021: 99 }, { 1019: 0, 1020: 1 }], 1],
+    [15, [{ 971: 0x80000001, 972: 1 }, { 971: 65, 972: 1 }], 1],
+    [15, [{ 971: max, 972: 1 }], 1],
+  ]) {
+    const board = new Board("Filters", 100, 100);
+    const target = board.group("Target");
+    board.add(653, { 5: target });
+    board.add(53, { 55: "Filtered" });
+    board.add(59, { 138: "fired" });
+    board.add(57);
+    board.add(63);
+    board.add(654, { 224: target });
+    board.add(kind === 17 ? 973 : 665, { 965: kind });
+    for (const spec of specs) board.add(kind === 17 ? 974 : 664, spec);
+    board.add(117, { 227: 0, 228: 1 });
+    const movie = new Movie(board.bytes());
+    try {
+      movie.select(0, -1, 0);
+      assert.equal(movie.board.warnings.includes("Listener"), specs[0][971] !== max);
+      assert.ok(movie.focusNext());
+      if (kind === 17) assert.ok(movie.submitGamepadsFromBuffer(press));
+      else assert.equal(movie.keyInput(65), !!fired);
+      assert.deepEqual(movie.picture().inputs, [fired]);
+    } finally {
+      movie.dispose();
+    }
+  }
+});
+
+test("out-of-range input selectors cannot write a constant or alias button zero", () => {
+  const board = new Board("Bad values", 100, 100, { 583: 0 });
+  const target = board.group("Target");
+  board.add(653, { 5: target });
+  board.add(53, { 55: "Values" });
+  board.add(57);
+  board.add(63);
+  board.add(654, { 224: target });
+  board.add(973, { 965: 17 });
+  board.add(974, { 1019: 0, 1020: 1 });
+  board.add(472, { 634: true });
+  board.add(447, { 586: 634, 587: 1, 588: [0, 0] });
+  board.add(487, { 453: 0xffffffff });
+  board.add(473);
+  board.add(447, { 586: 636, 587: 1, 588: [0, 1] });
+  board.add(487, { 453: 9, 454: 0xffffffff });
+  const movie = new Movie(packBoards([board], [
+    [435, { 557: "VM" }], [448, { 557: "badSource" }], [431, { 557: "badIndex" }],
+    [437, { 566: 0 }], [449, { 554: 0 }], [442, { 554: 1, 575: 9 }],
+  ]));
+  try {
+    movie.select(0, -1, 0);
+    assert.ok(movie.board.warnings.includes("Listener"));
+    assert.ok(movie.focusNext());
+    assert.ok(movie.submitGamepadsFromBuffer(press));
+    assert.equal(movie.vmGet("badSource").boolean, false);
+    assert.equal(movie.vmGet("badIndex").number, 0);
+  } finally {
+    movie.dispose();
+  }
+});
+
 test("capture owns a key through release while unhandled keys reach the parent", () => {
   const model = [
     [500, { 662: "Add one", 681: 1 }],

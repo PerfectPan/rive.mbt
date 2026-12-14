@@ -73,6 +73,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
+[手柄用例](../../test/upstream/gamepad.mjs)向官方 Web 运行时和本实现提交同一批有效记录，比较设备状态与转换后的绑定值。错误批次只验证本实现的整批拒绝行为。上游解析器可能已经投递损坏记录之前的事件。测试使用合成的协议字节，无需连接实体手柄。
+
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，按 `README.mbt.md` 加载[根 README](../../README.md#在-moonbit-中使用) 中标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune`，还会检查指针交互、网格与嵌套布局、语义动作、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。

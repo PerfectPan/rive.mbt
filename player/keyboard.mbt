@@ -1,27 +1,30 @@
 ///|
 /// A key/phase/modifier matcher attached to a `ListenerInputTypeKeyboard` (665).
-/// Uses upstream `rive::Key`, `rive::KeyModifiers`, and `KeyboardKeyPhaseMask`:
-/// - `key_type`: `-1` matches any key, otherwise exact `rive::Key` code.
-/// - `key_phase`: bit 0 = down, bit 1 = repeat, bit 2 = up; `0` matches none.
+/// Uses full `UInt32` wire fields matching `KeyboardInputBase`:
+/// - `key_type`: `0xFFFF_FFFFU` matches any key; otherwise exact `rive::Key` code.
+/// - `key_phase`: bit 0 = down, bit 1 = repeat, bit 2 = up; `0U` matches none.
 /// - `modifiers`: bit 0 = shift, bit 1 = ctrl, bit 2 = alt, bit 3 = meta.
 priv struct KeyboardInputSpec {
-  key_type : Int32
-  key_phase : Int32
-  modifiers : Int32
+  key_type : UInt32
+  key_phase : UInt32
+  modifiers : UInt32
 }
 
 ///|
-fn key_phase_matches(key_phase : Int32, is_down : Bool, repeat : Bool) -> Bool {
-  let mask = key_phase & 7
-  if mask == 0 {
+const KEY_TYPE_WILDCARD : UInt32 = 0xFFFF_FFFFU
+
+///|
+fn key_phase_matches(key_phase : UInt32, is_down : Bool, repeat : Bool) -> Bool {
+  let mask = key_phase & 7U
+  if mask == 0U {
     return false
   }
   if is_down && repeat {
-    (mask & 2) != 0
+    (mask & 2U) != 0U
   } else if is_down {
-    (mask & 1) != 0
+    (mask & 1U) != 0U
   } else {
-    (mask & 4) != 0
+    (mask & 4U) != 0U
   }
 }
 
@@ -33,10 +36,15 @@ fn keyboard_input_matches(
   is_down : Bool,
   repeat : Bool,
 ) -> Bool {
-  if spec.key_type != -1 && spec.key_type != key {
+  if key < 0 || modifiers < 0 {
     return false
   }
-  if spec.modifiers != modifiers {
+  let key_u = key.reinterpret_as_uint()
+  let mod_u = modifiers.reinterpret_as_uint()
+  if spec.key_type != KEY_TYPE_WILDCARD && spec.key_type != key_u {
+    return false
+  }
+  if spec.modifiers != mod_u {
     return false
   }
   key_phase_matches(spec.key_phase, is_down, repeat)
@@ -70,18 +78,23 @@ fn keyboard_listener_constraints_met(
 
 ///|
 /// Mirrors `ListenerInputTypeKeyboard::keyboardListenerOwnsKey`: true only when
-/// the listener names this exact key and modifier combination (not wildcard -1).
+/// the listener names this exact key and modifier combination (not wildcard).
 fn keyboard_listener_owns_key(
   listener : ListenerDef,
   key : Int32,
   modifiers : Int32,
 ) -> Bool {
+  if key < 0 || modifiers < 0 {
+    return false
+  }
+  let key_u = key.reinterpret_as_uint()
+  let mod_u = modifiers.reinterpret_as_uint()
   for tr in listener.triggers {
     if tr.kind != 15 {
       continue
     }
     for ki in tr.keys {
-      if ki.key_type == key && ki.modifiers == modifiers {
+      if ki.key_type == key_u && ki.modifiers == mod_u {
         return true
       }
     }

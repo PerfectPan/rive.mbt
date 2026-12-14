@@ -35,6 +35,7 @@ pub struct Player {
   priv nested_by_id : Map[Int32, Int32]
   priv events : EventQueue
   priv focus : FocusManager
+  priv gamepads : GamepadState
   priv pointer_state : PointerState
   priv scrolls : Array[ScrollState]
   priv scroll_bars : Array[ScrollBarState]
@@ -122,6 +123,7 @@ pub fn Movie::play(
     nested_by_id,
     events: EventQueue::new(focus~),
     focus,
+    gamepads: GamepadState::new(),
     pointer_state: PointerState::new(),
     scrolls: build_scroll_states(b),
     scroll_bars: build_scroll_bar_states(b),

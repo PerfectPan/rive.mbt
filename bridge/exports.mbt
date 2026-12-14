@@ -610,3 +610,13 @@ pub fn key_input(
   guard h.active is Some(p) else { return false }
   p.key_input(key, modifiers~, is_down~, repeat~)
 }
+
+///|
+/// Submit a little-endian v2 gamepad batch buffer. Validates the entire batch
+/// before mutating tracked devices or dispatching listeners; returns `false`
+/// with no state changes on malformed, out-of-range, or unknown-device input.
+#export_name("submitGamepadsRive")
+pub fn submit_gamepads(h : Handle, data : Bytes) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.submit_gamepads(data)
+}

@@ -236,9 +236,9 @@ test "spatial directional navigation scores bounds in all four directions" {
 ///|
 test "keyboard input phase, key wildcard, and modifier bitmask matching" {
   let a_down_up : KeyboardInputSpec = {
-    key_type: 65,
-    key_phase: 5,
-    modifiers: 0,
+    key_type: 65U,
+    key_phase: 5U,
+    modifiers: 0U,
   }
   assert_true(keyboard_input_matches(a_down_up, 65, 0, true, false))
   assert_false(keyboard_input_matches(a_down_up, 65, 0, true, true))
@@ -247,27 +247,27 @@ test "keyboard input phase, key wildcard, and modifier bitmask matching" {
   assert_false(keyboard_input_matches(a_down_up, 66, 0, true, false))
 
   let zero_phase : KeyboardInputSpec = {
-    key_type: 69,
-    key_phase: 0,
-    modifiers: 0,
+    key_type: 69U,
+    key_phase: 0U,
+    modifiers: 0U,
   }
   assert_false(keyboard_input_matches(zero_phase, 69, 0, true, false))
   assert_false(keyboard_input_matches(zero_phase, 69, 0, true, true))
   assert_false(keyboard_input_matches(zero_phase, 69, 0, false, false))
 
   let d_shift_meta : KeyboardInputSpec = {
-    key_type: 68,
-    key_phase: 1,
-    modifiers: 9,
+    key_type: 68U,
+    key_phase: 1U,
+    modifiers: 9U,
   }
   assert_true(keyboard_input_matches(d_shift_meta, 68, 9, true, false))
   assert_false(keyboard_input_matches(d_shift_meta, 68, 1, true, false))
   assert_false(keyboard_input_matches(d_shift_meta, 68, 9, false, false))
 
   let any_key_down : KeyboardInputSpec = {
-    key_type: -1,
-    key_phase: 1,
-    modifiers: 0,
+    key_type: KEY_TYPE_WILDCARD,
+    key_phase: 1U,
+    modifiers: 0U,
   }
   assert_true(keyboard_input_matches(any_key_down, 32, 0, true, false))
   assert_true(keyboard_input_matches(any_key_down, 258, 0, true, false))

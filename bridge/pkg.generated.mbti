@@ -66,6 +66,8 @@ pub fn set_text_run_by_id(Handle, Int32, String) -> Bool
 
 pub fn set_value(Handle, Int32, Double) -> String
 
+pub fn submit_gamepads(Handle, Bytes) -> Bool
+
 pub fn take_events(Handle) -> String
 
 pub fn text_run(Handle, String, String) -> String

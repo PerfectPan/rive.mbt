@@ -253,6 +253,7 @@ pub fn Player::semantic_nodes(Self) -> Array[SemanticNode]
 pub fn Player::set_nested_input(Self, String, String, Double) -> Unit raise
 pub fn Player::set_text_run(Self, String, String, path? : Array[String]) -> Bool
 pub fn Player::set_text_run_by_id(Self, Int32, String) -> Bool
+pub fn Player::submit_gamepads(Self, Bytes) -> Bool
 pub fn Player::take_events(Self) -> Array[ReportedEvent]
 pub fn Player::text_run(Self, String, path? : Array[String]) -> String?
 pub fn Player::text_run_by_id(Self, Int32) -> String?

@@ -1273,29 +1273,132 @@ fn eval_vm_condition(
 }
 
 ///|
+/// Resolve a non-zero `ListenerInputValue` (453) + `inputValueIndex` (454)
+/// against the triggering `InputSource` and the bindable property's core type.
+/// Mirrors `ListenerViewModelChange::applyInputValue`: returns `None` when the
+/// invocation cannot supply the requested value, the bindable type disagrees,
+/// or the code is unsupported (e.g. text input `6` or unknown `> 11`).
+fn resolve_listener_input_value(
+  input_value : UInt32,
+  input_value_index : UInt32,
+  bindable_kind : Int32,
+  source : InputSource,
+) -> DataVal? {
+  match input_value {
+    1U =>
+      match (bindable_kind, source) {
+        (473, SrcPointer(pos, _)) => Some(Number(pos.x))
+        _ => None
+      }
+    2U =>
+      match (bindable_kind, source) {
+        (473, SrcPointer(pos, _)) => Some(Number(pos.y))
+        _ => None
+      }
+    3U =>
+      match (bindable_kind, source) {
+        (473, SrcPointer(pos, prev)) => Some(Number(pos.x - prev.x))
+        _ => None
+      }
+    4U =>
+      match (bindable_kind, source) {
+        (473, SrcPointer(pos, prev)) => Some(Number(pos.y - prev.y))
+        _ => None
+      }
+    5U =>
+      match (bindable_kind, source) {
+        (472, SrcKey(is_down)) => Some(Boolean(is_down))
+        _ => None
+      }
+    7U =>
+      match (bindable_kind, source) {
+        (472, SrcFocus(is_focus)) => Some(Boolean(is_focus))
+        _ => None
+      }
+    8U =>
+      if bindable_kind != 472 {
+        None
+      } else {
+        match source {
+          SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _) => {
+            let pressed = input_value_index < 64U &&
+              (
+                (snap.button_mask >> input_value_index.reinterpret_as_int()) &
+                1UL
+              ) !=
+              0UL
+            Some(Boolean(pressed))
+          }
+          _ => None
+        }
+      }
+    9U =>
+      if bindable_kind != 473 {
+        None
+      } else {
+        match source {
+          SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _) =>
+            Some(Number(snap.button_value_at(input_value_index)))
+          _ => None
+        }
+      }
+    10U =>
+      if bindable_kind != 473 {
+        None
+      } else {
+        match source {
+          SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _) =>
+            Some(Number(snap.axis_value_at(input_value_index)))
+          _ => None
+        }
+      }
+    11U =>
+      match (bindable_kind, source) {
+        (473, SrcGamepadEvent(_, ch)) => Some(Number(ch.value))
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
 fn execute_vm_listener_change(
   b : BindableSpec,
-  input_value : Int32,
+  input_value : UInt32,
   store : VmStore,
   context : Array[Int32],
   pointer_pos : Point?,
+  input_value_index~ : UInt32 = 0U,
+  source~ : InputSource = SrcNone,
 ) -> Bool {
   guard !b.to_source_path.is_empty() else { return false }
   guard store.resolve_id_path(context, b.to_source_path)
     is Some((dst_inst, dst_prop)) else {
     return false
   }
-  if b.kind == 503 {
+  let mut val : DataVal = Empty
+  if input_value != 0U {
+    let eff_source = match source {
+      SrcNone =>
+        match pointer_pos {
+          Some(p) => SrcPointer(p, p)
+          None => SrcNone
+        }
+      s => s
+    }
+    guard resolve_listener_input_value(
+        input_value,
+        input_value_index,
+        b.kind,
+        eff_source,
+      )
+      is Some(resolved) else {
+      return false
+    }
+    val = resolved
+  } else if b.kind == 503 {
     store.fire_trigger_cell(dst_inst, dst_prop)
     return true
-  }
-  let mut val : DataVal = Empty
-  if input_value != 0 {
-    match (input_value, pointer_pos) {
-      (1, Some(p)) => val = Number(p.x)
-      (2, Some(p)) => val = Number(p.y)
-      _ => return false
-    }
   } else if !b.to_target_path.is_empty() {
     if b.to_target_path.length() == 1 && b.kind == 662 {
       if !context.is_empty() {
@@ -1327,14 +1430,20 @@ fn execute_vm_listener_change(
       _ => Empty
     }
   }
-  let converted = reverse_converter(
-    store,
-    context,
-    b.to_source_conv,
-    val,
-    b.to_source_flags,
-    0,
-  )
+  // Why: `DataBind::updateSourceBinding` passes `isMainToSource()` = `(flags & 1) == 1`.
+  // When writing in the bind's primary direction (`ToSource`), converters run forward.
+  let converted = if (b.to_source_flags & 1) == 1 {
+    apply_converter(store, context, b.to_source_conv, val, b.to_source_flags, 0)
+  } else {
+    reverse_converter(
+      store,
+      context,
+      b.to_source_conv,
+      val,
+      b.to_source_flags,
+      0,
+    )
+  }
   write_cell_data_val(store, dst_inst, dst_prop, converted)
   true
 }

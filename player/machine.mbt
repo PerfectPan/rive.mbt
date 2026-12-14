@@ -84,6 +84,7 @@ priv struct Machine {
   mut cur_vm_trigger : ListenerTrigger?
   mut cur_semantic_trigger : ListenerTrigger?
   mut cur_key_trigger : ListenerTrigger?
+  mut cur_gamepad_trigger : ListenerTrigger?
   mut last_component : Int32
   mut unsupported_listener : Bool
   mut has_fire_trigger : Bool
@@ -108,6 +109,7 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     cur_vm_trigger: None,
     cur_semantic_trigger: None,
     cur_key_trigger: None,
+    cur_gamepad_trigger: None,
     last_component: 0,
     unsupported_listener: false,
     has_fire_trigger: false,
@@ -126,7 +128,25 @@ fn is_supported_listener_type(kind : Int32) -> Bool {
   kind == 11 ||
   kind == 13 ||
   kind == 14 ||
-  kind == 15
+  kind == 15 ||
+  kind == 17
+}
+
+///|
+/// Read an exact unsigned 32-bit property without truncating values above
+/// `0x7FFF_FFFFU` back to a default. Returns `(value, true)` when omitted or
+/// encoded as `Uint`, and `(default_val, false)` when a non-`Uint` value was
+/// explicitly supplied.
+fn uint_field_strict(
+  obj : @rive.RivObject,
+  key : Int32,
+  default_val : UInt32,
+) -> (UInt32, Bool) {
+  match obj.props.get(key) {
+    None => (default_val, true)
+    Some(@rive.Uint(v)) => (v, true)
+    _ => (default_val, false)
+  }
 }
 
 ///|
@@ -175,6 +195,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_semantic_trigger = None
       m.cur_focus_cond = None
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
     }
     61 | 62 | 63 | 64 | 73 | 76 | 528 => {
       guard m.layers.last() is Some(layer) else {
@@ -229,6 +250,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_fire_action = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
     }
     75 | 77 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
@@ -308,6 +330,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_fire_action = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
     }
     68 | 70 | 71 => {
       guard m.layers.last() is Some(layer) &&
@@ -463,6 +486,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_fire_action = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
       if !is_supported_listener_type(ev) || tgt < 0 || phase != 0 {
         m.unsupported_listener = true
         m.event = -1
@@ -476,6 +500,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           vm_path,
           keys: [],
           semantic_actions: [],
+          gamepads: [],
         }
         let def : ListenerDef = {
           target: tgt,
@@ -487,6 +512,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         m.cur_listener = Some(def)
         m.cur_vm_trigger = if ev == 11 { Some(tr) } else { None }
         m.cur_key_trigger = if ev == 15 { Some(tr) } else { None }
+        m.cur_gamepad_trigger = if ev == 17 { Some(tr) } else { None }
       }
     }
     654 => {
@@ -499,6 +525,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_vm_trigger = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
       if tgt < 0 || (phase != 0 && phase != 1) {
         m.unsupported_listener = true
         m.cur_listener = None
@@ -516,6 +543,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     658 | 155 | 659 | 660 => {
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
       match m.cur_listener {
         Some(def) =>
           if def.phase != 0 {
@@ -529,6 +557,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               vm_path: [],
               semantic_actions: [],
               keys: [],
+              gamepads: [],
             })
             m.cur_vm_trigger = None
           } else if kind == 660 {
@@ -539,6 +568,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               vm_path: prop_path_bytes(obj, 963),
               semantic_actions: [],
               keys: [],
+              gamepads: [],
             }
             def.triggers.push(tr)
             m.cur_vm_trigger = Some(tr)
@@ -553,6 +583,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
                 vm_path: [],
                 keys: [],
                 semantic_actions: [],
+                gamepads: [],
               })
             } else {
               m.unsupported_listener = true
@@ -563,6 +594,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     669 => {
+      m.cur_gamepad_trigger = None
       m.cur_key_trigger = None
       m.cur_bindable = None
       m.cur_fire_action = None
@@ -579,6 +611,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               vm_path: [],
               semantic_actions: [],
               keys: [],
+              gamepads: [],
             }
             def.triggers.push(tr)
             m.cur_semantic_trigger = Some(tr)
@@ -617,6 +650,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     665 => {
       m.cur_semantic_trigger = None
       m.cur_vm_trigger = None
+      m.cur_gamepad_trigger = None
       match m.cur_listener {
         Some(def) => {
           let tr : ListenerTrigger = {
@@ -626,6 +660,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             vm_path: [],
             keys: [],
             semantic_actions: [],
+            gamepads: [],
           }
           def.triggers.push(tr)
           m.cur_key_trigger = Some(tr)
@@ -637,23 +672,131 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     664 => {
-      let key_type = match obj.props.get(971) {
-        None => -1
-        Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
-        Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
-        _ => -1
+      let (key_type, key_ok) = uint_field_strict(obj, 971, KEY_TYPE_WILDCARD)
+      let (raw_phase, phase_ok) = uint_field_strict(obj, 972, 0U)
+      let (modifiers, mod_ok) = uint_field_strict(obj, 973, 0U)
+      let invalid_key = key_type != KEY_TYPE_WILDCARD &&
+        (key_type == 0U || key_type > 0xFFFFU)
+      let invalid_phase = raw_phase > 7U
+      let invalid_mod = modifiers > 15U
+      if !key_ok ||
+        !phase_ok ||
+        !mod_ok ||
+        invalid_key ||
+        invalid_phase ||
+        invalid_mod {
+        m.unsupported_listener = true
       }
-      let key_phase = int_field(obj, 972, 0)
-      let modifiers = int_field(obj, 973, 0)
+      // Always retain the filter entry (never drop it to an empty wildcard
+      // list); out-of-range explicit values remain unmatchable while sibling
+      // valid filters on the same listener continue to work.
+      let spec : KeyboardInputSpec = if !key_ok || !phase_ok || !mod_ok {
+        { key_type: 0U, key_phase: 0U, modifiers: 0xFFFF_FFFFU, }
+      } else {
+        {
+          key_type,
+          key_phase: if invalid_phase {
+            0U
+          } else {
+            raw_phase
+          },
+          modifiers,
+        }
+      }
       match m.cur_key_trigger {
-        Some(tr) => tr.keys.push({ key_type, key_phase, modifiers, })
+        Some(tr) => tr.keys.push(spec)
         None => m.unsupported_listener = true
       }
     }
-    666 | 973 => {
+    973 => {
+      m.cur_semantic_trigger = None
+      m.cur_vm_trigger = None
+      m.cur_key_trigger = None
+      match m.cur_listener {
+        Some(def) =>
+          if def.phase != 0 {
+            m.unsupported_listener = true
+            m.cur_gamepad_trigger = None
+          } else {
+            let tr : ListenerTrigger = {
+              kind: 17,
+              event_id: -1,
+              button: 0,
+              vm_path: [],
+              keys: [],
+              gamepads: [],
+              semantic_actions: [],
+            }
+            def.triggers.push(tr)
+            m.cur_gamepad_trigger = Some(tr)
+          }
+        None => {
+          m.unsupported_listener = true
+          m.cur_gamepad_trigger = None
+        }
+      }
+    }
+    974 => {
+      let (gp_kind, kind_ok) = uint_field_strict(obj, 1021, 0U)
+      let (mapping, map_ok) = uint_field_strict(obj, 1018, 0U)
+      let (input_index, idx_ok) = uint_field_strict(obj, 1019, 0U)
+      let (raw_phase, phase_ok) = uint_field_strict(obj, 1020, 1U)
+      let invalid_kind = gp_kind > 3U
+      let invalid_mapping = mapping > 1U
+      let invalid_phase = raw_phase > 3U
+      let invalid_index = if gp_kind == 0U {
+        let max_btn = if mapping == 0U { 16U } else { 31U }
+        input_index > max_btn
+      } else if gp_kind == 1U {
+        let max_axis = if mapping == 0U { 5U } else { 15U }
+        input_index > max_axis
+      } else {
+        false
+      }
+      if !kind_ok ||
+        !map_ok ||
+        !idx_ok ||
+        !phase_ok ||
+        invalid_kind ||
+        invalid_mapping ||
+        invalid_index ||
+        invalid_phase {
+        m.unsupported_listener = true
+      }
+      // Retain invalid filter entries as unmatchable specs instead of dropping
+      // them, so a bad filter never empties the list into an "any gamepad" wildcard.
+      let spec : GamepadInputSpec = if !kind_ok ||
+        !map_ok ||
+        !idx_ok ||
+        !phase_ok {
+        {
+          kind: 0xFFFF_FFFFU,
+          mapping: 0xFFFF_FFFFU,
+          input_index: 0xFFFF_FFFFU,
+          button_phase: 0U,
+        }
+      } else {
+        {
+          kind: gp_kind,
+          mapping,
+          input_index,
+          button_phase: if invalid_phase {
+            0U
+          } else {
+            raw_phase
+          },
+        }
+      }
+      match m.cur_gamepad_trigger {
+        Some(tr) => tr.gamepads.push(spec)
+        None => m.unsupported_listener = true
+      }
+    }
+    666 => {
       m.cur_semantic_trigger = None
       m.unsupported_listener = true
       m.cur_key_trigger = None
+      m.cur_gamepad_trigger = None
     }
     115 | 117 | 118 | 168 | 487 | 652 | 672 | 1037 => {
       m.cur_semantic_trigger = None
@@ -670,7 +813,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           value: 0.0,
           event_id: int_field(obj, 389, -1),
           bindable: None,
-          input_value: 0,
+          input_value: 0U,
+          input_value_index: 0U,
           focus_target: -1,
           traversal_kind: 0,
         }
@@ -678,6 +822,19 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         let b = m.cur_bindable
         m.cur_bindable = None
         if b is Some(spec) && spec.kind == 590 {
+          m.unsupported_listener = true
+        }
+        let (raw_iv, iv_ok) = uint_field_strict(obj, 453, 0U)
+        let (raw_ivi, ivi_ok) = uint_field_strict(obj, 454, 0U)
+        let input_value = if iv_ok { raw_iv } else { 0xFFFF_FFFFU }
+        let input_value_index = if ivi_ok { raw_ivi } else { 0xFFFF_FFFFU }
+        if !iv_ok ||
+          !ivi_ok ||
+          input_value > 11U ||
+          (
+            (input_value == 8U || input_value == 9U || input_value == 10U) &&
+            input_value_index >= 64U
+          ) {
           m.unsupported_listener = true
         }
         {
@@ -688,7 +845,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           value: 0.0,
           event_id: -1,
           bindable: b,
-          input_value: int_field(obj, 453, 0),
+          input_value,
+          input_value_index,
           focus_target: -1,
           traversal_kind: 0,
         }
@@ -701,7 +859,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           value: 0.0,
           event_id: -1,
           bindable: None,
-          input_value: 0,
+          input_value: 0U,
+          input_value_index: 0U,
           focus_target: int_field(obj, 952, -1),
           traversal_kind: 0,
         }
@@ -714,7 +873,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           value: 0.0,
           event_id: -1,
           bindable: None,
-          input_value: 0,
+          input_value: 0U,
+          input_value_index: 0U,
           focus_target: -1,
           traversal_kind: int_field(obj, 1011, 0),
         }
@@ -727,7 +887,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           value: 0.0,
           event_id: -1,
           bindable: None,
-          input_value: 0,
+          input_value: 0U,
+          input_value_index: 0U,
           focus_target: -1,
           traversal_kind: 0,
         }
@@ -747,7 +908,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           value,
           event_id: -1,
           bindable: None,
-          input_value: 0,
+          input_value: 0U,
+          input_value_index: 0U,
           focus_target: -1,
           traversal_kind: 0,
         }

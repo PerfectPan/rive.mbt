@@ -1,8 +1,5 @@
 [
-  ["unit_tests", "gamepad_inputs_test.riv", 0, 0, "GamepadInput"],
-  ["unit_tests", "gamepad_test.riv", 0, 0, "GamepadInput"],
   ["unit_tests", "listener_action_inputs.riv", 0, 0, "ScriptedTransitionCondition"],
-  ["unit_tests", "listener_input_values.riv", 0, 0, "GamepadInput"],
   ["unit_tests", "scripted_interpolator_transition_converter.riv", 0, 0, "ScriptedInterpolator"],
   ["unit_tests", "scripted_transition_condition.riv", 0, 0, "ScriptedTransitionCondition"]
 ]

@@ -23,6 +23,7 @@ import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.m
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 import * as scroll from "./upstream/scroll.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
+import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -58,3 +59,5 @@ test("official fixtures: scrolled hit targets, drag thresholds and siblings", ()
 test("official fixtures: scroll velocity, thumb dragging, snap and rebound", () => scroll.verifyPhysics(load));
 test("official fixtures: scroll pixels before input, after input and at rest", () => scroll.verifyPixels(load));
 test("official fixtures: list changes, shared model references and row indices", () => verifyModelLists(load));
+test("official fixtures: device snapshots, listener values and focus navigation", () => verifyGamepads(load));
+test("official fixtures: gamepad connection lifetime and failed batches", () => verifyBatches(load));

@@ -125,6 +125,23 @@ test "list edits and invalid indices stay local to a player" {
 }
 
 ///|
+test "gamepad updates use the connected device and reject a truncated batch" {
+  let p = @player.load(@hex.decode(listener_values)).play(machine=0)
+  p.advance(0.016)
+  p.advance(0.016)
+  // Version 2, connect device 7, then set its first axis to 0.5.
+  let connect = "000700000000000000"
+  let axis = "01070000000101000000003f"
+  let version = "02000000"
+  assert_false(p.submit_gamepads(@hex.decode(version + axis)))
+  assert_false(p.submit_gamepads(@hex.decode(version + connect + "01")))
+  assert_false(p.submit_gamepads(@hex.decode(version + axis)))
+  assert_true(p.submit_gamepads(@hex.decode(version + connect + axis)))
+  guard p.vm_get("mapped") is Some(mapped) else { fail("missing axis") }
+  assert_eq(mapped.number, 75.0)
+}
+
+///|
 test "native, JS and Wasm-GC expose authored IK endpoints across the package boundary" {
   let movie = @player.load(@hex.decode(two_bone_ik))
   let player = movie.play(clip=0)

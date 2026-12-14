@@ -29,9 +29,10 @@ import {
   semanticActionRive,
   semanticNodesRive,
   setNestedInputRive,
-  takeEventsRive,
   setTextRunByIdRive,
   setTextRunRive,
+  submitGamepadsRive,
+  takeEventsRive,
   textRunRive,
   textRunsByIdsRive,
   vmGetRive,
@@ -178,6 +179,12 @@ export class Movie {
       return false;
     }
     return !!scrollRive(this.#handle, x, y, dx, dy);
+  }
+  submitGamepadsFromBuffer(data) {
+    if (!(data instanceof Uint8Array) || data.byteLength < 4 || data.byteLength > 65536) {
+      return false;
+    }
+    return !!submitGamepadsRive(this.#handle, data);
   }
   events() {
     return decodeResult(eventsRive(this.#handle));

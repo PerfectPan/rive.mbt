@@ -82,6 +82,20 @@ priv struct FireAction {
 }
 
 ///|
+/// Unified invocation payload passed to `execute_listener_action` so
+/// `ListenerViewModelChange` (`ListenerInputValue` 453 / `inputValueIndex` 454)
+/// resolves pointer, keyboard, focus, and gamepad inputs through one path.
+priv enum InputSource {
+  SrcNone
+  SrcPointer(Point, Point)
+  SrcKey(Bool)
+  SrcFocus(Bool)
+  SrcGamepadConnected(GamepadSnapshot)
+  SrcGamepadEvent(GamepadSnapshot, GamepadChange)
+  SrcGamepadDisconnected
+}
+
+///|
 priv struct ListenerActionSpec {
   kind : Int32
   occurs : Int32
@@ -90,7 +104,8 @@ priv struct ListenerActionSpec {
   value : Double
   event_id : Int32
   bindable : BindableSpec?
-  input_value : Int32
+  input_value : UInt32
+  input_value_index : UInt32
   focus_target : Int32
   traversal_kind : Int32
 }
@@ -103,6 +118,7 @@ priv struct ListenerTrigger {
   vm_path : Array[Int32]
   semantic_actions : Array[Int32]
   keys : Array[KeyboardInputSpec]
+  gamepads : Array[GamepadInputSpec]
 }
 
 ///|
@@ -164,17 +180,19 @@ fn ClipClock::reset(self : ClipClock) -> Unit {
 priv struct PointerState {
   hovered : Set[Int32]
   pressed : Map[Int32, Set[Int32]]
+  mut last_pos : Point?
 }
 
 ///|
 fn PointerState::new() -> PointerState {
-  { hovered: Set([]), pressed: Map([]), }
+  { hovered: Set([]), pressed: Map([]), last_pos: None, }
 }
 
 ///|
 fn PointerState::clear(self : PointerState) -> Unit {
   self.hovered.clear()
   self.pressed.clear()
+  self.last_pos = None
 }
 
 ///|
@@ -406,6 +424,7 @@ fn execute_listener_action(
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
   invocation~ : ListenerInvocation = InvNone,
+  input_source~ : InputSource = SrcNone,
 ) -> Bool {
   match action.kind {
     168 => {
@@ -423,40 +442,30 @@ fn execute_listener_action(
     }
     487 =>
       match action.bindable {
-        Some(b) =>
-          if action.input_value == 5 {
-            match invocation {
-              InvKey(is_down) if b.kind == 472 =>
-                execute_vm_listener_change(
-                  { ..b, boolean: is_down, to_target_path: [], },
-                  0,
-                  store,
-                  vm_context,
-                  None,
-                )
-              _ => false
-            }
-          } else if action.input_value == 7 {
-            match invocation {
-              InvFocus(is_focus) if b.kind == 472 =>
-                execute_vm_listener_change(
-                  { ..b, boolean: is_focus, to_target_path: [], },
-                  0,
-                  store,
-                  vm_context,
-                  None,
-                )
-              _ => false
-            }
-          } else {
-            execute_vm_listener_change(
-              b,
-              action.input_value,
-              store,
-              vm_context,
-              pointer_pos,
-            )
+        Some(b) => {
+          let source = match input_source {
+            SrcNone =>
+              match invocation {
+                InvKey(is_down) => SrcKey(is_down)
+                InvFocus(is_focus) => SrcFocus(is_focus)
+                InvNone =>
+                  match pointer_pos {
+                    Some(p) => SrcPointer(p, p)
+                    None => SrcNone
+                  }
+              }
+            s => s
           }
+          execute_vm_listener_change(
+            b,
+            action.input_value,
+            store,
+            vm_context,
+            pointer_pos,
+            input_value_index=action.input_value_index,
+            source~,
+          )
+        }
         None => false
       }
     652 =>
@@ -1550,15 +1559,36 @@ fn fire_pointer_listeners(
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  prev_pos? : Point,
 ) -> Bool {
+  let input_source = match pointer_pos {
+    Some(p) =>
+      match prev_pos {
+        Some(prev) => SrcPointer(p, prev)
+        None => SrcPointer(p, p)
+      }
+    None => SrcNone
+  }
   let mut fired = false
   for listener in machine.listener_defs {
     if listener.target == target &&
       listener_matches_pointer(listener, event_type, button) {
       for act in listener.actions {
         if execute_listener_action(
-            board, frame, machine, values, nested, source_path, act, store, vm_context,
-            pointer_pos, queue, local_pending, bubble_out,
+            board,
+            frame,
+            machine,
+            values,
+            nested,
+            source_path,
+            act,
+            store,
+            vm_context,
+            pointer_pos,
+            queue,
+            local_pending,
+            bubble_out,
+            input_source~,
           ) {
           fired = true
         }
@@ -1791,6 +1821,10 @@ fn dispatch_pointer_artboard(
     }
   }
 
+  let prev_pos = match pointer_state.last_pos {
+    Some(p) => p
+    None => bg_p
+  }
   if machine is Some(m) {
     match action_kind {
       // pointerMove (4): fire exit for left targets, enter for new targets, move for current.
@@ -1813,6 +1847,7 @@ fn dispatch_pointer_artboard(
                 queue,
                 local_pending,
                 bubble_out,
+                prev_pos~,
               ) {
               any_fired = true
             }
@@ -1836,6 +1871,7 @@ fn dispatch_pointer_artboard(
                 queue,
                 local_pending,
                 bubble_out,
+                prev_pos~,
               ) {
               any_fired = true
             }
@@ -1856,6 +1892,7 @@ fn dispatch_pointer_artboard(
               queue,
               local_pending,
               bubble_out,
+              prev_pos~,
             ) {
             any_fired = true
           }
@@ -1884,6 +1921,7 @@ fn dispatch_pointer_artboard(
               queue,
               local_pending,
               bubble_out,
+              prev_pos~,
             ) {
             any_fired = true
           }
@@ -1911,6 +1949,7 @@ fn dispatch_pointer_artboard(
               queue,
               local_pending,
               bubble_out,
+              prev_pos~,
             ) {
             any_fired = true
           }
@@ -1938,6 +1977,7 @@ fn dispatch_pointer_artboard(
               queue,
               local_pending,
               bubble_out,
+              prev_pos~,
             ) {
             any_fired = true
           }
@@ -1958,6 +1998,7 @@ fn dispatch_pointer_artboard(
                 queue,
                 local_pending,
                 bubble_out,
+                prev_pos~,
               ) {
               any_fired = true
             }
@@ -1973,6 +2014,7 @@ fn dispatch_pointer_artboard(
       any_fired = true
     }
   }
+  pointer_state.last_pos = Some(bg_p)
   (any_hit, any_fired, bubble_out)
 }
 
