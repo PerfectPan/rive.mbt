@@ -25,6 +25,7 @@ import { verify as curveIds } from "./upstream/curve-ids.mjs";
 import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.mjs";
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 import * as scroll from "./upstream/scroll.mjs";
+import * as rows from "./upstream/rows.mjs";
 import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
 import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
@@ -77,3 +78,10 @@ test("official fixtures: point selection and Unicode paste limits", () => editin
 test("official fixtures: viewport hits, host blur and scrolling through a field", () => editing.verifyFieldViewports(load));
 
 test("official fixtures: pointer alignment on entry, drag and re-entry", () => verifyAlignment(load));
+
+test("official fixtures: list row layout, moves and instance reuse", () => rows.verifyRows(load));
+test("official fixtures: overlapping rows and replacement during a click", () => rows.verifyRowHits(load));
+test("official fixtures: mapped row artboards, direction and recursion", () => rows.verifyRowMapping(load));
+test("official fixtures: list focus survives swaps and keys reach the right row", () => rows.verifyRowFocus(load));
+test("official fixtures: list labels and semantic keys follow their rows", () => rows.verifyRowSemantics(load));
+test("official fixtures: list pixels and row machine transitions", () => rows.verifyRowPixels(load));

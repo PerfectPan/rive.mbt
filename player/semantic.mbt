@@ -32,13 +32,19 @@ pub struct SemanticNode {
 }
 
 ///|
+priv enum SemanticPathSeg {
+  NestedHost(Int32)
+  ListRow(Int32, Int32)
+}
+
+///|
 priv struct RawSemanticNode {
   key : String
   is_boundary : Bool
   hidden : Bool
   owner_id : Int32
   sd_id : Int32
-  host_path : Array[Int32]
+  host_path : Array[SemanticPathSeg]
   role : Int32
   label : String
   state_flags : UInt32
@@ -261,13 +267,23 @@ fn infer_text_semantic_label(f : Frame, text_id : Int32) -> String {
 }
 
 ///|
-fn format_semantic_key(host_path : Array[Int32], sd_id : Int32) -> String {
+fn format_semantic_key(
+  host_path : Array[SemanticPathSeg],
+  sd_id : Int32,
+) -> String {
   if host_path.is_empty() {
     return sd_id.to_string()
   }
   let buf = StringBuilder()
-  for hid in host_path {
-    buf.write_string(hid.to_string())
+  for seg in host_path {
+    match seg {
+      NestedHost(hid) => buf.write_string(hid.to_string())
+      ListRow(hid, rkey) => {
+        buf.write_string(hid.to_string())
+        buf.write_char(':')
+        buf.write_string(rkey.to_string())
+      }
+    }
     buf.write_char('/')
   }
   buf.write_string(sd_id.to_string())
@@ -303,18 +319,32 @@ fn collect_semantic_artboard(
   is_root : Bool,
   origin_override : (Double, Double)?,
   size_override : (Double, Double)?,
-  host_path : Array[Int32],
+  host_path : Array[SemanticPathSeg],
   parent_semantic_idx : Int32,
   depth : Int32,
   arena : Array[RawSemanticNode],
   roots : Array[Int32],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> Unit {
   if depth > MAX_SEMANTIC_DEPTH || arena.length() >= MAX_SEMANTIC_NODES {
     return
   }
   let geom = SemanticGeometry::new(
-    board, frame, scrolls, scroll_bars, nested, nested_by_id, parent_transform, is_root,
-    origin_override, size_override,
+    board,
+    frame,
+    scrolls,
+    scroll_bars,
+    nested,
+    nested_by_id,
+    parent_transform,
+    is_root,
+    origin_override,
+    size_override,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let effective_parent = if !is_root {
     let b_idx = arena.length()
@@ -469,7 +499,7 @@ fn collect_semantic_artboard(
         child_machines.push(sm.machine)
       }
     }
-    host_path.push(host_id)
+    host_path.push(NestedHost(host_id))
     collect_semantic_artboard(
       inst.board,
       inst.frame,
@@ -489,8 +519,80 @@ fn collect_semantic_artboard(
       depth + 1,
       arena,
       roots,
+      lists=inst.lists,
+      lists_by_id=inst.lists_by_id,
     )
     ignore(host_path.pop())
+  }
+  for list_state in lists {
+    if arena.length() >= MAX_SEMANTIC_NODES {
+      break
+    }
+    let host_id = list_state.spec.id
+    if geom.is_hidden(host_id) {
+      continue
+    }
+    let mut host_parent = effective_parent
+    let mut cur = host_id
+    let mut hops = 0
+    while cur > 0 && hops < 128 {
+      if first_sd_by_owner.get(cur) is Some(found) {
+        host_parent = found
+        break
+      }
+      cur = int_field(frame.objects[cur], 5, 0)
+      hops += 1
+    }
+    let (list_world, _) = frame.world_with(
+      host_id,
+      geom.content_transform,
+      geom.overrides,
+    )
+    for row_idx, row_opt in list_state.rows {
+      if arena.length() >= MAX_SEMANTIC_NODES {
+        break
+      }
+      guard row_opt is Some(row) else { continue }
+      let inst = row.inst
+      let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+        host_id,
+        row_idx,
+        inst,
+        list_world,
+        geom.layout,
+      )
+      let child_machines : Array[Machine] = []
+      for anim in inst.animations {
+        if anim.runtime is Machine(sm) {
+          child_machines.push(sm.machine)
+        }
+      }
+      host_path.push(ListRow(host_id, row.row_key))
+      collect_semantic_artboard(
+        inst.board,
+        inst.frame,
+        child_machines,
+        inst.scrolls,
+        inst.scroll_bars,
+        focus,
+        inst.focus_scope_id,
+        inst.nested,
+        inst.nested_by_id,
+        child_transform,
+        false,
+        None,
+        child_size,
+        host_path,
+        host_parent,
+        depth + 1,
+        arena,
+        roots,
+        lists=inst.lists,
+        lists_by_id=inst.lists_by_id,
+        parent_is_ltr=row_ltr,
+      )
+      ignore(host_path.pop())
+    }
   }
 }
 
@@ -734,7 +836,7 @@ fn Player::build_semantic_snapshot(
     Some(m) => [m]
     None => []
   }
-  let host_path : Array[Int32] = []
+  let host_path : Array[SemanticPathSeg] = []
   collect_semantic_artboard(
     self.board,
     self.frame,
@@ -754,6 +856,8 @@ fn Player::build_semantic_snapshot(
     0,
     arena,
     roots,
+    lists=self.lists,
+    lists_by_id=self.lists_by_id,
   )
   sort_semantic_children(arena, roots, 0)
   let derived_labels : Map[Int32, String] = Map([])

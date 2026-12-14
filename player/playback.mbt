@@ -19,6 +19,7 @@ pub struct Picture {
 /// Playback state for one selected artboard. Create separate players from a movie
 /// for independent inputs, clocks, poses and event queues.
 pub struct Player {
+  priv boards : Array[Board]
   priv board : Board
   priv frame : Frame
   priv machine : Machine?
@@ -33,6 +34,11 @@ pub struct Player {
   priv contributions : Array[Contribution]
   priv nested : Array[NestedInstance]
   priv nested_by_id : Map[Int32, Int32]
+  priv lists : Array[ComponentListState]
+  priv lists_by_id : Map[Int32, Int32]
+  priv nested_budget : Ref[Int32]
+  priv next_scope : Ref[Int32]
+  priv next_row_key : Ref[Int32]
   priv events : EventQueue
   priv focus : FocusManager
   priv gamepads : GamepadState
@@ -101,6 +107,7 @@ pub fn Movie::play(
     focus,
     next_scope,
   )
+  let (lists, lists_by_id) = build_component_list_states(b)
   let vm_store = VmStore::new(self.vm_catalog)
   let vm_root = if b.view_model_id >= 0 {
     vm_store.instantiate_default(b.view_model_id)
@@ -108,6 +115,7 @@ pub fn Movie::play(
     -1
   }
   let player : Player = {
+    boards: self.boards,
     board: b,
     frame,
     machine: active,
@@ -122,6 +130,11 @@ pub fn Movie::play(
     contributions: [],
     nested,
     nested_by_id,
+    lists,
+    lists_by_id,
+    nested_budget: budget,
+    next_scope,
+    next_row_key: Ref(1),
     events: EventQueue::new(focus~),
     focus,
     gamepads: GamepadState::new(),
@@ -137,23 +150,38 @@ pub fn Movie::play(
     vm_listener_consumed: Map([]),
     in_tick: false,
   }
-  let root_machines : Array[Machine] = match active {
-    Some(m) => [m]
-    None => []
-  }
-  build_focus_tree_visit(
-    player.focus,
-    0,
-    player.frame,
-    root_machines,
-    player.nested,
-    player.nested_by_id,
-    0,
-    -1,
-  )
+  ignore(player.sync_lists())
+  player.rebuild_focus_tree()
   player.sync_focus_state()
   player.tick(0.0)
   player
+}
+
+///|
+fn Player::sync_lists(self : Player) -> Bool {
+  let ancestors : Array[(Int32, (Int32, Int32)?)] = []
+  let reclaim_vm : Ref[Bool] = Ref(false)
+  let changed = sync_component_lists_tree(
+    self.boards,
+    self.nested,
+    self.lists,
+    self.vm_store,
+    self.vm_context(),
+    0,
+    self.nested_budget,
+    self.focus,
+    self.next_scope,
+    self.next_row_key,
+    ancestors,
+    reclaim_vm,
+  )
+  if reclaim_vm.val {
+    self.vm_store.reclaim_unreachable(self.vm_gc_roots())
+  }
+  if changed {
+    self.rebuild_focus_tree()
+  }
+  changed
 }
 
 ///|
@@ -271,6 +299,15 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   for inst in self.nested {
     inst.seek(self.frame, seconds, settle, collapsed, self.vm_store, ctx)
   }
+  seek_component_lists(
+    self.frame,
+    self.lists,
+    seconds,
+    settle,
+    collapsed,
+    self.vm_store,
+    ctx,
+  )
   self.sync_focus_state()
 }
 
@@ -410,6 +447,7 @@ fn Player::evaluate(
     self.bind_sync,
   )
   sync_text_inputs(self.frame, self.text_inputs)
+  ignore(self.sync_lists())
   let emit_queue : EventQueue? = if tick is Some(_) && !self.scrubbing {
     Some(self.events)
   } else {
@@ -521,6 +559,8 @@ fn Player::evaluate(
       dt,
       self.scroll_clock,
       new_frame,
+      lists=self.lists,
+      lists_by_id=self.lists_by_id,
     )
     let settle = self.machine is Some(_)
     let collapsed = self.frame.compute_collapsed()
@@ -575,6 +615,26 @@ fn Player::evaluate(
         }
       }
     }
+    if advance_component_lists(
+        self.board,
+        self.frame,
+        self.machine,
+        self.values,
+        self.nested,
+        self.lists,
+        "",
+        dt,
+        settle,
+        collapsed,
+        self.vm_store,
+        ctx,
+        emit_queue,
+        local_pending,
+        bubble_out,
+      ) {
+      events_mutated = true
+    }
+    ignore(self.sync_lists())
     // Sync focus flags, eligibility and bounds after root + nested advances,
     // then apply pending focus requests and re-home any newly hidden target.
     self.sync_focus_state()
@@ -601,9 +661,26 @@ fn Player::evaluate(
     // property/trigger or focus state during advance, run one settle pass
     // across nested instances so siblings see the change in the same frame.
     if self.vm_store.seq != seq_before_nested || focus_changed {
+      ignore(self.sync_lists())
+      let nested_collapsed = self.frame.compute_collapsed()
       for inst in self.nested {
         ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
       }
+      settle_component_lists(
+        self.board,
+        self.frame,
+        self.machine,
+        self.values,
+        self.nested,
+        self.lists,
+        "",
+        nested_collapsed,
+        self.vm_store,
+        ctx,
+        emit_queue,
+        local_pending,
+        bubble_out,
+      )
     }
     // If event, VM or focus listeners updated inputs/triggers/focus during this
     // tick, settle state machines with bounded passes so chained transitions
@@ -681,6 +758,7 @@ fn Player::evaluate(
           ),
         )
         let settled_collapsed = self.frame.compute_collapsed()
+        ignore(self.sync_lists())
         for inst in self.nested {
           if is_collapsed(settled_collapsed, inst.spec.id) {
             continue
@@ -726,6 +804,21 @@ fn Player::evaluate(
             }
           }
         }
+        settle_component_lists(
+          self.board,
+          self.frame,
+          Some(m),
+          self.values,
+          self.nested,
+          self.lists,
+          "",
+          settled_collapsed,
+          self.vm_store,
+          ctx,
+          Some(q),
+          local_pending,
+          bubble_out,
+        )
         self.sync_focus_state()
         if self.focus.drain_pending(true) {
           focus_changed = true
@@ -753,9 +846,25 @@ fn Player::evaluate(
       let final_rev = self.process_focus_reveals()
       let final_ev = self.process_focus_events()
       if final_pend || final_drop || final_rev || final_ev {
+        let final_collapsed = self.frame.compute_collapsed()
         for inst in self.nested {
           ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
         }
+        settle_component_lists(
+          self.board,
+          self.frame,
+          self.machine,
+          self.values,
+          self.nested,
+          self.lists,
+          "",
+          final_collapsed,
+          self.vm_store,
+          ctx,
+          emit_queue,
+          local_pending,
+          bubble_out,
+        )
       }
     }
   }
@@ -768,6 +877,7 @@ fn Player::evaluate(
     self.bind_sync,
   )
   sync_text_inputs(self.frame, self.text_inputs)
+  ignore(self.sync_lists())
   self.sync_focus_state()
 }
 
@@ -793,6 +903,9 @@ pub fn Player::picture(self : Player) -> Picture {
     scroll=self.scrolls,
     scroll_bars=self.scroll_bars,
     text_inputs=self.text_inputs,
+    lists=self.lists,
+    lists_by_id=self.lists_by_id,
+    vm_store=self.vm_store,
     layouts_out=layouts,
   )
   {
@@ -887,7 +1000,7 @@ fn Player::dispatch_pointer_xy(
     self.focus.focus_reaffirmed = false
   }
   let hit_text_input_node : Ref[Int32] = Ref(-1)
-  let (_, fired, _) = dispatch_pointer_artboard(
+  let (_, fired, _, _) = dispatch_pointer_artboard(
     self.board,
     self.frame,
     self.machine,
@@ -911,6 +1024,8 @@ fn Player::dispatch_pointer_xy(
     scroll_clock=self.scroll_clock,
     text_inputs=self.text_inputs,
     hit_text_input_node~,
+    lists=self.lists,
+    lists_by_id=self.lists_by_id,
   )
   let hit_ti = hit_text_input_node.val >= 0
   if action_kind == 2 &&
@@ -930,7 +1045,7 @@ fn Player::dispatch_pointer_xy(
     !self.focus.queued_events.is_empty() {
     self.tick(0.0)
   } else if !self.focus.nodes.is_empty() &&
-    has_any_scrolls(self.scrolls, self.nested) {
+    has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
     self.sync_focus_state()
   }
   fired || hit_ti
@@ -1004,6 +1119,8 @@ pub fn Player::scroll(
     pt(x, y),
     pt(dx, dy),
     self.scroll_clock,
+    lists=self.lists,
+    lists_by_id=self.lists_by_id,
   )
   if handled {
     self.sync_focus_state()
@@ -1195,6 +1312,7 @@ fn collect_nested_vm_roots(
       roots.push(inst.vm_inst_id)
     }
     collect_nested_vm_roots(inst.nested, roots)
+    collect_list_vm_roots(inst.lists, roots)
   }
 }
 
@@ -1205,6 +1323,7 @@ fn Player::vm_gc_roots(self : Player) -> Array[Int32] {
     roots.push(self.vm_root)
   }
   collect_nested_vm_roots(self.nested, roots)
+  collect_list_vm_roots(self.lists, roots)
   roots
 }
 
@@ -1302,8 +1421,9 @@ pub fn Player::reset_view_model(
     cur.vm_consumed.clear()
   }
   for inst in self.nested {
-    inst.release_view_models()
+    inst.release_view_models(self.nested_budget)
   }
+  release_component_lists_view_models(self.lists, self.nested_budget)
   let ctx = self.vm_context()
   apply_board_bindings(
     self.board,
@@ -1313,6 +1433,9 @@ pub fn Player::reset_view_model(
     self.applied_once,
     self.bind_sync,
   )
+  ignore(self.sync_lists())
+  self.rebuild_focus_tree()
+  self.sync_focus_state()
 }
 
 ///|

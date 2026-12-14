@@ -27,6 +27,10 @@ priv struct LayoutSolution {
   hidden : Set[Int32]
   /// Resolved box size (width, height) passed down to NestedArtboardLayout (452).
   nested_sizes : Map[Int32, (Double, Double)]
+  /// Resolved local slot `(x, y, width, height)` for each mounted `559` list row `(host_id, row_idx)`.
+  list_row_boxes : Map[(Int32, Int32), (Double, Double, Double, Double)]
+  /// Inherited horizontal layout direction (`true` = LTR) for each mounted `559` list row.
+  list_row_ltr : Map[(Int32, Int32), Bool]
   /// Resolved inner content size (w, h, w_scale, h_scale) for Text inside LayoutComponent.
   text_slots : Map[Int32, (Double, Double, Int32, Int32)]
   /// Propagated (width, height) for ParametricPath children (4/7/8/51/52) inside LayoutComponent.
@@ -43,6 +47,8 @@ fn empty_layout_solution() -> LayoutSolution {
     slot_origins: Map([]),
     hidden: Set([]),
     nested_sizes: Map([]),
+    list_row_boxes: Map([]),
+    list_row_ltr: Map([]),
     text_slots: Map([]),
     path_sizes: Map([]),
     hug_memo: Map([]),
@@ -293,7 +299,17 @@ fn is_layout_provider_kind(kind : Int32) -> Bool {
 fn has_layout_nodes(objects : Array[@rive.RivObject]) -> Bool {
   for i in 1..<objects.length() {
     let k = objects[i].kind
-    if k == 409 || k == 451 || k == 452 || k == 1066 {
+    if k == 409 ||
+      k == 451 ||
+      k == 452 ||
+      k == 1066 ||
+      (
+        k == 559 &&
+        (
+          int_field(objects[i], 5, 0) == 0 ||
+          (int_field(objects[i], 129, 0) & 256) != 0
+        )
+      ) {
       return true
     }
   }
@@ -398,14 +414,26 @@ fn mark_subtree_hidden(f : Frame, id : Int32, hidden : Set[Int32]) -> Unit {
 }
 
 ///|
-/// Collect direct layout providers under `container_id`, descending through
-/// transparent `Node (2)` and active `Solo (147)` wrappers while skipping
-/// collapsed subtrees, matching Rive's `forEachLayoutProvider`.
-fn collect_layout_children(
+priv struct LayoutChildItem {
+  id : Int32
+  list_host_id : Int32
+  list_row_idx : Int32
+  list_row_inst : NestedInstance?
+}
+
+///|
+/// Collect layout child entries under `container_id`, descending through
+/// transparent `Node (2)` and active `Solo (147)` wrappers while expanding
+/// mounted `ArtboardComponentList (559)` rows in place when the list joins
+/// this layout.
+fn collect_layout_child_items(
   f : Frame,
   container_id : Int32,
   collapsed : Array[Bool],
-  out : Array[Int32],
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+  through_group : Bool,
+  out : Array[LayoutChildItem],
   depth~ : Int32 = 0,
 ) -> Unit {
   if depth > MAX_PARTICIPANT_DESCEND_DEPTH {
@@ -417,9 +445,37 @@ fn collect_layout_children(
     }
     let k = f.objects[child].kind
     if is_layout_provider_kind(k) || f.participant_of(child) >= 0 {
-      out.push(child)
+      out.push({
+        id: child,
+        list_host_id: -1,
+        list_row_idx: -1,
+        list_row_inst: None,
+      })
+    } else if k == 559 && list_joins_layout(f, child, through_group) {
+      if lists_by_id.get(child) is Some(lidx) {
+        let list_state = lists[lidx]
+        for row_idx, row_opt in list_state.rows {
+          if row_opt is Some(row) {
+            out.push({
+              id: child,
+              list_host_id: child,
+              list_row_idx: row_idx,
+              list_row_inst: Some(row.inst),
+            })
+          }
+        }
+      }
     } else if k == 2 || k == 147 {
-      collect_layout_children(f, child, collapsed, out, depth=depth + 1)
+      collect_layout_child_items(
+        f,
+        child,
+        collapsed,
+        lists,
+        lists_by_id,
+        true,
+        out,
+        depth=depth + 1,
+      )
     }
   }
 }
@@ -577,9 +633,12 @@ fn clamp_min_max(
 }
 
 ///|
-/// Effective sizing specification for a child node (409, 452 or participant host).
+/// Sizing of a container, nested board, list row or participating host.
 priv struct ChildSpec {
   id : Int32
+  list_host_id : Int32
+  list_row_idx : Int32
+  list_row_inst : NestedInstance?
   style : LayoutStyle
   is_nested_layout : Bool
   is_participant : Bool
@@ -601,13 +660,60 @@ priv struct ChildSpec {
 ///|
 fn read_child_spec(
   f : Frame,
-  id : Int32,
+  item : LayoutChildItem,
   parent_w : Double,
   parent_h : Double,
   parent_is_ltr : Bool,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
 ) -> ChildSpec {
+  if item.list_row_inst is Some(row_inst) {
+    let base_style = row_inst.frame.read_layout_style(0)
+    let mar_start = resolve_unit(
+      base_style.mar_l,
+      base_style.mar_l_units,
+      parent_w,
+    )
+    let mar_end = resolve_unit(
+      base_style.mar_r,
+      base_style.mar_r_units,
+      parent_w,
+    )
+    let (mar_l, mar_r) = if parent_is_ltr {
+      (mar_start, mar_end)
+    } else {
+      (mar_end, mar_start)
+    }
+    let mar_t = resolve_unit(base_style.mar_t, base_style.mar_t_units, parent_h)
+    let mar_b = resolve_unit(base_style.mar_b, base_style.mar_b_units, parent_h)
+    return {
+      id: item.id,
+      list_host_id: item.list_host_id,
+      list_row_idx: item.list_row_idx,
+      list_row_inst: Some(row_inst),
+      style: base_style,
+      is_nested_layout: true,
+      is_participant: false,
+      w_val: row_inst.frame.num(0, 7, 0.0).max(0.0),
+      h_val: row_inst.frame.num(0, 8, 0.0).max(0.0),
+      w_units: base_style.w_units,
+      h_units: base_style.h_units,
+      w_scale: base_style.w_scale,
+      h_scale: base_style.h_scale,
+      frac_w: row_inst.frame.num(0, 706, 1.0).max(0.0),
+      frac_h: row_inst.frame.num(0, 707, 1.0).max(0.0),
+      mar_l,
+      mar_r,
+      mar_t,
+      mar_b,
+      is_ltr: match base_style.direction {
+        2 => false
+        1 => true
+        _ => parent_is_ltr
+      },
+    }
+  }
+  let id = item.id
   let pid = f.participant_of(id)
   if pid >= 0 {
     return read_participant_spec(f, id, pid, parent_is_ltr)
@@ -684,6 +790,9 @@ fn read_child_spec(
     let mar_b = resolve_unit(base_style.mar_b, base_style.mar_b_units, parent_h)
     return {
       id,
+      list_host_id: -1,
+      list_row_idx: -1,
+      list_row_inst: None,
       style: base_style,
       is_nested_layout: true,
       is_participant: false,
@@ -723,6 +832,9 @@ fn read_child_spec(
   }
   {
     id,
+    list_host_id: -1,
+    list_row_idx: -1,
+    list_row_inst: None,
     style,
     is_nested_layout: false,
     is_participant: false,
@@ -935,6 +1047,8 @@ fn measure_container_hug(
   sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> (Double, Double) {
   if !probing && sol.hug_memo.get(id) is Some(cached) {
     return cached
@@ -964,9 +1078,11 @@ fn measure_container_hug(
     resolve_unit(style.bor_b, style.bor_b_units, avail_h)
   let inner_w = (avail_w - pad_h).max(0.0)
   let inner_h = (avail_h - pad_v).max(0.0)
-  let child_ids : Array[Int32] = []
-  collect_layout_children(f, id, collapsed, child_ids)
-  if child_ids.is_empty() {
+  let child_items : Array[LayoutChildItem] = []
+  collect_layout_child_items(
+    f, id, collapsed, lists, lists_by_id, false, child_items,
+  )
+  if child_items.is_empty() {
     // Why: LayoutComponent::syncStyle only attaches a measure function to a
     // leaf when it hugs or is flagged intrinsicallySized; a plain fill leaf
     // with free child shapes keeps 0 content basis (padding/border only).
@@ -1007,9 +1123,9 @@ fn measure_container_hug(
   let mut max_w = 0.0
   let mut max_h = 0.0
   let mut count = 0
-  for cid in child_ids {
+  for item in child_items {
     let spec = read_child_spec(
-      f, cid, inner_w, inner_h, is_ltr, nested, nested_by_id,
+      f, item, inner_w, inner_h, is_ltr, nested, nested_by_id,
     )
     if spec.style.display_none || spec.style.position_type == 2 {
       continue
@@ -1026,6 +1142,8 @@ fn measure_container_hug(
       sol,
       depth + 1,
       probing~,
+      lists~,
+      lists_by_id~,
     )
     let outer_w = cw + spec.mar_l + spec.mar_r
     let outer_h = ch + spec.mar_t + spec.mar_b
@@ -1081,6 +1199,8 @@ fn resolve_child_base_size(
   sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> (Double, Double) {
   if spec.is_participant {
     return resolve_participant_base_size(
@@ -1106,7 +1226,7 @@ fn resolve_child_base_size(
   )
   let mut w_opt = resolve_optional_unit(spec.w_val, wu, parent_inner_w)
   let mut h_opt = resolve_optional_unit(spec.h_val, hu, parent_inner_h)
-  if w_opt is None || h_opt is None {
+  if (w_opt is None || h_opt is None) && spec.list_row_inst is None {
     if spec.is_nested_layout {
       // Why: NestedArtboardLayout mounts the child artboard's root YGNode into
       // the parent container. When an axis maps to YGUnitAuto (fill or hug),
@@ -1129,6 +1249,8 @@ fn resolve_child_base_size(
           child_sol,
           depth + 1,
           probing~,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
         )
         if w_opt is None {
           w_opt = Some(hw)
@@ -1151,6 +1273,8 @@ fn resolve_child_base_size(
         sol,
         depth + 1,
         probing~,
+        lists~,
+        lists_by_id~,
       )
       if w_opt is None {
         w_opt = Some(hw)
@@ -1158,6 +1282,32 @@ fn resolve_child_base_size(
       if h_opt is None {
         h_opt = Some(hh)
       }
+    }
+  } else if (w_opt is None || h_opt is None) &&
+    spec.list_row_inst is Some(row_inst) &&
+    (spec.w_scale == 2 || spec.h_scale == 2) {
+    let row_collapsed = row_inst.frame.compute_collapsed()
+    let row_sol = empty_layout_solution()
+    let (hw, hh) = measure_container_hug(
+      row_inst.frame,
+      0,
+      parent_inner_w,
+      parent_inner_h,
+      spec.is_ltr,
+      row_inst.nested,
+      row_inst.nested_by_id,
+      row_collapsed,
+      row_inst.board.media,
+      row_sol,
+      depth + 1,
+      lists=row_inst.lists,
+      lists_by_id=row_inst.lists_by_id,
+    )
+    if w_opt is None && spec.w_scale == 2 {
+      w_opt = Some(hw)
+    }
+    if h_opt is None && spec.h_scale == 2 {
+      h_opt = Some(hh)
     }
   }
   let mut w = match w_opt {
@@ -1241,6 +1391,8 @@ fn solve_container_layout(
   media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
   if depth > 48 {
     return
@@ -1282,9 +1434,11 @@ fn solve_container_layout(
     )
   }
 
-  let child_ids : Array[Int32] = []
-  collect_layout_children(f, id, collapsed, child_ids)
-  if child_ids.is_empty() {
+  let child_items : Array[LayoutChildItem] = []
+  collect_layout_child_items(
+    f, id, collapsed, lists, lists_by_id, false, child_items,
+  )
+  if child_items.is_empty() {
     return
   }
 
@@ -1310,12 +1464,14 @@ fn solve_container_layout(
   let grid_flow_specs : Array[ChildSpec] = []
   let abs_specs : Array[ChildSpec] = []
 
-  for cid in child_ids {
+  for item in child_items {
     let spec = read_child_spec(
-      f, cid, inner_w, inner_h, is_ltr, nested, nested_by_id,
+      f, item, inner_w, inner_h, is_ltr, nested, nested_by_id,
     )
     if spec.style.display_none {
-      mark_subtree_hidden(f, cid, sol.hidden)
+      if spec.list_row_idx < 0 {
+        mark_subtree_hidden(f, item.id, sol.hidden)
+      }
       continue
     }
     if spec.style.position_type == 2 {
@@ -1337,6 +1493,8 @@ fn solve_container_layout(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
     if is_stack {
       let auto_mar_start = spec.style.mar_l_units == 3
@@ -1432,6 +1590,8 @@ fn solve_container_layout(
         media,
         sol,
         depth + 1,
+        lists~,
+        lists_by_id~,
       )
       continue
     }
@@ -1585,6 +1745,8 @@ fn solve_container_layout(
       media,
       sol,
       depth,
+      lists~,
+      lists_by_id~,
     )
   }
 
@@ -1671,7 +1833,12 @@ fn solve_container_layout(
   for line in lines {
     total_lines_cross += line.cross_size
   }
-  let mut cross_cursor = match cross_align {
+  let eff_cross_align = if !is_row && !is_ltr {
+    2 - cross_align
+  } else {
+    cross_align
+  }
+  let mut cross_cursor = match eff_cross_align {
     1 => (avail_cross - total_lines_cross) / 2.0
     2 => avail_cross - total_lines_cross
     _ => 0.0
@@ -1722,7 +1889,7 @@ fn solve_container_layout(
       } else {
         item.cross_size
       }
-      let cross_offset = match cross_align {
+      let cross_offset = match eff_cross_align {
         1 =>
           cross_cursor +
           (
@@ -1778,6 +1945,8 @@ fn solve_container_layout(
         media,
         sol,
         depth + 1,
+        lists~,
+        lists_by_id~,
       )
     }
     cross_cursor += line.cross_size
@@ -1801,6 +1970,8 @@ fn solve_container_layout(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
     let pos_start = resolve_optional_unit(
       spec.style.pos_l,
@@ -1862,6 +2033,8 @@ fn solve_container_layout(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
   }
 }
@@ -1881,7 +2054,21 @@ fn place_layout_child(
   media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
+  if spec.list_row_idx >= 0 {
+    sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = (x, y, w, h)
+    sol.list_row_ltr[(spec.list_host_id, spec.list_row_idx)] = parent_is_ltr
+    if !sol.transforms.contains(spec.list_host_id) {
+      sol.transforms[spec.list_host_id] = world_of(
+        f,
+        spec.list_host_id,
+        sol.transforms,
+      )
+    }
+    return
+  }
   let id = spec.id
   // Layout resolves containers before their descendants. Keep the overrides in
   // artboard space, matching the transforms computed by the constraint solver.
@@ -1917,7 +2104,19 @@ fn place_layout_child(
       y,
     })
     solve_container_layout(
-      f, id, w, h, parent_is_ltr, nested, nested_by_id, collapsed, media, sol, depth,
+      f,
+      id,
+      w,
+      h,
+      parent_is_ltr,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth,
+      lists~,
+      lists_by_id~,
     )
   }
 }
@@ -1939,6 +2138,9 @@ fn Frame::solve_layout(
   scroll~ : Array[ScrollState] = [],
   scroll_bars~ : Array[ScrollBarState] = [],
   media~ : Media = empty_media(),
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> LayoutSolution {
   if !has_layout_nodes(f.objects) {
     return empty_layout_solution()
@@ -1955,9 +2157,29 @@ fn Frame::solve_layout(
   }
   sol.boxes[0] = (0.0, 0.0, board_w, board_h)
   solve_container_layout(
-    f, 0, board_w, board_h, true, nested, nested_by_id, collapsed, media, sol, 0,
+    f,
+    0,
+    board_w,
+    board_h,
+    parent_is_ltr,
+    nested,
+    nested_by_id,
+    collapsed,
+    media,
+    sol,
+    0,
+    lists~,
+    lists_by_id~,
   )
-  apply_scroll_offsets(f, sol, collapsed, scroll, scroll_bars)
+  apply_scroll_offsets(
+    f,
+    sol,
+    collapsed,
+    scroll,
+    scroll_bars,
+    lists~,
+    lists_by_id~,
+  )
   sol
 }
 

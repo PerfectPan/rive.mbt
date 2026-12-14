@@ -162,6 +162,9 @@ fn read_participant_spec(
   let style = f.read_participant_style(pid)
   {
     id: host_id,
+    list_host_id: -1,
+    list_row_idx: -1,
+    list_row_inst: None,
     style,
     is_nested_layout: false,
     is_participant: true,

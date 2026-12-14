@@ -3,9 +3,12 @@
 const MAX_VM_LIST_ITEMS : Int32 = 1024
 
 ///|
-/// Why: two rows can point to the same model instance. An unresolved or
+/// Why: two rows can point to the same model instance. Each list entry gets a
+/// per-store monotonic `item_id` so swaps and removals distinguish duplicate VM
+/// references and fresh insertions reusing a reclaimed slot. An unresolved or
 /// cyclic reference keeps its position with `inst_id == -1`.
 priv struct VmListItem {
+  item_id : UInt64
   inst_id : Int32
 }
 
@@ -336,7 +339,10 @@ fn VmStore::list_insert(
       },
     )
   }
-  cell.list_items.insert(index, { inst_id: new_inst, })
+  cell.list_items.insert(index, {
+    item_id: self.alloc_list_item_id(),
+    inst_id: new_inst,
+  })
   self.sync_list_indices(inst_id, prop_idx, index, true)
   cell.changed_seq = self.next_seq()
   true

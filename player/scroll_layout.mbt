@@ -218,7 +218,7 @@ fn collect_direct_scroll_children(
       continue
     }
     let k = f.objects[child].kind
-    if is_layout_provider_kind(k) || f.participant_of(child) >= 0 {
+    if is_layout_provider_kind(k) || f.participant_of(child) >= 0 || k == 559 {
       out.push(child)
     }
   }
@@ -232,6 +232,8 @@ fn ScrollState::collect_snap_points(
   f : Frame,
   sol : LayoutSolution,
   collapsed : Array[Bool],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> (Array[Double], Array[Double]) {
   let pts_x : Array[Double] = []
   let pts_y : Array[Double] = []
@@ -244,6 +246,22 @@ fn ScrollState::collect_snap_points(
   let cy = self.constrains_y(f)
   for cid in children {
     if sol.hidden.contains(cid) || is_collapsed(collapsed, cid) {
+      continue
+    }
+    if f.objects[cid].kind == 559 {
+      if lists_by_id.get(cid) is Some(lidx) {
+        let list_state = lists[lidx]
+        for row_idx, row_opt in list_state.rows {
+          if row_opt is Some(_) &&
+            sol.list_row_boxes.get((cid, row_idx)) is Some((bx, by, bw, bh)) {
+            if (cx && bw <= 0.0) || (cy && bh <= 0.0) {
+              continue
+            }
+            pts_x.push(bx)
+            pts_y.push(by)
+          }
+        }
+      }
       continue
     }
     guard sol.boxes.get(cid) is Some((bx, by, bw, bh)) else { continue }
@@ -319,11 +337,19 @@ fn ScrollState::nearest_snap_offset_in_direction(
   cur_y : Double,
   target_x : Double,
   target_y : Double,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> (Double, Double) {
   if !self.snap(f) {
     return (target_x, target_y)
   }
-  let (pts_x, pts_y) = self.collect_snap_points(f, sol, collapsed)
+  let (pts_x, pts_y) = self.collect_snap_points(
+    f,
+    sol,
+    collapsed,
+    lists~,
+    lists_by_id~,
+  )
   let sx = if self.constrains_x(f) {
     nearest_snap_in_direction(cur_x, target_x, pts_x)
   } else {
@@ -367,11 +393,19 @@ fn ScrollState::snap_immediately(
   f : Frame,
   sol : LayoutSolution,
   collapsed : Array[Bool],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Bool {
   if !self.snap(f) {
     return false
   }
-  let (pts_x, pts_y) = self.collect_snap_points(f, sol, collapsed)
+  let (pts_x, pts_y) = self.collect_snap_points(
+    f,
+    sol,
+    collapsed,
+    lists~,
+    lists_by_id~,
+  )
   let (max_x, max_y) = self.max_offsets(f, sol)
   let prev_x = self.offset_x
   let prev_y = self.offset_y
@@ -550,7 +584,11 @@ fn apply_scroll_offsets(
   collapsed : Array[Bool],
   scrolls : Array[ScrollState],
   scroll_bars : Array[ScrollBarState],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
+  ignore(lists)
+  ignore(lists_by_id)
   if !scrolls.is_empty() {
     for state in scrolls {
       if !state.is_active_in_frame(f, sol, collapsed) {

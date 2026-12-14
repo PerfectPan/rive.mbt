@@ -75,6 +75,7 @@ priv struct VmConverterDef {
   max_out : Double
   interpolation_type : Int32
   interpolator_id : Int32
+  view_model_id : Int32
   group_items : Array[Int32]
   source_path : Array[Int32]
 }
@@ -85,6 +86,7 @@ priv struct VmPropDef {
   kind : Int32
   enum_id : Int32
   ref_vm : Int32
+  symbol_type : Int32
 }
 
 ///|
@@ -134,6 +136,7 @@ priv struct VmCell {
   prop_kind : Int32
   enum_id : Int32
   ref_vm : Int32
+  symbol_type : Int32
   mut number : Double
   mut text : String
   mut boolean : Bool
@@ -160,6 +163,7 @@ priv struct VmStore {
   free_slots : Array[Int32]
   mut live_count : Int32
   mut seq : UInt64
+  mut next_list_item_id : UInt64
 }
 
 ///|
@@ -326,6 +330,7 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     max_out: number(obj.props.get(719), 1.0),
     interpolation_type: int_field(obj, 713, 1),
     interpolator_id: int_field(obj, 714, -1),
+    view_model_id: int_field(obj, 816, -1),
     group_items: [],
     source_path: prop_path_bytes(obj, 711),
   }
@@ -423,6 +428,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             kind,
             enum_id: int_field(obj, 574, -1),
             ref_vm: int_field(obj, 565, -1),
+            symbol_type: int_field(obj, 875, 0),
           })
         }
         cur_list_val = None
@@ -536,7 +542,21 @@ fn VmCatalog::to_info(self : VmCatalog) -> Array[ViewModelInfo] {
 
 ///|
 fn VmStore::new(catalog : VmCatalog) -> VmStore {
-  { catalog, instances: [], free_slots: [], live_count: 0, seq: 0UL, }
+  {
+    catalog,
+    instances: [],
+    free_slots: [],
+    live_count: 0,
+    seq: 0UL,
+    next_list_item_id: 1UL,
+  }
+}
+
+///|
+fn VmStore::alloc_list_item_id(self : VmStore) -> UInt64 {
+  let id = self.next_list_item_id
+  self.next_list_item_id += 1UL
+  id
 }
 
 ///|
@@ -624,6 +644,7 @@ fn VmStore::make_blank_cells(model : VmModelDef) -> Array[VmCell] {
       prop_kind: p.kind,
       enum_id: p.enum_id,
       ref_vm: p.ref_vm,
+      symbol_type: p.symbol_type,
       number: 0.0,
       text: "",
       boolean: false,
@@ -843,7 +864,10 @@ fn VmStore::instantiate_template_inner(
                   max_child_h = ch
                 }
               }
-              cell.list_items.push({ inst_id: item_inst, })
+              cell.list_items.push({
+                item_id: self.alloc_list_item_id(),
+                inst_id: item_inst,
+              })
             }
             self.sync_list_indices(runtime_id, tv.prop_id, 0, false)
           }

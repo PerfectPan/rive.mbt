@@ -181,9 +181,17 @@ fn ScrollState::start_physics(
   f : Frame,
   sol : LayoutSolution,
   collapsed : Array[Bool],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
   let (max_x, max_y) = self.max_offsets(f, sol)
-  let (snaps_x, snaps_y) = self.collect_snap_points(f, sol, collapsed)
+  let (snaps_x, snaps_y) = self.collect_snap_points(
+    f,
+    sol,
+    collapsed,
+    lists~,
+    lists_by_id~,
+  )
   if self.physics.has_physics() {
     self.physics.run(
       max_x,
@@ -203,12 +211,12 @@ fn ScrollState::start_physics(
         self.offset_y = clamp_scroll_offset(self.offset_y, max_y)
       }
       if self.snap(f) {
-        ignore(self.snap_immediately(f, sol, collapsed))
+        ignore(self.snap_immediately(f, sol, collapsed, lists~, lists_by_id~))
       }
       self.physics.is_running = false
     }
   } else if self.snap(f) {
-    ignore(self.snap_immediately(f, sol, collapsed))
+    ignore(self.snap_immediately(f, sol, collapsed, lists~, lists_by_id~))
   }
   self.sync_metrics_to_pose(f, sol)
 }
@@ -294,6 +302,7 @@ fn world_delta_to_content_space(
 fn has_active_scroll_gesture_tree(
   scrolls : Array[ScrollState],
   nested : Array[NestedInstance],
+  lists~ : Array[ComponentListState] = [],
 ) -> Bool {
   for s in scrolls {
     if s.scrolling {
@@ -301,8 +310,24 @@ fn has_active_scroll_gesture_tree(
     }
   }
   for inst in nested {
-    if has_active_scroll_gesture_tree(inst.scrolls, inst.nested) {
+    if has_active_scroll_gesture_tree(
+        inst.scrolls,
+        inst.nested,
+        lists=inst.lists,
+      ) {
       return true
+    }
+  }
+  for list_state in lists {
+    for row_opt in list_state.rows {
+      if row_opt is Some(row) &&
+        has_active_scroll_gesture_tree(
+          row.inst.scrolls,
+          row.inst.nested,
+          lists=row.inst.lists,
+        ) {
+        return true
+      }
     }
   }
   false
@@ -313,6 +338,7 @@ fn clear_scroll_gestures_except(
   scrolls : Array[ScrollState],
   nested : Array[NestedInstance],
   keep_id : Int32,
+  lists~ : Array[ComponentListState] = [],
 ) -> Unit {
   for s in scrolls {
     if s.spec.id != keep_id {
@@ -321,7 +347,24 @@ fn clear_scroll_gestures_except(
     }
   }
   for inst in nested {
-    clear_scroll_gestures_except(inst.scrolls, inst.nested, -1)
+    clear_scroll_gestures_except(
+      inst.scrolls,
+      inst.nested,
+      -1,
+      lists=inst.lists,
+    )
+  }
+  for list_state in lists {
+    for row_opt in list_state.rows {
+      if row_opt is Some(row) {
+        clear_scroll_gestures_except(
+          row.inst.scrolls,
+          row.inst.nested,
+          -1,
+          lists=row.inst.lists,
+        )
+      }
+    }
   }
 }
 
@@ -342,6 +385,7 @@ fn try_wheel_on_viewport(
   world_pt : Point,
   world_delta : Point,
   now : Double,
+  lists~ : Array[ComponentListState] = [],
 ) -> Bool {
   let mut tested_hit = false
   let mut is_hit = false
@@ -373,7 +417,7 @@ fn try_wheel_on_viewport(
       continue
     }
     if s.can_consume(frame, layout, local_d.x, local_d.y) {
-      clear_scroll_gestures_except(scrolls, nested, s.spec.id)
+      clear_scroll_gestures_except(scrolls, nested, s.spec.id, lists~)
       // A wheel detent cancels any running fling/settle rather than being
       // overwritten on the next advance (`ViewportDraggableProxy::scroll`).
       if s.physics.running() {
@@ -413,6 +457,9 @@ fn dispatch_scroll_artboard(
   world_delta : Point,
   now : Double,
   size_override? : (Double, Double),
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> Bool {
   let (w, h) = match size_override {
     Some(sz) => sz
@@ -446,6 +493,9 @@ fn dispatch_scroll_artboard(
     media=board.media,
     scroll=scrolls,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
 
@@ -479,7 +529,7 @@ fn dispatch_scroll_artboard(
     }
   }
 
-  // 2. If a nested artboard holds an active latched gesture, route directly.
+  // 2. If a nested artboard or list row holds an active latched gesture, route directly.
   for inst in nested {
     let id = inst.spec.id
     if is_collapsed(collapsed, id) ||
@@ -487,7 +537,11 @@ fn dispatch_scroll_artboard(
       frame.is_hidden_in_chain(id) {
       continue
     }
-    if has_active_scroll_gesture_tree(inst.scrolls, inst.nested) {
+    if has_active_scroll_gesture_tree(
+        inst.scrolls,
+        inst.nested,
+        lists=inst.lists,
+      ) {
       let masks = frame.layout_masks(
         id, content_transform, effective_masks, overrides, layout,
       )
@@ -513,8 +567,59 @@ fn dispatch_scroll_artboard(
           world_delta,
           now,
           size_override?=child_size,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
         ) {
         return true
+      }
+    }
+  }
+  for list_state in lists {
+    let id = list_state.spec.id
+    if is_collapsed(collapsed, id) ||
+      layout.hidden.contains(id) ||
+      frame.is_hidden_in_chain(id) {
+      continue
+    }
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let inst = row.inst
+      if has_active_scroll_gesture_tree(
+          inst.scrolls,
+          inst.nested,
+          lists=inst.lists,
+        ) {
+        let masks = frame.layout_masks(
+          id, content_transform, effective_masks, overrides, layout,
+        )
+        let (list_world, _) = frame.world_with(id, content_transform, overrides)
+        let list_masks = frame.ancestor_masks(
+          id, content_transform, masks, overrides,
+        )
+        let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+          id, row_idx, inst, list_world, layout,
+        )
+        if dispatch_scroll_artboard(
+            inst.board,
+            inst.frame,
+            inst.scrolls,
+            inst.scroll_bars,
+            inst.nested,
+            inst.nested_by_id,
+            child_transform,
+            list_masks,
+            false,
+            None,
+            world_pt,
+            world_delta,
+            now,
+            size_override?=child_size,
+            lists=inst.lists,
+            lists_by_id=inst.lists_by_id,
+            parent_is_ltr=row_ltr,
+          ) {
+          return true
+        }
       }
     }
   }
@@ -522,8 +627,22 @@ fn dispatch_scroll_artboard(
   // 3. Check root artboard viewport (0) first, then drawables in draw order
   // (outer viewports before nested viewports and child artboards).
   if try_wheel_on_viewport(
-      frame, scrolls, nested, 0, bg_transform, content_transform, effective_masks,
-      overrides, layout, collapsed, w, h, world_pt, world_delta, now,
+      frame,
+      scrolls,
+      nested,
+      0,
+      bg_transform,
+      content_transform,
+      effective_masks,
+      overrides,
+      layout,
+      collapsed,
+      w,
+      h,
+      world_pt,
+      world_delta,
+      now,
+      lists~,
     ) {
     return true
   }
@@ -563,13 +682,67 @@ fn dispatch_scroll_artboard(
           world_delta,
           now,
           size_override?=child_size,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
         ) {
         return true
       }
+    } else if kind == 559 {
+      guard lists_by_id.get(id) is Some(lidx) else { continue }
+      let list_state = lists[lidx]
+      let masks = frame.layout_masks(
+        id, content_transform, effective_masks, overrides, layout,
+      )
+      let (list_world, _) = frame.world_with(id, content_transform, overrides)
+      let list_masks = frame.ancestor_masks(
+        id, content_transform, masks, overrides,
+      )
+      for row_idx, row_opt in list_state.rows {
+        guard row_opt is Some(row) else { continue }
+        let inst = row.inst
+        let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+          id, row_idx, inst, list_world, layout,
+        )
+        if dispatch_scroll_artboard(
+            inst.board,
+            inst.frame,
+            inst.scrolls,
+            inst.scroll_bars,
+            inst.nested,
+            inst.nested_by_id,
+            child_transform,
+            list_masks,
+            false,
+            None,
+            world_pt,
+            world_delta,
+            now,
+            size_override?=child_size,
+            lists=inst.lists,
+            lists_by_id=inst.lists_by_id,
+            parent_is_ltr=row_ltr,
+          ) {
+          return true
+        }
+      }
     } else if kind == 409 &&
       try_wheel_on_viewport(
-        frame, scrolls, nested, id, bg_transform, content_transform, effective_masks,
-        overrides, layout, collapsed, w, h, world_pt, world_delta, now,
+        frame,
+        scrolls,
+        nested,
+        id,
+        bg_transform,
+        content_transform,
+        effective_masks,
+        overrides,
+        layout,
+        collapsed,
+        w,
+        h,
+        world_pt,
+        world_delta,
+        now,
+        lists~,
       ) {
       return true
     }
@@ -583,10 +756,22 @@ fn dispatch_scroll_artboard(
 fn clear_pressed_tree(
   pointer_state : PointerState,
   nested : Array[NestedInstance],
+  lists~ : Array[ComponentListState] = [],
 ) -> Unit {
   pointer_state.pressed.clear()
   for inst in nested {
-    clear_pressed_tree(inst.pointer_state, inst.nested)
+    clear_pressed_tree(inst.pointer_state, inst.nested, lists=inst.lists)
+  }
+  for list_state in lists {
+    for row_opt in list_state.rows {
+      if row_opt is Some(row) {
+        clear_pressed_tree(
+          row.inst.pointer_state,
+          row.inst.nested,
+          lists=row.inst.lists,
+        )
+      }
+    }
   }
 }
 
@@ -604,6 +789,9 @@ fn advance_scroll_artboard(
   now : Double,
   new_frame : Bool,
   size_override? : (Double, Double),
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> Unit {
   for s in scrolls {
     s.adopt_pose_offsets(frame)
@@ -635,6 +823,9 @@ fn advance_scroll_artboard(
     media~,
     scroll=scrolls,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   for s in scrolls {
     let active = s.is_active_in_frame(frame, layout, collapsed)
@@ -651,7 +842,7 @@ fn advance_scroll_artboard(
       if s.idle_seconds >= SCROLL_IDLE_SECONDS {
         if s.snap(frame) || s.is_overscrolled(frame, layout) {
           s.prime_physics(frame, now)
-          s.start_physics(frame, layout, collapsed)
+          s.start_physics(frame, layout, collapsed, lists~, lists_by_id~)
         }
         s.scrolling = false
         s.idle_seconds = 0.0
@@ -689,7 +880,7 @@ fn advance_scroll_artboard(
 }
 
 ///|
-/// Advance scroll state across an artboard and its nested artboards.
+/// Advance scroll state across an artboard, its nested artboards, and list rows.
 fn advance_nested_scrolls(
   parent_frame : Frame,
   parent_media : Media,
@@ -701,6 +892,9 @@ fn advance_nested_scrolls(
   now : Double,
   new_frame : Bool,
   size_override? : (Double, Double),
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> Unit {
   advance_scroll_artboard(
     parent_frame,
@@ -713,10 +907,16 @@ fn advance_nested_scrolls(
     now,
     new_frame,
     size_override?,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   // Why: a zero-length advance still reaches running physics (see
   // ElasticAxisHelper::advance), so nested boards are visited for dt == 0 too.
-  if nested.is_empty() || !new_frame || !dt.is_finite() || dt < 0.0 {
+  if (nested.is_empty() && lists.is_empty()) ||
+    !new_frame ||
+    !dt.is_finite() ||
+    dt < 0.0 {
     return
   }
   let (w, h) = match size_override {
@@ -733,6 +933,9 @@ fn advance_nested_scrolls(
     media=parent_media,
     scroll=parent_scrolls,
     scroll_bars=parent_bars,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   for inst in nested {
     if is_collapsed(collapsed, inst.spec.id) {
@@ -764,7 +967,39 @@ fn advance_nested_scrolls(
       now,
       new_frame,
       size_override?=child_size,
+      lists=inst.lists,
+      lists_by_id=inst.lists_by_id,
     )
+  }
+  for list_state in lists {
+    let host_id = list_state.spec.id
+    if is_collapsed(collapsed, host_id) {
+      continue
+    }
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let row_size : (Double, Double)? = match
+        layout.list_row_boxes.get((host_id, row_idx)) {
+        Some((_, _, bw, bh)) => Some((bw, bh))
+        None => None
+      }
+      let row_ltr = layout.list_row_ltr.get((host_id, row_idx)).unwrap_or(true)
+      advance_nested_scrolls(
+        row.inst.frame,
+        row.inst.board.media,
+        row.inst.nested,
+        row.inst.nested_by_id,
+        row.inst.scrolls,
+        row.inst.scroll_bars,
+        dt,
+        now,
+        new_frame,
+        size_override?=row_size,
+        lists=row.inst.lists,
+        lists_by_id=row.inst.lists_by_id,
+        parent_is_ltr=row_ltr,
+      )
+    }
   }
 }
 
@@ -790,6 +1025,7 @@ fn handle_scroll_bar_pointer(
   action_kind : Int32,
   button : Int32,
   now : Double,
+  lists~ : Array[ComponentListState] = [],
 ) -> (Bool, Bool, Bool) {
   if bars.is_empty() {
     return (false, false, false)
@@ -968,7 +1204,7 @@ fn handle_scroll_bar_pointer(
           now,
         )
         target.sync_metrics_to_pose(frame, layout)
-        clear_pressed_tree(pointer_state, nested)
+        clear_pressed_tree(pointer_state, nested, lists~)
         handled = true
         suppress_click = true
         if target.offset_x != prev_x || target.offset_y != prev_y {
@@ -1019,11 +1255,28 @@ fn handle_scroll_pointer(
   action_kind : Int32,
   button : Int32,
   now : Double,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> (Bool, Bool) {
   let (bar_handled, bar_changed, bar_suppressed) = handle_scroll_bar_pointer(
-    frame, scrolls, scroll_bars, nested, pointer_state, bg_transform, content_transform,
-    effective_masks, overrides, layout, collapsed, w, h, world_pt, action_kind, button,
+    frame,
+    scrolls,
+    scroll_bars,
+    nested,
+    pointer_state,
+    bg_transform,
+    content_transform,
+    effective_masks,
+    overrides,
+    layout,
+    collapsed,
+    w,
+    h,
+    world_pt,
+    action_kind,
+    button,
     now,
+    lists~,
   )
   if bar_handled {
     return (bar_changed, bar_suppressed)
@@ -1126,7 +1379,7 @@ fn handle_scroll_pointer(
               other.physics.reset(now)
             }
           }
-          clear_pressed_tree(pointer_state, nested)
+          clear_pressed_tree(pointer_state, nested, lists~)
         }
         s.last_x = local_p.x
         s.last_y = local_p.y
@@ -1156,7 +1409,7 @@ fn handle_scroll_pointer(
             if s.is_active_in_frame(frame, layout, collapsed) {
               let prev_x = s.offset_x
               let prev_y = s.offset_y
-              s.start_physics(frame, layout, collapsed)
+              s.start_physics(frame, layout, collapsed, lists~, lists_by_id~)
               if s.offset_x != prev_x || s.offset_y != prev_y {
                 changed = true
               }

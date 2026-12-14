@@ -4,6 +4,8 @@
 priv struct RevealBoardFrame {
   frame : Frame
   scrolls : Array[ScrollState]
+  lists : Array[ComponentListState]
+  lists_by_id : Map[Int32, Int32]
   w : Double
   h : Double
   local_bg : Matrix
@@ -19,13 +21,22 @@ priv struct RevealBoardFrame {
 fn has_any_scrolls(
   scrolls : Array[ScrollState],
   nested : Array[NestedInstance],
+  lists~ : Array[ComponentListState] = [],
 ) -> Bool {
   if !scrolls.is_empty() {
     return true
   }
   for inst in nested {
-    if has_any_scrolls(inst.scrolls, inst.nested) {
+    if has_any_scrolls(inst.scrolls, inst.nested, lists=inst.lists) {
       return true
+    }
+  }
+  for list_state in lists {
+    for row_opt in list_state.rows {
+      if row_opt is Some(row) &&
+        has_any_scrolls(row.inst.scrolls, row.inst.nested, lists=row.inst.lists) {
+        return true
+      }
     }
   }
   false
@@ -48,6 +59,9 @@ fn find_reveal_chain(
   host_id_in_parent : Int32,
   depth : Int32,
   out : Array[RevealBoardFrame],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> Bool {
   if depth > MAX_NESTED_DEPTH + 1 {
     return false
@@ -80,11 +94,16 @@ fn find_reveal_chain(
     media~,
     scroll=scrolls,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   let entry : RevealBoardFrame = {
     frame,
     scrolls,
+    lists,
+    lists_by_id,
     w,
     h,
     local_bg,
@@ -126,8 +145,48 @@ fn find_reveal_chain(
         hid,
         depth + 1,
         out,
+        lists=inst.lists,
+        lists_by_id=inst.lists_by_id,
       ) {
       return true
+    }
+  }
+  for list_state in lists {
+    let hid = list_state.spec.id
+    if is_collapsed(collapsed, hid) ||
+      layout.hidden.contains(hid) ||
+      frame.is_hidden_in_chain(hid) {
+      continue
+    }
+    let (list_world, _) = frame.world_with(hid, local_content, overrides)
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let inst = row.inst
+      let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+        hid, row_idx, inst, list_world, layout,
+      )
+      if find_reveal_chain(
+          inst.focus_scope_id,
+          target_scope_id,
+          inst.frame,
+          inst.board.media,
+          inst.scrolls,
+          inst.scroll_bars,
+          inst.nested,
+          inst.nested_by_id,
+          false,
+          None,
+          child_size,
+          child_transform,
+          hid,
+          depth + 1,
+          out,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
+          parent_is_ltr=row_ltr,
+        ) {
+        return true
+      }
     }
   }
   ignore(out.pop())
@@ -278,6 +337,8 @@ fn scroll_constraint_to_show_bounds(
     eff_y,
     eff_x + delta_x,
     eff_y + delta_y,
+    lists=level.lists,
+    lists_by_id=level.lists_by_id,
   )
   let moved = scroll.scroll_to_position(
     level.frame,
@@ -312,7 +373,7 @@ fn Player::scroll_focus_into_view(
   scope_id : Int32,
   target_id : Int32,
 ) -> Bool {
-  if !has_any_scrolls(self.scrolls, self.nested) {
+  if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
     return false
   }
   let chain : Array[RevealBoardFrame] = []
@@ -332,6 +393,8 @@ fn Player::scroll_focus_into_view(
       -1,
       0,
       chain,
+      lists=self.lists,
+      lists_by_id=self.lists_by_id,
     ) ||
     chain.is_empty() {
     return false
@@ -367,7 +430,8 @@ fn Player::scroll_focus_into_view(
         if prev_comp > 0 && prev_comp < level.frame.objects.length() {
           let prev_kind = level.frame.objects[prev_comp].kind
           let is_direct_scroll_child = is_layout_provider_kind(prev_kind) ||
-            level.frame.participant_of(prev_comp) >= 0
+            level.frame.participant_of(prev_comp) >= 0 ||
+            prev_kind == 559
           if is_direct_scroll_child {
             for s in level.scrolls {
               // ScrollConstraint only constrains direct layout-provider children
@@ -439,7 +503,7 @@ fn Player::process_focus_reveals(self : Player) -> Bool {
   }
   let batch = self.focus.pending_reveals.copy()
   self.focus.pending_reveals.clear()
-  if !has_any_scrolls(self.scrolls, self.nested) {
+  if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
     return false
   }
   let mut moved = false

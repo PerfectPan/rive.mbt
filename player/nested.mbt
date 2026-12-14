@@ -88,11 +88,14 @@ priv struct NestedInstance {
   pointer_state : PointerState
   nested : Array[NestedInstance]
   nested_by_id : Map[Int32, Int32]
+  lists : Array[ComponentListState]
+  lists_by_id : Map[Int32, Int32]
   animations : Array[NestedAnimState]
   scrolls : Array[ScrollState]
   scroll_bars : Array[ScrollBarState]
   text_inputs : Map[Int32, TextInputState]
   mut vm_inst_id : Int32
+  list_row_key : Int32
   applied_once : Set[Int32]
   bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
   mut cumulated_seconds : Double
@@ -460,6 +463,84 @@ fn validate_nesting(
 }
 
 ///|
+/// Shared constructor for both static `NestedArtboard` instances and mounted
+/// `ArtboardComponentList (559)` row instances.
+fn make_nested_instance(
+  spec : NestedSpec,
+  name : String,
+  target_board : Board,
+  children : Array[NestedInstance],
+  children_by_id : Map[Int32, Int32],
+  focus : FocusManager,
+  focus_scope_id : Int32,
+  vm_inst_id~ : Int32 = -1,
+  list_row_key~ : Int32 = -1,
+) -> NestedInstance {
+  let frame : Frame = { ..target_board.frame, pose: {}, text_overrides: {}, }
+  let (lists, lists_by_id) = build_component_list_states(target_board)
+  let animations : Array[NestedAnimState] = []
+  for anim_spec in spec.animations {
+    let runtime = match anim_spec.kind {
+      StateMachine =>
+        match target_board.machines.get(anim_spec.animation_id) {
+          Some(m) if m.unsupported == "" =>
+            Machine({
+              machine: m,
+              cursors: m.layers.map(layer => {
+                Cursor::new(layer, focus~, scope=focus_scope_id)
+              }),
+              values: m.inputs.map(input => input.initial),
+              vm_listener_consumed: Map([]),
+              synced_inputs: Map([]),
+            })
+          _ => Inactive
+        }
+      Simple =>
+        if target_board.clips.get(anim_spec.animation_id) is Some(_) {
+          Simple({
+            clip_index: anim_spec.animation_id,
+            time: 0.0,
+            direction: 1,
+            initialized: false,
+            clock: ClipClock::new(),
+          })
+        } else {
+          Inactive
+        }
+      Remap =>
+        if target_board.clips.get(anim_spec.animation_id) is Some(_) {
+          Remap(anim_spec.animation_id)
+        } else {
+          Inactive
+        }
+    }
+    animations.push({ spec: anim_spec, runtime, })
+  }
+  {
+    spec,
+    name,
+    board: target_board,
+    frame,
+    pointer_state: PointerState::new(),
+    nested: children,
+    nested_by_id: children_by_id,
+    lists,
+    lists_by_id,
+    animations,
+    scrolls: build_scroll_states(target_board),
+    scroll_bars: build_scroll_bar_states(target_board),
+    text_inputs: build_text_input_states(frame),
+    vm_inst_id,
+    list_row_key,
+    applied_once: Set([]),
+    bind_sync: Map([]),
+    cumulated_seconds: 0.0,
+    focus_scope_id,
+    focus,
+  }
+}
+
+///|
 fn build_nested_instances(
   boards : Array[Board],
   host_board : Board,
@@ -483,7 +564,6 @@ fn build_nested_instances(
     guard boards.get(spec.artboard_id) is Some(target_board) else {
       fail("nested artboard reference out of range")
     }
-    let frame : Frame = { ..target_board.frame, pose: {}, text_overrides: {}, }
     let (children, children_by_id) = build_nested_instances(
       boards,
       target_board,
@@ -492,66 +572,18 @@ fn build_nested_instances(
       focus,
       next_scope,
     )
-    // One child artboard instance per NestedArtboard host; nested animations
-    // share this child frame and descendant tree instead of cloning it.
-    let animations : Array[NestedAnimState] = []
-    for anim_spec in spec.animations {
-      let runtime = match anim_spec.kind {
-        StateMachine =>
-          match target_board.machines.get(anim_spec.animation_id) {
-            Some(m) if m.unsupported == "" =>
-              Machine({
-                machine: m,
-                cursors: m.layers.map(layer => {
-                  Cursor::new(layer, focus~, scope=focus_scope_id)
-                }),
-                values: m.inputs.map(input => input.initial),
-                vm_listener_consumed: Map([]),
-                synced_inputs: Map([]),
-              })
-            _ => Inactive
-          }
-        Simple =>
-          if target_board.clips.get(anim_spec.animation_id) is Some(_) {
-            Simple({
-              clip_index: anim_spec.animation_id,
-              time: 0.0,
-              direction: 1,
-              initialized: false,
-              clock: ClipClock::new(),
-            })
-          } else {
-            Inactive
-          }
-        Remap =>
-          if target_board.clips.get(anim_spec.animation_id) is Some(_) {
-            Remap(anim_spec.animation_id)
-          } else {
-            Inactive
-          }
-      }
-      animations.push({ spec: anim_spec, runtime, })
-    }
     let idx = instances.length()
-    instances.push({
-      spec,
-      name: text(host_board.frame.objects[spec.id], 4),
-      board: target_board,
-      frame,
-      pointer_state: PointerState::new(),
-      nested: children,
-      nested_by_id: children_by_id,
-      animations,
-      scrolls: build_scroll_states(target_board),
-      scroll_bars: build_scroll_bar_states(target_board),
-      text_inputs: build_text_input_states(frame),
-      vm_inst_id: -1,
-      applied_once: Set([]),
-      bind_sync: Map([]),
-      cumulated_seconds: 0.0,
-      focus_scope_id,
-      focus,
-    })
+    instances.push(
+      make_nested_instance(
+        spec,
+        text(host_board.frame.objects[spec.id], 4),
+        target_board,
+        children,
+        children_by_id,
+        focus,
+        focus_scope_id,
+      ),
+    )
     by_id[spec.id] = idx
   }
   (instances, by_id)
@@ -725,6 +757,17 @@ fn NestedInstance::effective_vm_context(
   parent_ctx : Array[Int32],
 ) -> Array[Int32] {
   let ctx : Array[Int32] = []
+  if self.list_row_key >= 0 {
+    if self.vm_inst_id >= 0 {
+      ctx.push(self.vm_inst_id)
+    }
+    for cid in parent_ctx {
+      if !ctx.contains(cid) {
+        ctx.push(cid)
+      }
+    }
+    return ctx
+  }
   if !self.spec.data_bind_path.is_empty() {
     if store.resolve_id_path(parent_ctx, self.spec.data_bind_path)
       is Some((iid, pid)) {
@@ -964,7 +1007,11 @@ fn NestedInstance::settle(
     }
     None => 0
   }
-  let my_path = join_source_path(parent_path, nested_path_label(self))
+  let my_path = if self.list_row_key >= 0 {
+    parent_path
+  } else {
+    join_source_path(parent_path, nested_path_label(self))
+  }
   let local_pending : Array[EventRecord] = []
   let mut active_sm : NestedMachineState? = None
   for anim in self.animations {
@@ -1046,6 +1093,25 @@ fn NestedInstance::settle(
       }
     }
   }
+  let (sm_opt, sm_vals) = match active_sm {
+    Some(sm) => (Some(sm.machine), sm.values)
+    None => (None, [])
+  }
+  settle_component_lists(
+    self.board,
+    self.frame,
+    sm_opt,
+    sm_vals,
+    self.nested,
+    self.lists,
+    my_path,
+    own_collapsed,
+    store,
+    child_ctx,
+    queue,
+    local_pending,
+    bubble_out,
+  )
   if queue is Some(q) {
     q.focus.active_scope = prev_scope
   }
@@ -1095,7 +1161,11 @@ fn NestedInstance::advance(
     }
     None => 0
   }
-  let my_path = join_source_path(parent_path, nested_path_label(self))
+  let my_path = if self.list_row_key >= 0 {
+    parent_path
+  } else {
+    join_source_path(parent_path, nested_path_label(self))
+  }
   let local_pending : Array[EventRecord] = []
   let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
   if !quantized_skip {
@@ -1200,6 +1270,29 @@ fn NestedInstance::advance(
         }
       }
     }
+    let (sm_opt, sm_vals) = match active_sm {
+      Some(sm) => (Some(sm.machine), sm.values)
+      None => (None, [])
+    }
+    ignore(
+      advance_component_lists(
+        self.board,
+        self.frame,
+        sm_opt,
+        sm_vals,
+        self.nested,
+        self.lists,
+        my_path,
+        local_dt,
+        has_machine,
+        own_collapsed,
+        store,
+        child_ctx,
+        queue,
+        local_pending,
+        bubble_out,
+      ),
+    )
   }
   if queue is Some(q) {
     q.focus.active_scope = prev_scope
@@ -1269,12 +1362,16 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
   for child in self.nested {
     child.reset()
   }
+  reset_component_lists(self.lists)
 }
 
 ///|
 // Why: a fresh store reuses instance IDs and change counters. Old bindings
 // could read another instance or suppress the first trigger after a rebind.
-fn NestedInstance::release_view_models(self : NestedInstance) -> Unit {
+fn NestedInstance::release_view_models(
+  self : NestedInstance,
+  budget : Ref[Int32],
+) -> Unit {
   self.vm_inst_id = -1
   self.applied_once.clear()
   self.bind_sync.clear()
@@ -1287,8 +1384,9 @@ fn NestedInstance::release_view_models(self : NestedInstance) -> Unit {
     }
   }
   for child in self.nested {
-    child.release_view_models()
+    child.release_view_models(budget)
   }
+  release_component_lists_view_models(self.lists, budget)
 }
 
 ///|
@@ -1419,6 +1517,15 @@ fn NestedInstance::seek(
         child_ctx,
       )
     }
+    seek_component_lists(
+      self.frame,
+      self.lists,
+      local_sec,
+      has_machine,
+      own_collapsed,
+      store,
+      child_ctx,
+    )
   }
   apply_board_bindings(
     self.board,
@@ -1535,6 +1642,7 @@ fn display_nested_host(
   effective_masks : Array[ClipPath],
   overrides : Map[Int32, Matrix],
   layout : LayoutSolution,
+  vm_store : VmStore?,
   out : Array[Draw],
   bones_out : Array[Bone],
   layouts_out : Array[LayoutBox],
@@ -1571,8 +1679,75 @@ fn display_nested_host(
     scroll=inst.scrolls,
     scroll_bars=inst.scroll_bars,
     text_inputs=inst.text_inputs,
+    lists=inst.lists,
+    lists_by_id=inst.lists_by_id,
+    vm_store?,
     layouts_out~,
   )
+}
+
+///|
+fn display_component_list_host(
+  f : Frame,
+  id : Int32,
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+  content_transform : Matrix,
+  board_alpha : Double,
+  effective_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  vm_store : VmStore?,
+  out : Array[Draw],
+  bones_out : Array[Bone],
+  layouts_out : Array[LayoutBox],
+) -> Unit {
+  guard lists_by_id.get(id) is Some(lidx) else { return }
+  let list_state = lists[lidx]
+  if list_state.rows.is_empty() {
+    return
+  }
+  let (list_world, list_alpha) = f.world_with(id, content_transform, overrides)
+  let combined_alpha = board_alpha * list_alpha
+  if combined_alpha <= 0.0 {
+    return
+  }
+  let list_masks = f.ancestor_masks(
+    id, content_transform, effective_masks, overrides,
+  )
+  for row_idx in ordered_list_row_indices(list_state, vm_store) {
+    guard list_state.rows[row_idx] is Some(row) else { continue }
+    let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+      id,
+      row_idx,
+      row.inst,
+      list_world,
+      layout,
+    )
+    display_artboard(
+      row.inst.frame,
+      row.inst.nested,
+      row.inst.nested_by_id,
+      child_transform,
+      combined_alpha,
+      list_masks,
+      false,
+      None,
+      out,
+      bones_out,
+      media=row.inst.board.media,
+      order=row.inst.board.order,
+      size_override?=child_size,
+      scroll=row.inst.scrolls,
+      scroll_bars=row.inst.scroll_bars,
+      text_inputs=row.inst.text_inputs,
+      lists=row.inst.lists,
+      lists_by_id=row.inst.lists_by_id,
+      parent_is_ltr=row_ltr,
+      vm_store?,
+      layouts_out~,
+    )
+  }
 }
 
 ///|
@@ -1593,6 +1768,10 @@ fn display_artboard(
   scroll~ : Array[ScrollState] = [],
   scroll_bars~ : Array[ScrollBarState] = [],
   text_inputs~ : Map[Int32, TextInputState] = Map([]),
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
+  vm_store? : VmStore,
   layouts_out~ : Array[LayoutBox] = [],
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
@@ -1627,6 +1806,9 @@ fn display_artboard(
     media~,
     scroll~,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
   f.collect_bones(
@@ -1773,7 +1955,14 @@ fn display_artboard(
       92 | 451 | 452 => {
         display_nested_host(
           f, id, nested, nested_by_id, content_transform, board_alpha, masks, overrides,
-          layout, out, bones_out, layouts_out,
+          layout, vm_store, out, bones_out, layouts_out,
+        )
+        None
+      }
+      559 => {
+        display_component_list_host(
+          f, id, lists, lists_by_id, content_transform, board_alpha, masks, overrides,
+          layout, vm_store, out, bones_out, layouts_out,
         )
         None
       }

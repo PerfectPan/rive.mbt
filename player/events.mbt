@@ -1653,8 +1653,11 @@ fn dispatch_pointer_artboard(
   scroll_clock~ : Double = 0.0,
   text_inputs~ : Map[Int32, TextInputState] = Map([]),
   hit_text_input_node~ : Ref[Int32] = Ref(-1),
-) -> (Bool, Bool, Array[EventRecord]) {
-  // Returns (any_hit, any_fired, bubble_events_to_parent).
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
+) -> (Bool, Bool, Array[EventRecord], Bool) {
+  // Returns (any_hit, any_fired, bubble_events_to_parent, any_opaque).
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   let (w, h) = match size_override {
@@ -1689,17 +1692,37 @@ fn dispatch_pointer_artboard(
     media=board.media,
     scroll=scrolls,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
-    frame, scrolls, scroll_bars, nested, pointer_state, bg_transform, content_transform,
-    effective_masks, overrides, layout, collapsed, w, h, world_pt, action_kind, button,
+    frame,
+    scrolls,
+    scroll_bars,
+    nested,
+    pointer_state,
+    bg_transform,
+    content_transform,
+    effective_masks,
+    overrides,
+    layout,
+    collapsed,
+    w,
+    h,
+    world_pt,
+    action_kind,
+    button,
     scroll_clock,
+    lists~,
+    lists_by_id~,
   )
   let listener_targets = collect_pointer_targets(machine)
   let hit_targets : Set[Int32] = Set([])
   let mut any_hit = false
   let mut any_fired = scroll_changed
+  let mut any_opaque = false
 
   let drawables = frame.ordered_drawables(board.order)
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
@@ -1725,6 +1748,9 @@ fn dispatch_pointer_artboard(
           path_sizes=layout.path_sizes,
         ) {
         any_hit = true
+        if (frame.int_prop(id, 129, 0) & 8) != 0 {
+          any_opaque = true
+        }
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
       }
     } else if kind == 409 {
@@ -1733,6 +1759,9 @@ fn dispatch_pointer_artboard(
           id, content_transform, masks, overrides, layout, world_pt,
         ) {
         any_hit = true
+        if (frame.int_prop(id, 129, 0) & 8) != 0 {
+          any_opaque = true
+        }
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
       }
     } else if kind == 134 {
@@ -1741,6 +1770,9 @@ fn dispatch_pointer_artboard(
           id, content_transform, masks, overrides, layout, world_pt,
         ) {
         any_hit = true
+        if (frame.int_prop(id, 129, 0) & 8) != 0 {
+          any_opaque = true
+        }
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
         for child in frame.children[id] {
           if frame.objects[child].kind == 135 &&
@@ -1760,6 +1792,9 @@ fn dispatch_pointer_artboard(
           world_pt,
         ) {
         any_hit = true
+        if (frame.int_prop(id, 129, 0) & 8) != 0 {
+          any_opaque = true
+        }
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
       }
     } else if kind == 569 {
@@ -1835,7 +1870,7 @@ fn dispatch_pointer_artboard(
       let child_ctx = inst.effective_vm_context(store, vm_context)
       let prev_scope = queue.focus.active_scope
       queue.focus.active_scope = inst.focus_scope_id
-      let (c_hit, c_fired, c_bubble) = dispatch_pointer_artboard(
+      let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_artboard(
         inst.board,
         inst.frame,
         child_sm,
@@ -1860,6 +1895,8 @@ fn dispatch_pointer_artboard(
         scroll_clock~,
         text_inputs=inst.text_inputs,
         hit_text_input_node~,
+        lists=inst.lists,
+        lists_by_id=inst.lists_by_id,
       )
       queue.focus.active_scope = prev_scope
       if c_hit {
@@ -1868,6 +1905,9 @@ fn dispatch_pointer_artboard(
       }
       if c_fired {
         any_fired = true
+      }
+      if c_opaque {
+        any_opaque = true
       }
       if !c_bubble.is_empty() && machine is Some(m) {
         if notify_event_listeners(
@@ -1886,6 +1926,100 @@ fn dispatch_pointer_artboard(
             bubble_out,
           ) {
           any_fired = true
+        }
+      }
+    } else if kind == 559 {
+      guard lists_by_id.get(id) is Some(lidx) else { continue }
+      let list_state = lists[lidx]
+      if list_state.rows.is_empty() {
+        continue
+      }
+      let (list_world, _) = frame.world_with(id, content_transform, overrides)
+      let list_masks = frame.ancestor_masks(
+        id, content_transform, masks, overrides,
+      )
+      let list_label = if list_state.spec.name != "" {
+        list_state.spec.name
+      } else {
+        "list#" + id.to_string()
+      }
+      let order = ordered_list_row_indices(list_state, Some(store))
+      let mut running_can_hit = true
+      for k = order.length() - 1; k >= 0; k = k - 1 {
+        let row_idx = order[k]
+        guard list_state.rows[row_idx] is Some(row) else { continue }
+        let inst = row.inst
+        let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+          id, row_idx, inst, list_world, layout,
+        )
+        let row_path = join_source_path(
+          source_path,
+          list_label + "[" + row_idx.to_string() + "]",
+        )
+        let mut child_sm : Machine? = None
+        let mut child_vals : Array[Double] = []
+        for anim in inst.animations {
+          if anim.runtime is Machine(sm) {
+            child_sm = Some(sm.machine)
+            child_vals = sm.values
+            break
+          }
+        }
+        let child_ctx = inst.effective_vm_context(store, vm_context)
+        let effective_action = if running_can_hit { action_kind } else { 1 }
+        if !running_can_hit && action_kind == 3 {
+          inst.pointer_state.pressed.remove(button)
+        }
+        let prev_scope = queue.focus.active_scope
+        queue.focus.active_scope = inst.focus_scope_id
+        let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_artboard(
+          inst.board,
+          inst.frame,
+          child_sm,
+          child_vals,
+          inst.pointer_state,
+          inst.nested,
+          inst.nested_by_id,
+          child_transform,
+          list_masks,
+          false,
+          None,
+          row_path,
+          world_pt,
+          effective_action,
+          button,
+          store,
+          child_ctx,
+          queue,
+          size_override?=child_size,
+          scrolls=inst.scrolls,
+          scroll_bars=inst.scroll_bars,
+          scroll_clock~,
+          text_inputs=inst.text_inputs,
+          hit_text_input_node~,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
+          parent_is_ltr=row_ltr,
+        )
+        queue.focus.active_scope = prev_scope
+        if running_can_hit && c_hit {
+          any_hit = true
+          record_hit_ancestors(frame, id, listener_targets, hit_targets)
+        }
+        if c_fired {
+          any_fired = true
+        }
+        if running_can_hit && c_opaque {
+          any_opaque = true
+          running_can_hit = false
+        }
+        if !c_bubble.is_empty() && machine is Some(m) {
+          if notify_event_listeners(
+              board, frame, m, values, nested, source_path, c_bubble, id, store,
+              vm_context, queue, local_pending, bubble_out,
+            ) {
+            any_fired = true
+          }
         }
       }
     }
@@ -2146,7 +2280,7 @@ fn dispatch_pointer_artboard(
       any_fired = true
     }
   }
-  (any_hit, any_fired, bubble_out)
+  (any_hit, any_fired, bubble_out, any_opaque)
 }
 
 ///|

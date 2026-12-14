@@ -42,6 +42,8 @@ import {
     text_tray: load("text_input_tray.riv"),
     scroll_view: load("layout/layout_scroll_vertical.riv"),
     list_changes: load("transition_self_comparator_test.riv"),
+    row_focus: load("focus_traversal_test.riv"),
+    row_click: load("component_list_row_click.riv"),
     listener_values: load("listener_input_values.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),

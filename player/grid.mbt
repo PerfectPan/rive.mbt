@@ -21,6 +21,8 @@ fn measure_grid_item_min_content(
   media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Double {
   if depth > 32 {
     return 0.0
@@ -44,6 +46,8 @@ fn measure_grid_item_min_content(
       sol,
       depth + 1,
       probing=true,
+      lists~,
+      lists_by_id~,
     )
     return (if is_col { bw } else { bh }) + mar
   }
@@ -65,9 +69,17 @@ fn measure_grid_item_min_content(
   if st.layout_type == 0 && wraps && is_col == is_flex_row {
     return explicit_min + mar
   }
-  let child_ids : Array[Int32] = []
-  collect_layout_children(f, spec.id, collapsed, child_ids)
-  if child_ids.is_empty() {
+  let child_items : Array[LayoutChildItem] = []
+  collect_layout_child_items(
+    f,
+    spec.id,
+    collapsed,
+    lists,
+    lists_by_id,
+    false,
+    child_items,
+  )
+  if child_items.is_empty() {
     return explicit_min + mar
   }
   let pad = if is_col {
@@ -89,10 +101,10 @@ fn measure_grid_item_min_content(
   let is_main = st.layout_type == 0 && is_col == is_flex_row
   let mut acc = 0.0
   let mut count = 0
-  for cid in child_ids {
+  for item in child_items {
     let cspec = read_child_spec(
       f,
-      cid,
+      item,
       avail_w,
       avail_h,
       spec.is_ltr,
@@ -114,6 +126,8 @@ fn measure_grid_item_min_content(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
     if is_main {
       if count > 0 {
@@ -144,6 +158,8 @@ fn resolve_grid_axis_tracks(
   media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Array[Double] {
   let n = defs.length()
   let base : Array[Double] = Array::make(n, 0.0)
@@ -206,6 +222,8 @@ fn resolve_grid_axis_tracks(
         media,
         sol,
         depth + 1,
+        lists~,
+        lists_by_id~,
       )
       // Why: CSS Grid §11.5 clamps an auto-sized item's content-based minimum
       // by a finite fixed track growth limit (e.g. minmax(auto, 100px)) unless
@@ -256,6 +274,8 @@ fn resolve_grid_axis_tracks(
         sol,
         depth + 1,
         probing=true,
+        lists~,
+        lists_by_id~,
       )
       let sz = if is_col {
         bw + item.spec.mar_l + item.spec.mar_r
@@ -299,6 +319,8 @@ fn resolve_grid_axis_tracks(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
     let extra = mc - span_base
     if extra > 0.0 {
@@ -467,6 +489,8 @@ fn solve_grid_container(
   media : Media,
   sol : LayoutSolution,
   depth : Int32,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
   if flow_specs.is_empty() {
     return
@@ -477,7 +501,11 @@ fn solve_grid_container(
   let placements : Array[GridPlacement] = Array::makei(flow_specs.length(), fn(
     i,
   ) {
-    read_grid_placement(f, flow_specs[i].id, exp_cols, exp_rows)
+    if flow_specs[i].list_row_idx >= 0 {
+      { col: None, row: None, col_span: 1, row_span: 1, }
+    } else {
+      read_grid_placement(f, flow_specs[i].id, exp_cols, exp_rows)
+    }
   })
   let (placed, min_col, max_col, min_row, max_row) = place_grid_items(
     flow_specs, placements, exp_cols, exp_rows,
@@ -510,12 +538,40 @@ fn solve_grid_container(
   })
 
   let col_sizes = resolve_grid_axis_tracks(
-    f, col_defs, inner_w, gap_h, true, placed, inner_w, inner_h, nested, nested_by_id,
-    collapsed, media, sol, depth,
+    f,
+    col_defs,
+    inner_w,
+    gap_h,
+    true,
+    placed,
+    inner_w,
+    inner_h,
+    nested,
+    nested_by_id,
+    collapsed,
+    media,
+    sol,
+    depth,
+    lists~,
+    lists_by_id~,
   )
   let row_sizes = resolve_grid_axis_tracks(
-    f, row_defs, inner_h, gap_v, false, placed, inner_w, inner_h, nested, nested_by_id,
-    collapsed, media, sol, depth,
+    f,
+    row_defs,
+    inner_h,
+    gap_v,
+    false,
+    placed,
+    inner_w,
+    inner_h,
+    nested,
+    nested_by_id,
+    collapsed,
+    media,
+    sol,
+    depth,
+    lists~,
+    lists_by_id~,
   )
 
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
@@ -602,6 +658,8 @@ fn solve_grid_container(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
     let fill_w = spec.w_scale == 1 && !auto_inline_start && !auto_inline_end
     let fill_h = spec.h_scale == 1 && !auto_t && !auto_b
@@ -705,6 +763,8 @@ fn solve_grid_container(
       media,
       sol,
       depth + 1,
+      lists~,
+      lists_by_id~,
     )
   }
 }

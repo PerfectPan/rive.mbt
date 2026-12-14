@@ -178,6 +178,67 @@ fn fire_focus_listeners_on_machine(
 }
 
 ///|
+fn dispatch_instance_focus_event(
+  inst : NestedInstance,
+  my_path : String,
+  parent_ctx : Array[Int32],
+  scope_id : Int32,
+  target_id : Int32,
+  is_focus : Bool,
+  by_traversal : Bool,
+  store : VmStore,
+  queue : EventQueue,
+) -> (Bool, Bool) {
+  let child_ctx = inst.effective_vm_context(store, parent_ctx)
+  if inst.focus_scope_id == scope_id {
+    let prev_scope = queue.focus.active_scope
+    queue.focus.active_scope = scope_id
+    let mut any_fired = false
+    if inst.text_inputs.get(target_id) is Some(st) {
+      if is_focus {
+        st.on_focus(inst.frame, target_id, by_traversal)
+      } else {
+        st.on_blur()
+      }
+    }
+    for anim in inst.animations {
+      if anim.runtime is Machine(sm) {
+        let (fired, _) = fire_focus_listeners_on_machine(
+          inst.board,
+          inst.frame,
+          sm.machine,
+          sm.values,
+          inst.nested,
+          my_path,
+          target_id,
+          is_focus,
+          store,
+          child_ctx,
+          queue,
+        )
+        if fired {
+          any_fired = true
+        }
+      }
+    }
+    queue.focus.active_scope = prev_scope
+    return (true, any_fired)
+  }
+  dispatch_nested_focus_event(
+    inst.nested,
+    my_path,
+    child_ctx,
+    scope_id,
+    target_id,
+    is_focus,
+    by_traversal,
+    store,
+    queue,
+    lists=inst.lists,
+  )
+}
+
+///|
 fn dispatch_nested_focus_event(
   nested : Array[NestedInstance],
   parent_path : String,
@@ -188,57 +249,36 @@ fn dispatch_nested_focus_event(
   by_traversal : Bool,
   store : VmStore,
   queue : EventQueue,
+  lists~ : Array[ComponentListState] = [],
 ) -> (Bool, Bool) {
   for inst in nested {
     let my_path = join_source_path(parent_path, nested_path_label(inst))
-    let child_ctx = inst.effective_vm_context(store, parent_ctx)
-    if inst.focus_scope_id == scope_id {
-      let prev_scope = queue.focus.active_scope
-      queue.focus.active_scope = scope_id
-      let mut any_fired = false
-      if inst.text_inputs.get(target_id) is Some(st) {
-        if is_focus {
-          st.on_focus(inst.frame, target_id, by_traversal)
-        } else {
-          st.on_blur()
-        }
-      }
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) {
-          let (fired, _) = fire_focus_listeners_on_machine(
-            inst.board,
-            inst.frame,
-            sm.machine,
-            sm.values,
-            inst.nested,
-            my_path,
-            target_id,
-            is_focus,
-            store,
-            child_ctx,
-            queue,
-          )
-          if fired {
-            any_fired = true
-          }
-        }
-      }
-      queue.focus.active_scope = prev_scope
-      return (true, any_fired)
-    }
-    let (found, fired) = dispatch_nested_focus_event(
-      inst.nested,
-      my_path,
-      child_ctx,
-      scope_id,
-      target_id,
-      is_focus,
-      by_traversal,
-      store,
+    let (found, fired) = dispatch_instance_focus_event(
+      inst, my_path, parent_ctx, scope_id, target_id, is_focus, by_traversal, store,
       queue,
     )
     if found {
       return (true, fired)
+    }
+  }
+  for list_state in lists {
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let my_path = list_row_source_path(parent_path, list_state, row_idx)
+      let (found, fired) = dispatch_instance_focus_event(
+        row.inst,
+        my_path,
+        parent_ctx,
+        scope_id,
+        target_id,
+        is_focus,
+        by_traversal,
+        store,
+        queue,
+      )
+      if found {
+        return (true, fired)
+      }
     }
   }
   (false, false)
@@ -295,6 +335,7 @@ fn Player::process_focus_events(self : Player) -> Bool {
         ev.by_traversal,
         self.vm_store,
         self.events,
+        lists=self.lists,
       )
       if fired {
         any_fired = true
@@ -408,6 +449,106 @@ fn fire_keyboard_listeners_on_machine(
 }
 
 ///|
+fn dispatch_instance_key_listeners(
+  inst : NestedInstance,
+  my_path : String,
+  parent_ctx : Array[Int32],
+  scope_id : Int32,
+  target_id : Int32,
+  phase : Int32,
+  key : Int32,
+  modifiers : Int32,
+  is_down : Bool,
+  repeat : Bool,
+  system_modifier : Int32,
+  store : VmStore,
+  queue : EventQueue,
+) -> (Bool, Bool, Bool) {
+  let child_ctx = inst.effective_vm_context(store, parent_ctx)
+  if inst.focus_scope_id == scope_id {
+    let prev_scope = queue.focus.active_scope
+    queue.focus.active_scope = scope_id
+    let mut any_claimed = false
+    let mut any_ran = false
+    // Mirrors FocusData::keyInput: a TextInput's own editing runs once per
+    // key ahead of its listeners, only when at least one keyboard listener
+    // opted it in.
+    if phase == 0 &&
+      target_id >= 0 &&
+      target_id < inst.frame.objects.length() &&
+      inst.frame.objects[target_id].kind == 569 {
+      let mut opted_in = false
+      for anim in inst.animations {
+        if anim.runtime is Machine(sm) &&
+          machine_has_any_keyboard_listener(sm.machine, target_id) {
+          opted_in = true
+          break
+        }
+      }
+      if opted_in && inst.text_inputs.get(target_id) is Some(st) {
+        if st.handle_key(
+            inst.frame,
+            target_id,
+            key,
+            modifiers,
+            is_down,
+            st.wrap_width,
+            system_modifier~,
+          ) {
+          any_claimed = true
+          any_ran = true
+        }
+      }
+    }
+    for anim in inst.animations {
+      if anim.runtime is Machine(sm) {
+        let (claimed, ran) = fire_keyboard_listeners_on_machine(
+          inst.board,
+          inst.frame,
+          sm.machine,
+          sm.values,
+          inst.nested,
+          my_path,
+          target_id,
+          phase,
+          key,
+          modifiers,
+          is_down,
+          repeat,
+          store,
+          child_ctx,
+          queue,
+        )
+        if claimed {
+          any_claimed = true
+        }
+        if ran {
+          any_ran = true
+        }
+      }
+    }
+    queue.focus.active_scope = prev_scope
+    return (true, any_claimed, any_ran)
+  }
+  dispatch_nested_key_listeners(
+    inst.nested,
+    my_path,
+    child_ctx,
+    scope_id,
+    target_id,
+    phase,
+    key,
+    modifiers,
+    is_down,
+    repeat,
+    system_modifier,
+    store,
+    queue,
+    lists=inst.lists,
+  )
+}
+
+///|
 fn dispatch_nested_key_listeners(
   nested : Array[NestedInstance],
   parent_path : String,
@@ -422,92 +563,40 @@ fn dispatch_nested_key_listeners(
   system_modifier : Int32,
   store : VmStore,
   queue : EventQueue,
+  lists~ : Array[ComponentListState] = [],
 ) -> (Bool, Bool, Bool) {
   for inst in nested {
     let my_path = join_source_path(parent_path, nested_path_label(inst))
-    let child_ctx = inst.effective_vm_context(store, parent_ctx)
-    if inst.focus_scope_id == scope_id {
-      let prev_scope = queue.focus.active_scope
-      queue.focus.active_scope = scope_id
-      let mut any_claimed = false
-      let mut any_ran = false
-      // Mirrors FocusData::keyInput: a TextInput's own editing runs once per
-      // key ahead of its listeners, only when at least one keyboard listener
-      // opted it in.
-      if phase == 0 &&
-        target_id >= 0 &&
-        target_id < inst.frame.objects.length() &&
-        inst.frame.objects[target_id].kind == 569 {
-        let mut opted_in = false
-        for anim in inst.animations {
-          if anim.runtime is Machine(sm) &&
-            machine_has_any_keyboard_listener(sm.machine, target_id) {
-            opted_in = true
-            break
-          }
-        }
-        if opted_in && inst.text_inputs.get(target_id) is Some(st) {
-          if st.handle_key(
-              inst.frame,
-              target_id,
-              key,
-              modifiers,
-              is_down,
-              st.wrap_width,
-              system_modifier~,
-            ) {
-            any_claimed = true
-            any_ran = true
-          }
-        }
-      }
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) {
-          let (claimed, ran) = fire_keyboard_listeners_on_machine(
-            inst.board,
-            inst.frame,
-            sm.machine,
-            sm.values,
-            inst.nested,
-            my_path,
-            target_id,
-            phase,
-            key,
-            modifiers,
-            is_down,
-            repeat,
-            store,
-            child_ctx,
-            queue,
-          )
-          if claimed {
-            any_claimed = true
-          }
-          if ran {
-            any_ran = true
-          }
-        }
-      }
-      queue.focus.active_scope = prev_scope
-      return (true, any_claimed, any_ran)
-    }
-    let (found, claimed, ran) = dispatch_nested_key_listeners(
-      inst.nested,
-      my_path,
-      child_ctx,
-      scope_id,
-      target_id,
-      phase,
-      key,
-      modifiers,
-      is_down,
-      repeat,
-      system_modifier,
-      store,
-      queue,
+    let (found, claimed, ran) = dispatch_instance_key_listeners(
+      inst, my_path, parent_ctx, scope_id, target_id, phase, key, modifiers, is_down,
+      repeat, system_modifier, store, queue,
     )
     if found {
       return (true, claimed, ran)
+    }
+  }
+  for list_state in lists {
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let my_path = list_row_source_path(parent_path, list_state, row_idx)
+      let (found, claimed, ran) = dispatch_instance_key_listeners(
+        row.inst,
+        my_path,
+        parent_ctx,
+        scope_id,
+        target_id,
+        phase,
+        key,
+        modifiers,
+        is_down,
+        repeat,
+        system_modifier,
+        store,
+        queue,
+      )
+      if found {
+        return (true, claimed, ran)
+      }
     }
   }
   (false, false, false)
@@ -590,6 +679,7 @@ fn Player::dispatch_node_key(
       system_modifier,
       self.vm_store,
       self.events,
+      lists=self.lists,
     )
     (claimed, ran)
   }
@@ -737,6 +827,7 @@ pub fn Player::key_input(
       self.focus.record_captured_press(key, claimed_by)
       if any_ran ||
         !self.focus.pending.is_empty() ||
+        !self.focus.pending_reveals.is_empty() ||
         !self.focus.queued_events.is_empty() {
         self.tick(0.0)
       }
@@ -753,6 +844,7 @@ pub fn Player::key_input(
     if cap_ran ||
       any_ran ||
       !self.focus.pending.is_empty() ||
+      !self.focus.pending_reveals.is_empty() ||
       !self.focus.queued_events.is_empty() {
       self.tick(0.0)
     }
@@ -767,6 +859,7 @@ pub fn Player::key_input(
     if claimed_by >= 0 {
       if any_ran ||
         !self.focus.pending.is_empty() ||
+        !self.focus.pending_reveals.is_empty() ||
         !self.focus.queued_events.is_empty() {
         self.tick(0.0)
       }
@@ -785,6 +878,7 @@ pub fn Player::key_input(
     if claimed {
       if any_ran ||
         !self.focus.pending.is_empty() ||
+        !self.focus.pending_reveals.is_empty() ||
         !self.focus.queued_events.is_empty() {
         self.tick(0.0)
       }

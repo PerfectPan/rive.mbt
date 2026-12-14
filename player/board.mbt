@@ -66,6 +66,7 @@ priv struct Board {
   callbacks : Array[Array[@rive.CallbackTrack]]
   machines : Array[Machine]
   nested : Array[NestedSpec]
+  lists : Array[ComponentListSpec]
   events : Map[Int32, EventSpec]
   media : Media
   order : DrawOrderPlan
@@ -233,9 +234,19 @@ fn board_from(
           (flags & 16) == 0 {
           bindings.push({ target, property, flags, converter_id, source_path, })
           if converter_id >= 0 {
-            match vm_catalog.converters.get(converter_id) {
-              Some(c) if is_supported_converter_kind(c.kind) => ()
-              _ => warnings.insert("DataConverter")
+            let is_list_source_bind = objects.get(target) is Some(t) &&
+              t.kind == 559 &&
+              property == 800
+            let conv_ok = if is_list_source_bind {
+              is_supported_list_converter(vm_catalog, converter_id, 0)
+            } else {
+              match vm_catalog.converters.get(converter_id) {
+                Some(c) if is_supported_converter_kind(c.kind) => true
+                _ => false
+              }
+            }
+            if !conv_ok {
+              warnings.insert("DataConverter")
             }
           }
         } else {
@@ -351,6 +362,8 @@ fn board_from(
         // The constraints stay in the component slots so parent and target
         // references resolve. extract_scroll / extract_scroll_bars own their warnings.
         521 | 522 => ()
+        // extract_component_lists owns 559 / 648 validation and warnings.
+        559 | 648 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(
@@ -508,6 +521,9 @@ fn board_from(
   let meshes = mesh_plans(frame, assets, warnings)
   let order = build_draw_order(objects, children, warnings)
   let nested = extract_nested(objects, children, nested_paths, warnings)
+  let lists = extract_component_lists(
+    objects, children, bindings, vm_catalog, warnings,
+  )
   let (events, event_infos) = extract_events(objects, children)
   let (texts, text_styles, text_runs) = collect_text_runs(objects)
   let view_model_id = int_field(objects[0], 583, -1)
@@ -546,6 +562,7 @@ fn board_from(
     callbacks,
     machines,
     nested,
+    lists,
     events,
     bindings,
     view_model_id,

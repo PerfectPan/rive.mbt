@@ -119,6 +119,8 @@ priv struct SemanticGeometry {
   layout : LayoutSolution
   nested : Array[NestedInstance]
   nested_by_id : Map[Int32, Int32]
+  lists : Array[ComponentListState]
+  lists_by_id : Map[Int32, Int32]
   measured : Array[Bool]
   own_cache : Array[SemanticBounds]
   merged : Array[Bool]
@@ -137,6 +139,9 @@ fn SemanticGeometry::new(
   is_root : Bool,
   origin_override : (Double, Double)?,
   size_override : (Double, Double)?,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> SemanticGeometry {
   let (w, h) = match size_override {
     Some(sz) => sz
@@ -166,6 +171,9 @@ fn SemanticGeometry::new(
     media=board.media,
     scroll=scrolls,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let n = frame.objects.length()
   {
@@ -180,6 +188,8 @@ fn SemanticGeometry::new(
     layout,
     nested,
     nested_by_id,
+    lists,
+    lists_by_id,
     measured: Array::make(n, false),
     own_cache: Array::makei(n, fn(_) { empty_semantic_bounds() }),
     merged: Array::make(n, false),
@@ -371,6 +381,50 @@ fn SemanticGeometry::measure(
             cw,
             ch,
           )
+        }
+        None => empty_semantic_bounds()
+      }
+    559 =>
+      match self.lists_by_id.get(id) {
+        Some(lidx) => {
+          let list_state = self.lists[lidx]
+          let (list_world, _) = f.world_with(
+            id,
+            self.content_transform,
+            self.overrides,
+          )
+          let acc = PointBounds::new()
+          for row_idx, row_opt in list_state.rows {
+            guard row_opt is Some(row) else { continue }
+            let inst = row.inst
+            let (child_transform, child_size, _) = resolve_list_row_transform(
+              id,
+              row_idx,
+              inst,
+              list_world,
+              self.layout,
+            )
+            let (cw, ch) = match child_size {
+              Some(sz) => sz
+              None => (inst.frame.num(0, 7, 0.0), inst.frame.num(0, 8, 0.0))
+            }
+            let ox = inst.frame.num(0, 11, 0.0)
+            let oy = inst.frame.num(0, 12, 0.0)
+            acc.expand(
+              mapped_rect(
+                child_transform.concat({
+                  ..identity(),
+                  x: -ox * cw,
+                  y: -oy * ch,
+                }),
+                0.0,
+                0.0,
+                cw,
+                ch,
+              ),
+            )
+          }
+          acc.done()
         }
         None => empty_semantic_bounds()
       }

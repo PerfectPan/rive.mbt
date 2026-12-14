@@ -189,6 +189,8 @@ fn build_focus_tree_visit(
   nested_by_id : Map[Int32, Int32],
   comp_id : Int32,
   parent_focus : Int32,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
   if comp_id < 0 || comp_id >= frame.objects.length() {
     return
@@ -212,7 +214,35 @@ fn build_focus_tree_visit(
         inst.nested_by_id,
         0,
         parent_focus,
+        lists=inst.lists,
+        lists_by_id=inst.lists_by_id,
       )
+    }
+  } else if kind == 559 {
+    if lists_by_id.get(comp_id) is Some(lidx) {
+      let list_state = lists[lidx]
+      for row_opt in list_state.rows {
+        guard row_opt is Some(row) else { continue }
+        let inst = row.inst
+        let child_machines : Array[Machine] = []
+        for anim in inst.animations {
+          if anim.runtime is Machine(sm) {
+            child_machines.push(sm.machine)
+          }
+        }
+        build_focus_tree_visit(
+          fm,
+          inst.focus_scope_id,
+          inst.frame,
+          child_machines,
+          inst.nested,
+          inst.nested_by_id,
+          0,
+          parent_focus,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
+        )
+      }
     }
   }
   let mut direct_fd = -1
@@ -240,8 +270,125 @@ fn build_focus_tree_visit(
       continue
     }
     build_focus_tree_visit(
-      fm, scope_id, frame, machines, nested, nested_by_id, ch, recurse_parent,
+      fm,
+      scope_id,
+      frame,
+      machines,
+      nested,
+      nested_by_id,
+      ch,
+      recurse_parent,
+      lists~,
+      lists_by_id~,
     )
+  }
+}
+
+///|
+/// Rebuild the player's focus tree after dynamic list row additions, removals,
+/// or reorders while preserving primary focus, captured key presses, and
+/// pending focus requests for surviving `(scope_id, target_id)` nodes.
+fn Player::rebuild_focus_tree(self : Player) -> Unit {
+  let fm = self.focus
+  let old_primary_key : (Int32, Int32)? = if fm.primary >= 0 &&
+    fm.primary < fm.nodes.length() {
+    let n = fm.nodes[fm.primary]
+    Some((n.scope_id, n.target_id))
+  } else {
+    None
+  }
+  let old_focused_chain : Array[(Int32, Int32)] = []
+  let mut cur = fm.primary
+  while cur >= 0 && cur < fm.nodes.length() {
+    let n = fm.nodes[cur]
+    if n.has_focus {
+      old_focused_chain.push((n.scope_id, n.target_id))
+    }
+    cur = n.parent
+  }
+  let old_captured : Array[(Int32, Int32, Int32)] = []
+  for entry in fm.captured_presses {
+    if entry.claimed_node >= 0 && entry.claimed_node < fm.nodes.length() {
+      let n = fm.nodes[entry.claimed_node]
+      old_captured.push((entry.key, n.scope_id, n.target_id))
+    }
+  }
+  let old_pending : Array[(PendingFocusKind, (Int32, Int32)?)] = []
+  for req in fm.pending {
+    match req {
+      FocusTarget(nid) if nid >= 0 && nid < fm.nodes.length() => {
+        let n = fm.nodes[nid]
+        old_pending.push((req, Some((n.scope_id, n.target_id))))
+      }
+      _ => old_pending.push((req, None))
+    }
+  }
+
+  fm.nodes.clear()
+  fm.roots.clear()
+  fm.node_by_target.clear()
+  fm.primary = -1
+  fm.captured_presses.clear()
+  fm.pending.clear()
+
+  let root_machines : Array[Machine] = match self.machine {
+    Some(m) => [m]
+    None => []
+  }
+  build_focus_tree_visit(
+    fm,
+    0,
+    self.frame,
+    root_machines,
+    self.nested,
+    self.nested_by_id,
+    0,
+    -1,
+    lists=self.lists,
+    lists_by_id=self.lists_by_id,
+  )
+
+  for cap in old_captured {
+    if fm.node_by_target.get((cap.1, cap.2)) is Some(nid) {
+      fm.captured_presses.push({ key: cap.0, claimed_node: nid, })
+    }
+  }
+  for item in old_pending {
+    match item {
+      (FocusTarget(_), Some(key)) =>
+        if fm.node_by_target.get(key) is Some(nid) {
+          fm.pending.push(FocusTarget(nid))
+        }
+      (ClearFocus, _) => fm.pending.push(ClearFocus)
+      (Traverse(kind), _) => fm.pending.push(Traverse(kind))
+      _ => ()
+    }
+  }
+
+  let new_focused_set : Set[(Int32, Int32)] = Set([])
+  if old_primary_key is Some(pk) {
+    if fm.node_by_target.get(pk) is Some(new_nid) {
+      fm.primary = new_nid
+      let mut anc = new_nid
+      while anc >= 0 {
+        let n = fm.nodes[anc]
+        n.has_focus = true
+        new_focused_set.insert((n.scope_id, n.target_id))
+        anc = n.parent
+      }
+    }
+  }
+  // Blur any previously focused node that survived in the tree but is no longer
+  // on the primary focus chain (e.g. a focused list row was removed).
+  for old_key in old_focused_chain {
+    if !new_focused_set.contains(old_key) && fm.node_by_target.contains(old_key) {
+      fm.queued_events.push({
+        scope_id: old_key.0,
+        target_id: old_key.1,
+        is_focus: false,
+        by_traversal: false,
+      })
+    }
   }
 }
 
@@ -473,6 +620,9 @@ fn sync_focus_artboard(
   origin_override : (Double, Double)?,
   size_override? : (Double, Double),
   text_inputs~ : Map[Int32, TextInputState] = Map([]),
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_is_ltr~ : Bool = true,
 ) -> Unit {
   let board_alpha = parent_alpha * frame.num(0, 18, 1.0).clamp(min=0.0, max=1.0)
   let (w, h) = match size_override {
@@ -503,6 +653,9 @@ fn sync_focus_artboard(
     media~,
     scroll=scrolls,
     scroll_bars~,
+    lists~,
+    lists_by_id~,
+    parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   for tid, st in text_inputs {
@@ -613,7 +766,49 @@ fn sync_focus_artboard(
       child_origin,
       size_override?=child_size,
       text_inputs=inst.text_inputs,
+      lists=inst.lists,
+      lists_by_id=inst.lists_by_id,
     )
+  }
+  for list_state in lists {
+    let hid = list_state.spec.id
+    let (list_world, list_alpha) = frame.world_with(
+      hid, content_transform, overrides,
+    )
+    let combined_alpha = board_alpha * list_alpha
+    let child_eligible = parent_eligible &&
+      combined_alpha > 0.0 &&
+      !is_collapsed(collapsed, hid) &&
+      !layout.hidden.contains(hid) &&
+      !is_layout_display_none_in_chain(frame, hid) &&
+      !frame.is_hidden_in_chain(hid)
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let inst = row.inst
+      let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+        hid, row_idx, inst, list_world, layout,
+      )
+      sync_focus_artboard(
+        fm,
+        inst.focus_scope_id,
+        inst.frame,
+        inst.board.media,
+        inst.scrolls,
+        inst.scroll_bars,
+        inst.nested,
+        inst.nested_by_id,
+        child_transform,
+        combined_alpha,
+        child_eligible,
+        false,
+        None,
+        size_override?=child_size,
+        text_inputs=inst.text_inputs,
+        lists=inst.lists,
+        lists_by_id=inst.lists_by_id,
+        parent_is_ltr=row_ltr,
+      )
+    }
   }
 }
 
@@ -637,5 +832,7 @@ fn Player::sync_focus_state(self : Player) -> Unit {
     true,
     None,
     text_inputs=self.text_inputs,
+    lists=self.lists,
+    lists_by_id=self.lists_by_id,
   )
 }

@@ -81,6 +81,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
+[行画板用例](../../test/upstream/rows.mjs)检查行布局、默认状态机、画板映射、重排、重绑及按下与抬起之间的行替换。要区分模型和行的身份，可以让两行指向同一个模型，只悬停其中一行再交换位置。另用[行输入测试](../../test/list-input.test.mjs)检查滚动、重排和替换后的焦点、手柄与文字路由。
+
 [手柄用例](../../test/upstream/gamepad.mjs)向官方 Web 运行时和本实现提交同一批有效记录，比较设备状态与转换后的绑定值。错误批次只验证本实现的整批拒绝行为。上游解析器可能已经投递损坏记录之前的事件。测试使用合成的协议字节，无需连接实体手柄。
 
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。

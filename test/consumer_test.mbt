@@ -198,3 +198,36 @@ test "editing keeps scalar boundaries and separates host shortcuts from modifier
   assert_eq(next.text, "替换")
   assert_eq(other.text, "")
 }
+
+///|
+test "focus moves with a row and disappears when that row is removed" {
+  let p = @player.load(@hex.decode(row_focus)).play(machine=0)
+  for y in [20.0, 135.0, 250.0, 365.0] {
+    assert_true(p.focus_next())
+    assert_eq(p.focus_bounds(), [20.0, y, 480.0, y + 115.0])
+  }
+  assert_true(p.vm_list_swap("layoutChildren", 0, 2))
+  p.advance(0.0)
+  assert_eq(p.focus_bounds(), [20.0, 135.0, 480.0, 250.0])
+  assert_true(p.vm_list_remove("layoutChildren", 0))
+  p.advance(0.0)
+  assert_false(p.has_focus())
+}
+
+///|
+test "a replacement at the same index cannot receive the previous press" {
+  let p = @player.load(@hex.decode(row_click)).play(machine=0)
+  ignore(p.pointer_down(100.0, 20.0))
+  assert_true(p.vm_list_remove("rows", 0))
+  assert_true(p.vm_list_insert("rows", 0, "Row"))
+  p.advance(0.016)
+  ignore(p.pointer_up(100.0, 20.0))
+  p.advance(0.016)
+  guard p.vm_get("rows/0/clicked") is Some(before) else { fail("missing new row") }
+  assert_false(before.boolean)
+  ignore(p.pointer_down(100.0, 20.0))
+  ignore(p.pointer_up(100.0, 20.0))
+  p.advance(0.016)
+  guard p.vm_get("rows/0/clicked") is Some(after) else { fail("missing row") }
+  assert_true(after.boolean)
+}

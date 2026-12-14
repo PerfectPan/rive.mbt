@@ -30,6 +30,7 @@ fn is_drawable_kind(kind : Int32) -> Bool {
   kind == 451 ||
   kind == 452 ||
   kind == 513 ||
+  kind == 559 ||
   kind == 569
 }
 

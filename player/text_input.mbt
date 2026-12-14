@@ -44,21 +44,39 @@ fn machine_has_any_keyboard_listener(
 }
 
 ///|
+fn find_instance_is_text_input(
+  inst : NestedInstance,
+  scope_id : Int32,
+  target_id : Int32,
+) -> Bool? {
+  if inst.focus_scope_id == scope_id {
+    let ok = target_id >= 0 &&
+      target_id < inst.frame.objects.length() &&
+      inst.frame.objects[target_id].kind == 569
+    return Some(ok)
+  }
+  find_nested_is_text_input(inst.nested, scope_id, target_id, lists=inst.lists)
+}
+
+///|
 fn find_nested_is_text_input(
   nested : Array[NestedInstance],
   scope_id : Int32,
   target_id : Int32,
+  lists~ : Array[ComponentListState] = [],
 ) -> Bool? {
   for inst in nested {
-    if inst.focus_scope_id == scope_id {
-      let ok = target_id >= 0 &&
-        target_id < inst.frame.objects.length() &&
-        inst.frame.objects[target_id].kind == 569
-      return Some(ok)
-    }
-    if find_nested_is_text_input(inst.nested, scope_id, target_id)
-      is Some(found) {
+    if find_instance_is_text_input(inst, scope_id, target_id) is Some(found) {
       return Some(found)
+    }
+  }
+  for list_state in lists {
+    for row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      if find_instance_is_text_input(row.inst, scope_id, target_id)
+        is Some(found) {
+        return Some(found)
+      }
     }
   }
   None
@@ -72,9 +90,12 @@ fn Player::is_focus_node_text_input(self : Player, node_id : Int32) -> Bool {
     node.target_id < self.frame.objects.length() &&
     self.frame.objects[node.target_id].kind == 569
   } else {
-    find_nested_is_text_input(self.nested, node.scope_id, node.target_id).unwrap_or(
-      false,
-    )
+    find_nested_is_text_input(
+      self.nested,
+      node.scope_id,
+      node.target_id,
+      lists=self.lists,
+    ).unwrap_or(false)
   }
 }
 
@@ -144,6 +165,86 @@ fn fire_text_listeners_on_machine(
 }
 
 ///|
+fn dispatch_instance_text_listeners(
+  inst : NestedInstance,
+  my_path : String,
+  parent_ctx : Array[Int32],
+  scope_id : Int32,
+  target_id : Int32,
+  phase : Int32,
+  text : String,
+  store : VmStore,
+  queue : EventQueue,
+) -> (Bool, Bool, Bool) {
+  let child_ctx = inst.effective_vm_context(store, parent_ctx)
+  if inst.focus_scope_id == scope_id {
+    let prev_scope = queue.focus.active_scope
+    queue.focus.active_scope = scope_id
+    let mut any_claimed = false
+    let mut any_ran = false
+    // Mirrors FocusData::textInput: a TextInput's own insert runs once ahead
+    // of its listeners, only when at least one text listener opted it in.
+    if phase == 0 &&
+      target_id >= 0 &&
+      target_id < inst.frame.objects.length() &&
+      inst.frame.objects[target_id].kind == 569 {
+      let mut opted_in = false
+      for anim in inst.animations {
+        if anim.runtime is Machine(sm) &&
+          machine_has_any_text_listener(sm.machine, target_id) {
+          opted_in = true
+          break
+        }
+      }
+      if opted_in && inst.text_inputs.get(target_id) is Some(st) {
+        if st.apply_text(inst.frame, target_id, text, st.wrap_width) {
+          any_claimed = true
+          any_ran = true
+        }
+      }
+    }
+    for anim in inst.animations {
+      if anim.runtime is Machine(sm) {
+        let (claimed, ran) = fire_text_listeners_on_machine(
+          inst.board,
+          inst.frame,
+          sm.machine,
+          sm.values,
+          inst.nested,
+          my_path,
+          target_id,
+          phase,
+          text,
+          store,
+          child_ctx,
+          queue,
+        )
+        if claimed {
+          any_claimed = true
+        }
+        if ran {
+          any_ran = true
+        }
+      }
+    }
+    queue.focus.active_scope = prev_scope
+    return (true, any_claimed, any_ran)
+  }
+  dispatch_nested_text_listeners(
+    inst.nested,
+    my_path,
+    child_ctx,
+    scope_id,
+    target_id,
+    phase,
+    text,
+    store,
+    queue,
+    lists=inst.lists,
+  )
+}
+
+///|
 fn dispatch_nested_text_listeners(
   nested : Array[NestedInstance],
   parent_path : String,
@@ -154,76 +255,35 @@ fn dispatch_nested_text_listeners(
   text : String,
   store : VmStore,
   queue : EventQueue,
+  lists~ : Array[ComponentListState] = [],
 ) -> (Bool, Bool, Bool) {
   for inst in nested {
     let my_path = join_source_path(parent_path, nested_path_label(inst))
-    let child_ctx = inst.effective_vm_context(store, parent_ctx)
-    if inst.focus_scope_id == scope_id {
-      let prev_scope = queue.focus.active_scope
-      queue.focus.active_scope = scope_id
-      let mut any_claimed = false
-      let mut any_ran = false
-      // Mirrors FocusData::textInput: a TextInput's own insert runs once ahead
-      // of its listeners, only when at least one text listener opted it in.
-      if phase == 0 &&
-        target_id >= 0 &&
-        target_id < inst.frame.objects.length() &&
-        inst.frame.objects[target_id].kind == 569 {
-        let mut opted_in = false
-        for anim in inst.animations {
-          if anim.runtime is Machine(sm) &&
-            machine_has_any_text_listener(sm.machine, target_id) {
-            opted_in = true
-            break
-          }
-        }
-        if opted_in && inst.text_inputs.get(target_id) is Some(st) {
-          if st.apply_text(inst.frame, target_id, text, st.wrap_width) {
-            any_claimed = true
-            any_ran = true
-          }
-        }
-      }
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) {
-          let (claimed, ran) = fire_text_listeners_on_machine(
-            inst.board,
-            inst.frame,
-            sm.machine,
-            sm.values,
-            inst.nested,
-            my_path,
-            target_id,
-            phase,
-            text,
-            store,
-            child_ctx,
-            queue,
-          )
-          if claimed {
-            any_claimed = true
-          }
-          if ran {
-            any_ran = true
-          }
-        }
-      }
-      queue.focus.active_scope = prev_scope
-      return (true, any_claimed, any_ran)
-    }
-    let (found, claimed, ran) = dispatch_nested_text_listeners(
-      inst.nested,
-      my_path,
-      child_ctx,
-      scope_id,
-      target_id,
-      phase,
-      text,
-      store,
-      queue,
+    let (found, claimed, ran) = dispatch_instance_text_listeners(
+      inst, my_path, parent_ctx, scope_id, target_id, phase, text, store, queue,
     )
     if found {
       return (true, claimed, ran)
+    }
+  }
+  for list_state in lists {
+    for row_idx, row_opt in list_state.rows {
+      guard row_opt is Some(row) else { continue }
+      let my_path = list_row_source_path(parent_path, list_state, row_idx)
+      let (found, claimed, ran) = dispatch_instance_text_listeners(
+        row.inst,
+        my_path,
+        parent_ctx,
+        scope_id,
+        target_id,
+        phase,
+        text,
+        store,
+        queue,
+      )
+      if found {
+        return (true, claimed, ran)
+      }
     }
   }
   (false, false, false)
@@ -287,6 +347,7 @@ fn Player::dispatch_node_text(
       text,
       self.vm_store,
       self.events,
+      lists=self.lists,
     )
     (claimed, ran)
   }

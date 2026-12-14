@@ -279,11 +279,10 @@ fn scroll_node_depth(objects : Array[@rive.RivObject], id : Int32) -> Int32 {
 ///|
 /// Collect valid ScrollConstraint (521) entries on a board, sorted outermost
 /// first so nested scrolls compose cleanly. Invalid setups, virtualized or
-/// infinite views, and ArtboardComponentList contents retain "ScrollConstraint"
-/// warnings.
+/// infinite views retain "ScrollConstraint" warnings.
 fn extract_scroll(
   objects : Array[@rive.RivObject],
-  children : Array[Array[Int32]],
+  _children : Array[Array[Int32]],
   physics : Array[ScrollPhysicsSpec],
   warnings : Set[String],
 ) -> Array[ScrollSpec] {
@@ -308,20 +307,7 @@ fn extract_scroll(
     let dir_ok = dir >= 0 && dir <= 2
     let virtualize = number(objects[id].props.get(850), 0.0) != 0.0
     let infinite = number(objects[id].props.get(851), 0.0) != 0.0
-    let mut has_list = false
-    if content_ok {
-      for child in children[content] {
-        if objects[child].kind == 559 {
-          has_list = true
-        }
-      }
-    }
-    if !content_ok ||
-      !viewport_ok ||
-      !dir_ok ||
-      virtualize ||
-      infinite ||
-      has_list {
+    if !content_ok || !viewport_ok || !dir_ok || virtualize || infinite {
       warnings.insert("ScrollConstraint")
       continue
     }

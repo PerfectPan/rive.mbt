@@ -107,6 +107,23 @@ fn active_nested_machines(
 }
 
 ///|
+fn find_semantic_list_row(
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+  host_id : Int32,
+  row_key : Int32,
+) -> (Int32, ComponentListState, ComponentListRow)? {
+  guard lists_by_id.get(host_id) is Some(lidx) else { return None }
+  let list_state = lists[lidx]
+  for row_idx, row_opt in list_state.rows {
+    if row_opt is Some(row) && row.row_key == row_key {
+      return Some((row_idx, list_state, row))
+    }
+  }
+  None
+}
+
+///|
 /// Read-only pre-check that `host_path` resolves to an artboard owning a
 /// matching semantic listener, avoiding any VM context allocation on misses.
 fn can_dispatch_semantic(
@@ -114,26 +131,54 @@ fn can_dispatch_semantic(
   machines : Array[(Machine, Array[Double])],
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
-  host_path : Array[Int32],
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+  host_path : Array[SemanticPathSeg],
   step : Int32,
   owner_id : Int32,
   sd_id : Int32,
   action_code : Int32,
 ) -> Bool {
   if step < host_path.length() {
-    guard nested_by_id.get(host_path[step]) is Some(idx) else { return false }
-    let inst = nested[idx]
-    return can_dispatch_semantic(
-      inst.frame,
-      active_nested_machines(inst),
-      inst.nested,
-      inst.nested_by_id,
-      host_path,
-      step + 1,
-      owner_id,
-      sd_id,
-      action_code,
-    )
+    match host_path[step] {
+      NestedHost(host_id) => {
+        guard nested_by_id.get(host_id) is Some(idx) else { return false }
+        let inst = nested[idx]
+        return can_dispatch_semantic(
+          inst.frame,
+          active_nested_machines(inst),
+          inst.nested,
+          inst.nested_by_id,
+          inst.lists,
+          inst.lists_by_id,
+          host_path,
+          step + 1,
+          owner_id,
+          sd_id,
+          action_code,
+        )
+      }
+      ListRow(host_id, row_key) => {
+        guard find_semantic_list_row(lists, lists_by_id, host_id, row_key)
+          is Some((_, _, row)) else {
+          return false
+        }
+        let inst = row.inst
+        return can_dispatch_semantic(
+          inst.frame,
+          active_nested_machines(inst),
+          inst.nested,
+          inst.nested_by_id,
+          inst.lists,
+          inst.lists_by_id,
+          host_path,
+          step + 1,
+          owner_id,
+          sd_id,
+          action_code,
+        )
+      }
+    }
   }
   if !is_first_semantic_data_of_owner(frame, owner_id, sd_id) {
     return false
@@ -159,8 +204,10 @@ fn dispatch_semantic_along_path(
   machines : Array[(Machine, Array[Double])],
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
   source_path : String,
-  host_path : Array[Int32],
+  host_path : Array[SemanticPathSeg],
   step : Int32,
   owner_id : Int32,
   action_code : Int32,
@@ -171,11 +218,33 @@ fn dispatch_semantic_along_path(
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   if step < host_path.length() {
-    let host_id = host_path[step]
-    guard nested_by_id.get(host_id) is Some(idx) else { return bubble_out }
-    let inst = nested[idx]
+    let (host_id, inst, child_path) = match host_path[step] {
+      NestedHost(hid) => {
+        guard nested_by_id.get(hid) is Some(idx) else { return bubble_out }
+        let n = nested[idx]
+        (hid, n, join_source_path(source_path, nested_path_label(n)))
+      }
+      ListRow(hid, row_key) => {
+        guard find_semantic_list_row(lists, lists_by_id, hid, row_key)
+          is Some((row_idx, list_state, row)) else {
+          return bubble_out
+        }
+        let list_label = if list_state.spec.name != "" {
+          list_state.spec.name
+        } else {
+          "list#" + hid.to_string()
+        }
+        (
+          hid,
+          row.inst,
+          join_source_path(
+            source_path,
+            list_label + "[" + row_idx.to_string() + "]",
+          ),
+        )
+      }
+    }
     let child_ctx = inst.effective_vm_context(store, vm_context)
-    let child_path = join_source_path(source_path, nested_path_label(inst))
     let prev_scope = queue.focus.active_scope
     queue.focus.active_scope = inst.focus_scope_id
     let child_bubble = dispatch_semantic_along_path(
@@ -184,6 +253,8 @@ fn dispatch_semantic_along_path(
       active_nested_machines(inst),
       inst.nested,
       inst.nested_by_id,
+      inst.lists,
+      inst.lists_by_id,
       child_path,
       host_path,
       step + 1,
@@ -277,6 +348,8 @@ pub fn Player::semantic_action(
       root_machines,
       self.nested,
       self.nested_by_id,
+      self.lists,
+      self.lists_by_id,
       raw.host_path,
       0,
       raw.owner_id,
@@ -294,6 +367,8 @@ pub fn Player::semantic_action(
       root_machines,
       self.nested,
       self.nested_by_id,
+      self.lists,
+      self.lists_by_id,
       "",
       raw.host_path,
       0,
