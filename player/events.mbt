@@ -186,11 +186,23 @@ priv struct PointerState {
   hovered : Set[Int32]
   pressed : Map[Int32, Set[Int32]]
   target_prev_pos : Map[Int32, Point]
+  /// Per-listener gesture state, keyed by the listener index in
+  /// `Machine.listener_defs` (`rive::ListenerGroup`'s `_PointerData`).
+  groups : Map[Int32, ListenerGroupState]
+  /// A drag on the artboard hosting this instance turns its pointers off
+  /// until the drag ends (`StateMachineInstance::disablePointerEvents`).
+  mut disabled : Bool
 }
 
 ///|
 fn PointerState::new() -> PointerState {
-  { hovered: Set([]), pressed: Map([]), target_prev_pos: Map([]), }
+  {
+    hovered: Set([]),
+    pressed: Map([]),
+    target_prev_pos: Map([]),
+    groups: Map([]),
+    disabled: false,
+  }
 }
 
 ///|
@@ -198,6 +210,8 @@ fn PointerState::clear(self : PointerState) -> Unit {
   self.hovered.clear()
   self.pressed.clear()
   self.target_prev_pos.clear()
+  self.groups.clear()
+  self.disabled = false
 }
 
 ///|
@@ -1522,12 +1536,11 @@ fn collect_pointer_targets(m : Machine?, phase~ : Int32 = 0) -> Set[Int32] {
           targets.insert(listener.target)
           break
         }
-      } else if tr.kind == 0 ||
-        tr.kind == 1 ||
-        tr.kind == 2 ||
-        tr.kind == 3 ||
-        tr.kind == 4 ||
-        tr.kind == 6 {
+      } else if is_pointer_listener_type(tr.kind) &&
+        tr.kind != 9 &&
+        tr.kind != 10 {
+        // Why: dragStart and dragEnd are dispatched by a live gesture. A
+        // listener for a phase alone must not make a new hit target.
         targets.insert(listener.target)
         break
       }
@@ -1571,7 +1584,7 @@ fn listener_matches_pointer(
   }
   for tr in listener.triggers {
     if tr.kind == event_type {
-      if event_type == 2 || event_type == 3 || event_type == 6 {
+      if pointer_type_has_button(event_type) {
         if tr.button == button {
           return true
         }
@@ -1741,6 +1754,8 @@ fn dispatch_pointer_artboard(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  /// False inside the dragStart/dragEnd passes, which raise no further pass.
+  synthetic~ : Bool = true,
 ) -> (Bool, Bool, Array[EventRecord], Bool) {
   // Returns (any_hit, any_fired, bubble_events_to_parent, any_opaque).
   let local_pending : Array[EventRecord] = []
@@ -1791,6 +1806,14 @@ fn dispatch_pointer_artboard(
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   frame.solve_list_constraints(layout, overrides, collapsed, lists)
+  // Why: collapsing the artboard cancels every active gesture, including
+  // scrolling and text selection. A miss on a group preserves a drag.
+  let contents_collapsed = artboard_contents_collapsed(frame)
+  if contents_collapsed {
+    for _, st in text_inputs {
+      st.dragging = false
+    }
+  }
   let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
     frame,
     scrolls,
@@ -1806,7 +1829,11 @@ fn dispatch_pointer_artboard(
     w,
     h,
     world_pt,
-    action_kind,
+    if contents_collapsed {
+      1
+    } else {
+      action_kind
+    },
     button,
     scroll_clock,
     lists~,
@@ -1830,7 +1857,10 @@ fn dispatch_pointer_artboard(
   // Capture-phase pointer down runs ancestor-first on this board (outermost
   // scope before inner targets, respecting top-most opaque occlusion) before
   // descending into nested artboards or list rows.
-  if action_kind == 2 && !capture_targets.is_empty() && machine is Some(m) {
+  if action_kind == 2 &&
+    !capture_targets.is_empty() &&
+    !contents_collapsed &&
+    machine is Some(m) {
     let cap_seen : Set[Int32] = Set([])
     let cap_ordered : Array[(Int32, Int32, Int32)] = []
     let bg_p_cap = bg_transform.invert_or_identity().apply(world_pt)
@@ -1950,6 +1980,7 @@ fn dispatch_pointer_artboard(
     )
     if kind == 3 || kind == 409 || kind == 134 || kind == 100 {
       if action_kind != 1 &&
+        !contents_collapsed &&
         hit_drawable_in_board(
           board, frame, id, content_transform, masks, overrides, layout, collapsed,
           world_pt,
@@ -1968,7 +1999,7 @@ fn dispatch_pointer_artboard(
           }
         }
       }
-    } else if kind == 569 {
+    } else if kind == 569 && !contents_collapsed {
       if action_kind == 2 && button == 0 {
         if frame.hit_text_input(
             id, content_transform, effective_masks, overrides, layout, world_pt,
@@ -1976,27 +2007,32 @@ fn dispatch_pointer_artboard(
           is Some((local_p, bw, bh)) {
           any_hit = true
           record_hit_ancestors(frame, id, listener_targets, hit_targets)
-          if text_inputs.get(id) is Some(st) {
-            st.move_cursor_to_local(
-              frame,
-              id,
-              local_p.x,
-              local_p.y,
-              false,
-              bw,
-              bh,
-            )
-            st.dragging = true
-            any_fired = true
-          }
-          if queue.focus.node_by_target.get((queue.focus.active_scope, id))
-            is Some(nid) {
-            hit_text_input_node.val = nid
-            queue.focus.set_focus(nid)
+          // A drag on the artboard hosting this one turned its pointers off.
+          if !pointer_state.disabled {
+            if text_inputs.get(id) is Some(st) {
+              st.move_cursor_to_local(
+                frame,
+                id,
+                local_p.x,
+                local_p.y,
+                false,
+                bw,
+                bh,
+              )
+              st.dragging = true
+              any_fired = true
+            }
+            if queue.focus.node_by_target.get((queue.focus.active_scope, id))
+              is Some(nid) {
+              hit_text_input_node.val = nid
+              queue.focus.set_focus(nid)
+            }
           }
         }
       } else if action_kind == 4 {
-        if text_inputs.get(id) is Some(st) && st.dragging {
+        if !pointer_state.disabled &&
+          text_inputs.get(id) is Some(st) &&
+          st.dragging {
           if frame.text_input_world_to_local(
               id, content_transform, overrides, layout, world_pt, true,
             )
@@ -2019,6 +2055,19 @@ fn dispatch_pointer_artboard(
         }
       }
     } else if kind == 92 || kind == 451 || kind == 452 {
+      // Why: once the host takes the drag, releasing over its child must
+      // not complete the child's click (NestedStateMachine::dragStart).
+      if action_kind == 9 || action_kind == 10 {
+        if action_kind == 9 && !any_opaque && nested_by_id.get(id) is Some(idx) {
+          set_pointer_groups_tree(
+            nested[idx].pointer_state,
+            nested[idx].nested,
+            false,
+            lists=nested[idx].lists,
+          )
+        }
+        continue
+      }
       guard nested_by_id.get(id) is Some(idx) else { continue }
       let inst = nested[idx]
       let (nested_world, _) = frame.world_with(id, content_transform, overrides)
@@ -2055,8 +2104,17 @@ fn dispatch_pointer_artboard(
         child_origin,
         child_path,
         world_pt,
-        action_kind,
-        button,
+        // Why: children must still receive an exit to clear their hover.
+        if contents_collapsed && action_kind != 1 {
+          1
+        } else {
+          action_kind
+        },
+        if contents_collapsed && action_kind != 1 {
+          0
+        } else {
+          button
+        },
         store,
         child_ctx,
         queue,
@@ -2100,6 +2158,21 @@ fn dispatch_pointer_artboard(
         }
       }
     } else if kind == 559 {
+      if action_kind == 9 || action_kind == 10 {
+        if action_kind == 9 && !any_opaque && lists_by_id.get(id) is Some(lidx) {
+          for row_opt in lists[lidx].rows {
+            if row_opt is Some(row) {
+              set_pointer_groups_tree(
+                row.inst.pointer_state,
+                row.inst.nested,
+                false,
+                lists=row.inst.lists,
+              )
+            }
+          }
+        }
+        continue
+      }
       guard lists_by_id.get(id) is Some(lidx) else { continue }
       let list_state = lists[lidx]
       if list_state.rows.is_empty() {
@@ -2140,7 +2213,11 @@ fn dispatch_pointer_artboard(
           }
         }
         let child_ctx = inst.effective_vm_context(store, vm_context)
-        let effective_action = if running_can_hit { action_kind } else { 1 }
+        let effective_action = if running_can_hit && !contents_collapsed {
+          action_kind
+        } else {
+          1
+        }
         if !running_can_hit && action_kind == 3 {
           inst.pointer_state.pressed.remove(button)
         }
@@ -2205,6 +2282,7 @@ fn dispatch_pointer_artboard(
     None => None
   }
   if action_kind != 1 &&
+    !contents_collapsed &&
     w > 0.0 &&
     h > 0.0 &&
     point_in_masks(world_pt, effective_masks) {
@@ -2225,237 +2303,114 @@ fn dispatch_pointer_artboard(
     None => None
   }
   if machine is Some(m) && content_p_opt is Some(content_p) {
-    // Why: track the last point seen while each target was hit (across move,
-    // down, and up). A missing entry means first entry or re-entry after a
-    // miss/exit, so previousPosition resets to content_p matching
-    // ListenerGroup::processEvent without altering hover enter/exit dispatch.
-    let target_prev = fn(target_id : Int32) -> Point {
-      match pointer_state.target_prev_pos.get(target_id) {
-        Some(p) => p
-        None => content_p
+    // Why: re-enable the groups before dragEnd so its final move restores
+    // hover without reviving the press that began the gesture.
+    let report : SyntheticPassReport = {
+      any_hit: false,
+      any_fired: false,
+      did_start: false,
+      did_end: false,
+    }
+    let expand_pass = fn(kind : Int32, drag_button : Int32) -> Unit {
+      // Why: one gesture raises each pass once per event. Every drag group
+      // of the gesture shares it, and a pass raises no further pass.
+      if (kind == 9 && report.did_start) || (kind == 10 && report.did_end) {
+        return
+      }
+      if kind == 9 {
+        report.did_start = true
+      } else {
+        report.did_end = true
+        set_pointer_groups_tree(pointer_state, nested, true, lists~)
+      }
+      let run = fn(event : Int32, event_button : Int32) -> Unit {
+        let (pass_hit, pass_fired, pass_bubble, _) = dispatch_pointer_artboard(
+          board,
+          frame,
+          machine,
+          values,
+          pointer_state,
+          nested,
+          nested_by_id,
+          parent_transform,
+          parent_masks,
+          is_root,
+          origin_override,
+          source_path,
+          world_pt,
+          event,
+          event_button,
+          store,
+          vm_context,
+          queue,
+          size_override?,
+          scrolls~,
+          scroll_bars~,
+          scroll_clock~,
+          text_inputs~,
+          hit_text_input_node~,
+          lists~,
+          lists_by_id~,
+          parent_is_ltr~,
+          synthetic=false,
+        )
+        report.any_hit = report.any_hit || pass_hit
+        report.any_fired = report.any_fired || pass_fired
+        for rec in pass_bubble {
+          bubble_out.push(rec)
+        }
+      }
+      run(kind, drag_button)
+      if kind == 10 {
+        run(4, 0)
       }
     }
-    let prune_unhit_prev = fn() -> Unit {
-      let stale : Array[Int32] = []
-      for id, _ in pointer_state.target_prev_pos {
-        if !hit_targets.contains(id) {
-          stale.push(id)
-        }
-      }
-      for id in stale {
-        pointer_state.target_prev_pos.remove(id)
-      }
+    let synthetic_pass : (Int32, Int32) -> Unit = if synthetic {
+      expand_pass
+    } else {
+      fn(_ : Int32, _ : Int32) -> Unit {  }
     }
-    match action_kind {
-      // pointerMove (4): fire exit for left targets, enter for new targets, move for current.
-      4 => {
-        for prev in pointer_state.hovered {
-          if !hit_targets.contains(prev) {
-            let prev_pos = target_prev(prev)
-            if fire_pointer_listeners(
-                board,
-                frame,
-                m,
-                values,
-                nested,
-                source_path,
-                prev,
-                1,
-                button,
-                store,
-                vm_context,
-                Some(content_p),
-                queue,
-                local_pending,
-                bubble_out,
-                prev_pos~,
-                world_overrides=overrides,
-              ) {
-              any_fired = true
-            }
-          }
-        }
-        prune_unhit_prev()
-        for cur in hit_targets {
-          let is_enter = !pointer_state.hovered.contains(cur)
-          let prev_pos = target_prev(cur)
-          if is_enter {
-            if fire_pointer_listeners(
-                board,
-                frame,
-                m,
-                values,
-                nested,
-                source_path,
-                cur,
-                0,
-                button,
-                store,
-                vm_context,
-                Some(content_p),
-                queue,
-                local_pending,
-                bubble_out,
-                prev_pos~,
-                world_overrides=overrides,
-              ) {
-              any_fired = true
-            }
-          }
-          if fire_pointer_listeners(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              cur,
-              4,
-              button,
-              store,
-              vm_context,
-              Some(content_p),
-              queue,
-              local_pending,
-              bubble_out,
-              prev_pos~,
-              world_overrides=overrides,
-            ) {
-            any_fired = true
-          }
-          pointer_state.target_prev_pos[cur] = content_p
-        }
-        pointer_state.hovered.clear()
-        for cur in hit_targets {
-          pointer_state.hovered.insert(cur)
-        }
-      }
-      // pointerExit (1): exit all currently hovered targets.
-      1 => {
-        for prev in pointer_state.hovered {
-          let prev_pos = target_prev(prev)
-          if fire_pointer_listeners(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              prev,
-              1,
-              button,
-              store,
-              vm_context,
-              Some(content_p),
-              queue,
-              local_pending,
-              bubble_out,
-              prev_pos~,
-              world_overrides=overrides,
-            ) {
-            any_fired = true
-          }
-        }
-        pointer_state.hovered.clear()
-        pointer_state.target_prev_pos.clear()
-      }
-      // pointerDown (2): fire down on hit targets and remember pressed targets for click.
+    // Presses are tracked per button: a click needs the same button down
+    // and up, and another button's release never ends a held press.
+    let pressed : Set[Int32]? = match action_kind {
       2 => {
-        prune_unhit_prev()
-        let pressed_set : Set[Int32] = match pointer_state.pressed.get(button) {
-          Some(existing) => existing
-          None => Set([])
-        }
-        for cur in hit_targets {
-          pressed_set.insert(cur)
-          let prev_pos = target_prev(cur)
-          if fire_pointer_listeners(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              cur,
-              2,
-              button,
-              store,
-              vm_context,
-              Some(content_p),
-              queue,
-              local_pending,
-              bubble_out,
-              prev_pos~,
-              world_overrides=overrides,
-            ) {
-            any_fired = true
+        if !pointer_state.disabled {
+          let held = match pointer_state.pressed.get(button) {
+            Some(existing) => existing
+            None => Set([])
           }
-          pointer_state.target_prev_pos[cur] = content_p
+          for cur in hit_targets {
+            held.insert(cur)
+          }
+          pointer_state.pressed[button] = held
         }
-        pointer_state.pressed[button] = pressed_set
+        None
       }
-      // pointerUp (3): fire up on hit targets and click on targets that were also pressed.
-      3 => {
-        prune_unhit_prev()
-        let was_pressed = pointer_state.pressed.get(button)
+      3 =>
+        match pointer_state.pressed.get(button) {
+          Some(held) => {
+            pointer_state.pressed.remove(button)
+            Some(held)
+          }
+          None => None
+        }
+      // A pointer that left is forgotten, press included.
+      1 => {
         pointer_state.pressed.remove(button)
-        for cur in hit_targets {
-          let prev_pos = target_prev(cur)
-          if fire_pointer_listeners(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              cur,
-              3,
-              button,
-              store,
-              vm_context,
-              Some(content_p),
-              queue,
-              local_pending,
-              bubble_out,
-              prev_pos~,
-              world_overrides=overrides,
-            ) {
-            any_fired = true
-          }
-          if !scroll_suppressed && was_pressed is Some(ps) && ps.contains(cur) {
-            if fire_pointer_listeners(
-                board,
-                frame,
-                m,
-                values,
-                nested,
-                source_path,
-                cur,
-                6,
-                button,
-                store,
-                vm_context,
-                Some(content_p),
-                queue,
-                local_pending,
-                bubble_out,
-                prev_pos~,
-                world_overrides=overrides,
-              ) {
-              any_fired = true
-            }
-          }
-          pointer_state.target_prev_pos[cur] = content_p
-        }
+        None
       }
-      _ => ()
+      _ => None
     }
-    if apply_local_events(
-        board, frame, m, values, nested, source_path, store, vm_context, queue, local_pending,
-        bubble_out,
+    if dispatch_pointer_groups(
+        board, frame, m, values, nested, pointer_state, source_path, hit_targets,
+        content_p, action_kind, button, pressed, scroll_suppressed, contents_collapsed,
+        overrides, store, vm_context, queue, local_pending, bubble_out, synthetic_pass,
       ) {
       any_fired = true
     }
+    // Why: a phase can be the only handler that changed the scene.
+    any_hit = any_hit || report.any_hit
+    any_fired = any_fired || report.any_fired
   }
   (any_hit, any_fired, bubble_out, any_opaque)
 }

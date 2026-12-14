@@ -124,7 +124,10 @@ fn is_supported_listener_type(kind : Int32) -> Bool {
   kind == 5 ||
   kind == 6 ||
   kind == 8 ||
+  kind == 9 ||
+  kind == 10 ||
   kind == 11 ||
+  kind == 12 ||
   kind == 13 ||
   kind == 14 ||
   kind == 15 ||
@@ -589,9 +592,19 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             def.triggers.push(tr)
           } else {
             let ev = int_field(obj, 965, 0)
-            let button = if kind == 155 { int_field(obj, 468, 0) } else { 0 }
+            let (raw_btn, btn_ok) = if kind == 155 {
+              uint_field_strict(obj, 468, 0U)
+            } else {
+              (0U, true)
+            }
+            let button_ok = btn_ok && raw_btn <= 2U
+            let button = if button_ok {
+              raw_btn.reinterpret_as_int()
+            } else {
+              -1
+            }
             let phase_ok = def.phase == 0 || (def.phase == 1 && ev == 2)
-            if is_supported_listener_type(ev) && phase_ok {
+            if is_supported_listener_type(ev) && phase_ok && button_ok {
               def.triggers.push({
                 kind: ev,
                 event_id: -1,

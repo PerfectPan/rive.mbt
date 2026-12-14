@@ -97,6 +97,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [按下事件测试](../../test/events.test.mjs)让父子监听器写入同一个输入值。交换声明顺序后，捕获阶段仍应先执行父级，普通阶段的写入仍应最后生效。
 
+[拖动测试](../../test/upstream/drag.mjs)用 `drag_event.riv` 先点击子画板，再拖动父级，最后点击移动后的子画板。检查每次抬起后的绑定值，避免只比较位移而漏掉误触的点击。验证副键时使用播放器的接口，浏览器预览只接收主键。
+
 [手柄用例](../../test/upstream/gamepad.mjs)向官方 Web 运行时和本实现提交同一批有效记录，比较设备状态与转换后的绑定值。错误批次只验证本实现的整批拒绝行为。上游解析器可能已经投递损坏记录之前的事件。测试使用合成的协议字节，无需连接实体手柄。
 
 [画板摇杆用例](../../test/upstream/joystick.mjs)检查反向轴、嵌套重映射和关键帧绑定。核对首帧时要让两边都先求值零秒。`select` 已经执行这一步，随后调用 `picture(0.016)` 会推进动画。跟踪错位的绑定时可先用[来源索引测试](../../animation_key_sources_test.mbt)核对排序，再用[播放器测试](../../test/keyframe-bind.test.mjs)观察端点和中间帧。

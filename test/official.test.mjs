@@ -4,6 +4,7 @@ import { verify as runtime } from "./upstream/runtime.mjs";
 import { verify as graph, verifyUnassigned } from "./upstream/graph.mjs";
 import { verify as events } from "./upstream/events.mjs";
 import { verifyAlignment } from "./upstream/alignment.mjs";
+import * as drag from "./upstream/drag.mjs";
 import * as joystick from "./upstream/joystick.mjs";
 import * as globals from "./upstream/global-bindings.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
@@ -83,6 +84,10 @@ test("official fixtures: point selection and Unicode paste limits", () => editin
 test("official fixtures: viewport hits, host blur and scrolling through a field", () => editing.verifyFieldViewports(load));
 
 test("official fixtures: pointer alignment on entry, drag and re-entry", () => verifyAlignment(load));
+test("official fixtures: dragging moves a host and cancels the nested click", () => drag.verifyDrag(load));
+test("official fixtures: click and drag listener order", () => drag.verifyOrder(load));
+test("official fixtures: drag button filtering and nested release", () => drag.verifyButtons(load));
+test("official fixtures: host drag listeners beside nested controls", () => drag.verifyHosts(load));
 
 test("official fixtures: list row layout, moves and instance reuse", () => rows.verifyRows(load));
 test("official fixtures: overlapping rows and replacement during a click", () => rows.verifyRowHits(load));
