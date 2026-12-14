@@ -24,7 +24,7 @@ import * as controls from "./upstream/preview-input.mjs";
 import { verify as transitions } from "./upstream/transitions.mjs";
 import { verify as hitLayout } from "./upstream/hit-layout.mjs";
 import { verify as curveIds } from "./upstream/curve-ids.mjs";
-import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.mjs";
+import { verifyTabs, verifyVisibility, verifyLists, verifyWrappedCards } from "./upstream/semantic.mjs";
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 import * as scroll from "./upstream/scroll.mjs";
 import * as rows from "./upstream/rows.mjs";
@@ -102,3 +102,5 @@ test("offline preview: selection-scoped semantic controls", () => controls.verif
 test("official fixtures: animated list row sizes on both axes", () => overrides.verifySizeOverrides(load));
 test("official fixtures: path tangents, pointer positions and row count", () => overrides.verifyPathRows(load));
 test("official fixtures: animated list path ranges, offsets and a single item", () => overrides.verifyPathDistance(load));
+
+test("official fixtures: nested cards rewrap after filtering", () => verifyWrappedCards(load));

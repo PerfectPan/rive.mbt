@@ -41,8 +41,11 @@ priv struct LayoutSolution {
   text_slots : Map[Int32, (Double, Double, Int32, Int32)]
   /// Propagated (width, height) for ParametricPath children (4/7/8/51/52) inside LayoutComponent.
   path_sizes : Map[Int32, (Double, Double)]
-  /// Per-frame memo for `measure_container_hug` so deep Hug trees stay linear O(N).
-  hug_memo : Map[Int32, (Double, Double)]
+  /// Per-frame memo for `measure_container_hug` keyed by
+  /// `((id << 2) | exact_flags, avail_w, avail_h)` so wrapping or bounded
+  /// containers re-measure accurately under changed constraints while repeated
+  /// queries under identical constraints stay O(1).
+  hug_memo : Map[(Int32, Int64, Int64), (Double, Double)]
 }
 
 ///|
@@ -1072,6 +1075,573 @@ fn measure_leaf_intrinsic(f : Frame, id : Int32) -> (Double, Double) {
 }
 
 ///|
+fn hug_size_key(v : Double) -> Int64 {
+  let norm = if v == 0.0 { 0.0 } else { v }
+  norm.reinterpret_as_int64()
+}
+
+///|
+/// Resolve a Flex child's main-axis basis before flex grow/shrink, applying its
+/// explicit flex-basis (when filling the main axis) and min/max constraints.
+fn resolve_flex_item_main_size(
+  spec : ChildSpec,
+  base_w : Double,
+  base_h : Double,
+  is_row : Bool,
+  avail_main : Double,
+) -> (Double, Double, Double) {
+  let fill_main = if is_row { spec.w_scale == 1 } else { spec.h_scale == 1 }
+  let basis_opt = if fill_main {
+    resolve_optional_unit(
+      spec.style.flex_basis,
+      spec.style.flex_basis_units,
+      avail_main,
+    )
+  } else {
+    None
+  }
+  // Why: LayoutComponent::applyBaseStyle keeps flexBasis=Auto (default 3) for
+  // fill items (both 409 and hosted 452 artboards) so containers with
+  // children start from their content basis, whereas
+  // LayoutParticipant::applyBaseStyle forces flexBasis=0pt.
+  let raw_main = match basis_opt {
+    Some(b) => b.max(0.0)
+    None =>
+      if fill_main {
+        if spec.is_participant || spec.style.flex_basis_units != 3 {
+          0.0
+        } else if is_row {
+          base_w
+        } else {
+          base_h
+        }
+      } else if is_row {
+        base_w
+      } else {
+        base_h
+      }
+  }
+  let min_main = match
+    resolve_optional_unit(
+      if is_row {
+        spec.style.min_w
+      } else {
+        spec.style.min_h
+      },
+      if is_row {
+        spec.style.min_w_units
+      } else {
+        spec.style.min_h_units
+      },
+      avail_main,
+    ) {
+    Some(v) => v.max(0.0)
+    None => 0.0
+  }
+  let max_main = match
+    resolve_optional_unit(
+      if is_row {
+        spec.style.max_w
+      } else {
+        spec.style.max_h
+      },
+      if is_row {
+        spec.style.max_w_units
+      } else {
+        spec.style.max_h_units
+      },
+      avail_main,
+    ) {
+    Some(v) if v >= 0.0 => v
+    _ => 1.0e15
+  }
+  (raw_main.max(min_main).min(max_main), min_main, max_main)
+}
+
+///|
+fn is_flex_cross_auto(
+  spec : ChildSpec,
+  is_row : Bool,
+  fill_cross : Bool,
+) -> Bool {
+  if spec.is_participant || fill_cross {
+    return false
+  }
+  let is_legacy_hug = !spec.is_nested_layout &&
+    spec.w_scale == 0 &&
+    spec.h_scale == 0 &&
+    spec.style.intrinsically_sized
+  let cross_unit = effective_axis_unit(
+    if is_row {
+      spec.h_scale
+    } else {
+      spec.w_scale
+    },
+    if is_row {
+      spec.h_units
+    } else {
+      spec.w_units
+    },
+    false,
+    is_legacy_hug,
+  )
+  cross_unit == 3 &&
+  (
+    spec.list_row_inst is None ||
+    (if is_row { spec.h_scale == 2 } else { spec.w_scale == 2 })
+  )
+}
+
+///|
+/// Cap nested multi-flex cross-axis re-measurement along a single call chain so
+/// deep alternating flex trees cannot branch exponentially while independent
+/// sibling branches stay unconstrained.
+const MAX_FLEX_REMEASURE_DEPTH : Int32 = 4
+
+///|
+fn make_flex_item(
+  spec : ChildSpec,
+  base_w : Double,
+  base_h : Double,
+  is_row : Bool,
+  avail_main : Double,
+  avail_cross : Double,
+) -> FlexItem {
+  let fill_main = if is_row { spec.w_scale == 1 } else { spec.h_scale == 1 }
+  let fill_cross = if is_row { spec.h_scale == 1 } else { spec.w_scale == 1 }
+  let frac_main = if is_row { spec.frac_w } else { spec.frac_h }
+  let grow = if fill_main { frac_main } else { 0.0 }
+  let shrink = if fill_main { frac_main } else { 0.0 }
+  let (main_size, min_main, max_main) = resolve_flex_item_main_size(
+    spec, base_w, base_h, is_row, avail_main,
+  )
+  let raw_cross = if is_row { base_h } else { base_w }
+  let min_cross = match
+    resolve_optional_unit(
+      if is_row {
+        spec.style.min_h
+      } else {
+        spec.style.min_w
+      },
+      if is_row {
+        spec.style.min_h_units
+      } else {
+        spec.style.min_w_units
+      },
+      avail_cross,
+    ) {
+    Some(v) => v.max(0.0)
+    None => 0.0
+  }
+  let max_cross = match
+    resolve_optional_unit(
+      if is_row {
+        spec.style.max_h
+      } else {
+        spec.style.max_w
+      },
+      if is_row {
+        spec.style.max_h_units
+      } else {
+        spec.style.max_w_units
+      },
+      avail_cross,
+    ) {
+    Some(v) if v >= 0.0 => v
+    _ => 1.0e15
+  }
+  let cross_size = raw_cross.max(min_cross).min(max_cross)
+  let cross_auto = is_flex_cross_auto(spec, is_row, fill_cross)
+  let (main_mar_start, main_mar_end, cross_mar_start, cross_mar_end) = if is_row {
+    (spec.mar_l, spec.mar_r, spec.mar_t, spec.mar_b)
+  } else {
+    (spec.mar_t, spec.mar_b, spec.mar_l, spec.mar_r)
+  }
+  {
+    spec,
+    main_size,
+    cross_size,
+    main_mar_start,
+    main_mar_end,
+    cross_mar_start,
+    cross_mar_end,
+    grow,
+    shrink,
+    fill_cross,
+    cross_auto,
+    min_main,
+    max_main,
+    min_cross,
+    max_cross,
+  }
+}
+
+///|
+/// Distribute remaining main-axis space across one Flex line and re-measure
+/// auto cross sizes for children whose main size changed.
+fn distribute_flex_line(
+  f : Frame,
+  items : Array[FlexItem],
+  is_row : Bool,
+  avail_main : Double,
+  main_gap : Double,
+  inner_w : Double,
+  inner_h : Double,
+  exact_cross : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
+  media : Media,
+  sol : LayoutSolution,
+  depth : Int32,
+  probing~ : Bool = false,
+  remeasure_depth~ : Int32 = 0,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+) -> Unit {
+  let n = items.length()
+  let mut used_main = main_gap * (n - 1).to_double().max(0.0)
+  let mut total_grow = 0.0
+  let mut total_scaled_shrink = 0.0
+  for item in items {
+    used_main += item.main_size + item.main_mar_start + item.main_mar_end
+    total_grow += item.grow
+    total_scaled_shrink += item.shrink * item.main_size
+  }
+  let free_main = avail_main - used_main
+  let growing = free_main > 0.0 && total_grow > 0.0
+  let shrinking = free_main < 0.0 && total_scaled_shrink > 0.0
+  if !growing && !shrinking {
+    return
+  }
+  let total_weight = if growing { total_grow } else { total_scaled_shrink }
+  for item in items {
+    let weight = if growing { item.grow } else { item.shrink * item.main_size }
+    if weight > 0.0 {
+      let prev_main = item.main_size
+      let next = item.main_size + free_main * (weight / total_weight)
+      item.main_size = next.min(item.max_main).max(item.min_main).max(0.0)
+      if item.cross_auto &&
+        (item.main_size - prev_main).abs() > 0.0001 &&
+        remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
+        let next_cross = measure_flex_child_cross_at_main(
+          f,
+          item.spec,
+          item.main_size,
+          is_row,
+          inner_w,
+          inner_h,
+          exact_cross,
+          nested,
+          nested_by_id,
+          collapsed,
+          media,
+          sol,
+          depth,
+          probing~,
+          remeasure_depth=remeasure_depth + 1,
+          lists~,
+          lists_by_id~,
+        )
+        item.cross_size = next_cross.max(item.min_cross).min(item.max_cross)
+      }
+    }
+  }
+}
+
+///|
+/// Measure a Flex child's cross-axis size given a resolved exact main-axis size.
+fn measure_flex_child_cross_at_main(
+  f : Frame,
+  spec : ChildSpec,
+  alloc_main : Double,
+  is_row : Bool,
+  inner_w : Double,
+  inner_h : Double,
+  exact_cross : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
+  media : Media,
+  sol : LayoutSolution,
+  depth : Int32,
+  probing~ : Bool = false,
+  remeasure_depth~ : Int32 = 0,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+) -> Double {
+  if spec.is_participant {
+    let (pw, ph) = resolve_participant_base_size(
+      f,
+      spec,
+      if is_row {
+        alloc_main
+      } else {
+        inner_w
+      },
+      if is_row {
+        inner_h
+      } else {
+        alloc_main
+      },
+      media,
+      collapsed,
+      probing,
+    )
+    return if is_row { ph } else { pw }
+  }
+  let is_abs = spec.style.position_type == 2
+  let is_legacy_hug = !spec.is_nested_layout &&
+    spec.w_scale == 0 &&
+    spec.h_scale == 0 &&
+    spec.style.intrinsically_sized
+  let cross_scale = if is_row { spec.h_scale } else { spec.w_scale }
+  let cross_units = if is_row { spec.h_units } else { spec.w_units }
+  let cross_val = if is_row { spec.h_val } else { spec.w_val }
+  let cross_parent = if is_row { inner_h } else { inner_w }
+  let cross_mar = if is_row {
+    spec.mar_t + spec.mar_b
+  } else {
+    spec.mar_l + spec.mar_r
+  }
+  let min_cross_v = if is_row { spec.style.min_h } else { spec.style.min_w }
+  let min_cross_u = if is_row {
+    spec.style.min_h_units
+  } else {
+    spec.style.min_w_units
+  }
+  let max_cross_v = if is_row { spec.style.max_h } else { spec.style.max_w }
+  let max_cross_u = if is_row {
+    spec.style.max_h_units
+  } else {
+    spec.style.max_w_units
+  }
+  let cross_u = effective_axis_unit(
+    cross_scale, cross_units, is_abs, is_legacy_hug,
+  )
+  let mut cross_opt = resolve_optional_unit(cross_val, cross_u, cross_parent)
+  if cross_opt is None && (spec.list_row_inst is None || cross_scale == 2) {
+    let meas_cross = clamp_min_max(
+      (cross_parent - cross_mar).max(0.0),
+      min_cross_v,
+      min_cross_u,
+      max_cross_v,
+      max_cross_u,
+      cross_parent,
+    )
+    let (meas_w, meas_h, ew, eh) = if is_row {
+      (alloc_main, meas_cross, true, exact_cross && cross_scale == 1)
+    } else {
+      (meas_cross, alloc_main, exact_cross && cross_scale == 1, true)
+    }
+    if measure_spec_content(
+        f,
+        spec,
+        meas_w,
+        meas_h,
+        nested,
+        nested_by_id,
+        collapsed,
+        media,
+        sol,
+        depth,
+        probing~,
+        exact_w=ew,
+        exact_h=eh,
+        remeasure_depth~,
+        lists~,
+        lists_by_id~,
+      )
+      is Some((hw, hh)) {
+      cross_opt = Some(if is_row { hh } else { hw })
+    }
+  }
+  let mut cross = match cross_opt {
+    Some(v) => v
+    None =>
+      if spec.is_nested_layout && cross_scale != 0 {
+        0.0
+      } else {
+        cross_val
+      }
+  }
+  if spec.style.aspect_ratio > 0.0 && cross == 0.0 && alloc_main > 0.0 {
+    cross = if is_row {
+      alloc_main / spec.style.aspect_ratio
+    } else {
+      alloc_main * spec.style.aspect_ratio
+    }
+  }
+  clamp_min_max(
+    cross, min_cross_v, min_cross_u, max_cross_v, max_cross_u, cross_parent,
+  )
+}
+
+///|
+/// Measure a non-wrapping Flex container with a definite main axis when it
+/// contains flexible children alongside siblings. Returns `None` if no flexible
+/// child is present so the caller can use its regular single-pass loop.
+fn measure_exact_main_flex(
+  f : Frame,
+  child_items : Array[LayoutChildItem],
+  is_row : Bool,
+  is_ltr : Bool,
+  inner_w : Double,
+  inner_h : Double,
+  main_gap : Double,
+  pad_h : Double,
+  pad_v : Double,
+  exact_w : Bool,
+  exact_h : Bool,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
+  media : Media,
+  sol : LayoutSolution,
+  depth : Int32,
+  remeasure_depth : Int32,
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+) -> (Double, Double)? {
+  let avail_main = if is_row { inner_w } else { inner_h }
+  let avail_cross = if is_row { inner_h } else { inner_w }
+  let exact_cross = if is_row { exact_h } else { exact_w }
+  let flow_specs : Array[ChildSpec] = []
+  let mut flex_count = 0
+  let mut single_flex_idx = -1
+  for item in child_items {
+    let spec = read_child_spec(
+      f,
+      item,
+      inner_w,
+      inner_h,
+      is_ltr,
+      nested,
+      nested_by_id,
+      collapsed~,
+      lists~,
+      lists_by_id~,
+    )
+    if spec.style.display_none || spec.style.position_type == 2 {
+      continue
+    }
+    let fill_main = if is_row { spec.w_scale == 1 } else { spec.h_scale == 1 }
+    let frac_main = if is_row { spec.frac_w } else { spec.frac_h }
+    if fill_main && frac_main > 0.0 {
+      single_flex_idx = flow_specs.length()
+      flex_count += 1
+    }
+    flow_specs.push(spec)
+  }
+  if flex_count == 0 {
+    return None
+  }
+  let gaps = main_gap * (flow_specs.length() - 1).to_double().max(0.0)
+  let items : Array[FlexItem] = []
+  let mut fixed_main = 0.0
+  for idx, spec in flow_specs {
+    if flex_count == 1 && idx == single_flex_idx {
+      // Why: Matches Yoga's singleFlexChild fast path: skip initial basis
+      // measurement and measure the lone flexible child once at its allocated
+      // remaining main size.
+      items.push(
+        make_flex_item(spec, 0.0, 0.0, is_row, avail_main, avail_cross),
+      )
+      continue
+    }
+    let child_ew = !is_row && exact_w && spec.w_scale == 1
+    let child_eh = is_row && exact_h && spec.h_scale == 1
+    let (cw, ch) = resolve_child_base_size(
+      f,
+      spec,
+      inner_w,
+      inner_h,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth + 1,
+      exact_w=child_ew,
+      exact_h=child_eh,
+      remeasure_depth~,
+      lists~,
+      lists_by_id~,
+    )
+    let item = make_flex_item(spec, cw, ch, is_row, avail_main, avail_cross)
+    fixed_main += item.main_size + item.main_mar_start + item.main_mar_end
+    items.push(item)
+  }
+  if flex_count == 1 {
+    let flex_item = items[single_flex_idx]
+    let flex_mar = flex_item.main_mar_start + flex_item.main_mar_end
+    flex_item.main_size = (avail_main - fixed_main - gaps - flex_mar)
+      .min(flex_item.max_main)
+      .max(flex_item.min_main)
+      .max(0.0)
+    let flex_cross = measure_flex_child_cross_at_main(
+      f,
+      flex_item.spec,
+      flex_item.main_size,
+      is_row,
+      inner_w,
+      inner_h,
+      exact_cross,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth,
+      remeasure_depth~,
+      lists~,
+      lists_by_id~,
+    )
+    flex_item.cross_size = flex_cross
+      .max(flex_item.min_cross)
+      .min(flex_item.max_cross)
+  } else {
+    distribute_flex_line(
+      f,
+      items,
+      is_row,
+      avail_main,
+      main_gap,
+      inner_w,
+      inner_h,
+      exact_cross,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth,
+      remeasure_depth~,
+      lists~,
+      lists_by_id~,
+    )
+  }
+  let mut measured_main = gaps
+  let mut max_cross = 0.0
+  for item in items {
+    measured_main += item.main_size + item.main_mar_start + item.main_mar_end
+    let outer_cross = item.cross_size +
+      item.cross_mar_start +
+      item.cross_mar_end
+    if outer_cross > max_cross {
+      max_cross = outer_cross
+    }
+  }
+  Some(
+    if is_row {
+      (measured_main + pad_h, max_cross + pad_v)
+    } else {
+      (max_cross + pad_h, measured_main + pad_v)
+    },
+  )
+}
+
+///|
 /// Measure intrinsic (hug) size of a layout container when one or both axes are
 /// auto/hug. Returns `(width, height)` including container padding and border.
 fn measure_container_hug(
@@ -1087,15 +1657,25 @@ fn measure_container_hug(
   sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
+  exact_w~ : Bool = false,
+  exact_h~ : Bool = false,
+  remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   force_hug_w~ : Bool = false,
   force_hug_h~ : Bool = false,
 ) -> (Double, Double) {
+  let exact_flags = (if exact_w { 1 } else { 0 }) |
+    (if exact_h { 2 } else { 0 })
+  let memo_key = (
+    (id << 2) | exact_flags,
+    hug_size_key(avail_w),
+    hug_size_key(avail_h),
+  )
   if !probing &&
     !force_hug_w &&
     !force_hug_h &&
-    sol.hug_memo.get(id) is Some(cached) {
+    sol.hug_memo.get(memo_key) is Some(cached) {
     return cached
   }
   if depth > 48 {
@@ -1104,7 +1684,7 @@ fn measure_container_hug(
   let style = f.read_layout_style(id)
   if style.display_none {
     if !probing && !force_hug_w && !force_hug_h {
-      sol.hug_memo[id] = (0.0, 0.0)
+      sol.hug_memo[memo_key] = (0.0, 0.0)
     }
     return (0.0, 0.0)
   }
@@ -1158,19 +1738,51 @@ fn measure_container_hug(
     }
     let res = (clamped_w + pad_h, clamped_h + pad_v)
     if !probing && !force_hug_w && !force_hug_h {
-      sol.hug_memo[id] = res
+      sol.hug_memo[memo_key] = res
     }
     return res
   }
   let is_stack = style.layout_type == 2
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
+  let hugs_main = if is_row { style.w_scale == 2 } else { style.h_scale == 2 }
+  let can_wrap = !is_stack &&
+    style.layout_type != 1 &&
+    !probing &&
+    (style.flex_wrap == 1 || style.flex_wrap == 2) &&
+    !(hugs_main && style.hug_unbounded)
+  let exact_main = if is_row { exact_w } else { exact_h }
   let gap_h = resolve_unit(style.gap_h, style.gap_h_units, avail_w)
   let gap_v = resolve_unit(style.gap_v, style.gap_v_units, avail_h)
   let main_gap = if is_row { gap_h } else { gap_v }
-  let mut sum_main = 0.0
-  let mut max_cross = 0.0
+  let cross_gap = if is_row { gap_v } else { gap_h }
+  let avail_main = if is_row { inner_w } else { inner_h }
+
+  if !is_stack &&
+    style.layout_type != 1 &&
+    !can_wrap &&
+    !probing &&
+    exact_main &&
+    measure_exact_main_flex(
+      f, child_items, is_row, is_ltr, inner_w, inner_h, main_gap, pad_h, pad_v, exact_w,
+      exact_h, nested, nested_by_id, collapsed, media, sol, depth, remeasure_depth,
+      lists, lists_by_id,
+    )
+    is Some(res) {
+    if remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
+      sol.hug_memo[memo_key] = res
+    }
+    return res
+  }
+
   let mut max_w = 0.0
   let mut max_h = 0.0
+  let mut unwrapped_main = 0.0
+  let mut cur_main = 0.0
+  let mut cur_cross = 0.0
+  let mut max_line_main = 0.0
+  let mut total_cross = 0.0
+  let mut line_items = 0
+  let mut line_count = 0
   let mut count = 0
   for item in child_items {
     let spec = read_child_spec(
@@ -1188,6 +1800,16 @@ fn measure_container_hug(
     if spec.style.display_none || spec.style.position_type == 2 {
       continue
     }
+    let child_ew = if is_stack {
+      exact_w && spec.w_scale == 1
+    } else {
+      !is_row && exact_w && spec.w_scale == 1
+    }
+    let child_eh = if is_stack {
+      exact_h && spec.h_scale == 1
+    } else {
+      is_row && exact_h && spec.h_scale == 1
+    }
     let (cw, ch) = resolve_child_base_size(
       f,
       spec,
@@ -1200,48 +1822,194 @@ fn measure_container_hug(
       sol,
       depth + 1,
       probing~,
+      exact_w=child_ew,
+      exact_h=child_eh,
+      remeasure_depth~,
       lists~,
       lists_by_id~,
     )
-    let outer_w = cw + spec.mar_l + spec.mar_r
-    let outer_h = ch + spec.mar_t + spec.mar_b
     if is_stack {
+      let outer_w = cw + spec.mar_l + spec.mar_r
+      let outer_h = ch + spec.mar_t + spec.mar_b
       if outer_w > max_w {
         max_w = outer_w
       }
       if outer_h > max_h {
         max_h = outer_h
       }
-    } else if is_row {
-      if count > 0 {
-        sum_main += main_gap
-      }
-      sum_main += outer_w
-      if outer_h > max_cross {
-        max_cross = outer_h
-      }
     } else {
+      let (item_main, _, _) = resolve_flex_item_main_size(
+        spec, cw, ch, is_row, avail_main,
+      )
+      let outer_main = item_main +
+        (if is_row { spec.mar_l + spec.mar_r } else { spec.mar_t + spec.mar_b })
+      let outer_cross = (if is_row { ch } else { cw }) +
+        (if is_row { spec.mar_t + spec.mar_b } else { spec.mar_l + spec.mar_r })
       if count > 0 {
-        sum_main += main_gap
+        unwrapped_main += main_gap
       }
-      sum_main += outer_h
-      if outer_w > max_cross {
-        max_cross = outer_w
+      unwrapped_main += outer_main
+      let add_gap = if line_items == 0 { 0.0 } else { main_gap }
+      if can_wrap &&
+        line_items > 0 &&
+        cur_main + add_gap + outer_main > avail_main + 0.0001 {
+        if line_count > 0 {
+          total_cross += cross_gap
+        }
+        total_cross += cur_cross
+        if cur_main > max_line_main {
+          max_line_main = cur_main
+        }
+        line_count += 1
+        line_items = 1
+        cur_main = outer_main
+        cur_cross = outer_cross
+      } else {
+        cur_main += add_gap + outer_main
+        if outer_cross > cur_cross {
+          cur_cross = outer_cross
+        }
+        line_items += 1
       }
     }
     count += 1
   }
+  if !is_stack && line_items > 0 {
+    if line_count > 0 {
+      total_cross += cross_gap
+    }
+    total_cross += cur_cross
+    if cur_main > max_line_main {
+      max_line_main = cur_main
+    }
+    line_count += 1
+  }
   let res = if is_stack {
     (max_w + pad_h, max_h + pad_v)
-  } else if is_row {
-    (sum_main + pad_h, max_cross + pad_v)
   } else {
-    (max_cross + pad_h, sum_main + pad_v)
+    // Why: Yoga upgrades an AtMost main axis to Exactly once a wrapping flex
+    // container overflows its available inner main size, so the measured main
+    // size fills the offered bound while the cross axis sums every line plus
+    // inter-line gaps.
+    let main_overflows = can_wrap &&
+      count > 0 &&
+      unwrapped_main > avail_main + 0.0001
+    let measured_main = if main_overflows { avail_main } else { max_line_main }
+    if is_row {
+      (measured_main + pad_h, total_cross + pad_v)
+    } else {
+      (total_cross + pad_h, measured_main + pad_v)
+    }
   }
-  if !probing && !force_hug_w && !force_hug_h {
-    sol.hug_memo[id] = res
+  if !probing &&
+    !force_hug_w &&
+    !force_hug_h &&
+    remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
+    sol.hug_memo[memo_key] = res
   }
   res
+}
+
+///|
+fn measure_spec_content(
+  f : Frame,
+  spec : ChildSpec,
+  meas_w : Double,
+  meas_h : Double,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
+  media : Media,
+  sol : LayoutSolution,
+  depth : Int32,
+  probing~ : Bool = false,
+  exact_w~ : Bool = false,
+  exact_h~ : Bool = false,
+  remeasure_depth~ : Int32 = 0,
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
+) -> (Double, Double)? {
+  if spec.list_row_inst is Some(row_inst) {
+    let row_collapsed = row_inst.frame.compute_collapsed()
+    let row_sol = empty_layout_solution()
+    return Some(
+      measure_container_hug(
+        row_inst.frame,
+        0,
+        meas_w,
+        meas_h,
+        spec.is_ltr,
+        row_inst.nested,
+        row_inst.nested_by_id,
+        row_collapsed,
+        row_inst.board.media,
+        row_sol,
+        depth + 1,
+        probing~,
+        exact_w~,
+        exact_h~,
+        remeasure_depth~,
+        lists=row_inst.lists,
+        lists_by_id=row_inst.lists_by_id,
+        force_hug_w=spec.w_scale == 2,
+        force_hug_h=spec.h_scale == 2,
+      ),
+    )
+  }
+  if spec.is_nested_layout {
+    // Why: NestedArtboardLayout mounts the child artboard's root YGNode into
+    // the parent container. When an axis maps to YGUnitAuto (fill or hug),
+    // its content size comes from measuring the child artboard's own layout
+    // tree rather than its authored width/height.
+    if nested_by_id.get(spec.id) is Some(idx) {
+      let inst = nested[idx]
+      let child_collapsed = inst.frame.compute_collapsed()
+      let child_sol = empty_layout_solution()
+      return Some(
+        measure_container_hug(
+          inst.frame,
+          0,
+          meas_w,
+          meas_h,
+          spec.is_ltr,
+          inst.nested,
+          inst.nested_by_id,
+          child_collapsed,
+          inst.board.media,
+          child_sol,
+          depth + 1,
+          probing~,
+          exact_w~,
+          exact_h~,
+          remeasure_depth~,
+          lists=inst.lists,
+          lists_by_id=inst.lists_by_id,
+        ),
+      )
+    }
+    return None
+  }
+  Some(
+    measure_container_hug(
+      f,
+      spec.id,
+      meas_w,
+      meas_h,
+      spec.is_ltr,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth + 1,
+      probing~,
+      exact_w~,
+      exact_h~,
+      remeasure_depth~,
+      lists~,
+      lists_by_id~,
+    ),
+  )
 }
 
 ///|
@@ -1257,6 +2025,9 @@ fn resolve_child_base_size(
   sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
+  exact_w~ : Bool = false,
+  exact_h~ : Bool = false,
+  remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> (Double, Double) {
@@ -1284,32 +2055,60 @@ fn resolve_child_base_size(
   )
   let mut w_opt = resolve_optional_unit(spec.w_val, wu, parent_inner_w)
   let mut h_opt = resolve_optional_unit(spec.h_val, hu, parent_inner_h)
-  if (w_opt is None || h_opt is None) && spec.list_row_inst is None {
-    if spec.is_nested_layout {
-      // Why: NestedArtboardLayout mounts the child artboard's root YGNode into
-      // the parent container. When an axis maps to YGUnitAuto (fill or hug),
-      // its content size comes from measuring the child artboard's own layout
-      // tree rather than its authored width/height.
-      if nested_by_id.get(spec.id) is Some(idx) {
-        let inst = nested[idx]
-        let child_collapsed = inst.frame.compute_collapsed()
-        let child_sol = empty_layout_solution()
-        let (hw, hh) = measure_container_hug(
-          inst.frame,
-          0,
-          w_opt.unwrap_or(parent_inner_w),
-          h_opt.unwrap_or(parent_inner_h),
-          spec.is_ltr,
-          inst.nested,
-          inst.nested_by_id,
-          child_collapsed,
-          inst.board.media,
-          child_sol,
-          depth + 1,
-          probing~,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
-        )
+  let needs_measure = (w_opt is None || h_opt is None) &&
+    (spec.list_row_inst is None || spec.w_scale == 2 || spec.h_scale == 2)
+  if needs_measure {
+    let raw_meas_w = match w_opt {
+      Some(v) => v
+      None => (parent_inner_w - spec.mar_l - spec.mar_r).max(0.0)
+    }
+    let raw_meas_h = match h_opt {
+      Some(v) => v
+      None => (parent_inner_h - spec.mar_t - spec.mar_b).max(0.0)
+    }
+    let meas_w = clamp_min_max(
+      raw_meas_w,
+      spec.style.min_w,
+      spec.style.min_w_units,
+      spec.style.max_w,
+      spec.style.max_w_units,
+      parent_inner_w,
+    )
+    let meas_h = clamp_min_max(
+      raw_meas_h,
+      spec.style.min_h,
+      spec.style.min_h_units,
+      spec.style.max_h,
+      spec.style.max_h_units,
+      parent_inner_h,
+    )
+    if measure_spec_content(
+        f,
+        spec,
+        meas_w,
+        meas_h,
+        nested,
+        nested_by_id,
+        collapsed,
+        media,
+        sol,
+        depth,
+        probing~,
+        exact_w=w_opt is Some(_) || exact_w,
+        exact_h=h_opt is Some(_) || exact_h,
+        remeasure_depth~,
+        lists~,
+        lists_by_id~,
+      )
+      is Some((hw, hh)) {
+      if spec.list_row_inst is Some(_) {
+        if w_opt is None && spec.w_scale == 2 {
+          w_opt = Some(hw)
+        }
+        if h_opt is None && spec.h_scale == 2 {
+          h_opt = Some(hh)
+        }
+      } else {
         if w_opt is None {
           w_opt = Some(hw)
         }
@@ -1317,58 +2116,6 @@ fn resolve_child_base_size(
           h_opt = Some(hh)
         }
       }
-    } else {
-      let (hw, hh) = measure_container_hug(
-        f,
-        spec.id,
-        parent_inner_w,
-        parent_inner_h,
-        spec.is_ltr,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
-        depth + 1,
-        probing~,
-        lists~,
-        lists_by_id~,
-      )
-      if w_opt is None {
-        w_opt = Some(hw)
-      }
-      if h_opt is None {
-        h_opt = Some(hh)
-      }
-    }
-  } else if (w_opt is None || h_opt is None) &&
-    spec.list_row_inst is Some(row_inst) &&
-    (spec.w_scale == 2 || spec.h_scale == 2) {
-    let row_collapsed = row_inst.frame.compute_collapsed()
-    let row_sol = empty_layout_solution()
-    let (hw, hh) = measure_container_hug(
-      row_inst.frame,
-      0,
-      w_opt.unwrap_or(parent_inner_w),
-      h_opt.unwrap_or(parent_inner_h),
-      spec.is_ltr,
-      row_inst.nested,
-      row_inst.nested_by_id,
-      row_collapsed,
-      row_inst.board.media,
-      row_sol,
-      depth + 1,
-      probing~,
-      lists=row_inst.lists,
-      lists_by_id=row_inst.lists_by_id,
-      force_hug_w=spec.w_scale == 2,
-      force_hug_h=spec.h_scale == 2,
-    )
-    if w_opt is None && spec.w_scale == 2 {
-      w_opt = Some(hw)
-    }
-    if h_opt is None && spec.h_scale == 2 {
-      h_opt = Some(hh)
     }
   }
   let mut w = match w_opt {
@@ -1419,7 +2166,7 @@ fn resolve_child_base_size(
 priv struct FlexItem {
   spec : ChildSpec
   mut main_size : Double
-  cross_size : Double
+  mut cross_size : Double
   main_mar_start : Double
   main_mar_end : Double
   cross_mar_start : Double
@@ -1427,6 +2174,7 @@ priv struct FlexItem {
   grow : Double
   shrink : Double
   fill_cross : Bool
+  cross_auto : Bool
   min_main : Double
   max_main : Double
   min_cross : Double
@@ -1565,6 +2313,16 @@ fn solve_container_layout(
       grid_flow_specs.push(spec)
       continue
     }
+    let child_exact_w = if is_stack {
+      spec.w_scale == 1
+    } else {
+      !is_row && spec.w_scale == 1
+    }
+    let child_exact_h = if is_stack {
+      spec.h_scale == 1
+    } else {
+      is_row && spec.h_scale == 1
+    }
     let (base_w, base_h) = resolve_child_base_size(
       f,
       spec,
@@ -1576,6 +2334,8 @@ fn solve_container_layout(
       media,
       sol,
       depth + 1,
+      exact_w=child_exact_w,
+      exact_h=child_exact_h,
       lists~,
       lists_by_id~,
     )
@@ -1680,134 +2440,9 @@ fn solve_container_layout(
       )
       continue
     }
-    let fill_main = if is_row { spec.w_scale == 1 } else { spec.h_scale == 1 }
-    let fill_cross = if is_row { spec.h_scale == 1 } else { spec.w_scale == 1 }
-    let frac_main = if is_row { spec.frac_w } else { spec.frac_h }
-    let grow = if fill_main { frac_main } else { 0.0 }
-    let shrink = if fill_main { frac_main } else { 0.0 }
-
-    let basis_opt = if fill_main {
-      resolve_optional_unit(
-        spec.style.flex_basis,
-        spec.style.flex_basis_units,
-        avail_main,
-      )
-    } else {
-      None
-    }
-    // Why: LayoutComponent::applyBaseStyle keeps flexBasis=Auto (default 3) for
-    // fill items (both 409 and hosted 452 artboards) so containers with
-    // children start from their content basis, whereas
-    // LayoutParticipant::applyBaseStyle forces flexBasis=0pt.
-    let raw_main = match basis_opt {
-      Some(b) => b.max(0.0)
-      None =>
-        if fill_main {
-          if spec.is_participant || spec.style.flex_basis_units != 3 {
-            0.0
-          } else if is_row {
-            base_w
-          } else {
-            base_h
-          }
-        } else if is_row {
-          base_w
-        } else {
-          base_h
-        }
-    }
-    let raw_cross = if is_row { base_h } else { base_w }
-    let min_main = match
-      resolve_optional_unit(
-        if is_row {
-          spec.style.min_w
-        } else {
-          spec.style.min_h
-        },
-        if is_row {
-          spec.style.min_w_units
-        } else {
-          spec.style.min_h_units
-        },
-        avail_main,
-      ) {
-      Some(v) => v.max(0.0)
-      None => 0.0
-    }
-    let max_main = match
-      resolve_optional_unit(
-        if is_row {
-          spec.style.max_w
-        } else {
-          spec.style.max_h
-        },
-        if is_row {
-          spec.style.max_w_units
-        } else {
-          spec.style.max_h_units
-        },
-        avail_main,
-      ) {
-      Some(v) if v >= 0.0 => v
-      _ => 1.0e15
-    }
-    let min_cross = match
-      resolve_optional_unit(
-        if is_row {
-          spec.style.min_h
-        } else {
-          spec.style.min_w
-        },
-        if is_row {
-          spec.style.min_h_units
-        } else {
-          spec.style.min_w_units
-        },
-        avail_cross,
-      ) {
-      Some(v) => v.max(0.0)
-      None => 0.0
-    }
-    let max_cross = match
-      resolve_optional_unit(
-        if is_row {
-          spec.style.max_h
-        } else {
-          spec.style.max_w
-        },
-        if is_row {
-          spec.style.max_h_units
-        } else {
-          spec.style.max_w_units
-        },
-        avail_cross,
-      ) {
-      Some(v) if v >= 0.0 => v
-      _ => 1.0e15
-    }
-    let main_size = raw_main.max(min_main).min(max_main)
-    let cross_size = raw_cross.max(min_cross).min(max_cross)
-    let (main_mar_start, main_mar_end, cross_mar_start, cross_mar_end) = if is_row {
-      (spec.mar_l, spec.mar_r, spec.mar_t, spec.mar_b)
-    } else {
-      (spec.mar_t, spec.mar_b, spec.mar_l, spec.mar_r)
-    }
-    flow_items.push({
-      spec,
-      main_size,
-      cross_size,
-      main_mar_start,
-      main_mar_end,
-      cross_mar_start,
-      cross_mar_end,
-      grow,
-      shrink,
-      fill_cross,
-      min_main,
-      max_main,
-      min_cross,
-      max_cross,
-    })
+    flow_items.push(
+      make_flex_item(spec, base_w, base_h, is_row, avail_main, avail_cross),
+    )
   }
 
   if is_grid {
@@ -1865,31 +2500,24 @@ fn solve_container_layout(
   // Resolve flex grow / shrink per line and compute line cross sizes.
   let single_line = lines.length() == 1
   for line in lines {
-    let n = line.items.length()
-    let mut used_main = main_gap * (n - 1).to_double().max(0.0)
-    let mut total_grow = 0.0
-    let mut total_shrink = 0.0
-    for item in line.items {
-      used_main += item.main_size + item.main_mar_start + item.main_mar_end
-      total_grow += item.grow
-      total_shrink += item.shrink
-    }
-    let free_main = avail_main - used_main
-    if free_main > 0.0 && total_grow > 0.0 {
-      for item in line.items {
-        if item.grow > 0.0 {
-          let next = item.main_size + free_main * (item.grow / total_grow)
-          item.main_size = next.max(item.min_main).min(item.max_main)
-        }
-      }
-    } else if free_main < 0.0 && total_shrink > 0.0 {
-      for item in line.items {
-        if item.shrink > 0.0 {
-          let next = item.main_size + free_main * (item.shrink / total_shrink)
-          item.main_size = next.max(item.min_main).min(item.max_main)
-        }
-      }
-    }
+    distribute_flex_line(
+      f,
+      line.items,
+      is_row,
+      avail_main,
+      main_gap,
+      inner_w,
+      inner_h,
+      false,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth,
+      lists~,
+      lists_by_id~,
+    )
     let mut max_cross = 0.0
     let mut has_fill_cross = false
     for item in line.items {
@@ -1931,16 +2559,7 @@ fn solve_container_layout(
     _ => 0.0
   }
   let wrap_reverse = style.flex_wrap == 2
-  let line_order : Array[Int32] = Array::makei(lines.length(), fn(i) {
-    if wrap_reverse {
-      lines.length() - 1 - i
-    } else {
-      i
-    }
-  })
-
-  for li_pos, line_idx in line_order {
-    let line = lines[line_idx]
+  for li_pos, line in lines {
     let n = line.items.length()
     let mut items_main_total = 0.0
     for item in line.items {
@@ -1976,19 +2595,30 @@ fn solve_container_layout(
       } else {
         item.cross_size
       }
-      let cross_offset = match eff_cross_align {
-        1 =>
-          cross_cursor +
-          (
-            line.cross_size -
-            item_cross -
-            item.cross_mar_start -
-            item.cross_mar_end
-          ) /
-          2.0 +
-          item.cross_mar_start
-        2 => cross_cursor + line.cross_size - item_cross - item.cross_mar_end
-        _ => cross_cursor + item.cross_mar_start
+      // Why: Yoga's multi-line alignment pass (STEP 8) centers wrapping items
+      // as `currentLead + (lineHeight - childCross) / 2` without adding
+      // leading margin, unlike single-line NoWrap alignment (STEP 7).
+      let cross_offset = if item.fill_cross {
+        cross_cursor + item.cross_mar_start
+      } else {
+        match eff_cross_align {
+          1 =>
+            if can_wrap {
+              cross_cursor + (line.cross_size - item_cross) / 2.0
+            } else {
+              cross_cursor +
+              (
+                line.cross_size -
+                item_cross -
+                item.cross_mar_start -
+                item.cross_mar_end
+              ) /
+              2.0 +
+              item.cross_mar_start
+            }
+          2 => cross_cursor + line.cross_size - item_cross - item.cross_mar_end
+          _ => cross_cursor + item.cross_mar_start
+        }
       }
       let main_pos = if main_reversed {
         main_cursor -= item.main_mar_end + item.main_size
@@ -2003,20 +2633,19 @@ fn solve_container_layout(
           step_gap
         p
       }
-      let (cx, cy, cw, ch) = if is_row {
-        (
-          content_x + main_pos,
-          content_y + cross_offset,
-          item.main_size,
-          item_cross,
-        )
+      // Why: Yoga handles YGWrapWrapReverse by mirroring each flow child's
+      // final cross-axis coordinate across the container's outer cross box.
+      let raw_cross_pos = (if is_row { content_y } else { content_x }) +
+        cross_offset
+      let cross_pos = if wrap_reverse {
+        (if is_row { box_h } else { box_w }) - raw_cross_pos - item_cross
       } else {
-        (
-          content_x + cross_offset,
-          content_y + main_pos,
-          item_cross,
-          item.main_size,
-        )
+        raw_cross_pos
+      }
+      let (cx, cy, cw, ch) = if is_row {
+        (content_x + main_pos, cross_pos, item.main_size, item_cross)
+      } else {
+        (cross_pos, content_y + main_pos, item_cross, item.main_size)
       }
       place_layout_child(
         f,
@@ -2039,7 +2668,7 @@ fn solve_container_layout(
       )
     }
     cross_cursor += line.cross_size
-    if li_pos + 1 < line_order.length() {
+    if li_pos + 1 < lines.length() {
       cross_cursor += cross_gap
     }
   }

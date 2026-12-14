@@ -191,3 +191,23 @@ export function verifyLists(load) {
     }
   });
 }
+
+export function verifyWrappedCards(load) {
+  scene(load("semantic/simpsons.riv"), movie => {
+    for (const [filter, width, height, positions] of [
+      [null, 1808, 1255.85, [[335, 842], [1056, 842], [335, 1218], [1056, 1218], [696, 1594]]],
+      ["PARENT", 1455.84, 503.95, [[335, 842], [1056, 842]]],
+      ["CHILD", 1808, 879.9, [[335, 842], [1056, 842], [696, 1218]]],
+    ]) {
+      if (filter) assert.ok(movie.semanticAction(byLabel(movie.semanticNodes(), filter).key, "tap"));
+      for (let i = 0; i < 10; i++) movie.picture(0.1);
+      const nodes = movie.semanticNodes();
+      const list = nodes.find(n => n.role === 10);
+      assert.ok(Math.abs(list.width - width) < 0.5 && Math.abs(list.height - height) < 0.5,
+        `list ${filter ?? "initial"} is ${list.width} × ${list.height}`);
+      const actual = items(nodes).map(n => [Math.round(n.x), Math.round(n.y)]);
+      actual.sort(([ax, ay], [bx, by]) => ay - by || ax - bx);
+      assert.deepEqual(actual, positions);
+    }
+  });
+}

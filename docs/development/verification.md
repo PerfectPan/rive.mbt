@@ -81,6 +81,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [布局矩阵](../../test/upstream/participants.mjs)从同一 Git 修订读取 `layout/matrix/*.expect`，只取上游标为 `C` 的断言。先检查目标是否参与布局，再比较有直接依据的尺寸和文字变换。旋转后的图形外接框不能用来反推布局尺寸。`matrix_image.riv` 没有内嵌图片数据，图片适配的像素对照使用[测试构造的 PNG](../../test/participant.test.mjs)。
 
+[换行测试](../../test/flex-measure.test.mjs)同时检查父容器、卡片和下一项的位置。只检查卡片可能漏掉父容器高度错误。真实文件用[筛选前后的语义节点](../../test/upstream/semantic.mjs)检查嵌套卡片所在的行。比较动画中的节点时，先对齐两边的零秒求值，再按相同步长推进。
+
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
 [行画板用例](../../test/upstream/rows.mjs)检查行布局、默认状态机、画板映射、重排、重绑及按下与抬起之间的行替换。要区分模型和行的身份，可以让两行指向同一个模型，只悬停其中一行再交换位置。另用[行输入测试](../../test/list-input.test.mjs)检查滚动、重排和替换后的焦点、手柄与文字路由。
