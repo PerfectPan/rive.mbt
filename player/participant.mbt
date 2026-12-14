@@ -623,6 +623,7 @@ fn place_participant(
   let bw = clamp_participant_dim(w)
   let bh = clamp_participant_dim(h)
   sol.boxes[id] = (x, y, bw, bh)
+  sol.slot_origins[id] = parent.apply(pt(x, y))
   match f.objects[id].kind {
     3 => {
       let intrinsic = compute_shape_intrinsic_bounds(f, id, collapsed)

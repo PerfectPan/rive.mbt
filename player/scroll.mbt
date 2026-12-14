@@ -325,20 +325,11 @@ fn extract_scroll(
       warnings.insert("ScrollConstraint")
       continue
     }
+    // Why: ScrollConstraint::import only clones a Backboard physics record
+    // addressed by physicsId (726); physicsTypeValue (727) alone does not
+    // instantiate a physics object when physicsId is unset (-1 / 0xFFFFFFFF).
     let phys_kind : ScrollPhysicsKind = match objects[id].props.get(726) {
-      None | Some(@rive.Uint(0xFFFF_FFFFU)) => {
-        let explicit = int_field(objects[id], 727, -1)
-        if explicit == -1 {
-          PhysicsNone
-        } else if explicit == 0 {
-          PhysicsElastic(8.0, 1.0, 0.66)
-        } else if explicit == 1 {
-          PhysicsClamped
-        } else {
-          warnings.insert("ScrollPhysics")
-          PhysicsNone
-        }
-      }
+      None | Some(@rive.Uint(0xFFFF_FFFFU)) => PhysicsNone
       Some(@rive.Uint(v)) if v <= 2147483647U => {
         let pid = v.reinterpret_as_int()
         match physics.get(pid) {

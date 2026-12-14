@@ -25,6 +25,7 @@ import { verify as curveIds } from "./upstream/curve-ids.mjs";
 import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.mjs";
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 import * as scroll from "./upstream/scroll.mjs";
+import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
 import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
 
@@ -59,6 +60,8 @@ test("official fixtures: focus conditions, nested actions and reference pixels",
 test("official fixtures: focus traversal, visibility and moving bounds", () => verifyTraversal(load));
 test("official fixtures: focused keys, modifiers and inactive scripts", () => verifyKeys(load));
 test("official fixtures: focus in text fields and nested controls", () => verifyFieldFocus(load));
+test("official fixtures: automatic reveal, manual interruption and scrolled focus geometry", () => verifyReveal(load));
+test("official fixtures: collapsing a branch drops only the focus inside it", () => verifyFocusVisibility(load));
 test("official fixtures: scroll axes, edges and nested gesture ownership", () => scroll.verifyMovement(load));
 test("official fixtures: scrolled hit targets, drag thresholds and siblings", () => scroll.verifyHitTargets(load));
 test("official fixtures: scroll velocity, thumb dragging, snap and rebound", () => scroll.verifyPhysics(load));

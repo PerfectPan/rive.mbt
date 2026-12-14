@@ -29,6 +29,12 @@ export function verifyParticipants(load) {
       const boxes = m.picture(0).layouts;
       assert.deepEqual(boxes.map(b => [b.id, ...dimensions(b)]), expected, kind);
       assert.deepEqual(m.picture().layouts, boxes);
+      if (kind === "scroll") {
+        assert.ok(m.scroll(50, 50, 0, -50));
+        const [viewport, content, item] = m.picture().layouts;
+        assert.deepEqual([viewport, content], boxes.slice(0, 2));
+        assert.equal(item.y, -50);
+      }
     } finally {
       m.dispose();
     }

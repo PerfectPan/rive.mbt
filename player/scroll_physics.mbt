@@ -153,6 +153,24 @@ fn ElasticAxisHelper::run(
 }
 
 ///|
+fn ElasticAxisHelper::scroll_to(
+  self : ElasticAxisHelper,
+  current : Double,
+  target : Double,
+  range_min : Double,
+  range_max : Double,
+) -> Unit {
+  self.is_running = true
+  self.friction = self.base_friction
+  self.run_min = range_min
+  self.run_max = range_max
+  self.current = current
+  self.target = target
+  self.speed = 0.0
+  self.snap_target = None
+}
+
+///|
 fn ElasticAxisHelper::advance(
   self : ElasticAxisHelper,
   elapsed_seconds : Double,
@@ -386,6 +404,84 @@ fn ScrollPhysicsRuntime::run(
         hy.run(self.accel_y, min_y, max_y, val_y, snaps_y)
       }
     }
+  }
+}
+
+///|
+fn ScrollPhysicsRuntime::has_target_x(self : ScrollPhysicsRuntime) -> Bool {
+  match self.kind {
+    PhysicsElastic(_, _, _) => self.helper_x is Some(_)
+    PhysicsClamped | PhysicsNone => false
+  }
+}
+
+///|
+fn ScrollPhysicsRuntime::has_target_y(self : ScrollPhysicsRuntime) -> Bool {
+  match self.kind {
+    PhysicsElastic(_, _, _) => self.helper_y is Some(_)
+    PhysicsClamped | PhysicsNone => false
+  }
+}
+
+///|
+fn ScrollPhysicsRuntime::target_x(self : ScrollPhysicsRuntime) -> Double {
+  match self.helper_x {
+    Some(hx) => hx.target
+    None => 0.0
+  }
+}
+
+///|
+fn ScrollPhysicsRuntime::target_y(self : ScrollPhysicsRuntime) -> Double {
+  match self.helper_y {
+    Some(hy) => hy.target
+    None => 0.0
+  }
+}
+
+///|
+fn ScrollPhysicsRuntime::scroll_to_position(
+  self : ScrollPhysicsRuntime,
+  cur_x : Double,
+  cur_y : Double,
+  target_x : Double,
+  target_y : Double,
+  min_x : Double,
+  min_y : Double,
+  max_x : Double,
+  max_y : Double,
+  horizontal : Bool,
+  vertical : Bool,
+) -> Unit {
+  match self.kind {
+    PhysicsElastic(friction, speed_mul, elastic_factor) => {
+      self.speed_x = 0.0
+      self.speed_y = 0.0
+      self.accel_x = 0.0
+      self.accel_y = 0.0
+      if horizontal {
+        let hx = match self.helper_x {
+          Some(existing) => existing
+          None => ElasticAxisHelper::new(friction, speed_mul, elastic_factor)
+        }
+        hx.scroll_to(cur_x, target_x, min_x, max_x)
+        self.helper_x = Some(hx)
+      } else {
+        self.helper_x = None
+      }
+      if vertical {
+        let hy = match self.helper_y {
+          Some(existing) => existing
+          None => ElasticAxisHelper::new(friction, speed_mul, elastic_factor)
+        }
+        hy.scroll_to(cur_y, target_y, min_y, max_y)
+        self.helper_y = Some(hy)
+      } else {
+        self.helper_y = None
+      }
+      self.is_running = horizontal || vertical
+    }
+    PhysicsClamped | PhysicsNone => ()
   }
 }
 

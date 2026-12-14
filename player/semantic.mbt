@@ -293,6 +293,10 @@ fn collect_semantic_artboard(
   board : Board,
   frame : Frame,
   machines : Array[Machine],
+  scrolls : Array[ScrollState],
+  scroll_bars : Array[ScrollBarState],
+  focus : FocusManager,
+  scope_id : Int32,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   parent_transform : Matrix,
@@ -309,8 +313,8 @@ fn collect_semantic_artboard(
     return
   }
   let geom = SemanticGeometry::new(
-    board, frame, nested, nested_by_id, parent_transform, is_root, origin_override,
-    size_override,
+    board, frame, scrolls, scroll_bars, nested, nested_by_id, parent_transform, is_root,
+    origin_override, size_override,
   )
   let effective_parent = if !is_root {
     let b_idx = arena.length()
@@ -348,7 +352,16 @@ fn collect_semantic_artboard(
     }
     let owner_id = int_field(frame.objects[sd_id], 5, 0)
     let trait_flags = resolve_semantic_trait_flags(frame, sd_id, owner_id)
-    let state_flags = resolve_semantic_state_flags(frame, sd_id)
+    let mut state_flags = resolve_semantic_state_flags(frame, sd_id)
+    if is_first_semantic_data_of_owner(frame, owner_id, sd_id) {
+      if focus.node_by_target.get((scope_id, owner_id)) is Some(nid) {
+        state_flags = if focus.nodes[nid].has_focus {
+          state_flags | 128U
+        } else {
+          state_flags & 128U.lnot()
+        }
+      }
+    }
     let mut role = frame.uint(sd_id, 982, 0U).reinterpret_as_int()
     let mut label = frame.str(sd_id, 983, "")
     if role == 0 && label == "" {
@@ -461,6 +474,10 @@ fn collect_semantic_artboard(
       inst.board,
       inst.frame,
       child_machines,
+      inst.scrolls,
+      inst.scroll_bars,
+      focus,
+      inst.focus_scope_id,
       inst.nested,
       inst.nested_by_id,
       child_transform,
@@ -722,6 +739,10 @@ fn Player::build_semantic_snapshot(
     self.board,
     self.frame,
     root_machines,
+    self.scrolls,
+    self.scroll_bars,
+    self.focus,
+    0,
     self.nested,
     self.nested_by_id,
     identity(),

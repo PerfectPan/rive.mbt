@@ -70,6 +70,7 @@ priv struct FocusManager {
   mut primary : Int32
   pending : Array[PendingFocusKind]
   queued_events : Array[FocusEventItem]
+  pending_reveals : Array[(Int32, Int32)]
   captured_presses : Array[CapturedKeyPress]
   mut active_scope : Int32
   mut is_traversing : Bool
@@ -85,6 +86,7 @@ fn FocusManager::new() -> FocusManager {
     primary: -1,
     pending: [],
     queued_events: [],
+    pending_reveals: [],
     captured_presses: [],
     active_scope: 0,
     is_traversing: false,
@@ -314,6 +316,7 @@ fn FocusManager::notify_focus_change(
   while cur >= 0 && cur != common_ancestor && !self.nodes[cur].has_focus {
     let n = self.nodes[cur]
     n.has_focus = true
+    self.pending_reveals.push((n.scope_id, n.target_id))
     self.queued_events.push({
       scope_id: n.scope_id,
       target_id: n.target_id,
@@ -458,6 +461,9 @@ fn sync_focus_artboard(
   fm : FocusManager,
   scope_id : Int32,
   frame : Frame,
+  media : Media,
+  scrolls : Array[ScrollState],
+  scroll_bars : Array[ScrollBarState],
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   parent_transform : Matrix,
@@ -488,7 +494,16 @@ fn sync_focus_artboard(
     parent_transform
   }
   let collapsed = frame.compute_collapsed()
-  let layout = frame.solve_layout(w, h, nested, nested_by_id, collapsed~)
+  let layout = frame.solve_layout(
+    w,
+    h,
+    nested,
+    nested_by_id,
+    collapsed~,
+    media~,
+    scroll=scrolls,
+    scroll_bars~,
+  )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   for tid, st in text_inputs {
     if tid >= 0 &&
@@ -513,6 +528,7 @@ fn sync_focus_artboard(
       !is_collapsed(collapsed, node.fd_id) &&
       !is_collapsed(collapsed, tid) &&
       !layout.hidden.contains(tid) &&
+      !is_layout_display_none_in_chain(frame, tid) &&
       !frame.is_hidden_in_chain(tid)
 
     let target_kind = frame.objects[tid].kind
@@ -575,6 +591,7 @@ fn sync_focus_artboard(
       combined_alpha > 0.0 &&
       !is_collapsed(collapsed, hid) &&
       !layout.hidden.contains(hid) &&
+      !is_layout_display_none_in_chain(frame, hid) &&
       !frame.is_hidden_in_chain(hid) &&
       frame.num(hid, 895, 0.0) == 0.0
     let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
@@ -584,6 +601,9 @@ fn sync_focus_artboard(
       fm,
       inst.focus_scope_id,
       inst.frame,
+      inst.board.media,
+      inst.scrolls,
+      inst.scroll_bars,
       inst.nested,
       inst.nested_by_id,
       child_transform,
@@ -606,6 +626,9 @@ fn Player::sync_focus_state(self : Player) -> Unit {
     self.focus,
     0,
     self.frame,
+    self.board.media,
+    self.scrolls,
+    self.scroll_bars,
     self.nested,
     self.nested_by_id,
     identity(),

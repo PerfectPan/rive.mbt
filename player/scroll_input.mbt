@@ -17,10 +17,10 @@ fn ScrollState::can_consume(
   let cur_y = clamp_scroll_offset(self.offset_y, max_y)
   let moves_x = self.constrains_x(f) &&
     sx != 0.0 &&
-    clamp_scroll_offset(cur_x + sx, max_x) != cur_x
+    clamp_scroll_offset(self.offset_x + sx, max_x) != cur_x
   let moves_y = self.constrains_y(f) &&
     sy != 0.0 &&
-    clamp_scroll_offset(cur_y + sy, max_y) != cur_y
+    clamp_scroll_offset(self.offset_y + sy, max_y) != cur_y
   moves_x || moves_y
 }
 
@@ -38,13 +38,13 @@ fn ScrollState::scroll_by(
   let sx = dx * mult
   let sy = dy * mult
   let (max_x, max_y) = self.max_offsets(f, sol)
-  let prev_x = clamp_scroll_offset(self.offset_x, max_x)
-  let prev_y = clamp_scroll_offset(self.offset_y, max_y)
+  let prev_x = self.offset_x
+  let prev_y = self.offset_y
   if self.constrains_x(f) {
-    self.offset_x = clamp_scroll_offset(prev_x + sx, max_x)
+    self.offset_x = clamp_scroll_offset(self.offset_x + sx, max_x)
   }
   if self.constrains_y(f) {
-    self.offset_y = clamp_scroll_offset(prev_y + sy, max_y)
+    self.offset_y = clamp_scroll_offset(self.offset_y + sy, max_y)
   }
   self.sync_metrics_to_pose(f, sol)
   self.offset_x != prev_x || self.offset_y != prev_y
@@ -95,6 +95,73 @@ fn ScrollState::drag_view(
   }
   self.sync_metrics_to_pose(f, sol)
   self.offset_x != prev_x || self.offset_y != prev_y
+}
+
+///|
+/// Programmatic scroll-to-position used by focus reveal (`ScrollConstraint::scrollToPosition`).
+/// Matches upstream: `PhysicsNone` writes offsets immediately, `PhysicsElastic`
+/// starts an animated settle preserving the raw snap destination, and
+/// `PhysicsClamped` inherits the base `ScrollPhysics::scrollToPosition` no-op
+/// without altering live offsets. Clears any wheel idle latch when initiating
+/// movement so a pending idle timer cannot cancel the reveal. Returns `true`
+/// when the live offset changed immediately.
+fn ScrollState::scroll_to_position(
+  self : ScrollState,
+  f : Frame,
+  sol : LayoutSolution,
+  target_x : Double,
+  target_y : Double,
+  now : Double,
+) -> Bool {
+  let (max_x, max_y) = self.max_offsets(f, sol)
+  let cx = self.constrains_x(f)
+  let cy = self.constrains_y(f)
+  let tx = if cx && target_x.is_finite() { target_x } else { self.offset_x }
+  let ty = if cy && target_y.is_finite() { target_y } else { self.offset_y }
+  match self.physics.kind {
+    PhysicsElastic(_, _, _) => {
+      self.scrolling = false
+      self.idle_seconds = 0.0
+      if (!cx || tx == self.offset_x) &&
+        (!cy || ty == self.offset_y) &&
+        !self.physics.running() {
+        return false
+      }
+      self.physics.scroll_to_position(
+        self.offset_x,
+        self.offset_y,
+        tx,
+        ty,
+        max_x,
+        max_y,
+        0.0,
+        0.0,
+        cx,
+        cy,
+      )
+      self.sync_metrics_to_pose(f, sol)
+      false
+    }
+    PhysicsNone => {
+      self.scrolling = false
+      self.idle_seconds = 0.0
+      let prev_x = self.offset_x
+      let prev_y = self.offset_y
+      self.physics.reset(now)
+      if cx {
+        self.offset_x = tx
+      }
+      if cy {
+        self.offset_y = ty
+      }
+      self.sync_metrics_to_pose(f, sol)
+      self.offset_x != prev_x || self.offset_y != prev_y
+    }
+    // Why: ClampedScrollPhysics does not override ScrollPhysics::scrollToPosition,
+    // so ScrollConstraint::scrollToPosition invokes the base no-op and leaves
+    // offsets unchanged.
+    PhysicsClamped => false
+  }
 }
 
 ///|
@@ -376,6 +443,7 @@ fn dispatch_scroll_artboard(
     nested,
     nested_by_id,
     collapsed~,
+    media=board.media,
     scroll=scrolls,
     scroll_bars~,
   )
@@ -527,6 +595,7 @@ fn clear_pressed_tree(
 /// velocity clearing on one artboard, matching `ScrollConstraint::advanceComponent`.
 fn advance_scroll_artboard(
   frame : Frame,
+  media : Media,
   scrolls : Array[ScrollState],
   scroll_bars : Array[ScrollBarState],
   nested : Array[NestedInstance],
@@ -563,6 +632,7 @@ fn advance_scroll_artboard(
     nested,
     nested_by_id,
     collapsed~,
+    media~,
     scroll=scrolls,
     scroll_bars~,
   )
@@ -622,6 +692,7 @@ fn advance_scroll_artboard(
 /// Advance scroll state across an artboard and its nested artboards.
 fn advance_nested_scrolls(
   parent_frame : Frame,
+  parent_media : Media,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   parent_scrolls : Array[ScrollState],
@@ -633,6 +704,7 @@ fn advance_nested_scrolls(
 ) -> Unit {
   advance_scroll_artboard(
     parent_frame,
+    parent_media,
     parent_scrolls,
     parent_bars,
     nested,
@@ -658,6 +730,7 @@ fn advance_nested_scrolls(
     nested,
     nested_by_id,
     collapsed~,
+    media=parent_media,
     scroll=parent_scrolls,
     scroll_bars=parent_bars,
   )
@@ -682,6 +755,7 @@ fn advance_nested_scrolls(
     }
     advance_nested_scrolls(
       inst.frame,
+      inst.board.media,
       inst.nested,
       inst.nested_by_id,
       inst.scrolls,

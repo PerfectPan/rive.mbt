@@ -257,6 +257,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     st.dragging = false
   }
   restore_text_inputs_pose(self.frame, self.text_inputs)
+  self.focus.pending_reveals.clear()
   for s in self.scrolls {
     s.clear_gesture(self.frame, self.scroll_clock)
   }
@@ -270,6 +271,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   for inst in self.nested {
     inst.seek(self.frame, seconds, settle, collapsed, self.vm_store, ctx)
   }
+  self.sync_focus_state()
 }
 
 ///|
@@ -418,6 +420,7 @@ fn Player::evaluate(
   let mut events_mutated = false
   self.events.focus.active_scope = 0
   if emit_queue is Some(_) {
+    ignore(self.process_focus_reveals())
     if self.process_focus_events() {
       events_mutated = true
     }
@@ -510,6 +513,7 @@ fn Player::evaluate(
     }
     advance_nested_scrolls(
       self.frame,
+      self.board.media,
       self.nested,
       self.nested_by_id,
       self.scrolls,
@@ -580,6 +584,9 @@ fn Player::evaluate(
         focus_changed = true
       }
       if self.focus.drop_focus_if_target_hidden() {
+        focus_changed = true
+      }
+      if self.process_focus_reveals() {
         focus_changed = true
       }
       if self.process_focus_events() {
@@ -728,6 +735,9 @@ fn Player::evaluate(
           focus_changed = true
           events_mutated = true
         }
+        if self.process_focus_reveals() {
+          focus_changed = true
+        }
         if self.process_focus_events() {
           focus_changed = true
           events_mutated = true
@@ -740,8 +750,9 @@ fn Player::evaluate(
       self.sync_focus_state()
       let final_pend = self.focus.drain_pending(false)
       let final_drop = self.focus.drop_focus_if_target_hidden()
+      let final_rev = self.process_focus_reveals()
       let final_ev = self.process_focus_events()
-      if final_pend || final_drop || final_ev {
+      if final_pend || final_drop || final_rev || final_ev {
         for inst in self.nested {
           ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
         }
@@ -915,8 +926,12 @@ fn Player::dispatch_pointer_xy(
   if fired ||
     hit_ti ||
     !self.focus.pending.is_empty() ||
+    !self.focus.pending_reveals.is_empty() ||
     !self.focus.queued_events.is_empty() {
     self.tick(0.0)
+  } else if !self.focus.nodes.is_empty() &&
+    has_any_scrolls(self.scrolls, self.nested) {
+    self.sync_focus_state()
   }
   fired || hit_ti
 }
@@ -975,7 +990,7 @@ pub fn Player::scroll(
     self.in_tick {
     return false
   }
-  dispatch_scroll_artboard(
+  let handled = dispatch_scroll_artboard(
     self.board,
     self.frame,
     self.scrolls,
@@ -990,6 +1005,10 @@ pub fn Player::scroll(
     pt(dx, dy),
     self.scroll_clock,
   )
+  if handled {
+    self.sync_focus_state()
+  }
+  handled
 }
 
 ///|

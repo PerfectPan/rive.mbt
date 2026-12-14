@@ -20,6 +20,9 @@ priv struct LayoutSolution {
   /// Artboard transform overrides for layout-controlled components (409 / 452).
   /// Merged with IK overrides so world transforms are shared consistently.
   transforms : Map[Int32, Matrix]
+  /// Artboard-space slot top-left origins for LayoutParticipant (1066) hosts,
+  /// shifted alongside `transforms` by `shift_layout_subtree`.
+  slot_origins : Map[Int32, Point]
   /// Components collapsed by `display: none` (including their subtrees).
   hidden : Set[Int32]
   /// Resolved box size (width, height) passed down to NestedArtboardLayout (452).
@@ -37,6 +40,7 @@ fn empty_layout_solution() -> LayoutSolution {
   {
     boxes: Map([]),
     transforms: Map([]),
+    slot_origins: Map([]),
     hidden: Set([]),
     nested_sizes: Map([]),
     text_slots: Map([]),

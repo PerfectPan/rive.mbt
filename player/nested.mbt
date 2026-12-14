@@ -1643,10 +1643,11 @@ fn display_artboard(
             let (world_m, _) = f.world_with(id, content_transform, overrides)
             (world_m.x, world_m.y)
           } else {
-            let parent_m = content_transform.concat(
-              parent_world_of(f, id, overrides),
-            )
-            let tl = parent_m.apply(pt(bx, by))
+            let slot = match layout.slot_origins.get(id) {
+              Some(p) => p
+              None => parent_world_of(f, id, overrides).apply(pt(bx, by))
+            }
+            let tl = content_transform.apply(slot)
             (tl.x, tl.y)
           }
           layouts_out.push({

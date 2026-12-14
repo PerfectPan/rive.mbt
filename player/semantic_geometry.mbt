@@ -129,6 +129,8 @@ priv struct SemanticGeometry {
 fn SemanticGeometry::new(
   board : Board,
   frame : Frame,
+  scrolls : Array[ScrollState],
+  scroll_bars : Array[ScrollBarState],
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   parent_transform : Matrix,
@@ -162,6 +164,8 @@ fn SemanticGeometry::new(
     nested_by_id,
     collapsed~,
     media=board.media,
+    scroll=scrolls,
+    scroll_bars~,
   )
   let n = frame.objects.length()
   {

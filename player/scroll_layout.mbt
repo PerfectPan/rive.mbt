@@ -204,6 +204,27 @@ fn ScrollState::is_overscrolled(
 }
 
 ///|
+/// Collect direct layout providers under `content_id` matching
+/// `ScrollConstraint::buildDependencies`: inspects only `content()->children()`
+/// via `LayoutNodeProvider::from`, never descending through plain Node groups.
+fn collect_direct_scroll_children(
+  f : Frame,
+  content_id : Int32,
+  collapsed : Array[Bool],
+  out : Array[Int32],
+) -> Unit {
+  for child in f.children[content_id] {
+    if is_collapsed(collapsed, child) {
+      continue
+    }
+    let k = f.objects[child].kind
+    if is_layout_provider_kind(k) || f.participant_of(child) >= 0 {
+      out.push(child)
+    }
+  }
+}
+
+///|
 /// Collect visible child leading edges in content space for snap targets,
 /// matching `ScrollConstraint::collectSnapPoints`.
 fn ScrollState::collect_snap_points(
@@ -218,7 +239,7 @@ fn ScrollState::collect_snap_points(
     return (pts_x, pts_y)
   }
   let children : Array[Int32] = []
-  collect_layout_children(f, self.spec.content, collapsed, children)
+  collect_direct_scroll_children(f, self.spec.content, collapsed, children)
   let cx = self.constrains_x(f)
   let cy = self.constrains_y(f)
   for cid in children {
@@ -233,6 +254,87 @@ fn ScrollState::collect_snap_points(
     pts_y.push(by)
   }
   (pts_x, pts_y)
+}
+
+///|
+fn ScrollState::effective_offset_x(self : ScrollState) -> Double {
+  if self.physics.running() && self.physics.has_target_x() {
+    self.physics.target_x()
+  } else {
+    self.offset_x
+  }
+}
+
+///|
+fn ScrollState::effective_offset_y(self : ScrollState) -> Double {
+  if self.physics.running() && self.physics.has_target_y() {
+    self.physics.target_y()
+  } else {
+    self.offset_y
+  }
+}
+
+///|
+/// Mirrors `nearestSnapInDirection` in `scroll_constraint.cpp`: returns the
+/// nearest snap offset in the direction of travel (at least as far as `target`
+/// so an element brought into view stays in view), or `target` unchanged.
+fn nearest_snap_in_direction(
+  current : Double,
+  target : Double,
+  points : Array[Double],
+) -> Double {
+  if current == target || points.is_empty() {
+    return target
+  }
+  let scrolling_negative = target < current
+  let mut best = target
+  let mut found = false
+  let mut best_dist = 0.0
+  for p in points {
+    let c = -p
+    if (scrolling_negative && c > target) || (!scrolling_negative && c < target) {
+      continue
+    }
+    let d = if scrolling_negative { target - c } else { c - target }
+    if !found || d < best_dist {
+      best_dist = d
+      best = c
+      found = true
+    }
+  }
+  if found {
+    best
+  } else {
+    target
+  }
+}
+
+///|
+fn ScrollState::nearest_snap_offset_in_direction(
+  self : ScrollState,
+  f : Frame,
+  sol : LayoutSolution,
+  collapsed : Array[Bool],
+  cur_x : Double,
+  cur_y : Double,
+  target_x : Double,
+  target_y : Double,
+) -> (Double, Double) {
+  if !self.snap(f) {
+    return (target_x, target_y)
+  }
+  let (pts_x, pts_y) = self.collect_snap_points(f, sol, collapsed)
+  let sx = if self.constrains_x(f) {
+    nearest_snap_in_direction(cur_x, target_x, pts_x)
+  } else {
+    target_x
+  }
+  let sy = if self.constrains_y(f) {
+    nearest_snap_in_direction(cur_y, target_y, pts_y)
+  } else {
+    target_y
+  }
+  (sx, sy)
 }
 
 ///|
@@ -284,9 +386,9 @@ fn ScrollState::snap_immediately(
 }
 
 ///|
-/// Shift a layout subtree's world transforms in `sol.transforms` by `(dx, dy)`.
-/// Only nodes with explicit layout transform overrides need updating; plain
-/// descendants inherit the shifted override automatically via `world_with`.
+/// Shift a layout subtree's world transforms (and participant slot origins) in
+/// `sol` by `(dx, dy)`. Only nodes with explicit layout overrides need updating;
+/// plain descendants inherit the shifted override automatically via `world_with`.
 fn shift_layout_subtree(
   f : Frame,
   id : Int32,
@@ -300,6 +402,9 @@ fn shift_layout_subtree(
   }
   if sol.transforms.get(id) is Some(m) {
     sol.transforms[id] = { ..m, x: m.x + dx, y: m.y + dy, }
+  }
+  if sol.slot_origins.get(id) is Some(p) {
+    sol.slot_origins[id] = pt(p.x + dx, p.y + dy)
   }
   for child in f.children[id] {
     shift_layout_subtree(f, child, dx, dy, sol, depth + 1)
@@ -465,7 +570,7 @@ fn apply_scroll_offsets(
       let dx = content_world.a * lx + content_world.c * ly
       let dy = content_world.b * lx + content_world.d * ly
       let children : Array[Int32] = []
-      collect_layout_children(f, state.spec.content, collapsed, children)
+      collect_direct_scroll_children(f, state.spec.content, collapsed, children)
       for child in children {
         if sol.hidden.contains(child) {
           continue
