@@ -24,6 +24,7 @@ import {
   pointerRive,
   pointerUpRive,
   resetViewModelRive,
+  scrollRive,
   selectRive,
   semanticActionRive,
   semanticNodesRive,
@@ -150,6 +151,17 @@ export class Movie {
       return false;
     }
     return !!keyInputRive(this.#handle, key, modifiers, isDown, repeat);
+  }
+  scroll(x, y, dx, dy) {
+    if (
+      !Number.isFinite(x) ||
+      !Number.isFinite(y) ||
+      !Number.isFinite(dx) ||
+      !Number.isFinite(dy)
+    ) {
+      return false;
+    }
+    return !!scrollRive(this.#handle, x, y, dx, dy);
   }
   events() {
     return decodeResult(eventsRive(this.#handle));

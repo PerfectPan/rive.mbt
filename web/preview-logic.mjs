@@ -207,6 +207,32 @@ export function clientToBoard(clientX, clientY, rect, boardWidth, boardHeight) {
 }
 
 /**
+ * Map a DOM WheelEvent inside a letterboxed `contain` canvas rectangle to
+ * root-artboard coordinates and content displacement `{ x, y, dx, dy }`.
+ * Returns null for browser zoom gestures (`ctrlKey`), events outside the
+ * artboard, or zero/non-finite deltas so the browser keeps default behavior.
+ */
+export function wheelToBoardScroll(e, rect, boardWidth, boardHeight) {
+  if (!e || e.ctrlKey) return null;
+  const pt = clientToBoard(e.clientX, e.clientY, rect, boardWidth, boardHeight);
+  if (!pt || !pt.inside) return null;
+  const scale = Math.min(rect.width / boardWidth, rect.height / boardHeight);
+  if (!Number.isFinite(scale) || scale <= 0) return null;
+  const rawX = Number(e.deltaX);
+  const rawY = Number(e.deltaY);
+  if (!Number.isFinite(rawX) || !Number.isFinite(rawY)) return null;
+  const unitX = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.width : 1;
+  const unitY = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+  const rawDx = -(rawX * unitX) / scale;
+  const rawDy = -(rawY * unitY) / scale;
+  if (!Number.isFinite(rawDx) || !Number.isFinite(rawDy)) return null;
+  const dx = rawDx === 0 ? 0 : rawDx;
+  const dy = rawDy === 0 ? 0 : rawDy;
+  if (dx === 0 && dy === 0) return null;
+  return { x: pt.x, y: pt.y, dx, dy };
+}
+
+/**
  * Coordinate-based pointer state machine wired to Movie.pointerMove/Down/Up/Exit.
  * Handles hover, letterbox exit, capture/release, cancel (never firing click),
  * and ensures a single click never double-fires.

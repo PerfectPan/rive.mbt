@@ -1788,6 +1788,10 @@ fn place_layout_child(
 ///|
 /// Solve layout for an artboard frame. Returns an empty solution for
 /// legacy artboards without LayoutComponent / NestedArtboardLayout / Leaf.
+/// `scroll` maps a scrolling content LayoutComponent to the displacement of
+/// its direct layout children, in viewport space. The content itself and its
+/// solved boxes never move; only the children's transforms do, so hit testing
+/// and drawing share the scrolled coordinates.
 fn Frame::solve_layout(
   f : Frame,
   board_w : Double,
@@ -1795,6 +1799,8 @@ fn Frame::solve_layout(
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
   collapsed~ : Array[Bool] = [],
+  scroll~ : Array[ScrollState] = [],
+  scroll_bars~ : Array[ScrollBarState] = [],
 ) -> LayoutSolution {
   if !has_layout_nodes(f.objects) {
     return empty_layout_solution()
@@ -1804,6 +1810,7 @@ fn Frame::solve_layout(
   solve_container_layout(
     f, 0, board_w, board_h, true, nested, nested_by_id, collapsed, sol, 0,
   )
+  apply_scroll_offsets(f, sol, collapsed, scroll, scroll_bars)
   sol
 }
 

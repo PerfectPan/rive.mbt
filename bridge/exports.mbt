@@ -170,6 +170,21 @@ pub fn pointer_exit(h : Handle, x : Double, y : Double) -> Bool {
 }
 
 ///|
+/// Dispatch a scroll wheel content displacement in root artboard coordinates.
+/// Returns false when no scroll view handled the event.
+#export_name("scrollRive")
+pub fn scroll(
+  h : Handle,
+  x : Double,
+  y : Double,
+  dx : Double,
+  dy : Double,
+) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.scroll(x, y, dx, dy)
+}
+
+///|
 /// Return JSON with a numeric `value` for a nested input or a null value for an
 /// unknown path or name.
 #export_name("nestedInputRive")

@@ -246,6 +246,7 @@ pub fn Player::pointer_exit(Self, Double, Double) -> Bool
 pub fn Player::pointer_move(Self, Double, Double) -> Bool
 pub fn Player::pointer_up(Self, Double, Double, button? : Int32) -> Bool
 pub fn Player::reset_view_model(Self, name? : String, blank? : Bool) -> Unit raise
+pub fn Player::scroll(Self, Double, Double, Double, Double) -> Bool
 pub fn Player::seek(Self, Double) -> Unit raise
 pub fn Player::semantic_action(Self, String, String) -> Bool
 pub fn Player::semantic_nodes(Self) -> Array[SemanticNode]

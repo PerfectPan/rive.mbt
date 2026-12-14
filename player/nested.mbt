@@ -89,6 +89,8 @@ priv struct NestedInstance {
   nested : Array[NestedInstance]
   nested_by_id : Map[Int32, Int32]
   animations : Array[NestedAnimState]
+  scrolls : Array[ScrollState]
+  scroll_bars : Array[ScrollBarState]
   mut vm_inst_id : Int32
   applied_once : Set[Int32]
   bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
@@ -539,6 +541,8 @@ fn build_nested_instances(
       nested: children,
       nested_by_id: children_by_id,
       animations,
+      scrolls: build_scroll_states(target_board),
+      scroll_bars: build_scroll_bar_states(target_board),
       vm_inst_id: -1,
       applied_once: Set([]),
       bind_sync: Map([]),
@@ -1215,6 +1219,12 @@ fn NestedInstance::advance(
 fn NestedInstance::reset(self : NestedInstance) -> Unit {
   self.frame.pose.clear()
   self.pointer_state.clear()
+  for scroll in self.scrolls {
+    scroll.clear_gesture(self.frame, 0.0)
+  }
+  for bar in self.scroll_bars {
+    bar.clear_gesture()
+  }
   self.applied_once.clear()
   self.bind_sync.clear()
   self.cumulated_seconds = 0.0
@@ -1544,6 +1554,8 @@ fn display_nested_host(
     media=inst.board.media,
     order=inst.board.order,
     size_override?=child_size,
+    scroll=inst.scrolls,
+    scroll_bars=inst.scroll_bars,
     layouts_out~,
   )
 }
@@ -1563,6 +1575,8 @@ fn display_artboard(
   media~ : Media = empty_media(),
   order~ : DrawOrderPlan = empty_draw_order(),
   size_override? : (Double, Double),
+  scroll~ : Array[ScrollState] = [],
+  scroll_bars~ : Array[ScrollBarState] = [],
   layouts_out~ : Array[LayoutBox] = [],
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
@@ -1588,7 +1602,15 @@ fn display_artboard(
     parent_transform
   }
   let collapsed = f.compute_collapsed()
-  let layout = f.solve_layout(w, h, nested, nested_by_id, collapsed~)
+  let layout = f.solve_layout(
+    w,
+    h,
+    nested,
+    nested_by_id,
+    collapsed~,
+    scroll~,
+    scroll_bars~,
+  )
   let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
   f.collect_bones(
     content_transform, board_alpha, overrides, collapsed, bones_out,

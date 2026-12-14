@@ -1589,6 +1589,9 @@ fn dispatch_pointer_artboard(
   vm_context : Array[Int32],
   queue : EventQueue,
   size_override? : (Double, Double),
+  scrolls~ : Array[ScrollState] = [],
+  scroll_bars~ : Array[ScrollBarState] = [],
+  scroll_clock~ : Double = 0.0,
 ) -> (Bool, Bool, Array[EventRecord]) {
   // Returns (any_hit, any_fired, bubble_events_to_parent).
   let local_pending : Array[EventRecord] = []
@@ -1616,12 +1619,25 @@ fn dispatch_pointer_artboard(
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
   let collapsed = frame.compute_collapsed()
-  let layout = frame.solve_layout(w, h, nested, nested_by_id, collapsed~)
+  let layout = frame.solve_layout(
+    w,
+    h,
+    nested,
+    nested_by_id,
+    collapsed~,
+    scroll=scrolls,
+    scroll_bars~,
+  )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
+    frame, scrolls, scroll_bars, nested, pointer_state, bg_transform, content_transform,
+    effective_masks, overrides, layout, collapsed, w, h, world_pt, action_kind, button,
+    scroll_clock,
+  )
   let listener_targets = collect_pointer_targets(machine)
   let hit_targets : Set[Int32] = Set([])
   let mut any_hit = false
-  let mut any_fired = false
+  let mut any_fired = scroll_changed
 
   let drawables = frame.ordered_drawables(board.order)
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
@@ -1727,6 +1743,9 @@ fn dispatch_pointer_artboard(
         child_ctx,
         queue,
         size_override?=child_size,
+        scrolls=inst.scrolls,
+        scroll_bars=inst.scroll_bars,
+        scroll_clock~,
       )
       queue.focus.active_scope = prev_scope
       if c_hit {
@@ -1922,7 +1941,7 @@ fn dispatch_pointer_artboard(
             ) {
             any_fired = true
           }
-          if was_pressed is Some(ps) && ps.contains(cur) {
+          if !scroll_suppressed && was_pressed is Some(ps) && ps.contains(cur) {
             if fire_pointer_listeners(
                 board,
                 frame,

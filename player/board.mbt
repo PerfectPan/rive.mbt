@@ -70,6 +70,8 @@ priv struct Board {
   media : Media
   order : DrawOrderPlan
   bindings : Array[ComponentBindSpec]
+  scrolls : Array[ScrollSpec]
+  scroll_bars : Array[ScrollBarSpec]
   view_model_id : Int32
   info : BoardInfo
 }
@@ -186,6 +188,7 @@ fn board_from(
   callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
   assets~ : Array[FileAsset] = [],
   vm_catalog~ : VmCatalog = empty_vm_catalog(),
+  physics~ : Array[ScrollPhysicsSpec] = [],
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
   let bone_ids : Array[Int32] = []
@@ -336,6 +339,9 @@ fn board_from(
         | 1039
         | 1058
         | 1068 => ()
+        // The constraints stay in the component slots so parent and target
+        // references resolve. extract_scroll / extract_scroll_bars own their warnings.
+        521 | 522 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(
@@ -409,6 +415,8 @@ fn board_from(
   }
   validate_layout_warnings(objects, warnings)
   let constraints = build_constraints(objects, children, warnings)
+  let scrolls = extract_scroll(objects, children, physics, warnings)
+  let scroll_bars = extract_scroll_bars(objects, scrolls, warnings)
   let frame : Frame = {
     objects,
     children,
@@ -528,6 +536,8 @@ fn board_from(
     view_model_id,
     media: { assets, meshes, },
     order,
+    scrolls,
+    scroll_bars,
     info,
   }
 }
@@ -551,6 +561,14 @@ pub fn load(data : Bytes) -> Movie raise {
   let assets = collect_assets(source.objects)
   let (font_list, font_assets) = extract_font_assets(assets)
   let vm_catalog = extract_vm_catalog(source.objects)
+  // Backboard scroll physics never claim an artboard slot. One that follows a
+  // board belongs to the file, not to the board before it.
+  let physics : Array[ScrollPhysicsSpec] = []
+  for obj in source.objects {
+    if is_scroll_physics_kind(obj.kind) {
+      physics.push(scroll_physics_spec(obj))
+    }
+  }
   let groups : Array[Array[@rive.RivObject]] = []
   let mut in_board = false
   for obj in source.objects {
@@ -559,6 +577,7 @@ pub fn load(data : Bytes) -> Movie raise {
       in_board = true
     } else if obj.kind == 435 ||
       obj.kind == 438 ||
+      is_scroll_physics_kind(obj.kind) ||
       is_data_converter_kind(obj.kind) ||
       obj.kind == 498 {
       in_board = false
@@ -603,6 +622,7 @@ pub fn load(data : Bytes) -> Movie raise {
       assets~,
       vm_catalog~,
       callbacks=all_callbacks[i],
+      physics~,
     )
     total_components += b.info.components
     guard total_components <= MAX_TOTAL_COMPONENTS else {

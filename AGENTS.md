@@ -13,6 +13,7 @@ ownership, step order and failure boundaries.
 | A file fails to decode or a track samples incorrectly | [decoder](decoder.mbt), [animation](animation.mbt) | Mixing record offsets, component slots and file-level IDs |
 | A board loads but selection, timing, events or binding are wrong | [import](player/board.mbt), [playback](player/playback.mbt), [nested instances](player/nested.mbt) | Shared clocks or mutable state leaking between players |
 | A shape moves but its hit area does not | [layout](player/layout.mbt), [constraints](player/constraints.mbt), [pointer dispatch](player/events.mbt) | Fixing only the Canvas output while the MoonBit geometry stays wrong |
+| A drag clicks a hidden row or settles at a different offset | [scroll input](player/scroll_input.mbt), [scroll geometry](player/scroll_layout.mbt), [physics](player/scroll_physics.mbt) | Using wall time for a deterministic comparison or advancing on a frame read |
 | A key or semantic action reaches the wrong instance | [focus tree](player/focus_tree.mbt), [keyboard dispatch](player/keyboard.mbt), [semantic actions](player/semantic_action.mbt) | Reusing a local component ID across nested instances or sending a second pointer click |
 | A JS call or the offline page behaves differently | [exports](bridge/exports.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
 

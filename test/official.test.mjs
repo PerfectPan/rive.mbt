@@ -21,6 +21,7 @@ import { verify as hitLayout } from "./upstream/hit-layout.mjs";
 import { verify as curveIds } from "./upstream/curve-ids.mjs";
 import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.mjs";
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
+import * as scroll from "./upstream/scroll.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -51,3 +52,7 @@ test("official fixtures: focus conditions, nested actions and reference pixels",
 test("official fixtures: focus traversal, visibility and moving bounds", () => verifyTraversal(load));
 test("official fixtures: focused keys, modifiers and inactive scripts", () => verifyKeys(load));
 test("official fixtures: focus in text fields and nested controls", () => verifyFieldFocus(load));
+test("official fixtures: scroll axes, edges and nested gesture ownership", () => scroll.verifyMovement(load));
+test("official fixtures: scrolled hit targets, drag thresholds and siblings", () => scroll.verifyHitTargets(load));
+test("official fixtures: scroll velocity, thumb dragging, snap and rebound", () => scroll.verifyPhysics(load));
+test("official fixtures: scroll pixels before input, after input and at rest", () => scroll.verifyPixels(load));

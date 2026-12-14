@@ -91,6 +91,21 @@ test "keyboard phases reach only the active focus path" {
 }
 
 ///|
+test "scroll displacement is local to one player and shared with layout" {
+  let movie = @player.load(@hex.decode(scroll_view))
+  let p = movie.play(machine=0)
+  let other = movie.play(machine=0)
+  assert_false(p.scroll(-10.0, -10.0, 0.0, -50.0))
+  assert_true(p.scroll(50.0, 250.0, 0.0, -50.0))
+  assert_true(p.scroll(50.0, 250.0, 0.0, -70.0))
+  for (view, y) in [(p, -110.0), (other, 10.0)] {
+    let boxes = view.picture().layouts
+    assert_eq(boxes.filter(b => b.name == "Content")[0].y, 10.0)
+    assert_eq(boxes.filter(b => b.name == "Item 1")[0].y, y)
+  }
+}
+
+///|
 test "native, JS and Wasm-GC expose authored IK endpoints across the package boundary" {
   let movie = @player.load(@hex.decode(two_bone_ik))
   let player = movie.play(clip=0)

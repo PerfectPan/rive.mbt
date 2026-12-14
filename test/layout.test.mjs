@@ -492,6 +492,23 @@ test("layout clips apply to direct paints and stop before the foreground layer",
   }
 });
 
+test("orphan scrollbars and unknown physics keep diagnostics", () => {
+  const board = new Board("Incomplete scrolling", 200, 200);
+  const track = board.add(409, { 5: 0, 7: 20, 8: 200 });
+  const thumb = board.add(409, { 5: track, 7: 20, 8: 40 });
+  board.add(522, { 5: thumb, 725: 99 });
+  const viewport = board.add(409, { 5: 0, 7: 200, 8: 200 });
+  const content = board.add(409, { 5: viewport, 7: 200, 8: 500 });
+  board.add(521, { 5: content, 726: 7 });
+  const movie = new Movie(board.bytes());
+  try {
+    assert.ok(movie.info.boards[0].warnings.includes("ScrollBarConstraint"));
+    assert.ok(movie.info.boards[0].warnings.includes("ScrollPhysics"));
+  } finally {
+    movie.dispose();
+  }
+});
+
 test("a grid without tracks and scroll without a constraint retain their warnings", () => {
   const b = new Board("WarnLayout", 200, 100);
   addLayoutBox(b, 0, "GridBox", {

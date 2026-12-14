@@ -69,6 +69,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 状态机每次取帧后，扫描会检查失焦的实例是否仍然暴露焦点框，以及有效焦点框的边界是否有限、有序。[焦点用例](../../test/upstream/focus.mjs)通过按键、点击和导航验证状态切换。对混有脚本的样本，分别验证普通输入的响应与脚本属性保持不变。
 
+[滚动用例](../../test/upstream/scroll.mjs)区分滚轮位移、拖动、松手后的速度、吸附位置和点击区域。复核拖动速度时，原生参考程序应设置 `rive::File::deterministicMode = true`，把累计推进的秒数作为 `pointerMove` 的时间戳。使用机器耗时会使相同位移产生不同的初速度。像素对照另用相同的滚轮输入比较初始、移动后和停稳的画面。
+
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，按 `README.mbt.md` 加载[根 README](../../README.md#在-moonbit-中使用) 中标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune`，还会检查指针交互、网格与嵌套布局、语义动作、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。

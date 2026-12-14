@@ -38,6 +38,7 @@ import {
     grid_placement: load("layout/grid_placement_bound.riv"),
     semantic_tabs: load("semantic/tabtest.riv"),
     key_events: load("text_input_event.riv"),
+    scroll_view: load("layout/layout_scroll_vertical.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),
   };

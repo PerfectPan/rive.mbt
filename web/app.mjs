@@ -10,6 +10,7 @@ import {
   formatDisplayNumber,
   hexAndAlphaToArgb,
   syncTextRunControls,
+  wheelToBoardScroll,
 } from "./preview-logic.mjs";
 import koi from "../examples/koi.riv";
 import airship from "../examples/airship.riv";
@@ -621,6 +622,24 @@ ui.canvas.onpointerleave = guard(() => pointerBridge.leave());
 ui.canvas.onlostpointercapture = guard((e) => {
   if (e.buttons === 0) pointerBridge.reset();
 });
+ui.canvas.addEventListener(
+  "wheel",
+  guard((e) => {
+    if (!movie || !board) return;
+    const mapped = wheelToBoardScroll(
+      e,
+      ui.canvas.getBoundingClientRect(),
+      board.width,
+      board.height,
+    );
+    if (!mapped) return;
+    if (!movie.scroll(mapped.x, mapped.y, mapped.dx, mapped.dy)) return;
+    e.preventDefault();
+    // Preserve manual pause state and queued events: only redraw current pose.
+    show(movie.picture());
+  }),
+  { passive: false },
+);
 function setPlaying(run) {
   playing = run && canPlay();
   lastTime = 0;

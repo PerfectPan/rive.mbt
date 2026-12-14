@@ -36,6 +36,9 @@ pub struct Player {
   priv events : EventQueue
   priv focus : FocusManager
   priv pointer_state : PointerState
+  priv scrolls : Array[ScrollState]
+  priv scroll_bars : Array[ScrollBarState]
+  priv mut scroll_clock : Double
   priv mut vm_store : VmStore
   priv mut vm_root : Int32
   priv applied_once : Set[Int32]
@@ -120,6 +123,9 @@ pub fn Movie::play(
     events: EventQueue::new(focus~),
     focus,
     pointer_state: PointerState::new(),
+    scrolls: build_scroll_states(b),
+    scroll_bars: build_scroll_bar_states(b),
+    scroll_clock: 0.0,
     vm_store,
     vm_root,
     applied_once: Set([]),
@@ -167,12 +173,12 @@ fn Player::clear_triggers(self : Player) -> Unit {
 }
 
 ///|
-fn Player::tick(self : Player, dt : Double) -> Unit {
+fn Player::tick(self : Player, dt : Double, new_frame~ : Bool = false) -> Unit {
   if self.in_tick {
     return
   }
   self.in_tick = true
-  self.evaluate(Some(dt))
+  self.evaluate(Some(dt), new_frame~)
   self.clear_triggers()
   self.in_tick = false
 }
@@ -191,7 +197,7 @@ pub fn Player::advance(self : Player, dt : Double) -> Unit raise {
   if dt > 0 {
     self.scrubbing = false
   }
-  self.tick(dt)
+  self.tick(dt, new_frame=true)
 }
 
 ///|
@@ -243,6 +249,12 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     }
   }
   self.frame.pose.clear()
+  for s in self.scrolls {
+    s.clear_gesture(self.frame, self.scroll_clock)
+  }
+  for bar in self.scroll_bars {
+    bar.clear_gesture()
+  }
   self.evaluate(None)
   let settle = self.machine is Some(_)
   let collapsed = self.frame.compute_collapsed()
@@ -370,7 +382,11 @@ fn Frame::apply_clip(
 ///|
 /// Blend sources are applied successively to the live pose. A second read
 /// of picture() must not accumulate the same contributions twice.
-fn Player::evaluate(self : Player, tick : Double?) -> Unit {
+fn Player::evaluate(
+  self : Player,
+  tick : Double?,
+  new_frame~ : Bool = false,
+) -> Unit {
   self.active_clips.clear()
   self.active_frames.clear()
   self.contributions.clear()
@@ -477,6 +493,19 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
     self.active_frames.push(t)
   }
   if tick is Some(dt) {
+    if new_frame && dt > 0.0 && dt.is_finite() {
+      self.scroll_clock += dt
+    }
+    advance_nested_scrolls(
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      dt,
+      self.scroll_clock,
+      new_frame,
+    )
     let settle = self.machine is Some(_)
     let collapsed = self.frame.compute_collapsed()
     let seq_before_nested = self.vm_store.seq
@@ -737,6 +766,8 @@ pub fn Player::picture(self : Player) -> Picture {
     bones,
     media=self.board.media,
     order=self.board.order,
+    scroll=self.scrolls,
+    scroll_bars=self.scroll_bars,
     layouts_out=layouts,
   )
   {
@@ -845,6 +876,9 @@ fn Player::dispatch_pointer_xy(
     self.vm_store,
     ctx,
     self.events,
+    scrolls=self.scrolls,
+    scroll_bars=self.scroll_bars,
+    scroll_clock=self.scroll_clock,
   )
   if fired ||
     !self.focus.pending.is_empty() ||
@@ -887,6 +921,42 @@ pub fn Player::pointer_move(self : Player, x : Double, y : Double) -> Bool {
 /// Dispatch a pointer-exit event leaving the artboard surface.
 pub fn Player::pointer_exit(self : Player, x : Double, y : Double) -> Bool {
   self.dispatch_pointer_xy(x, y, 1, 0)
+}
+
+///|
+/// Dispatch a scroll wheel delta in root artboard coordinates. `dx` and `dy`
+/// specify content displacement (negative moves content left/up to reveal
+/// trailing content). Returns true if a scroll view handled the event.
+pub fn Player::scroll(
+  self : Player,
+  x : Double,
+  y : Double,
+  dx : Double,
+  dy : Double,
+) -> Bool {
+  if !x.is_finite() ||
+    !y.is_finite() ||
+    !dx.is_finite() ||
+    !dy.is_finite() ||
+    (dx == 0.0 && dy == 0.0) ||
+    self.in_tick {
+    return false
+  }
+  dispatch_scroll_artboard(
+    self.board,
+    self.frame,
+    self.scrolls,
+    self.scroll_bars,
+    self.nested,
+    self.nested_by_id,
+    identity(),
+    [],
+    true,
+    None,
+    pt(x, y),
+    pt(dx, dy),
+    self.scroll_clock,
+  )
 }
 
 ///|

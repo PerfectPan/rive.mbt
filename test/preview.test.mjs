@@ -12,11 +12,24 @@ import {
   formatDisplayNumber,
   hexAndAlphaToArgb,
   syncTextRunControls,
+  wheelToBoardScroll,
 } from "../web/preview-logic.mjs";
 
 function example(id) {
   return new Uint8Array(readFileSync(new URL("../examples/" + id + ".riv", import.meta.url)));
 }
+
+test("wheel coordinates and units follow the scaled canvas without intercepting zoom", () => {
+  const rect = { left: 30, top: 20, width: 1200, height: 1000 };
+  const event = { clientX: 630, clientY: 520, deltaX: 0, deltaY: 100, deltaMode: 0 };
+  const map = changes => wheelToBoardScroll({ ...event, ...changes }, rect, 500, 500);
+  assert.deepEqual(map({}), { x: 250, y: 250, dx: 0, dy: -50 });
+  assert.deepEqual(map({ deltaX: 2, deltaY: 3, deltaMode: 1 }), { x: 250, y: 250, dx: -16, dy: -24 });
+  assert.deepEqual(map({ deltaY: 1, deltaMode: 2 }), { x: 250, y: 250, dx: 0, dy: -500 });
+  for (const change of [{ ctrlKey: true }, { clientX: 50 }, { deltaY: 0 }, { deltaX: NaN }, { deltaY: Infinity }]) {
+    assert.equal(map(change), null);
+  }
+});
 
 test("ARGB color conversion preserves byte order and alpha channel", () => {
   assert.deepEqual(argbToHexAndAlpha(0xff00ff00), { hex: "#00ff00", alpha: 255 });
