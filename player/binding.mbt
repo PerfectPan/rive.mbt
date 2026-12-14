@@ -11,6 +11,7 @@ priv enum DataVal {
   Trigger(UInt32)
   UintVal(UInt32)
   VmRef(Int32)
+  ListVal(Int32, Int32)
   Empty
 }
 
@@ -73,6 +74,7 @@ fn is_bindable_property_kind(kind : Int32) -> Bool {
   kind == 503 ||
   kind == 567 ||
   kind == 588 ||
+  kind == 590 ||
   kind == 596 ||
   kind == 597 ||
   kind == 662
@@ -88,6 +90,7 @@ fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec {
   let uint_val : UInt32 = match obj.kind {
     474 => int_field(obj, 637, 0).reinterpret_as_uint()
     567 => int_field(obj, 686, 0).reinterpret_as_uint()
+    590 => int_field(obj, 835, -1).reinterpret_as_uint()
     596 => int_field(obj, 823, 0).reinterpret_as_uint()
     _ => 0U
   }
@@ -109,6 +112,9 @@ fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec {
 
 ///|
 fn attach_bind_to_bindable(b : BindableSpec, obj : @rive.RivObject) -> Unit {
+  if b.kind == 590 && int_field(obj, 586, -1) != 835 {
+    return
+  }
   let flags = int_field(obj, 587, 0)
   let conv = int_field(obj, 660, -1)
   let path = prop_path_bytes(obj, 588)
@@ -124,7 +130,11 @@ fn attach_bind_to_bindable(b : BindableSpec, obj : @rive.RivObject) -> Unit {
 }
 
 ///|
-fn read_cell_data_val(cell : VmCell) -> DataVal {
+fn read_cell_data_val(
+  cell : VmCell,
+  inst_id : Int32,
+  prop_idx : Int32,
+) -> DataVal {
   match cell.kind {
     "number" => Number(cell.number)
     "string" => Text(cell.text)
@@ -132,7 +142,9 @@ fn read_cell_data_val(cell : VmCell) -> DataVal {
     "color" => Color(cell.color)
     "enum" => EnumVal(cell.enum_index, cell.enum_id)
     "trigger" => Trigger(cell.trigger_count)
+    "symbol" => UintVal(cell.symbol_index)
     "viewModel" => VmRef(cell.ref_inst)
+    "list" => ListVal(inst_id, prop_idx)
     _ => Empty
   }
 }
@@ -144,7 +156,7 @@ fn write_cell_data_val(
   prop_idx : Int32,
   val : DataVal,
 ) -> Unit {
-  guard store.instances.get(inst_id) is Some(inst) &&
+  guard store.get_inst(inst_id) is Some(inst) &&
     inst.cells.get(prop_idx) is Some(cell) else {
     return
   }
@@ -646,6 +658,12 @@ fn apply_converter(
         input,
         reverse=false,
       )
+    591 =>
+      match input {
+        ListVal(iid, pid) =>
+          Number(store.list_items_at(iid, pid).length().to_double())
+        _ => Number(0.0)
+      }
     617 =>
       match input {
         Text(s) => Number(parse_double_simple(s))
@@ -822,12 +840,14 @@ fn apply_bind_to_target(
   store : VmStore,
   context : Array[Int32],
   bind : ComponentBindSpec,
+  inst_id : Int32,
+  prop_idx : Int32,
   cell : VmCell,
 ) -> Unit {
   if bind.target < 0 || bind.target >= frame.objects.length() {
     return
   }
-  let raw = read_cell_data_val(cell)
+  let raw = read_cell_data_val(cell, inst_id, prop_idx)
   let converted = apply_converter(
     store,
     context,
@@ -959,7 +979,9 @@ fn apply_board_bindings(
           None => {
             let src_first = (bind.flags & 8) != 0 || (bind.flags & 1) == 0
             if src_first {
-              apply_bind_to_target(frame, store, context, bind, cell)
+              apply_bind_to_target(
+                frame, store, context, bind, inst_id, prop_idx, cell,
+              )
             } else {
               apply_bind_to_source(
                 frame, store, context, bind, inst_id, prop_idx, cell,
@@ -968,7 +990,9 @@ fn apply_board_bindings(
           }
           Some((last_seq, last_val)) =>
             if cell.changed_seq != last_seq {
-              apply_bind_to_target(frame, store, context, bind, cell)
+              apply_bind_to_target(
+                frame, store, context, bind, inst_id, prop_idx, cell,
+              )
             } else if cur_val != last_val {
               apply_bind_to_source(
                 frame, store, context, bind, inst_id, prop_idx, cell,
@@ -983,7 +1007,9 @@ fn apply_board_bindings(
         }
         bind_sync[idx] = (cell.changed_seq, after_val)
       } else if to_target {
-        apply_bind_to_target(frame, store, context, bind, cell)
+        apply_bind_to_target(
+          frame, store, context, bind, inst_id, prop_idx, cell,
+        )
       } else if to_source {
         let cur_val = if bind.target >= 0 &&
           bind.target < frame.objects.length() {
@@ -1037,7 +1063,10 @@ fn eval_bindable_val(
         let fired : UInt32 = if cell.changed_seq > prev { 1U } else { 0U }
         return (Trigger(fired), trigger_info)
       }
-      let raw = read_cell_data_val(cell)
+      if b.kind == 590 {
+        return (Empty, None)
+      }
+      let raw = read_cell_data_val(cell, inst_id, prop_idx)
       let conv = apply_converter(
         store,
         context,
@@ -1147,9 +1176,13 @@ fn eval_vm_condition(
   // SelfChanged or VM Trigger compared against ValueTrigger: checks if source changed since last consumed.
   match (cond.left, cond.right) {
     (PropertyViewModel(lb), SelfChanged) => {
-      if store.resolve_id_path(context, lb.to_target_path)
+      if !lb.to_target_path.is_empty() &&
+        store.resolve_id_path(context, lb.to_target_path)
         is Some((inst_id, prop_idx)) {
         let cell = store.instances[inst_id].cells[prop_idx]
+        if lb.kind == 590 && cell.kind != "list" {
+          return (false, touched)
+        }
         let prev = match layer_consumed.get((inst_id, prop_idx)) {
           Some(s) => s
           None => 0UL
@@ -1271,7 +1304,7 @@ fn execute_vm_listener_change(
     } else if store.resolve_id_path(context, b.to_target_path)
       is Some((src_inst, src_prop)) {
       let src_cell = store.instances[src_inst].cells[src_prop]
-      let raw = read_cell_data_val(src_cell)
+      let raw = read_cell_data_val(src_cell, src_inst, src_prop)
       val = apply_converter(
         store,
         context,

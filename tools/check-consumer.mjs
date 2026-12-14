@@ -39,6 +39,7 @@ import {
     semantic_tabs: load("semantic/tabtest.riv"),
     key_events: load("text_input_event.riv"),
     scroll_view: load("layout/layout_scroll_vertical.riv"),
+    list_changes: load("transition_self_comparator_test.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),
   };

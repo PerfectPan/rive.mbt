@@ -114,6 +114,7 @@ fn is_supported_converter_kind(kind : Int32) -> Bool {
   kind == 531 ||
   kind == 532 ||
   kind == 535 ||
+  kind == 591 ||
   kind == 617
 }
 
@@ -499,6 +500,9 @@ fn board_from(
   let (events, event_infos) = extract_events(objects, children)
   let (texts, text_styles, text_runs) = collect_text_runs(objects)
   let view_model_id = int_field(objects[0], 583, -1)
+  if vm_catalog.has_truncated_list(view_model_id) {
+    warnings.insert("ViewModelListLimit")
+  }
   let info : BoardInfo = {
     name: text(objects[0], 4),
     width,

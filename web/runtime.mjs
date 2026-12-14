@@ -35,6 +35,10 @@ import {
   textRunRive,
   textRunsByIdsRive,
   vmGetRive,
+  vmListInsertRive,
+  vmListLengthRive,
+  vmListRemoveRive,
+  vmListSwapRive,
   vmPropertiesRive,
   vmSetBooleanRive,
   vmSetColorRive,
@@ -50,6 +54,18 @@ function decodeResult(text) {
   const result = JSON.parse(text);
   if (result.error) throw Error(result.error);
   return result;
+}
+
+function requireInt32(value, label) {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < -2147483648 ||
+    value > 2147483647
+  ) {
+    throw RangeError(`${label} must be a 32-bit integer`);
+  }
+  return value;
 }
 
 // A timeline can be reused at different speeds in different states.
@@ -232,6 +248,35 @@ export class Movie {
   vmTrigger(path) {
     const error = vmTriggerRive(this.#handle, path);
     if (error) throw Error(error);
+  }
+  vmListLength(path) {
+    return decodeResult(vmListLengthRive(this.#handle, path)).length;
+  }
+  vmListInsert(path, index, model, instance = "") {
+    return decodeResult(
+      vmListInsertRive(
+        this.#handle,
+        path,
+        requireInt32(index, "index"),
+        model,
+        instance,
+      ),
+    ).ok;
+  }
+  vmListRemove(path, index) {
+    return decodeResult(
+      vmListRemoveRive(this.#handle, path, requireInt32(index, "index")),
+    ).ok;
+  }
+  vmListSwap(path, first, second) {
+    return decodeResult(
+      vmListSwapRive(
+        this.#handle,
+        path,
+        requireInt32(first, "first"),
+        requireInt32(second, "second"),
+      ),
+    ).ok;
   }
   resetViewModel({ name = "", blank = false } = {}) {
     const error = resetViewModelRive(this.#handle, name, !!blank);

@@ -106,6 +106,25 @@ test "scroll displacement is local to one player and shared with layout" {
 }
 
 ///|
+test "list edits and invalid indices stay local to a player" {
+  let movie = @player.load(@hex.decode(list_changes))
+  let p = movie.play(machine=0)
+  let other = movie.play(machine=0)
+  assert_eq(p.vm_list_length("missing"), None)
+  assert_true(p.vm_list_insert("lis", 0, "child"))
+  assert_true(p.vm_list_insert("lis", 1, "child"))
+  assert_false(p.vm_list_swap("lis", 0, 2))
+  assert_true(p.vm_list_swap("lis", 0, 1))
+  assert_true(p.vm_list_remove("lis", 1))
+  assert_false(p.vm_list_remove("lis", 1))
+  p.advance(0.0)
+  assert_eq(p.vm_list_length("lis"), Some(1))
+  assert_eq(other.vm_list_length("lis"), Some(0))
+  p.reset_view_model()
+  assert_eq(p.vm_list_length("lis"), Some(0))
+}
+
+///|
 test "native, JS and Wasm-GC expose authored IK endpoints across the package boundary" {
   let movie = @player.load(@hex.decode(two_bone_ik))
   let player = movie.play(clip=0)

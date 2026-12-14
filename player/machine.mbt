@@ -196,7 +196,17 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         int_field(obj, 167, -1)
       }
-      let driver_bindable = if kind == 528 { m.cur_bindable } else { None }
+      let driver_bindable = if kind == 528 {
+        match m.cur_bindable {
+          Some(b) if b.kind == 590 => {
+            m.unsupported = "BindablePropertyList"
+            None
+          }
+          other => other
+        }
+      } else {
+        None
+      }
       layer.states.push({
         kind,
         clip: int_field(obj, 149, -1),
@@ -242,7 +252,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         fail("missing direct blend input")
       }
       let bindable = if kind == 77 && source == 2 {
-        m.cur_bindable
+        match m.cur_bindable {
+          Some(b) if b.kind == 590 => {
+            m.unsupported = "BindablePropertyList"
+            None
+          }
+          other => other
+        }
       } else {
         None
       }
@@ -343,7 +359,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     }
     479 =>
       match m.cur_bindable {
-        Some(b) => attach_vm_comparator(m, PropertyViewModel(b))
+        Some(b) => {
+          m.cur_bindable = None
+          attach_vm_comparator(m, PropertyViewModel(b))
+        }
         None => attach_vm_comparator(m, Unsupported)
       }
     484 => attach_vm_comparator(m, ValueNumber(number(obj.props.get(652), 0.0)))
@@ -385,7 +404,12 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     601 | 602 | 630 => attach_vm_comparator(m, Unsupported)
     446 | 447 =>
       if m.cur_bindable is Some(b) {
-        attach_bind_to_bindable(b, obj)
+        if b.kind == 590 &&
+          (int_field(obj, 586, -1) != 835 || (int_field(obj, 587, 0) & 1) != 0) {
+          m.unsupported = "BindablePropertyList"
+        } else {
+          attach_bind_to_bindable(b, obj)
+        }
       }
     643 => {
       let p = prop_path_bytes(obj, 920)
@@ -653,6 +677,9 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else if kind == 487 {
         let b = m.cur_bindable
         m.cur_bindable = None
+        if b is Some(spec) && spec.kind == 590 {
+          m.unsupported_listener = true
+        }
         {
           kind: 487,
           occurs,

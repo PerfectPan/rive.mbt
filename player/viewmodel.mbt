@@ -88,6 +88,12 @@ priv struct VmPropDef {
 }
 
 ///|
+priv struct VmTemplateListItem {
+  vm_id : Int32
+  inst_idx : Int32
+}
+
+///|
 priv struct VmTemplateVal {
   prop_id : Int32
   kind : Int32
@@ -96,6 +102,8 @@ priv struct VmTemplateVal {
   boolean : Bool
   color : UInt32
   uint_val : UInt32
+  list_items : Array[VmTemplateListItem]
+  mut truncated : Bool
 }
 
 ///|
@@ -123,6 +131,7 @@ priv struct VmCatalog {
 priv struct VmCell {
   name : String
   kind : String
+  prop_kind : Int32
   enum_id : Int32
   ref_vm : Int32
   mut number : Double
@@ -131,7 +140,9 @@ priv struct VmCell {
   mut color : UInt32
   mut enum_index : Int32
   mut trigger_count : UInt32
+  mut symbol_index : UInt32
   mut ref_inst : Int32
+  list_items : Array[VmListItem]
   mut changed_seq : UInt64
 }
 
@@ -139,13 +150,22 @@ priv struct VmCell {
 priv struct VmInstanceRuntime {
   vm_id : Int32
   cells : Array[VmCell]
+  live : Bool
 }
 
 ///|
 priv struct VmStore {
   catalog : VmCatalog
   instances : Array[VmInstanceRuntime]
+  free_slots : Array[Int32]
+  mut live_count : Int32
   mut seq : UInt64
+}
+
+///|
+priv struct InstLimits {
+  strict : Bool
+  mut error : String
 }
 
 ///|
@@ -321,6 +341,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
   let mut cur_group : VmConverterDef? = None
   let mut cur_model : VmModelDef? = None
   let mut cur_inst : VmInstanceTemplate? = None
+  let mut cur_list_val : VmTemplateVal? = None
   let mut in_artboard = false
   let mut seen_artboard = false
 
@@ -332,6 +353,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       cur_enum = None
       cur_model = None
       cur_inst = None
+      cur_list_val = None
       continue
     }
     if !seen_artboard {
@@ -368,6 +390,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       cur_enum = Some(def)
       cur_model = None
       cur_inst = None
+      cur_list_val = None
       continue
     }
     if kind == 445 {
@@ -388,6 +411,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       models.push(def)
       cur_model = Some(def)
       cur_inst = None
+      cur_list_val = None
       cur_enum = None
       continue
     }
@@ -401,11 +425,13 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             ref_vm: int_field(obj, 565, -1),
           })
         }
+        cur_list_val = None
         continue
       }
       if kind == 437 {
         let vm_id = int_field(obj, 566, models.length() - 1)
         let inst : VmInstanceTemplate = { name: text(obj, 4), values: [], }
+        cur_list_val = None
         if models.get(vm_id) is Some(m) {
           m.instances.push(inst)
           cur_inst = Some(inst)
@@ -417,7 +443,21 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
         }
         continue
       }
+      if kind == 427 {
+        if cur_list_val is Some(lv) {
+          if lv.list_items.length() < MAX_VM_LIST_ITEMS {
+            lv.list_items.push({
+              vm_id: int_field(obj, 549, -1),
+              inst_idx: int_field(obj, 550, -1),
+            })
+          } else {
+            lv.truncated = true
+          }
+        }
+        continue
+      }
       if is_vm_instance_value_kind(kind) {
+        cur_list_val = None
         if cur_inst is Some(inst) {
           let prop_id = int_field(obj, 554, -1)
           let num_v = match kind {
@@ -445,9 +485,10 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             432 => int_field(obj, 560, 0).reinterpret_as_uint()
             444 => int_field(obj, 577, 0).reinterpret_as_uint()
             501 => int_field(obj, 687, 0).reinterpret_as_uint()
+            566 => int_field(obj, 814, 0).reinterpret_as_uint()
             _ => 0U
           }
-          inst.values.push({
+          let tv : VmTemplateVal = {
             prop_id,
             kind,
             number: num_v,
@@ -455,7 +496,13 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             boolean: bool_v,
             color: col_v,
             uint_val: u_v,
-          })
+            list_items: [],
+            truncated: false,
+          }
+          inst.values.push(tv)
+          if kind == 441 {
+            cur_list_val = Some(tv)
+          }
         }
         continue
       }
@@ -489,7 +536,39 @@ fn VmCatalog::to_info(self : VmCatalog) -> Array[ViewModelInfo] {
 
 ///|
 fn VmStore::new(catalog : VmCatalog) -> VmStore {
-  { catalog, instances: [], seq: 0UL, }
+  { catalog, instances: [], free_slots: [], live_count: 0, seq: 0UL, }
+}
+
+///|
+fn VmStore::get_inst(self : VmStore, id : Int32) -> VmInstanceRuntime? {
+  match self.instances.get(id) {
+    Some(inst) if inst.live => Some(inst)
+    _ => None
+  }
+}
+
+///|
+fn VmStore::alloc_inst(
+  self : VmStore,
+  vm_id : Int32,
+  cells : Array[VmCell],
+) -> Int32 {
+  if self.live_count >= MAX_VM_INSTANCES {
+    return -1
+  }
+  match self.free_slots.pop() {
+    Some(slot) => {
+      self.instances[slot] = { vm_id, cells, live: true, }
+      self.live_count += 1
+      slot
+    }
+    None => {
+      let slot = self.instances.length()
+      self.instances.push({ vm_id, cells, live: true, })
+      self.live_count += 1
+      slot
+    }
+  }
 }
 
 ///|
@@ -518,7 +597,11 @@ fn VmStore::enum_value_name(
 fn VmStore::cell_to_value(self : VmStore, cell : VmCell) -> VmValue {
   {
     kind: cell.kind,
-    number: cell.number,
+    number: if cell.kind == "symbol" {
+      cell.symbol_index.to_double()
+    } else {
+      cell.number
+    },
     text: cell.text,
     boolean: cell.boolean,
     color: cell.color,
@@ -538,6 +621,7 @@ fn VmStore::make_blank_cells(model : VmModelDef) -> Array[VmCell] {
     {
       name: p.name,
       kind: vm_prop_kind_label(p.kind),
+      prop_kind: p.kind,
       enum_id: p.enum_id,
       ref_vm: p.ref_vm,
       number: 0.0,
@@ -546,7 +630,9 @@ fn VmStore::make_blank_cells(model : VmModelDef) -> Array[VmCell] {
       color: 0xFF000000U,
       enum_index: 0,
       trigger_count: 0U,
+      symbol_index: 0U,
       ref_inst: -1,
+      list_items: [],
       changed_seq: 0UL,
     }
   })
@@ -557,19 +643,62 @@ fn VmStore::instantiate_blank_inner(
   self : VmStore,
   vm_id : Int32,
   depth : Int32,
+  creating : Array[Int32],
+  heights : Map[Int32, Int32],
+  limits : InstLimits,
 ) -> Int32 {
-  if depth > MAX_VM_DEPTH || self.instances.length() >= MAX_VM_INSTANCES {
+  if depth > MAX_VM_DEPTH {
+    if limits.strict && limits.error == "" {
+      limits.error = "view model nesting depth exceeded"
+    }
+    return -1
+  }
+  if self.live_count >= MAX_VM_INSTANCES {
+    if limits.strict && limits.error == "" {
+      limits.error = "view model instance limit exceeded"
+    }
     return -1
   }
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
   let cells = VmStore::make_blank_cells(model)
-  let inst_id = self.instances.length()
-  self.instances.push({ vm_id, cells, })
+  let inst_id = self.alloc_inst(vm_id, cells)
+  if inst_id < 0 {
+    if limits.strict && limits.error == "" {
+      limits.error = "view model instance limit exceeded"
+    }
+    return -1
+  }
+  creating.push(vm_id)
+  let mut max_child_h = -1
   for cell in cells {
     if cell.kind == "viewModel" && cell.ref_vm >= 0 {
-      cell.ref_inst = self.instantiate_blank_inner(cell.ref_vm, depth + 1)
+      if creating.contains(cell.ref_vm) {
+        continue
+      }
+      cell.ref_inst = self.instantiate_blank_inner(
+        cell.ref_vm,
+        depth + 1,
+        creating,
+        heights,
+        limits,
+      )
+      if limits.strict && limits.error != "" {
+        ignore(creating.pop())
+        return -1
+      }
+      if cell.ref_inst >= 0 {
+        let ch = match heights.get(cell.ref_inst) {
+          Some(h) => h
+          None => 0
+        }
+        if ch > max_child_h {
+          max_child_h = ch
+        }
+      }
     }
   }
+  ignore(creating.pop())
+  heights[inst_id] = max_child_h + 1
   inst_id
 }
 
@@ -580,19 +709,54 @@ fn VmStore::instantiate_template_inner(
   inst_idx : Int32,
   depth : Int32,
   memo : Map[(Int32, Int32), Int32],
+  heights : Map[Int32, Int32],
+  limits : InstLimits,
 ) -> Int32 {
-  if depth > MAX_VM_DEPTH || self.instances.length() >= MAX_VM_INSTANCES {
+  if depth > MAX_VM_DEPTH {
+    if limits.strict && limits.error == "" {
+      limits.error = "view model nesting depth exceeded"
+    }
     return -1
   }
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
   let key = (vm_id, inst_idx)
+  // Why: check memo before live_count so reusing a completed shared/diamond
+  // instance succeeds even when the store is already at MAX_VM_INSTANCES.
+  // Memoized DAG heights keep depth verification O(1) on shared subgraphs.
   if memo.get(key) is Some(existing) {
+    if existing >= 0 && limits.strict {
+      let h = match heights.get(existing) {
+        Some(v) => v
+        None => 0
+      }
+      if depth + h > MAX_VM_DEPTH {
+        if limits.error == "" {
+          limits.error = "view model nesting depth exceeded"
+        }
+        return -1
+      }
+    }
     return existing
   }
+  if self.live_count >= MAX_VM_INSTANCES {
+    if limits.strict && limits.error == "" {
+      limits.error = "view model instance limit exceeded"
+    }
+    return -1
+  }
   let cells = VmStore::make_blank_cells(model)
-  let runtime_id = self.instances.length()
-  self.instances.push({ vm_id, cells, })
-  memo[key] = runtime_id
+  let runtime_id = self.alloc_inst(vm_id, cells)
+  if runtime_id < 0 {
+    if limits.strict && limits.error == "" {
+      limits.error = "view model instance limit exceeded"
+    }
+    return -1
+  }
+  // Why: reserve the key with -1 while completing children so a cyclic back-edge
+  // drops instead of wiring a self-cycle, while completed diamonds still share.
+  memo[key] = -1
+  let explicit_vm_props : Set[Int32] = Set([])
+  let mut max_child_h = -1
   if model.instances.get(inst_idx) is Some(tmpl) {
     for tv in tmpl.values {
       guard cells.get(tv.prop_id) is Some(cell) else { continue }
@@ -603,23 +767,96 @@ fn VmStore::instantiate_template_inner(
         426 => cell.color = tv.color
         432 => cell.enum_index = tv.uint_val.reinterpret_as_int()
         501 => cell.trigger_count = tv.uint_val
+        566 => cell.symbol_index = tv.uint_val
         444 =>
           if cell.ref_vm >= 0 {
+            explicit_vm_props.insert(tv.prop_id)
             let ref_idx = tv.uint_val.reinterpret_as_int()
             cell.ref_inst = self.instantiate_template_inner(
               cell.ref_vm,
               ref_idx,
               depth + 1,
               memo,
+              heights,
+              limits,
             )
+            if limits.strict && limits.error != "" {
+              memo.remove(key)
+              return -1
+            }
+            if cell.ref_inst >= 0 {
+              let ch = match heights.get(cell.ref_inst) {
+                Some(h) => h
+                None => 0
+              }
+              if ch > max_child_h {
+                max_child_h = ch
+              }
+            }
+          }
+        441 =>
+          if cell.kind == "list" {
+            if tv.truncated && limits.strict {
+              if limits.error == "" {
+                limits.error = "view model list item limit exceeded"
+              }
+              memo.remove(key)
+              return -1
+            }
+            for item_spec in tv.list_items {
+              if cell.list_items.length() >= MAX_VM_LIST_ITEMS {
+                if limits.strict {
+                  if limits.error == "" {
+                    limits.error = "view model list item limit exceeded"
+                  }
+                  memo.remove(key)
+                  return -1
+                }
+                break
+              }
+              let item_inst = if item_spec.vm_id >= 0 &&
+                item_spec.inst_idx >= 0 &&
+                self.catalog.models.get(item_spec.vm_id) is Some(item_model) &&
+                item_spec.inst_idx < item_model.instances.length() {
+                let id = self.instantiate_template_inner(
+                  item_spec.vm_id,
+                  item_spec.inst_idx,
+                  depth + 1,
+                  memo,
+                  heights,
+                  limits,
+                )
+                if limits.strict && limits.error != "" {
+                  memo.remove(key)
+                  return -1
+                }
+                id
+              } else {
+                -1
+              }
+              if item_inst >= 0 {
+                let ch = match heights.get(item_inst) {
+                  Some(h) => h
+                  None => 0
+                }
+                if ch > max_child_h {
+                  max_child_h = ch
+                }
+              }
+              cell.list_items.push({ inst_id: item_inst, })
+            }
+            self.sync_list_indices(runtime_id, tv.prop_id, 0, false)
           }
         _ => ()
       }
     }
   }
   // Any unset nested ViewModel property falls back to its default instance if present.
-  for cell in cells {
-    if cell.kind == "viewModel" && cell.ref_inst < 0 && cell.ref_vm >= 0 {
+  for prop_idx, cell in cells {
+    if cell.kind == "viewModel" &&
+      cell.ref_inst < 0 &&
+      cell.ref_vm >= 0 &&
+      !explicit_vm_props.contains(prop_idx) {
       if self.catalog.models.get(cell.ref_vm) is Some(ref_model) &&
         !ref_model.instances.is_empty() {
         cell.ref_inst = self.instantiate_template_inner(
@@ -627,23 +864,48 @@ fn VmStore::instantiate_template_inner(
           0,
           depth + 1,
           memo,
+          heights,
+          limits,
         )
       } else {
-        cell.ref_inst = self.instantiate_blank_inner(cell.ref_vm, depth + 1)
+        cell.ref_inst = self.instantiate_blank_inner(
+          cell.ref_vm,
+          depth + 1,
+          [vm_id],
+          heights,
+          limits,
+        )
+      }
+      if limits.strict && limits.error != "" {
+        memo.remove(key)
+        return -1
+      }
+      if cell.ref_inst >= 0 {
+        let ch = match heights.get(cell.ref_inst) {
+          Some(h) => h
+          None => 0
+        }
+        if ch > max_child_h {
+          max_child_h = ch
+        }
       }
     }
   }
+  heights[runtime_id] = max_child_h + 1
+  memo[key] = runtime_id
   runtime_id
 }
 
 ///|
 fn VmStore::instantiate_default(self : VmStore, vm_id : Int32) -> Int32 {
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  let limits : InstLimits = { strict: false, error: "", }
+  let heights : Map[Int32, Int32] = Map([])
   if model.instances.is_empty() {
-    self.instantiate_blank_inner(vm_id, 0)
+    self.instantiate_blank_inner(vm_id, 0, [], heights, limits)
   } else {
     let memo : Map[(Int32, Int32), Int32] = Map([])
-    self.instantiate_template_inner(vm_id, 0, 0, memo)
+    self.instantiate_template_inner(vm_id, 0, 0, memo, heights, limits)
   }
 }
 
@@ -654,10 +916,12 @@ fn VmStore::instantiate_named(
   name : String,
 ) -> Int32 {
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  let limits : InstLimits = { strict: false, error: "", }
+  let heights : Map[Int32, Int32] = Map([])
   for i, inst in model.instances {
     if inst.name == name {
       let memo : Map[(Int32, Int32), Int32] = Map([])
-      return self.instantiate_template_inner(vm_id, i, 0, memo)
+      return self.instantiate_template_inner(vm_id, i, 0, memo, heights, limits)
     }
   }
   -1
@@ -665,7 +929,9 @@ fn VmStore::instantiate_named(
 
 ///|
 fn VmStore::instantiate_blank(self : VmStore, vm_id : Int32) -> Int32 {
-  self.instantiate_blank_inner(vm_id, 0)
+  let limits : InstLimits = { strict: false, error: "", }
+  let heights : Map[Int32, Int32] = Map([])
+  self.instantiate_blank_inner(vm_id, 0, [], heights, limits)
 }
 
 ///|
@@ -681,7 +947,7 @@ fn VmStore::resolve_id_path(
   }
   let target_vm_id = path[0]
   for root_id in context {
-    guard self.instances.get(root_id) is Some(root_inst) else { continue }
+    guard self.get_inst(root_id) is Some(root_inst) else { continue }
     if root_inst.vm_id != target_vm_id {
       continue
     }
@@ -693,7 +959,7 @@ fn VmStore::resolve_id_path(
         ok = false
         break
       }
-      guard self.instances.get(cur_id) is Some(cur) else {
+      guard self.get_inst(cur_id) is Some(cur) else {
         ok = false
         break
       }
@@ -709,7 +975,7 @@ fn VmStore::resolve_id_path(
     }
     if ok {
       let prop_idx = path[last_idx]
-      if self.instances.get(cur_id) is Some(final_inst) &&
+      if self.get_inst(cur_id) is Some(final_inst) &&
         prop_idx >= 0 &&
         prop_idx < final_inst.cells.length() {
         return Some((cur_id, prop_idx))
@@ -720,12 +986,13 @@ fn VmStore::resolve_id_path(
 }
 
 ///|
-/// Resolve a slash-separated property name path (e.g. `"width"` or `"child1/label"`).
-fn VmStore::resolve_name_path(
+/// Resolve a slash-separated property name path (e.g. `"width"`, `"child1/label"`,
+/// or `"menu/0/label"`), returning `(inst_id, prop_idx, hop_depth)`.
+fn VmStore::resolve_name_path_with_depth(
   self : VmStore,
   root_inst_id : Int32,
   path : String,
-) -> (Int32, Int32)? {
+) -> (Int32, Int32, Int32)? {
   if root_inst_id < 0 || path == "" {
     return None
   }
@@ -733,33 +1000,73 @@ fn VmStore::resolve_name_path(
   for seg in path.split("/") {
     parts.push(seg.to_owned())
   }
-  if parts.is_empty() || parts.length() > MAX_VM_DEPTH {
+  if parts.is_empty() || parts.length() > MAX_VM_DEPTH * 2 + 2 {
     return None
   }
   let mut cur_id = root_inst_id
-  for i in 0..<(parts.length() - 1) {
-    guard self.instances.get(cur_id) is Some(cur) else { return None }
+  let mut i = 0
+  let mut depth = 0
+  while i < parts.length() - 1 {
+    if depth >= MAX_VM_DEPTH {
+      return None
+    }
+    guard self.get_inst(cur_id) is Some(cur) else { return None }
     let seg = parts[i]
-    let mut next_id = -1
+    let mut found : VmCell? = None
     for cell in cur.cells {
-      if cell.name == seg && cell.kind == "viewModel" {
-        next_id = cell.ref_inst
+      if cell.name == seg {
+        found = Some(cell)
         break
       }
     }
-    if next_id < 0 {
+    guard found is Some(cell) else { return None }
+    if cell.kind == "viewModel" {
+      if cell.ref_inst < 0 {
+        return None
+      }
+      cur_id = cell.ref_inst
+      i += 1
+      depth += 1
+    } else if cell.kind == "list" {
+      // A list element itself is an instance, so another segment must name its property.
+      if i + 2 >= parts.length() {
+        return None
+      }
+      guard parse_list_index_segment(parts[i + 1]) is Some(item_idx) else {
+        return None
+      }
+      guard cell.list_items.get(item_idx) is Some(item) && item.inst_id >= 0 else {
+        return None
+      }
+      cur_id = item.inst_id
+      i += 2
+      depth += 1
+    } else {
       return None
     }
-    cur_id = next_id
   }
-  guard self.instances.get(cur_id) is Some(final_inst) else { return None }
+  guard self.get_inst(cur_id) is Some(final_inst) else { return None }
   let leaf = parts[parts.length() - 1]
   for idx, cell in final_inst.cells {
     if cell.name == leaf {
-      return Some((cur_id, idx))
+      return Some((cur_id, idx, depth))
     }
   }
   None
+}
+
+///|
+/// Resolve a slash-separated property name path (e.g. `"width"`, `"child1/label"`,
+/// or `"menu/0/label"`).
+fn VmStore::resolve_name_path(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+) -> (Int32, Int32)? {
+  match self.resolve_name_path_with_depth(root_inst_id, path) {
+    Some((inst_id, prop_idx, _)) => Some((inst_id, prop_idx))
+    None => None
+  }
 }
 
 ///|
@@ -772,19 +1079,64 @@ fn VmStore::resolve_instance_path(
     return -1
   }
   if path == "" {
-    return root_inst_id
+    return if self.get_inst(root_inst_id) is Some(_) {
+      root_inst_id
+    } else {
+      -1
+    }
   }
-  match self.resolve_name_path(root_inst_id, path) {
-    Some((inst_id, prop_idx)) =>
-      match self.instances.get(inst_id) {
-        Some(inst) =>
-          match inst.cells.get(prop_idx) {
-            Some(cell) if cell.kind == "viewModel" => cell.ref_inst
-            _ => -1
-          }
-        None => -1
+  let parts : Array[String] = []
+  for seg in path.split("/") {
+    parts.push(seg.to_owned())
+  }
+  if parts.is_empty() || parts.length() > MAX_VM_DEPTH * 2 + 2 {
+    return -1
+  }
+  let mut cur_id = root_inst_id
+  let mut i = 0
+  let mut depth = 0
+  while i < parts.length() {
+    if depth >= MAX_VM_DEPTH {
+      return -1
+    }
+    guard self.get_inst(cur_id) is Some(cur) else { return -1 }
+    let seg = parts[i]
+    let mut found : VmCell? = None
+    for cell in cur.cells {
+      if cell.name == seg {
+        found = Some(cell)
+        break
       }
-    None => -1
+    }
+    guard found is Some(cell) else { return -1 }
+    if cell.kind == "viewModel" {
+      if cell.ref_inst < 0 {
+        return -1
+      }
+      cur_id = cell.ref_inst
+      i += 1
+      depth += 1
+    } else if cell.kind == "list" {
+      if i + 1 >= parts.length() {
+        return -1
+      }
+      guard parse_list_index_segment(parts[i + 1]) is Some(item_idx) else {
+        return -1
+      }
+      guard cell.list_items.get(item_idx) is Some(item) && item.inst_id >= 0 else {
+        return -1
+      }
+      cur_id = item.inst_id
+      i += 2
+      depth += 1
+    } else {
+      return -1
+    }
+  }
+  if self.get_inst(cur_id) is Some(_) {
+    cur_id
+  } else {
+    -1
   }
 }
 
@@ -795,7 +1147,7 @@ fn VmStore::list_properties(
   path : String,
 ) -> Array[VmPropertyEntry] {
   let target_id = self.resolve_instance_path(root_inst_id, path)
-  guard self.instances.get(target_id) is Some(inst) else { return [] }
+  guard self.get_inst(target_id) is Some(inst) else { return [] }
   inst.cells.map(fn(cell) {
     { name: cell.name, kind: cell.kind, value: self.cell_to_value(cell), }
   })
@@ -956,7 +1308,7 @@ fn VmStore::fire_trigger_cell(
   inst_id : Int32,
   prop_idx : Int32,
 ) -> Unit {
-  if self.instances.get(inst_id) is Some(inst) &&
+  if self.get_inst(inst_id) is Some(inst) &&
     inst.cells.get(prop_idx) is Some(cell) &&
     cell.kind == "trigger" {
     cell.trigger_count += 1U

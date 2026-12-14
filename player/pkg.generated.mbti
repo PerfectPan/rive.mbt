@@ -257,6 +257,10 @@ pub fn Player::take_events(Self) -> Array[ReportedEvent]
 pub fn Player::text_run(Self, String, path? : Array[String]) -> String?
 pub fn Player::text_run_by_id(Self, Int32) -> String?
 pub fn Player::vm_get(Self, String) -> VmValue?
+pub fn Player::vm_list_insert(Self, String, Int32, String, instance? : String) -> Bool raise
+pub fn Player::vm_list_length(Self, String) -> Int32?
+pub fn Player::vm_list_remove(Self, String, Int32) -> Bool raise
+pub fn Player::vm_list_swap(Self, String, Int32, Int32) -> Bool raise
 pub fn Player::vm_properties(Self, path? : String) -> Array[VmPropertyEntry]
 pub fn Player::vm_set_boolean(Self, String, Bool) -> Unit raise
 pub fn Player::vm_set_color(Self, String, UInt32) -> Unit raise

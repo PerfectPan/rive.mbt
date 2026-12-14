@@ -423,6 +423,67 @@ pub fn vm_trigger(h : Handle, path : String) -> String {
 }
 
 ///|
+/// Return the item count of a ViewModel list at `path` in JSON `length`, or null
+/// when `path` does not resolve to a list property.
+#export_name("vmListLengthRive")
+pub fn vm_list_length(h : Handle, path : String) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  match p.vm_list_length(path) {
+    Some(len) => ({ "length": len } : Json).stringify()
+    None => ({ "length": Json::null() } : Json).stringify()
+  }
+}
+
+///|
+/// Instantiate `model` (using `instance` template when nonempty, otherwise its
+/// default or blank model) and insert it at `index` in the list at `path`.
+/// Returns JSON `{"ok": true/false}` or `{"error": ...}`.
+#export_name("vmListInsertRive")
+pub fn vm_list_insert(
+  h : Handle,
+  path : String,
+  index : Int32,
+  model : String,
+  instance : String,
+) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let ok = p.vm_list_insert(path, index, model, instance~) catch {
+    err => return error_json(err.to_string())
+  }
+  ({ "ok": ok } : Json).stringify()
+}
+
+///|
+/// Remove the item at `index` from the ViewModel list at `path` and reclaim
+/// unreachable ViewModel instances. Returns JSON `{"ok": true/false}` or
+/// `{"error": ...}`.
+#export_name("vmListRemoveRive")
+pub fn vm_list_remove(h : Handle, path : String, index : Int32) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let ok = p.vm_list_remove(path, index) catch {
+    err => return error_json(err.to_string())
+  }
+  ({ "ok": ok } : Json).stringify()
+}
+
+///|
+/// Swap items at `first` and `second` in the ViewModel list at `path`. Returns
+/// JSON `{"ok": true/false}` or `{"error": ...}`.
+#export_name("vmListSwapRive")
+pub fn vm_list_swap(
+  h : Handle,
+  path : String,
+  first : Int32,
+  second : Int32,
+) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let ok = p.vm_list_swap(path, first, second) catch {
+    err => return error_json(err.to_string())
+  }
+  ({ "ok": ok } : Json).stringify()
+}
+
+///|
 /// Bind a blank instance when `blank` is set. Otherwise use the named instance or
 /// the default for an empty name.
 #export_name("resetViewModelRive")

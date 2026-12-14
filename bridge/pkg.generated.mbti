@@ -74,6 +74,14 @@ pub fn text_runs_by_ids(Handle, String) -> String
 
 pub fn vm_get(Handle, String) -> String
 
+pub fn vm_list_insert(Handle, String, Int32, String, String) -> String
+
+pub fn vm_list_length(Handle, String) -> String
+
+pub fn vm_list_remove(Handle, String, Int32) -> String
+
+pub fn vm_list_swap(Handle, String, Int32, Int32) -> String
+
 pub fn vm_properties(Handle, String) -> String
 
 pub fn vm_set_boolean(Handle, String, Bool) -> String

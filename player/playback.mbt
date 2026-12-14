@@ -1134,6 +1134,89 @@ pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
 }
 
 ///|
+fn collect_nested_vm_roots(
+  nested : Array[NestedInstance],
+  roots : Array[Int32],
+) -> Unit {
+  for inst in nested {
+    if inst.vm_inst_id >= 0 {
+      roots.push(inst.vm_inst_id)
+    }
+    collect_nested_vm_roots(inst.nested, roots)
+  }
+}
+
+///|
+fn Player::vm_gc_roots(self : Player) -> Array[Int32] {
+  let roots : Array[Int32] = []
+  if self.vm_root >= 0 {
+    roots.push(self.vm_root)
+  }
+  collect_nested_vm_roots(self.nested, roots)
+  roots
+}
+
+///|
+/// Return the number of items in a ViewModel list property addressed by a
+/// slash-separated path (e.g. `"menu"` or `"child/items"`), or `None` when the
+/// path does not resolve to a list property. Read-only: never mutates playback
+/// state or triggers transitions.
+pub fn Player::vm_list_length(self : Player, path : String) -> Int32? {
+  self.vm_store.list_length(self.vm_root, path)
+}
+
+///|
+/// Instantiate a file-declared ViewModel (`model`) and insert it into the list
+/// at `path` at zero-based position `index` (`0 <= index <= length`). When
+/// `instance` is empty, uses the model's default template or a blank instance
+/// if the model declares no templates; otherwise instantiates the named
+/// template. Returns `false` for out-of-range `index` without modifying the
+/// list or advancing its change sequence; raises for an unknown/non-list `path`,
+/// unknown `model` or `instance`, or when the list row limit (1024) or active
+/// ViewModel instance limit (512) is exceeded. Call `advance(0.0)` to evaluate
+/// pending transitions and bindings.
+pub fn Player::vm_list_insert(
+  self : Player,
+  path : String,
+  index : Int32,
+  model : String,
+  instance~ : String = "",
+) -> Bool raise {
+  let roots = self.vm_gc_roots()
+  self.vm_store.list_insert(self.vm_root, roots, path, index, model, instance)
+}
+
+///|
+/// Remove the item at zero-based `index` from the ViewModel list at `path` and
+/// reclaim ViewModel instances that become unreachable from active roots.
+/// Returns `false` for out-of-range `index` without modifying the list or
+/// advancing its change sequence; raises if `path` does not resolve to a list
+/// property. Call `advance(0.0)` to evaluate pending transitions and bindings.
+pub fn Player::vm_list_remove(
+  self : Player,
+  path : String,
+  index : Int32,
+) -> Bool raise {
+  let roots = self.vm_gc_roots()
+  self.vm_store.list_remove(self.vm_root, roots, path, index)
+}
+
+///|
+/// Swap the items at zero-based indices `first` and `second` in the ViewModel
+/// list at `path`, preserving row identities and updating `List Index` symbols.
+/// Returns `false` when either index is out of range without modifying the list
+/// or advancing its change sequence; raises if `path` does not resolve to a list
+/// property. Call `advance(0.0)` to evaluate pending transitions and bindings.
+pub fn Player::vm_list_swap(
+  self : Player,
+  path : String,
+  first : Int32,
+  second : Int32,
+) -> Bool raise {
+  self.vm_store.list_swap(self.vm_root, path, first, second)
+}
+
+///|
 /// Rebind the active artboard to its default, named, or blank ViewModel instance.
 /// A failed selection leaves the current binding intact. Playback time, machine
 /// inputs and queued events survive a rebind. Advance to refresh nested boards.
