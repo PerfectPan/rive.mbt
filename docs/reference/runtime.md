@@ -36,6 +36,19 @@
 
 `events()` 读取最近的事件，`take_events()` 读取后清空。要保留事件，应在下次 `advance` 前取走它们。预览页把链接和音频事件作为文本展示，宿主决定是否执行后续操作。
 
+### 焦点和按键
+
+| MoonBit | JS | 行为 |
+| --- | --- | --- |
+| `has_focus_nodes()`、`has_focus()` | `hasFocusNodes()`、`hasFocus()` | 分别判断场景中有没有焦点节点、是否已有节点持有焦点。 |
+| `focus_next()`、`focus_previous()` | `focusNext()`、`focusPrevious()` | 按焦点树顺序前进或后退。返回 `false` 时宿主可以继续处理导航。到达边界时是否清空、循环或停留取决于场景设置。 |
+| `focus_target(id, path="")` | `focusTarget(id, path = "")` | 指定拥有焦点数据的组件 ID。嵌套路径按组件名称用斜线分隔。不可聚焦、已隐藏或不存在的目标不会接收焦点。 |
+| `clear_focus()` | `clearFocus()` | 清除焦点并处理失焦监听器。 |
+| `focus_bounds()` | `focusBounds()` | 返回根画板上的 `[minX, minY, maxX, maxY]`。没有焦点或焦点目标没有布局框时，MoonBit 返回空数组，JS 返回 `null`。 |
+| `key_input(key, modifiers=0, is_down=true, repeat=false)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | 返回按键是否被场景接收。重复按键传入按下状态和 `repeat=true`。抬起时传入 `false` 作为按下状态。 |
+
+按键使用 [Rive 键码](https://github.com/rive-app/rive-runtime/blob/d3a30b84d72cb40da768504f835a9514f287bc18/include/rive/input/focusable.hpp)，例如 A 为 65、Enter 为 257。修饰键按位组合，Shift 为 1，Ctrl 为 2，Alt 为 4，Meta 为 8。接收按键只表示匹配了输入规则，文件中的脚本动作仍然不会执行。
+
 ### 语义操作
 
 `player.semantic_nodes()` 返回按阅读顺序排列的可见节点。JS 中调用 `movie.semanticNodes()`。读取不会推进播放。宿主根据节点的 `actions` 提供操作，调用 `semantic_action(key, action)` 或 JS 的 `semanticAction(key, action)`。处理成功时返回 `true`，绑定和选中状态可立即读取。目标隐藏、键无效或操作不匹配时返回 `false`，不触发指针事件。

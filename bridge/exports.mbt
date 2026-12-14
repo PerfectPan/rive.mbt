@@ -450,3 +450,87 @@ pub fn semantic_action(h : Handle, key : String, action : String) -> Bool {
   guard h.active is Some(p) else { return false }
   p.semantic_action(key, action)
 }
+
+///|
+/// Move focus to the next traversable focus stop. Returns `true` when focus
+/// lands on a stop, or `false` when focus clears past the root end or stays put.
+#export_name("focusNextRive")
+pub fn focus_next(h : Handle) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.focus_next()
+}
+
+///|
+/// Move focus to the previous traversable focus stop. Returns `true` when focus
+/// lands on a stop, or `false` when focus clears past the root start or stays
+/// put.
+#export_name("focusPreviousRive")
+pub fn focus_previous(h : Handle) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.focus_previous()
+}
+
+///|
+/// Clear primary focus on the active player, firing blur listeners along the
+/// blurred focus chain.
+#export_name("clearFocusRive")
+pub fn clear_focus(h : Handle) -> Unit {
+  if h.active is Some(p) {
+    p.clear_focus()
+  }
+}
+
+///|
+/// Return `true` when any focusable node currently holds primary focus.
+#export_name("hasFocusRive")
+pub fn has_focus(h : Handle) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.has_focus()
+}
+
+///|
+/// Return `true` when the active artboard tree contains at least one focus node.
+#export_name("hasFocusNodesRive")
+pub fn has_focus_nodes(h : Handle) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.has_focus_nodes()
+}
+
+///|
+/// Programmatically focus the `FocusData` attached to `target` on the root
+/// artboard (empty `path`) or a nested artboard addressed by slash-separated
+/// component names. Returns `true` when focus lands on that target.
+#export_name("focusTargetRive")
+pub fn focus_target(h : Handle, target : Int32, path : String) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.focus_target(target, path~)
+}
+
+///|
+/// Return JSON with `bounds` as `[minX, minY, maxX, maxY]` in root artboard
+/// space, or `null` when no layout-backed element holds primary focus.
+#export_name("focusBoundsRive")
+pub fn focus_bounds(h : Handle) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let b = p.focus_bounds()
+  if b.length() == 4 {
+    ({ "bounds": @json.to_json(b) } : Json).stringify()
+  } else {
+    ({ "bounds": Json::null() } : Json).stringify()
+  }
+}
+
+///|
+/// Dispatch a keyboard event along the active focus path using upstream Rive
+/// `Key` and `KeyModifiers` codes. Returns `true` when handled by the scene.
+#export_name("keyInputRive")
+pub fn key_input(
+  h : Handle,
+  key : Int32,
+  modifiers : Int32,
+  is_down : Bool,
+  repeat : Bool,
+) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.key_input(key, modifiers~, is_down~, repeat~)
+}

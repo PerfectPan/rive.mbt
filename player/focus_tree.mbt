@@ -1,0 +1,593 @@
+///|
+const MAX_PENDING_FOCUS_REQUESTS : Int32 = 64
+
+///|
+priv struct FocusConditionSpec {
+  op : Int32
+  mut target_id : Int32
+}
+
+///|
+priv enum ListenerInvocation {
+  InvNone
+  InvKey(Bool)
+  InvFocus(Bool)
+}
+
+///|
+priv enum PendingFocusKind {
+  FocusTarget(Int32)
+  ClearFocus
+  Traverse(Int32)
+}
+
+///|
+priv struct FocusEventItem {
+  scope_id : Int32
+  target_id : Int32
+  is_focus : Bool
+}
+
+///|
+priv struct CapturedKeyPress {
+  key : Int32
+  claimed_node : Int32
+}
+
+///|
+priv struct FocusNode {
+  scope_id : Int32
+  fd_id : Int32
+  target_id : Int32
+  parent : Int32
+  children : Array[Int32]
+  mut can_focus : Bool
+  mut can_traverse : Bool
+  mut edge_behavior : Int32
+  tab_index : Int32
+  mut has_focus : Bool
+  mut eligible : Bool
+  mut has_bounds : Bool
+  mut bounds_min_x : Double
+  mut bounds_min_y : Double
+  mut bounds_max_x : Double
+  mut bounds_max_y : Double
+  mut has_pos : Bool
+  mut pos_x : Double
+  mut pos_y : Double
+  captures_input : Bool
+}
+
+///|
+/// Per-player focus tree, primary focus, pending focus requests, and queued
+/// focus/blur notifications. Never shared across players.
+priv struct FocusManager {
+  nodes : Array[FocusNode]
+  roots : Array[Int32]
+  node_by_target : Map[(Int32, Int32), Int32]
+  mut primary : Int32
+  pending : Array[PendingFocusKind]
+  queued_events : Array[FocusEventItem]
+  captured_presses : Array[CapturedKeyPress]
+  mut active_scope : Int32
+}
+
+///|
+fn FocusManager::new() -> FocusManager {
+  {
+    nodes: [],
+    roots: [],
+    node_by_target: Map([]),
+    primary: -1,
+    pending: [],
+    queued_events: [],
+    captured_presses: [],
+    active_scope: 0,
+  }
+}
+
+///|
+fn read_focus_flag_override(
+  f : Frame,
+  fd_id : Int32,
+  prop_key : Int32,
+  fallback : Bool,
+) -> Bool {
+  match f.pose.get((fd_id, prop_key)) {
+    Some(v) => number(Some(v), if fallback { 1.0 } else { 0.0 }) != 0.0
+    None =>
+      match f.objects[fd_id].props.get(prop_key) {
+        Some(v) => number(Some(v), if fallback { 1.0 } else { 0.0 }) != 0.0
+        None => fallback
+      }
+  }
+}
+
+///|
+fn FocusNode::sync_flags(self : FocusNode, f : Frame) -> Unit {
+  if self.fd_id < 0 || self.fd_id >= f.objects.length() {
+    return
+  }
+  let raw_flags = f.num(self.fd_id, 1033, 7.0).to_int()
+  self.can_focus = read_focus_flag_override(
+    f,
+    self.fd_id,
+    953,
+    (raw_flags & 1) != 0,
+  )
+  self.can_traverse = read_focus_flag_override(
+    f,
+    self.fd_id,
+    955,
+    (raw_flags & 4) != 0,
+  )
+  self.edge_behavior = f.num(self.fd_id, 956, 0.0).to_int()
+}
+
+///|
+fn FocusManager::add_node(
+  self : FocusManager,
+  parent : Int32,
+  scope_id : Int32,
+  fd_id : Int32,
+  target_id : Int32,
+  f : Frame,
+  captures_input : Bool,
+) -> Int32 {
+  let id = self.nodes.length()
+  let node : FocusNode = {
+    scope_id,
+    fd_id,
+    target_id,
+    parent,
+    children: [],
+    can_focus: true,
+    can_traverse: true,
+    edge_behavior: 0,
+    tab_index: 0,
+    has_focus: false,
+    eligible: true,
+    has_bounds: false,
+    bounds_min_x: 0.0,
+    bounds_min_y: 0.0,
+    bounds_max_x: 0.0,
+    bounds_max_y: 0.0,
+    has_pos: false,
+    pos_x: 0.0,
+    pos_y: 0.0,
+    captures_input,
+  }
+  node.sync_flags(f)
+  self.nodes.push(node)
+  self.node_by_target[(scope_id, target_id)] = id
+  if parent >= 0 {
+    self.nodes[parent].children.push(id)
+  } else {
+    self.roots.push(id)
+  }
+  id
+}
+
+///|
+/// Mirrors `buildFocusTreeVisit` in `src/artboard.cpp`: depth-first in container
+/// child order, registering at most one direct `FocusData` child per container
+/// before visiting its sibling children and nested artboards.
+fn build_focus_tree_visit(
+  fm : FocusManager,
+  scope_id : Int32,
+  frame : Frame,
+  machines : Array[Machine],
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  comp_id : Int32,
+  parent_focus : Int32,
+) -> Unit {
+  if comp_id < 0 || comp_id >= frame.objects.length() {
+    return
+  }
+  let kind = frame.objects[comp_id].kind
+  if kind == 92 || kind == 451 || kind == 452 {
+    if nested_by_id.get(comp_id) is Some(idx) {
+      let inst = nested[idx]
+      let child_machines : Array[Machine] = []
+      for anim in inst.animations {
+        if anim.runtime is Machine(sm) {
+          child_machines.push(sm.machine)
+        }
+      }
+      build_focus_tree_visit(
+        fm,
+        inst.focus_scope_id,
+        inst.frame,
+        child_machines,
+        inst.nested,
+        inst.nested_by_id,
+        0,
+        parent_focus,
+      )
+    }
+  }
+  let mut direct_fd = -1
+  for ch in frame.children[comp_id] {
+    if frame.objects[ch].kind == 653 {
+      direct_fd = ch
+      break
+    }
+  }
+  let recurse_parent = if direct_fd >= 0 {
+    let mut captures = false
+    for m in machines {
+      if machine_has_capture_keyboard(m, comp_id) {
+        captures = true
+        break
+      }
+    }
+    fm.add_node(parent_focus, scope_id, direct_fd, comp_id, frame, captures)
+  } else {
+    parent_focus
+  }
+  for ch in frame.children[comp_id] {
+    if frame.objects[ch].kind == 653 {
+      continue
+    }
+    build_focus_tree_visit(
+      fm, scope_id, frame, machines, nested, nested_by_id, ch, recurse_parent,
+    )
+  }
+}
+
+///|
+fn FocusManager::node_eligible_for_focus(
+  self : FocusManager,
+  node_id : Int32,
+) -> Bool {
+  guard self.nodes.get(node_id) is Some(n) else { return false }
+  n.can_focus && n.eligible
+}
+
+///|
+fn FocusManager::is_focus_stop(self : FocusManager, node_id : Int32) -> Bool {
+  guard self.nodes.get(node_id) is Some(n) else { return false }
+  n.can_traverse && n.can_focus && n.eligible
+}
+
+///|
+fn FocusManager::has_focus_at(
+  self : FocusManager,
+  scope_id : Int32,
+  target_id : Int32,
+) -> Bool {
+  match self.node_by_target.get((scope_id, target_id)) {
+    Some(nid) => self.nodes[nid].has_focus
+    None => false
+  }
+}
+
+///|
+fn FocusManager::has_focus_nodes(self : FocusManager) -> Bool {
+  !self.nodes.is_empty()
+}
+
+///|
+fn FocusManager::notify_focus_change(
+  self : FocusManager,
+  old_focus : Int32,
+  new_focus : Int32,
+) -> Unit {
+  let mut common_ancestor = -1
+  if old_focus >= 0 && new_focus >= 0 {
+    let old_ancestors : Set[Int32] = Set([])
+    let mut cur = old_focus
+    while cur >= 0 {
+      old_ancestors.insert(cur)
+      cur = self.nodes[cur].parent
+    }
+    let mut scan = new_focus
+    while scan >= 0 {
+      if old_ancestors.contains(scan) {
+        common_ancestor = scan
+        break
+      }
+      scan = self.nodes[scan].parent
+    }
+  }
+  let mut cur = old_focus
+  while cur >= 0 && cur != common_ancestor && self.nodes[cur].has_focus {
+    let n = self.nodes[cur]
+    n.has_focus = false
+    self.queued_events.push({
+      scope_id: n.scope_id,
+      target_id: n.target_id,
+      is_focus: false,
+    })
+    cur = n.parent
+  }
+  cur = new_focus
+  while cur >= 0 && cur != common_ancestor && !self.nodes[cur].has_focus {
+    let n = self.nodes[cur]
+    n.has_focus = true
+    self.queued_events.push({
+      scope_id: n.scope_id,
+      target_id: n.target_id,
+      is_focus: true,
+    })
+    cur = n.parent
+  }
+}
+
+///|
+fn FocusManager::set_focus(self : FocusManager, node_id : Int32) -> Unit {
+  if node_id >= 0 && !self.node_eligible_for_focus(node_id) {
+    return
+  }
+  if node_id == self.primary {
+    return
+  }
+  let old_focus = self.primary
+  self.primary = if node_id >= 0 { node_id } else { -1 }
+  self.notify_focus_change(old_focus, self.primary)
+}
+
+///|
+fn FocusManager::clear_focus(self : FocusManager) -> Unit {
+  if self.primary >= 0 {
+    let old_focus = self.primary
+    self.primary = -1
+    self.notify_focus_change(old_focus, -1)
+  }
+}
+
+///|
+fn FocusManager::drop_focus_if_target_hidden(self : FocusManager) -> Bool {
+  if self.primary < 0 || self.node_eligible_for_focus(self.primary) {
+    return false
+  }
+  let mut anc = self.nodes[self.primary].parent
+  while anc >= 0 {
+    let mut stop = self.first_stop_among(
+      self.sorted_by_tab_index(self.nodes[anc].children),
+    )
+    if stop < 0 && self.is_focus_stop(anc) {
+      stop = anc
+    }
+    if stop >= 0 {
+      self.set_focus(stop)
+      return true
+    }
+    anc = self.nodes[anc].parent
+  }
+  self.clear_focus()
+  true
+}
+
+///|
+fn FocusManager::enqueue_pending(
+  self : FocusManager,
+  req : PendingFocusKind,
+) -> Unit {
+  if self.pending.length() >= MAX_PENDING_FOCUS_REQUESTS {
+    ignore(self.pending.remove(0))
+  }
+  self.pending.push(req)
+}
+
+///|
+fn FocusManager::request_focus(self : FocusManager, node_id : Int32) -> Unit {
+  if node_id < 0 || node_id >= self.nodes.length() {
+    return
+  }
+  if self.pending.is_empty() {
+    self.set_focus(node_id)
+    if self.nodes[node_id].has_focus {
+      return
+    }
+  }
+  self.enqueue_pending(FocusTarget(node_id))
+}
+
+///|
+fn FocusManager::request_clear_focus(self : FocusManager) -> Unit {
+  if self.pending.is_empty() {
+    self.clear_focus()
+    return
+  }
+  self.enqueue_pending(ClearFocus)
+}
+
+///|
+fn FocusManager::request_traversal(self : FocusManager, kind : Int32) -> Unit {
+  if self.pending.is_empty() {
+    let before = self.primary
+    if self.apply_traversal(kind) || self.primary != before {
+      return
+    }
+  }
+  self.enqueue_pending(Traverse(kind))
+}
+
+///|
+fn FocusManager::drain_pending(
+  self : FocusManager,
+  keep_unapplied : Bool,
+) -> Bool {
+  if self.pending.is_empty() {
+    return false
+  }
+  let before = self.primary
+  let batch = self.pending.copy()
+  self.pending.clear()
+  for req in batch {
+    let applied = match req {
+      FocusTarget(nid) =>
+        if nid < 0 || nid >= self.nodes.length() {
+          true
+        } else {
+          self.set_focus(nid)
+          self.nodes[nid].has_focus
+        }
+      ClearFocus => {
+        self.clear_focus()
+        true
+      }
+      Traverse(kind) => {
+        let prev = self.primary
+        self.apply_traversal(kind) || self.primary != prev
+      }
+    }
+    if !applied && keep_unapplied {
+      self.enqueue_pending(req)
+    }
+  }
+  self.primary != before
+}
+
+///|
+fn sync_focus_artboard(
+  fm : FocusManager,
+  scope_id : Int32,
+  frame : Frame,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  parent_transform : Matrix,
+  parent_alpha : Double,
+  parent_eligible : Bool,
+  is_root : Bool,
+  origin_override : (Double, Double)?,
+  size_override? : (Double, Double),
+) -> Unit {
+  let board_alpha = parent_alpha * frame.num(0, 18, 1.0).clamp(min=0.0, max=1.0)
+  let (w, h) = match size_override {
+    Some(sz) => sz
+    None => (frame.num(0, 7, 0.0), frame.num(0, 8, 0.0))
+  }
+  let (ox, oy) = match origin_override {
+    Some(pair) => pair
+    None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
+  }
+  let bg_transform = if is_root {
+    parent_transform
+  } else {
+    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
+  }
+  let content_transform = if is_root {
+    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
+  } else {
+    parent_transform
+  }
+  let collapsed = frame.compute_collapsed()
+  let layout = frame.solve_layout(w, h, nested, nested_by_id, collapsed~)
+  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+
+  for node in fm.nodes {
+    if node.scope_id != scope_id {
+      continue
+    }
+    node.sync_flags(frame)
+    let tid = node.target_id
+    let (world_m, target_alpha) = frame.world_with(
+      tid, content_transform, overrides,
+    )
+    let combined_alpha = board_alpha * target_alpha
+    node.eligible = parent_eligible &&
+      combined_alpha > 0.0 &&
+      !is_collapsed(collapsed, node.fd_id) &&
+      !is_collapsed(collapsed, tid) &&
+      !layout.hidden.contains(tid) &&
+      !frame.is_hidden_in_chain(tid)
+
+    let target_kind = frame.objects[tid].kind
+    if target_kind == 409 || target_kind == 1 {
+      let (bw, bh, box_m) = if target_kind == 409 {
+        let (lw, lh) = match layout.boxes.get(tid) {
+          Some((_, _, bw, bh)) => (bw, bh)
+          None => (frame.num(tid, 7, 0.0), frame.num(tid, 8, 0.0))
+        }
+        (lw, lh, world_m)
+      } else {
+        (w, h, bg_transform)
+      }
+      let p0 = box_m.apply(pt(0.0, 0.0))
+      let p1 = box_m.apply(pt(bw, 0.0))
+      let p2 = box_m.apply(pt(0.0, bh))
+      let p3 = box_m.apply(pt(bw, bh))
+      let min_x = p0.x.min(p1.x).min(p2.x).min(p3.x)
+      let min_y = p0.y.min(p1.y).min(p2.y).min(p3.y)
+      let max_x = p0.x.max(p1.x).max(p2.x).max(p3.x)
+      let max_y = p0.y.max(p1.y).max(p2.y).max(p3.y)
+      if min_x.is_finite() &&
+        min_y.is_finite() &&
+        max_x.is_finite() &&
+        max_y.is_finite() {
+        node.has_bounds = true
+        node.bounds_min_x = min_x
+        node.bounds_min_y = min_y
+        node.bounds_max_x = max_x
+        node.bounds_max_y = max_y
+        node.has_pos = true
+        node.pos_x = (min_x + max_x) * 0.5
+        node.pos_y = (min_y + max_y) * 0.5
+      } else {
+        node.has_bounds = false
+        node.has_pos = false
+      }
+    } else {
+      node.has_bounds = false
+      if world_m.x.is_finite() && world_m.y.is_finite() {
+        node.has_pos = true
+        node.pos_x = world_m.x
+        node.pos_y = world_m.y
+      } else {
+        node.has_pos = false
+      }
+    }
+  }
+
+  for inst in nested {
+    let hid = inst.spec.id
+    let (nested_world, nested_alpha) = frame.world_with(
+      hid, content_transform, overrides,
+    )
+    let combined_alpha = board_alpha * nested_alpha
+    let child_eligible = parent_eligible &&
+      combined_alpha > 0.0 &&
+      !is_collapsed(collapsed, hid) &&
+      !layout.hidden.contains(hid) &&
+      !frame.is_hidden_in_chain(hid) &&
+      frame.num(hid, 895, 0.0) == 0.0
+    let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
+      frame, hid, inst, nested_world, layout,
+    )
+    sync_focus_artboard(
+      fm,
+      inst.focus_scope_id,
+      inst.frame,
+      inst.nested,
+      inst.nested_by_id,
+      child_transform,
+      combined_alpha,
+      child_eligible,
+      false,
+      child_origin,
+      size_override?=child_size,
+    )
+  }
+}
+
+///|
+fn Player::sync_focus_state(self : Player) -> Unit {
+  if self.focus.nodes.is_empty() {
+    return
+  }
+  sync_focus_artboard(
+    self.focus,
+    0,
+    self.frame,
+    self.nested,
+    self.nested_by_id,
+    identity(),
+    1.0,
+    true,
+    true,
+    None,
+  )
+}

@@ -28,6 +28,7 @@ priv struct Arc {
   mut interpolator : @rive.Interpolator?
   conditions : Array[Condition]
   vm_conditions : Array[VmConditionSpec]
+  focus_conditions : Array[FocusConditionSpec]
   fire_actions : Array[FireAction]
   actions : Array[ListenerActionSpec]
 }
@@ -78,9 +79,11 @@ priv struct Machine {
   mut cur_listener : ListenerDef?
   mut cur_bindable : BindableSpec?
   mut cur_vm_cond : VmConditionSpec?
+  mut cur_focus_cond : FocusConditionSpec?
   mut cur_fire_action : FireAction?
   mut cur_vm_trigger : ListenerTrigger?
   mut cur_semantic_trigger : ListenerTrigger?
+  mut cur_key_trigger : ListenerTrigger?
   mut last_component : Int32
   mut unsupported_listener : Bool
   mut has_fire_trigger : Bool
@@ -100,9 +103,11 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     cur_listener: None,
     cur_bindable: None,
     cur_vm_cond: None,
+    cur_focus_cond: None,
     cur_fire_action: None,
     cur_vm_trigger: None,
     cur_semantic_trigger: None,
+    cur_key_trigger: None,
     last_component: 0,
     unsupported_listener: false,
     has_fire_trigger: false,
@@ -118,7 +123,10 @@ fn is_supported_listener_type(kind : Int32) -> Bool {
   kind == 4 ||
   kind == 5 ||
   kind == 6 ||
-  kind == 11
+  kind == 11 ||
+  kind == 13 ||
+  kind == 14 ||
+  kind == 15
 }
 
 ///|
@@ -165,6 +173,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
       m.cur_vm_cond = None
       m.cur_semantic_trigger = None
+      m.cur_focus_cond = None
+      m.cur_key_trigger = None
     }
     61 | 62 | 63 | 64 | 73 | 76 | 528 => {
       guard m.layers.last() is Some(layer) else {
@@ -205,8 +215,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         m.cur_bindable = None
       }
       m.cur_vm_cond = None
+      m.cur_focus_cond = None
       m.cur_fire_action = None
       m.cur_semantic_trigger = None
+      m.cur_key_trigger = None
     }
     75 | 77 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
@@ -268,6 +280,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         interpolator: None,
         conditions: [],
         vm_conditions: [],
+        focus_conditions: [],
         fire_actions: [],
         actions: [],
       })
@@ -275,8 +288,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_listener = None
       m.cur_bindable = None
       m.cur_vm_cond = None
+      m.cur_focus_cond = None
       m.cur_fire_action = None
       m.cur_semantic_trigger = None
+      m.cur_key_trigger = None
     }
     68 | 70 | 71 => {
       guard m.layers.last() is Some(layer) &&
@@ -291,6 +306,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         target: number(obj.props.get(157), 0),
       })
       m.cur_vm_cond = None
+      m.cur_focus_cond = None
     }
     482 | 497 => {
       guard m.layers.last() is Some(layer) &&
@@ -307,6 +323,22 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       edge.vm_conditions.push(vc)
       m.cur_vm_cond = Some(vc)
+      m.cur_focus_cond = None
+      m.cur_bindable = None
+    }
+    1038 => {
+      guard m.layers.last() is Some(layer) &&
+        layer.states.last() is Some(state) &&
+        state.edges.last() is Some(edge) else {
+        fail("condition without transition")
+      }
+      let fc : FocusConditionSpec = {
+        op: int_field(obj, 650, 0),
+        target_id: -1,
+      }
+      edge.focus_conditions.push(fc)
+      m.cur_focus_cond = Some(fc)
+      m.cur_vm_cond = None
       m.cur_bindable = None
     }
     479 =>
@@ -341,10 +373,14 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       )
     593 => attach_vm_comparator(m, SelfChanged)
     667 =>
-      attach_vm_comparator(
-        m,
-        PropertyComponent(int_field(obj, 977, -1), int_field(obj, 978, 0)),
-      )
+      if m.cur_focus_cond is Some(fc) {
+        fc.target_id = int_field(obj, 977, -1)
+      } else {
+        attach_vm_comparator(
+          m,
+          PropertyComponent(int_field(obj, 977, -1), int_field(obj, 978, 0)),
+        )
+      }
     496 => attach_vm_comparator(m, PropertyArtboard(int_field(obj, 677, 0)))
     601 | 602 | 630 => attach_vm_comparator(m, Unsupported)
     446 | 447 =>
@@ -402,6 +438,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
       m.cur_fire_action = None
       m.cur_semantic_trigger = None
+      m.cur_key_trigger = None
       if !is_supported_listener_type(ev) || tgt < 0 || phase != 0 {
         m.unsupported_listener = true
         m.event = -1
@@ -413,12 +450,19 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           event_id,
           button: 0,
           vm_path,
+          keys: [],
           semantic_actions: [],
         }
-        let def : ListenerDef = { target: tgt, triggers: [tr], actions: [], }
+        let def : ListenerDef = {
+          target: tgt,
+          phase: 0,
+          triggers: [tr],
+          actions: [],
+        }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
         m.cur_vm_trigger = if ev == 11 { Some(tr) } else { None }
+        m.cur_key_trigger = if ev == 15 { Some(tr) } else { None }
       }
     }
     654 => {
@@ -430,26 +474,37 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_fire_action = None
       m.cur_vm_trigger = None
       m.cur_semantic_trigger = None
-      if tgt < 0 || phase != 0 {
+      m.cur_key_trigger = None
+      if tgt < 0 || (phase != 0 && phase != 1) {
         m.unsupported_listener = true
         m.cur_listener = None
       } else {
-        let def : ListenerDef = { target: tgt, triggers: [], actions: [], }
+        let def : ListenerDef = {
+          target: tgt,
+          phase,
+          triggers: [],
+          actions: [],
+        }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
       }
     }
     658 | 155 | 659 | 660 => {
       m.cur_semantic_trigger = None
+      m.cur_key_trigger = None
       match m.cur_listener {
         Some(def) =>
-          if kind == 659 {
+          if def.phase != 0 {
+            m.unsupported_listener = true
+            m.cur_vm_trigger = None
+          } else if kind == 659 {
             def.triggers.push({
               kind: 5,
               event_id: int_field(obj, 962, -1),
               button: 0,
               vm_path: [],
               semantic_actions: [],
+              keys: [],
             })
             m.cur_vm_trigger = None
           } else if kind == 660 {
@@ -459,6 +514,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               button: 0,
               vm_path: prop_path_bytes(obj, 963),
               semantic_actions: [],
+              keys: [],
             }
             def.triggers.push(tr)
             m.cur_vm_trigger = Some(tr)
@@ -471,6 +527,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
                 event_id: -1,
                 button,
                 vm_path: [],
+                keys: [],
                 semantic_actions: [],
               })
             } else {
@@ -482,6 +539,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     669 => {
+      m.cur_key_trigger = None
       m.cur_bindable = None
       m.cur_fire_action = None
       m.cur_vm_trigger = None
@@ -489,13 +547,14 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       match m.cur_listener {
         Some(def) => {
           let ev = int_field(obj, 965, 0)
-          if ev == 16 {
+          if ev == 16 && def.phase == 0 {
             let tr : ListenerTrigger = {
               kind: 16,
               event_id: -1,
               button: 0,
               vm_path: [],
               semantic_actions: [],
+              keys: [],
             }
             def.triggers.push(tr)
             m.cur_semantic_trigger = Some(tr)
@@ -531,12 +590,50 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           }
         None => m.unsupported_listener = true
       }
-    665 | 666 | 973 => {
+    665 => {
+      m.cur_semantic_trigger = None
+      m.cur_vm_trigger = None
+      match m.cur_listener {
+        Some(def) => {
+          let tr : ListenerTrigger = {
+            kind: 15,
+            event_id: -1,
+            button: 0,
+            vm_path: [],
+            keys: [],
+            semantic_actions: [],
+          }
+          def.triggers.push(tr)
+          m.cur_key_trigger = Some(tr)
+        }
+        None => {
+          m.unsupported_listener = true
+          m.cur_key_trigger = None
+        }
+      }
+    }
+    664 => {
+      let key_type = match obj.props.get(971) {
+        None => -1
+        Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
+        Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
+        _ => -1
+      }
+      let key_phase = int_field(obj, 972, 0)
+      let modifiers = int_field(obj, 973, 0)
+      match m.cur_key_trigger {
+        Some(tr) => tr.keys.push({ key_type, key_phase, modifiers, })
+        None => m.unsupported_listener = true
+      }
+    }
+    666 | 973 => {
       m.cur_semantic_trigger = None
       m.unsupported_listener = true
+      m.cur_key_trigger = None
     }
-    115 | 117 | 118 | 168 | 487 => {
+    115 | 117 | 118 | 168 | 487 | 652 | 672 | 1037 => {
       m.cur_semantic_trigger = None
+      m.cur_key_trigger = None
       let flags = int_field(obj, 980, 0)
       let parent_kind = (flags >> 1) & 3
       let occurs = flags & 1
@@ -550,6 +647,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           event_id: int_field(obj, 389, -1),
           bindable: None,
           input_value: 0,
+          focus_target: -1,
+          traversal_kind: 0,
         }
       } else if kind == 487 {
         let b = m.cur_bindable
@@ -563,6 +662,47 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           event_id: -1,
           bindable: b,
           input_value: int_field(obj, 453, 0),
+          focus_target: -1,
+          traversal_kind: 0,
+        }
+      } else if kind == 652 {
+        {
+          kind: 652,
+          occurs,
+          input: -1,
+          nested_input: -1,
+          value: 0.0,
+          event_id: -1,
+          bindable: None,
+          input_value: 0,
+          focus_target: int_field(obj, 952, -1),
+          traversal_kind: 0,
+        }
+      } else if kind == 672 {
+        {
+          kind: 672,
+          occurs,
+          input: -1,
+          nested_input: -1,
+          value: 0.0,
+          event_id: -1,
+          bindable: None,
+          input_value: 0,
+          focus_target: -1,
+          traversal_kind: int_field(obj, 1011, 0),
+        }
+      } else if kind == 1037 {
+        {
+          kind: 1037,
+          occurs,
+          input: -1,
+          nested_input: -1,
+          value: 0.0,
+          event_id: -1,
+          bindable: None,
+          input_value: 0,
+          focus_target: -1,
+          traversal_kind: 0,
         }
       } else {
         let input = int_field(obj, 227, -1)
@@ -581,6 +721,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           event_id: -1,
           bindable: None,
           input_value: 0,
+          focus_target: -1,
+          traversal_kind: 0,
         }
       }
       if parent_kind == 1 {
@@ -596,7 +738,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         match m.cur_listener {
           Some(def) =>
-            if kind == 168 || kind == 487 {
+            if kind == 168 ||
+              kind == 487 ||
+              kind == 652 ||
+              kind == 672 ||
+              kind == 1037 {
               def.actions.push(action)
             } else if action.nested_input >= 0 {
               def.actions.push(action)
@@ -755,10 +901,16 @@ priv struct Cursor {
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
   mut transition_reset : Map[(Int32, Int32), @rive.RivValue]
+  focus : FocusManager
+  focus_scope : Int32
 }
 
 ///|
-fn Cursor::new(layer : Layer) -> Cursor {
+fn Cursor::new(
+  layer : Layer,
+  focus~ : FocusManager = FocusManager::new(),
+  scope~ : Int32 = 0,
+) -> Cursor {
   {
     selected: layer.entry,
     elapsed: 0,
@@ -775,6 +927,8 @@ fn Cursor::new(layer : Layer) -> Cursor {
     reset_pose: Map([]),
     last_reset: Map([]),
     transition_reset: Map([]),
+    focus,
+    focus_scope: scope,
   }
 }
 
@@ -838,6 +992,22 @@ fn Cursor::next(
         for t in touched {
           all_touched.push(t)
         }
+      }
+      let mut focus_ok = true
+      for fc in arc.focus_conditions {
+        if fc.target_id < 0 {
+          focus_ok = false
+          break
+        }
+        let focused = c.focus.has_focus_at(c.focus_scope, fc.target_id)
+        let matched = if fc.op == 0 { focused } else { !focused }
+        if !matched {
+          focus_ok = false
+          break
+        }
+      }
+      if !focus_ok {
+        continue
       }
       if vm_ok {
         return Some((arc, all_touched))

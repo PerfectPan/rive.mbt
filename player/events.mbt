@@ -91,6 +91,8 @@ priv struct ListenerActionSpec {
   event_id : Int32
   bindable : BindableSpec?
   input_value : Int32
+  focus_target : Int32
+  traversal_kind : Int32
 }
 
 ///|
@@ -100,11 +102,13 @@ priv struct ListenerTrigger {
   button : Int32
   vm_path : Array[Int32]
   semantic_actions : Array[Int32]
+  keys : Array[KeyboardInputSpec]
 }
 
 ///|
 priv struct ListenerDef {
   target : Int32
+  phase : Int32
   triggers : Array[ListenerTrigger]
   actions : Array[ListenerActionSpec]
 }
@@ -117,11 +121,12 @@ priv struct EventRecord {
 ///|
 priv struct EventQueue {
   items : Array[ReportedEvent]
+  focus : FocusManager
 }
 
 ///|
-fn EventQueue::new() -> EventQueue {
-  { items: [], }
+fn EventQueue::new(focus~ : FocusManager = FocusManager::new()) -> EventQueue {
+  { items: [], focus, }
 }
 
 ///|
@@ -400,6 +405,7 @@ fn execute_listener_action(
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  invocation~ : ListenerInvocation = InvNone,
 ) -> Bool {
   match action.kind {
     168 => {
@@ -418,15 +424,60 @@ fn execute_listener_action(
     487 =>
       match action.bindable {
         Some(b) =>
-          execute_vm_listener_change(
-            b,
-            action.input_value,
-            store,
-            vm_context,
-            pointer_pos,
-          )
+          if action.input_value == 5 {
+            match invocation {
+              InvKey(is_down) if b.kind == 472 =>
+                execute_vm_listener_change(
+                  { ..b, boolean: is_down, to_target_path: [], },
+                  0,
+                  store,
+                  vm_context,
+                  None,
+                )
+              _ => false
+            }
+          } else if action.input_value == 7 {
+            match invocation {
+              InvFocus(is_focus) if b.kind == 472 =>
+                execute_vm_listener_change(
+                  { ..b, boolean: is_focus, to_target_path: [], },
+                  0,
+                  store,
+                  vm_context,
+                  None,
+                )
+              _ => false
+            }
+          } else {
+            execute_vm_listener_change(
+              b,
+              action.input_value,
+              store,
+              vm_context,
+              pointer_pos,
+            )
+          }
         None => false
       }
+    652 =>
+      match
+        queue.focus.node_by_target.get(
+          (queue.focus.active_scope, action.focus_target),
+        ) {
+        Some(nid) => {
+          queue.focus.request_focus(nid)
+          true
+        }
+        None => false
+      }
+    672 => {
+      queue.focus.request_traversal(action.traversal_kind)
+      true
+    }
+    1037 => {
+      queue.focus.request_clear_focus()
+      true
+    }
     115 | 117 | 118 =>
       if action.nested_input >= 0 {
         apply_nested_input_action(frame, nested, action)
@@ -851,6 +902,9 @@ fn listener_matches_event(
   source_nested_id : Int32,
   board : Board,
 ) -> Bool {
+  if listener.phase != 0 {
+    return false
+  }
   if source_nested_id >= 0 {
     if listener.target != source_nested_id {
       return false
@@ -1415,7 +1469,7 @@ fn collect_pointer_targets(m : Machine?) -> Set[Int32] {
   let targets : Set[Int32] = Set([])
   guard m is Some(machine) else { return targets }
   for listener in machine.listener_defs {
-    if listener.target < 0 {
+    if listener.target < 0 || listener.phase != 0 {
       continue
     }
     for tr in listener.triggers {
@@ -1462,6 +1516,9 @@ fn listener_matches_pointer(
   event_type : Int32,
   button : Int32,
 ) -> Bool {
+  if listener.phase != 0 {
+    return false
+  }
   for tr in listener.triggers {
     if tr.kind == event_type {
       if event_type == 2 || event_type == 3 || event_type == 6 {
@@ -1648,6 +1705,8 @@ fn dispatch_pointer_artboard(
         }
       }
       let child_ctx = inst.effective_vm_context(store, vm_context)
+      let prev_scope = queue.focus.active_scope
+      queue.focus.active_scope = inst.focus_scope_id
       let (c_hit, c_fired, c_bubble) = dispatch_pointer_artboard(
         inst.board,
         inst.frame,
@@ -1669,6 +1728,7 @@ fn dispatch_pointer_artboard(
         queue,
         size_override?=child_size,
       )
+      queue.focus.active_scope = prev_scope
       if c_hit {
         any_hit = true
         record_hit_ancestors(frame, id, listener_targets, hit_targets)

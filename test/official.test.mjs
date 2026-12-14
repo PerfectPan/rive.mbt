@@ -20,6 +20,7 @@ import { verify as transitions } from "./upstream/transitions.mjs";
 import { verify as hitLayout } from "./upstream/hit-layout.mjs";
 import { verify as curveIds } from "./upstream/curve-ids.mjs";
 import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.mjs";
+import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -46,3 +47,7 @@ test("official fixtures: authored interpolator references and invalid fallbacks"
 test("official fixtures: semantic tab actions, live filters and reference pixels", () => verifyTabs(load));
 test("official fixtures: hidden and zero-area semantic targets", () => verifyVisibility(load));
 test("official fixtures: semantic menus and nested list items", () => verifyLists(load));
+test("official fixtures: focus conditions, nested actions and reference pixels", () => verifyFocus(load));
+test("official fixtures: focus traversal, visibility and moving bounds", () => verifyTraversal(load));
+test("official fixtures: focused keys, modifiers and inactive scripts", () => verifyKeys(load));
+test("official fixtures: focus in text fields and nested controls", () => verifyFieldFocus(load));

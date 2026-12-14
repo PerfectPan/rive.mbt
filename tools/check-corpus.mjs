@@ -72,6 +72,18 @@ function checkSemanticTree(nodes) {
   }
 }
 
+function checkFocus(doc) {
+  const bounds = doc.focusBounds();
+  if (!doc.hasFocus()) {
+    assert.equal(bounds, null, "Unfocused machine retained bounds");
+    return;
+  }
+  assert.ok(doc.hasFocusNodes(), "Focus without a focus tree");
+  if (bounds === null) return;
+  assert.ok(bounds.length === 4 && bounds.every(Number.isFinite), "Invalid focus bounds");
+  assert.ok(bounds[0] <= bounds[2] && bounds[1] <= bounds[3], "Inverted focus bounds");
+}
+
 function inspect(doc) {
   const unavailable = [];
   const boards = doc.info.boards;
@@ -89,6 +101,7 @@ function inspect(doc) {
         for (const dt of [undefined, 0, 0.123]) {
           const frame = doc.picture(dt);
           checkFrame(frame, board.timelines.length);
+          if (machine >= 0) checkFocus(doc);
           frames++;
           if (index === 0 && dt === undefined && machine === initial &&
               clip === (initial < 0 && board.timelines.length ? 0 : -1)) {

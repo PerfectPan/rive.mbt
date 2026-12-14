@@ -4,6 +4,8 @@ package "PerfectPan/rive/bridge"
 // Values
 pub fn asset_bytes(Handle, Int32) -> Bytes
 
+pub fn clear_focus(Handle) -> Unit
+
 pub fn component_prop(Handle, String, Int32, String) -> String
 
 pub fn current(Handle) -> String
@@ -14,7 +16,21 @@ pub fn events(Handle) -> String
 
 pub fn fire_nested_trigger(Handle, String, String) -> String
 
+pub fn focus_bounds(Handle) -> String
+
+pub fn focus_next(Handle) -> Bool
+
+pub fn focus_previous(Handle) -> Bool
+
+pub fn focus_target(Handle, Int32, String) -> Bool
+
 pub fn font_bytes(Handle, Int32) -> Bytes
+
+pub fn has_focus(Handle) -> Bool
+
+pub fn has_focus_nodes(Handle) -> Bool
+
+pub fn key_input(Handle, Int32, Int32, Bool, Bool) -> Bool
 
 pub fn load_rive(Bytes) -> Handle
 

@@ -1,13 +1,21 @@
 import {
   assetBytesRive,
+  clearFocusRive,
   componentPropRive,
   currentRive,
   describeRive,
   eventsRive,
   fireNestedTriggerRive,
+  focusBoundsRive,
+  focusNextRive,
+  focusPreviousRive,
+  focusTargetRive,
   fontBytesRive,
   frameRive,
+  hasFocusNodesRive,
+  hasFocusRive,
   inputRive,
+  keyInputRive,
   loadRive,
   nestedInputRive,
   pointerDownRive,
@@ -103,6 +111,45 @@ export class Movie {
   semanticAction(key, action) {
     if (typeof key !== "string" || typeof action !== "string") return false;
     return !!semanticActionRive(this.#handle, key, action);
+  }
+  focusNext() {
+    return !!focusNextRive(this.#handle);
+  }
+  focusPrevious() {
+    return !!focusPreviousRive(this.#handle);
+  }
+  clearFocus() {
+    clearFocusRive(this.#handle);
+  }
+  hasFocus() {
+    return !!hasFocusRive(this.#handle);
+  }
+  hasFocusNodes() {
+    return !!hasFocusNodesRive(this.#handle);
+  }
+  focusTarget(target, path = "") {
+    if (!Number.isInteger(target) || target < 0 || target > 0x7fffffff) {
+      return false;
+    }
+    if (typeof path !== "string") {
+      return false;
+    }
+    return !!focusTargetRive(this.#handle, target, path);
+  }
+  focusBounds() {
+    return decodeResult(focusBoundsRive(this.#handle)).bounds;
+  }
+  keyInput(key, modifiers = 0, isDown = true, repeat = false) {
+    if (!Number.isInteger(key) || key <= 0 || key > 0xffff) {
+      return false;
+    }
+    if (!Number.isInteger(modifiers) || modifiers < 0 || (modifiers & ~0xf) !== 0) {
+      return false;
+    }
+    if (typeof isDown !== "boolean" || typeof repeat !== "boolean") {
+      return false;
+    }
+    return !!keyInputRive(this.#handle, key, modifiers, isDown, repeat);
   }
   events() {
     return decodeResult(eventsRive(this.#handle));

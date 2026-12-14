@@ -71,6 +71,26 @@ test "a semantic action changes only the selected player's tab" {
 }
 
 ///|
+test "keyboard phases reach only the active focus path" {
+  let m = @player.load(@hex.decode(key_events))
+  let p = m.play(machine=0)
+  assert_true(p.has_focus_nodes())
+  assert_false(p.has_focus())
+  assert_false(p.key_input(65))
+  assert_true(p.focus_previous())
+  assert_true(p.has_focus())
+  assert_false(p.key_input(66))
+  assert_true(p.key_input(65, modifiers=0, is_down=true, repeat=false))
+  guard p.vm_get("hasKeyed") is Some(keyed) else { fail("missing key flag") }
+  assert_true(keyed.boolean)
+  p.clear_focus()
+  assert_false(p.key_input(65))
+  assert_false(p.focus_target(-1))
+  assert_eq(p.focus_bounds(), [])
+  assert_true(p.focus_next())
+}
+
+///|
 test "native, JS and Wasm-GC expose authored IK endpoints across the package boundary" {
   let movie = @player.load(@hex.decode(two_bone_ik))
   let player = movie.play(clip=0)

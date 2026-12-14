@@ -34,6 +34,7 @@ pub struct Player {
   priv nested : Array[NestedInstance]
   priv nested_by_id : Map[Int32, Int32]
   priv events : EventQueue
+  priv focus : FocusManager
   priv pointer_state : PointerState
   priv mut vm_store : VmStore
   priv mut vm_root : Int32
@@ -79,13 +80,22 @@ pub fn Movie::play(
     Some(m) => m.inputs.map(input => input.initial)
     None => []
   }
+  let focus = FocusManager::new()
   let cursors = match active {
-    Some(m) => m.layers.map(layer => Cursor::new(layer))
+    Some(m) => m.layers.map(layer => Cursor::new(layer, focus~, scope=0))
     None => []
   }
   let frame = { ..b.frame, pose: {}, text_overrides: {}, }
   let budget : Ref[Int32] = Ref(0)
-  let (nested, nested_by_id) = build_nested_instances(self.boards, b, 0, budget)
+  let next_scope : Ref[Int32] = Ref(1)
+  let (nested, nested_by_id) = build_nested_instances(
+    self.boards,
+    b,
+    0,
+    budget,
+    focus,
+    next_scope,
+  )
   let vm_store = VmStore::new(self.vm_catalog)
   let vm_root = if b.view_model_id >= 0 {
     vm_store.instantiate_default(b.view_model_id)
@@ -107,7 +117,8 @@ pub fn Movie::play(
     contributions: [],
     nested,
     nested_by_id,
-    events: EventQueue::new(),
+    events: EventQueue::new(focus~),
+    focus,
     pointer_state: PointerState::new(),
     vm_store,
     vm_root,
@@ -116,6 +127,21 @@ pub fn Movie::play(
     vm_listener_consumed: Map([]),
     in_tick: false,
   }
+  let root_machines : Array[Machine] = match active {
+    Some(m) => [m]
+    None => []
+  }
+  build_focus_tree_visit(
+    player.focus,
+    0,
+    player.frame,
+    root_machines,
+    player.nested,
+    player.nested_by_id,
+    0,
+    -1,
+  )
+  player.sync_focus_state()
   player.tick(0.0)
   player
 }
@@ -365,6 +391,12 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   let mut events_mutated = false
+  self.events.focus.active_scope = 0
+  if emit_queue is Some(_) {
+    if self.process_focus_events() {
+      events_mutated = true
+    }
+  }
   if self.machine is Some(m) {
     if emit_queue is Some(q) {
       if check_vm_listeners(
@@ -498,16 +530,36 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
         }
       }
     }
-    // If a nested machine mutated a shared ViewModel property/trigger during
-    // advance (e.g. sibling trigger relay), run one settle pass across nested
-    // instances so siblings ordered earlier see the change in the same frame.
-    if self.vm_store.seq != seq_before_nested {
+    // Sync focus flags, eligibility and bounds after root + nested advances,
+    // then apply pending focus requests and re-home any newly hidden target.
+    self.sync_focus_state()
+    let mut focus_changed = false
+    if emit_queue is Some(_) {
+      if self.focus.drain_pending(true) {
+        focus_changed = true
+      }
+      if self.focus.drop_focus_if_target_hidden() {
+        focus_changed = true
+      }
+      if self.process_focus_events() {
+        focus_changed = true
+        events_mutated = true
+      }
+      if focus_changed {
+        events_mutated = true
+      }
+    }
+    // If a nested machine or focus listener mutated a shared ViewModel
+    // property/trigger or focus state during advance, run one settle pass
+    // across nested instances so siblings see the change in the same frame.
+    if self.vm_store.seq != seq_before_nested || focus_changed {
       for inst in self.nested {
         ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
       }
     }
-    // If event or VM listeners updated inputs/triggers during this tick, settle
-    // state machines with bounded passes so chained transitions take effect.
+    // If event, VM or focus listeners updated inputs/triggers/focus during this
+    // tick, settle state machines with bounded passes so chained transitions
+    // take effect.
     if self.machine is Some(m) && emit_queue is Some(q) {
       let mut pass = 0
       while pass < MAX_SETTLE_PASSES {
@@ -525,7 +577,7 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
           local_pending,
           bubble_out,
         )
-        let can_step = (events_mutated || vm_fired) &&
+        let can_step = (events_mutated || vm_fired || focus_changed) &&
           machine_can_transition(
             self.board,
             self.frame,
@@ -536,7 +588,9 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
             self.vm_store,
             ctx,
           )
-        if !can_step && !vm_fired {
+        let had_focus_work = focus_changed
+        focus_changed = false
+        if !can_step && !vm_fired && !had_focus_work {
           break
         }
         if can_step {
@@ -624,8 +678,32 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
             }
           }
         }
+        self.sync_focus_state()
+        if self.focus.drain_pending(true) {
+          focus_changed = true
+          events_mutated = true
+        }
+        if self.focus.drop_focus_if_target_hidden() {
+          focus_changed = true
+          events_mutated = true
+        }
+        if self.process_focus_events() {
+          focus_changed = true
+          events_mutated = true
+        }
         self.clear_triggers()
         pass += 1
+      }
+    }
+    if emit_queue is Some(_) {
+      self.sync_focus_state()
+      let final_pend = self.focus.drain_pending(false)
+      let final_drop = self.focus.drop_focus_if_target_hidden()
+      let final_ev = self.process_focus_events()
+      if final_pend || final_drop || final_ev {
+        for inst in self.nested {
+          ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
+        }
       }
     }
   }
@@ -637,6 +715,7 @@ fn Player::evaluate(self : Player, tick : Double?) -> Unit {
     self.applied_once,
     self.bind_sync,
   )
+  self.sync_focus_state()
 }
 
 ///|
@@ -693,6 +772,7 @@ pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
     return false
   }
   let ctx = self.vm_context()
+  self.events.focus.active_scope = 0
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   let fired = fire_pointer_listeners(
@@ -745,6 +825,7 @@ fn Player::dispatch_pointer_xy(
     return false
   }
   let ctx = self.vm_context()
+  self.events.focus.active_scope = 0
   let (_, fired, _) = dispatch_pointer_artboard(
     self.board,
     self.frame,
@@ -765,7 +846,9 @@ fn Player::dispatch_pointer_xy(
     ctx,
     self.events,
   )
-  if fired {
+  if fired ||
+    !self.focus.pending.is_empty() ||
+    !self.focus.queued_events.is_empty() {
     self.tick(0.0)
   }
   fired

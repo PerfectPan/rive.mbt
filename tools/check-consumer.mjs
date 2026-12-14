@@ -37,6 +37,7 @@ import {
     solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
     grid_placement: load("layout/grid_placement_bound.riv"),
     semantic_tabs: load("semantic/tabtest.riv"),
+    key_events: load("text_input_event.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),
   };

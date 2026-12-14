@@ -67,6 +67,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 选择可用状态机时，扫描还会检查语义树的键唯一、父节点先于子节点、坐标有限且尺寸非负。节点是否完整、动作能否到达目标需要用[交互样本](../../test/upstream/semantic.mjs)单独验证。对照两套运行时时，先分别从节点列表中找到同一目标，再各自派发操作。两侧的节点编号不能互用。
 
+状态机每次取帧后，扫描会检查失焦的实例是否仍然暴露焦点框，以及有效焦点框的边界是否有限、有序。[焦点用例](../../test/upstream/focus.mjs)通过按键、点击和导航验证状态切换。对混有脚本的样本，分别验证普通输入的响应与脚本属性保持不变。
+
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，按 `README.mbt.md` 加载[根 README](../../README.md#在-moonbit-中使用) 中标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune`，还会检查指针交互、网格与嵌套布局、语义动作、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。

@@ -225,11 +225,19 @@ pub struct Player {
   // private fields
 }
 pub fn Player::advance(Self, Double) -> Unit raise
+pub fn Player::clear_focus(Self) -> Unit
 pub fn Player::component_prop_json(Self, String, Int32, path? : String) -> @json.Json
 pub fn Player::component_value(Self, String, Int32, path? : String) -> @rive.RivValue?
 pub fn Player::events(Self) -> Array[ReportedEvent]
 pub fn Player::fire_nested_trigger(Self, String, String) -> Unit raise
+pub fn Player::focus_bounds(Self) -> Array[Double]
+pub fn Player::focus_next(Self) -> Bool
+pub fn Player::focus_previous(Self) -> Bool
+pub fn Player::focus_target(Self, Int32, path? : String) -> Bool
+pub fn Player::has_focus(Self) -> Bool
+pub fn Player::has_focus_nodes(Self) -> Bool
 pub fn Player::input(Self, Int32, Double) -> Unit raise
+pub fn Player::key_input(Self, Int32, modifiers? : Int32, is_down? : Bool, repeat? : Bool) -> Bool
 pub fn Player::nested_input(Self, String, String) -> Double?
 pub fn Player::picture(Self) -> Picture
 pub fn Player::pointer(Self, Int32, Int32) -> Bool

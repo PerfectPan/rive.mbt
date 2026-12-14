@@ -93,6 +93,8 @@ priv struct NestedInstance {
   applied_once : Set[Int32]
   bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
   mut cumulated_seconds : Double
+  focus_scope_id : Int32
+  focus : FocusManager
 }
 
 ///|
@@ -460,6 +462,8 @@ fn build_nested_instances(
   host_board : Board,
   depth : Int32,
   budget : Ref[Int32],
+  focus : FocusManager,
+  next_scope : Ref[Int32],
 ) -> (Array[NestedInstance], Map[Int32, Int32]) raise {
   let instances : Array[NestedInstance] = []
   let by_id : Map[Int32, Int32] = Map([])
@@ -471,6 +475,8 @@ fn build_nested_instances(
       fail("nested artboard instance limit exceeded")
     }
     budget.val += 1
+    let focus_scope_id = next_scope.val
+    next_scope.val += 1
     guard boards.get(spec.artboard_id) is Some(target_board) else {
       fail("nested artboard reference out of range")
     }
@@ -480,6 +486,8 @@ fn build_nested_instances(
       target_board,
       depth + 1,
       budget,
+      focus,
+      next_scope,
     )
     // One child artboard instance per NestedArtboard host; nested animations
     // share this child frame and descendant tree instead of cloning it.
@@ -491,7 +499,9 @@ fn build_nested_instances(
             Some(m) if m.unsupported == "" =>
               Machine({
                 machine: m,
-                cursors: m.layers.map(layer => Cursor::new(layer)),
+                cursors: m.layers.map(layer => {
+                  Cursor::new(layer, focus~, scope=focus_scope_id)
+                }),
                 values: m.inputs.map(input => input.initial),
                 vm_listener_consumed: Map([]),
                 synced_inputs: Map([]),
@@ -533,6 +543,8 @@ fn build_nested_instances(
       applied_once: Set([]),
       bind_sync: Map([]),
       cumulated_seconds: 0.0,
+      focus_scope_id,
+      focus,
     })
     by_id[spec.id] = idx
   }
@@ -937,6 +949,14 @@ fn NestedInstance::settle(
     self.applied_once,
     self.bind_sync,
   )
+  let prev_scope = match queue {
+    Some(q) => {
+      let prev = q.focus.active_scope
+      q.focus.active_scope = self.focus_scope_id
+      prev
+    }
+    None => 0
+  }
   let my_path = join_source_path(parent_path, nested_path_label(self))
   let local_pending : Array[EventRecord] = []
   let mut active_sm : NestedMachineState? = None
@@ -1019,6 +1039,9 @@ fn NestedInstance::settle(
       }
     }
   }
+  if queue is Some(q) {
+    q.focus.active_scope = prev_scope
+  }
   apply_board_bindings(
     self.board,
     self.frame,
@@ -1055,6 +1078,14 @@ fn NestedInstance::advance(
     self.applied_once,
     self.bind_sync,
   )
+  let prev_scope = match queue {
+    Some(q) => {
+      let prev = q.focus.active_scope
+      q.focus.active_scope = self.focus_scope_id
+      prev
+    }
+    None => 0
+  }
   let my_path = join_source_path(parent_path, nested_path_label(self))
   let local_pending : Array[EventRecord] = []
   let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
@@ -1158,6 +1189,9 @@ fn NestedInstance::advance(
       }
     }
   }
+  if queue is Some(q) {
+    q.focus.active_scope = prev_scope
+  }
   apply_board_bindings(
     self.board,
     self.frame,
@@ -1188,7 +1222,11 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
     match anim.runtime {
       Machine(sm) => {
         for i, layer in sm.machine.layers {
-          sm.cursors[i] = Cursor::new(layer)
+          sm.cursors[i] = Cursor::new(
+            layer,
+            focus=self.focus,
+            scope=self.focus_scope_id,
+          )
         }
         for i, inp in sm.machine.inputs {
           sm.values[i] = inp.initial
