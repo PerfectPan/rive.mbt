@@ -54,6 +54,7 @@ pub struct Player {
   priv applied_once : Set[Int32]
   priv bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
   priv vm_listener_consumed : Map[(Int32, Int32), UInt64]
+  priv layout_anim : LayoutAnimState
   priv mut in_tick : Bool
 }
 
@@ -159,6 +160,7 @@ pub fn Movie::play(
     applied_once: Set([]),
     bind_sync: Map([]),
     vm_listener_consumed: Map([]),
+    layout_anim: LayoutAnimState::new(),
     in_tick: false,
   }
   ignore(player.sync_lists())
@@ -283,6 +285,40 @@ fn Player::vm_context(self : Player) -> Array[Int32] {
 }
 
 ///|
+fn Player::active_layout_anim(self : Player) -> LayoutAnimState? {
+  if self.board.has_layout_anim {
+    Some(self.layout_anim)
+  } else {
+    None
+  }
+}
+
+///|
+fn Player::sync_layout_animations(
+  self : Player,
+  animate~ : Bool = true,
+) -> Unit {
+  if !self.board.has_layout_anim {
+    return
+  }
+  sync_layout_animations_artboard(
+    self.board,
+    self.frame,
+    self.nested,
+    self.nested_by_id,
+    self.scrolls,
+    self.scroll_bars,
+    self.lists,
+    self.lists_by_id,
+    self.layout_anim,
+    true,
+    None,
+    true,
+    animate,
+  )
+}
+
+///|
 fn Player::clear_triggers(self : Player) -> Unit {
   if self.machine is Some(m) {
     for i, input in m.inputs {
@@ -390,6 +426,9 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   for bar in self.scroll_bars {
     bar.clear_gesture()
   }
+  if self.board.has_layout_anim {
+    reset_layout_animations_tree(self.nested, self.lists, self.layout_anim)
+  }
   self.evaluate(None)
   let settle = self.machine is Some(_)
   let collapsed = self.frame.compute_collapsed()
@@ -407,6 +446,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     ctx,
   )
   self.apply_nested_vm_writebacks(ctx)
+  self.sync_layout_animations(animate=false)
   self.sync_focus_state()
 }
 
@@ -520,7 +560,9 @@ fn Frame::apply_clip(
     if sample_track_bound(track, i, at, key_binds, store, vm_context)
       is Some(value) {
       let k = (track.target, track.property)
-      f.pose[k] = if weight != 1.0 {
+      f.pose[k] = if weight != 1.0 &&
+        !((track.property == 7 || track.property == 8) &&
+        f.layout_overrides_keyed_interp(track.target)) {
         crossfade(f.value(track.target, track.property), value, weight)
       } else {
         value
@@ -537,6 +579,18 @@ fn Player::evaluate(
   tick : Double?,
   new_frame~ : Bool = false,
 ) -> Unit {
+  if new_frame &&
+    tick is Some(dt) &&
+    self.board.has_layout_anim &&
+    self.layout_anim.initialized {
+    advance_layout_animations_artboard(
+      self.frame,
+      self.nested,
+      self.lists,
+      self.layout_anim,
+      dt,
+    )
+  }
   self.active_clips.clear()
   self.active_frames.clear()
   self.contributions.clear()
@@ -695,6 +749,7 @@ fn Player::evaluate(
       new_frame,
       lists=self.lists,
       lists_by_id=self.lists_by_id,
+      layout_anim=self.active_layout_anim(),
     )
     ignore(self.sync_lists())
     let settle = self.machine is Some(_)
@@ -1058,6 +1113,9 @@ fn Player::evaluate(
   sync_text_inputs(self.frame, self.text_inputs)
   ignore(self.sync_lists())
   mark_virtual_rows_layout_ready(self.nested, self.lists)
+  self.sync_layout_animations(
+    animate=tick is Some(_) && self.layout_anim.initialized,
+  )
   self.sync_focus_state()
 }
 
@@ -1087,6 +1145,7 @@ pub fn Player::picture(self : Player) -> Picture {
     lists_by_id=self.lists_by_id,
     vm_store=self.vm_store,
     layouts_out=layouts,
+    layout_anim=self.active_layout_anim(),
   )
   {
     draws,
@@ -1206,6 +1265,7 @@ fn Player::dispatch_pointer_xy(
     hit_text_input_node~,
     lists=self.lists,
     lists_by_id=self.lists_by_id,
+    layout_anim=self.active_layout_anim(),
   )
   let hit_ti = hit_text_input_node.val >= 0
   if action_kind == 2 &&
@@ -1301,6 +1361,7 @@ pub fn Player::scroll(
     self.scroll_clock,
     lists=self.lists,
     lists_by_id=self.lists_by_id,
+    layout_anim=self.active_layout_anim(),
   )
   if handled {
     let seq_before = self.vm_store.seq

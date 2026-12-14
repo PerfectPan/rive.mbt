@@ -76,6 +76,8 @@ priv struct Board {
   scroll_bars : Array[ScrollBarSpec]
   joysticks : Array[JoystickSpec]
   joysticks_before_update : Bool
+  artboard_interpolators : Map[Int32, @rive.Interpolator]
+  has_layout_anim : Bool
   view_model_id : Int32
   global_vm_ids : Array[Int32]
   manifest : Manifest
@@ -588,6 +590,7 @@ fn board_from(
   if vm_catalog.has_truncated_list(view_model_id) {
     warnings.insert("ViewModelListLimit")
   }
+  let has_layout_anim = board_declares_layout_anim(objects, clips, bindings)
   let info : BoardInfo = {
     name: text(objects[0], 4),
     width,
@@ -637,6 +640,8 @@ fn board_from(
     scroll_bars,
     joysticks,
     joysticks_before_update,
+    artboard_interpolators,
+    has_layout_anim,
     info,
   }
 }
@@ -747,10 +752,13 @@ pub fn load(data : Bytes) -> Movie raise {
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   validate_list_override_boards(boards, extra_warnings)
   let mut any_nested_vm_writeback = false
+  let mut any_layout_anim = false
   for b in boards {
     if b.has_nested_vm_writeback {
       any_nested_vm_writeback = true
-      break
+    }
+    if b.has_layout_anim {
+      any_layout_anim = true
     }
   }
   for i in 0..<boards.length() {
@@ -762,6 +770,8 @@ pub fn load(data : Bytes) -> Movie raise {
     boards[i] = {
       ..b,
       has_nested_vm_writeback: any_nested_vm_writeback,
+      has_layout_anim: b.has_layout_anim ||
+      (any_layout_anim && (!b.nested.is_empty() || !b.lists.is_empty())),
       info: {
         ..b.info,
         nested_playing: nested_flags[i],

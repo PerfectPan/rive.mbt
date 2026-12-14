@@ -327,6 +327,7 @@ fn collect_semantic_artboard(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
   if depth > MAX_SEMANTIC_DEPTH || arena.length() >= MAX_SEMANTIC_NODES {
     return
@@ -345,6 +346,7 @@ fn collect_semantic_artboard(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    layout_anim~,
   )
   let effective_parent = if !is_root {
     let b_idx = arena.length()
@@ -521,6 +523,7 @@ fn collect_semantic_artboard(
       roots,
       lists=inst.lists,
       lists_by_id=inst.lists_by_id,
+      layout_anim=inst.active_layout_anim(),
     )
     ignore(host_path.pop())
   }
@@ -593,6 +596,7 @@ fn collect_semantic_artboard(
         lists=inst.lists,
         lists_by_id=inst.lists_by_id,
         parent_is_ltr=row_ltr,
+        layout_anim=inst.active_layout_anim(),
       )
       ignore(host_path.pop())
     }
@@ -861,6 +865,7 @@ fn Player::build_semantic_snapshot(
     roots,
     lists=self.lists,
     lists_by_id=self.lists_by_id,
+    layout_anim=self.active_layout_anim(),
   )
   sort_semantic_children(arena, roots, 0)
   let derived_labels : Map[Int32, String] = Map([])

@@ -8,6 +8,7 @@ import * as drag from "./upstream/drag.mjs";
 import * as joystick from "./upstream/joystick.mjs";
 import * as globals from "./upstream/global-bindings.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
+import * as layoutAnimation from "./upstream/layout-animation.mjs";
 import { verify as text } from "./upstream/text.mjs";
 import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
@@ -47,6 +48,10 @@ test("official fixtures: draw rules, clipping and path effects", () => paint(loa
 test("official fixtures: flex rows, columns, wrapping and nested layouts", () => layout(load));
 test("official fixtures: Stack overlap and nested sizing in Stack and Grid", () => verifyStack(load));
 test("official fixtures: Grid placement, intrinsic sizing and live bindings", () => verifyGrid(load));
+test("official fixtures: animated layout dimensions and interrupted transitions", () => layoutAnimation.verifyBounds(load));
+test("official fixtures: animated layout placement of nested boards and list rows", () => layoutAnimation.verifyNested(load));
+test("official fixtures: menu roles and bounds follow animated layout changes", () => layoutAnimation.verifyMenu(load));
+test("official fixtures: animated layout pixels over the transition", () => layoutAnimation.verifyPixels(load));
 test("official fixtures: participant sizes, hidden branches and nested groups", () => verifyParticipants(load));
 test("official fixtures: layout participants in the pinned shape, text and image matrices", () => verifyMatrix(load));
 test("official fixtures: path following and solo visibility", () => path(load));

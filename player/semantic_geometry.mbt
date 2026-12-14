@@ -142,6 +142,7 @@ fn SemanticGeometry::new(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> SemanticGeometry {
   let collapsed = frame.compute_collapsed()
   let (w, h) = resolve_artboard_own_size(
@@ -182,6 +183,7 @@ fn SemanticGeometry::new(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   frame.solve_list_constraints(layout, overrides, collapsed, lists)

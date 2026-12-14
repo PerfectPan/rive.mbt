@@ -64,6 +64,7 @@ fn find_reveal_chain(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
   layout_ready~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Bool {
   if depth > MAX_NESTED_DEPTH + 1 {
     return false
@@ -99,6 +100,7 @@ fn find_reveal_chain(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   frame.solve_list_constraints(layout, overrides, collapsed, lists)
@@ -151,6 +153,7 @@ fn find_reveal_chain(
         out,
         lists=inst.lists,
         lists_by_id=inst.lists_by_id,
+        layout_anim=inst.active_layout_anim(),
       ) {
       return true
     }
@@ -192,6 +195,7 @@ fn find_reveal_chain(
           lists_by_id=inst.lists_by_id,
           parent_is_ltr=row_ltr,
           layout_ready=inst.layout_ready,
+          layout_anim=inst.active_layout_anim(),
         ) {
         return true
       }
@@ -435,6 +439,7 @@ fn Player::scroll_focus_into_view(
       chain,
       lists=self.lists,
       lists_by_id=self.lists_by_id,
+      layout_anim=self.active_layout_anim(),
     ) ||
     chain.is_empty() {
     return false
@@ -636,6 +641,7 @@ fn Player::reveal_virtual_focus_row(
       chain,
       lists=self.lists,
       lists_by_id=self.lists_by_id,
+      layout_anim=self.active_layout_anim(),
     ) ||
     chain.is_empty() {
     return false

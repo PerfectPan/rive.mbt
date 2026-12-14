@@ -497,6 +497,7 @@ fn solve_grid_container(
   parent_origin_x~ : Double = 0.0,
   parent_origin_y~ : Double = 0.0,
   scroll~ : Array[ScrollState] = [],
+  anim~ : LayoutAnimState? = None,
 ) -> Unit {
   if flow_specs.is_empty() {
     return
@@ -774,6 +775,7 @@ fn solve_grid_container(
       parent_origin_x~,
       parent_origin_y~,
       scroll~,
+      anim~,
     )
   }
 }

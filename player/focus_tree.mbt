@@ -745,6 +745,7 @@ fn sync_focus_artboard(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
   let board_alpha = parent_alpha * frame.num(0, 18, 1.0).clamp(min=0.0, max=1.0)
   let collapsed = frame.compute_collapsed()
@@ -786,6 +787,7 @@ fn sync_focus_artboard(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   frame.solve_list_constraints(layout, overrides, collapsed, lists)
@@ -899,6 +901,7 @@ fn sync_focus_artboard(
       text_inputs=inst.text_inputs,
       lists=inst.lists,
       lists_by_id=inst.lists_by_id,
+      layout_anim=inst.active_layout_anim(),
     )
   }
   for list_state in lists {
@@ -940,6 +943,7 @@ fn sync_focus_artboard(
         lists=inst.lists,
         lists_by_id=inst.lists_by_id,
         parent_is_ltr=row_ltr,
+        layout_anim=inst.active_layout_anim(),
       )
     }
   }
@@ -967,5 +971,6 @@ fn Player::sync_focus_state(self : Player) -> Unit {
     text_inputs=self.text_inputs,
     lists=self.lists,
     lists_by_id=self.lists_by_id,
+    layout_anim=self.active_layout_anim(),
   )
 }

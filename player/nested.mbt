@@ -111,6 +111,7 @@ priv struct NestedInstance {
   /// recycled pool slot already had solved bounds. Clearing this until end of
   /// first frame matches upstream timing without reusing dirty row instances.
   mut layout_ready : Bool
+  layout_anim : LayoutAnimState
 }
 
 ///|
@@ -573,6 +574,7 @@ fn make_nested_instance(
     focus_scope_id,
     focus,
     layout_ready: true,
+    layout_anim: LayoutAnimState::new(),
   }
 }
 
@@ -1515,6 +1517,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
     st.dragging = false
   }
   restore_text_inputs_pose(self.frame, self.text_inputs)
+  self.layout_anim.reset()
   self.cumulated_seconds = 0.0
   for anim in self.animations {
     match anim.runtime {
@@ -1939,6 +1942,7 @@ fn display_nested_host(
     lists_by_id=inst.lists_by_id,
     vm_store?,
     layouts_out~,
+    layout_anim=inst.active_layout_anim(),
   )
 }
 
@@ -2006,6 +2010,7 @@ fn display_component_list_host(
       parent_is_ltr=row_ltr,
       vm_store?,
       layouts_out~,
+      layout_anim=row.inst.active_layout_anim(),
     )
   }
 }
@@ -2033,6 +2038,7 @@ fn display_artboard(
   parent_is_ltr~ : Bool = true,
   vm_store? : VmStore,
   layouts_out~ : Array[LayoutBox] = [],
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
   let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
   if board_alpha <= 0.0 {
@@ -2069,6 +2075,7 @@ fn display_artboard(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
   f.solve_list_constraints(layout, overrides, collapsed, lists)

@@ -85,6 +85,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [换行测试](../../test/flex-measure.test.mjs)同时检查父容器、卡片和下一项的位置。只检查卡片可能漏掉父容器高度错误。真实文件用[筛选前后的语义节点](../../test/upstream/semantic.mjs)检查嵌套卡片所在的行。比较动画中的节点时，先对齐两边的零秒求值，再按相同步长推进。
 
+[布局动画用例](../../test/upstream/layout-animation.mjs)从状态机的初始画面开始，以 0.016 秒为一步，记录中途改目标、换行和回弹时的位置与尺寸。一次推进相同总时长可能跳过中间的目标变化。[交互用例](../../test/layout-animation.test.mjs)在缩小过程中和结束后点击同一坐标，并比较焦点框与语义范围。
+
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
 [跨画板绑定](../../test/upstream/global-bindings.mjs)检查全局触发器、同一属性在不同实例中的覆盖、重绑后的默认值和按名称定位的监听器。[构造的名称表](../../test/name-binding.test.mjs)把数字索引和名称路径指向不同属性，检测表损坏时的误绑定。混合文件只测试普通画板和脚本诊断。

@@ -415,6 +415,7 @@ fn validate_layout_warnings(
       }
     }
   }
+  validate_layout_anim_warnings(objects, warnings)
 }
 
 ///|
@@ -2247,6 +2248,8 @@ fn solve_container_layout(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   scroll~ : Array[ScrollState] = [],
+  disp_size~ : (Double, Double)? = None,
+  anim~ : LayoutAnimState? = None,
 ) -> Unit {
   if depth > 48 {
     return
@@ -2283,8 +2286,29 @@ fn solve_container_layout(
   let inner_h = (box_h - pad_t - pad_b - bor_t - bor_b).max(0.0)
 
   if id != 0 {
+    let (eff_w, eff_h, eff_inner_w, eff_inner_h) = match disp_size {
+      Some((dw, dh)) => {
+        let cw = dw.max(0.0)
+        let ch = dh.max(0.0)
+        let dp_l = resolve_unit(style.pad_l, style.pad_l_units, cw)
+        let dp_r = resolve_unit(style.pad_r, style.pad_r_units, cw)
+        let db_l = resolve_unit(style.bor_l, style.bor_l_units, cw)
+        let db_r = resolve_unit(style.bor_r, style.bor_r_units, cw)
+        let dp_t = resolve_unit(style.pad_t, style.pad_t_units, ch)
+        let dp_b = resolve_unit(style.pad_b, style.pad_b_units, ch)
+        let db_t = resolve_unit(style.bor_t, style.bor_t_units, ch)
+        let db_b = resolve_unit(style.bor_b, style.bor_b_units, ch)
+        (
+          cw,
+          ch,
+          (cw - dp_l - dp_r - db_l - db_r).max(0.0),
+          (ch - dp_t - dp_b - db_t - db_b).max(0.0),
+        )
+      }
+      None => (box_w, box_h, inner_w, inner_h)
+    }
     propagate_content_size(
-      f, id, box_w, box_h, inner_w, inner_h, style, collapsed, sol, 0,
+      f, id, eff_w, eff_h, eff_inner_w, eff_inner_h, style, collapsed, sol, 0,
     )
   }
 
@@ -2484,6 +2508,7 @@ fn solve_container_layout(
         parent_origin_x=origin_dx,
         parent_origin_y=origin_dy,
         scroll~,
+        anim~,
       )
       continue
     }
@@ -2517,6 +2542,7 @@ fn solve_container_layout(
       parent_origin_x=origin_dx,
       parent_origin_y=origin_dy,
       scroll~,
+      anim~,
     )
   }
 
@@ -2715,6 +2741,7 @@ fn solve_container_layout(
         parent_origin_x=origin_dx,
         parent_origin_y=origin_dy,
         scroll~,
+        anim~,
       )
     }
     cross_cursor += line.cross_size
@@ -2807,6 +2834,7 @@ fn solve_container_layout(
       parent_origin_x=origin_dx,
       parent_origin_y=origin_dy,
       scroll~,
+      anim~,
     )
   }
 }
@@ -2831,14 +2859,17 @@ fn place_layout_child(
   parent_origin_x~ : Double = 0.0,
   parent_origin_y~ : Double = 0.0,
   scroll~ : Array[ScrollState] = [],
+  anim~ : LayoutAnimState? = None,
 ) -> Unit {
   if spec.list_row_idx >= 0 {
-    sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = (
-      x + parent_origin_x,
-      y + parent_origin_y,
-      w,
-      h,
-    )
+    let row_box = if anim is Some(_) &&
+      spec.list_row_inst is Some(row_inst) &&
+      row_inst.layout_anim.displayed_host_slot() is Some(disp) {
+      disp
+    } else {
+      (x + parent_origin_x, y + parent_origin_y, w, h)
+    }
+    sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = row_box
     sol.list_row_ltr[(spec.list_host_id, spec.list_row_idx)] = parent_is_ltr
     if !sol.transforms.contains(spec.list_host_id) {
       sol.transforms[spec.list_host_id] = world_of(
@@ -2854,20 +2885,36 @@ fn place_layout_child(
   // artboard space, matching the transforms computed by the constraint solver.
   let parent = parent_world_of(f, id, sol.transforms)
   if spec.is_participant {
-    place_participant(f, spec, x, y, w, h, parent, media, collapsed, sol)
+    let (dx, dy, dw, dh) = match anim {
+      Some(st) => st.displayed_box(id).unwrap_or((x, y, w, h))
+      None => (x, y, w, h)
+    }
+    place_participant(f, spec, dx, dy, dw, dh, parent, media, collapsed, sol)
     return
   }
-  sol.boxes[id] = (x, y, w, h)
   if spec.is_nested_layout {
-    sol.nested_sizes[id] = (w, h)
+    let (dx, dy, dw, dh) = if anim is Some(_) &&
+      nested_by_id.get(id) is Some(nidx) &&
+      nested[nidx].layout_anim.displayed_host_slot() is Some(disp) {
+      disp
+    } else {
+      (x, y, w, h)
+    }
+    sol.boxes[id] = (dx, dy, dw, dh)
+    sol.nested_sizes[id] = (dw, dh)
     // Compose translation slot on top of any local rotation/scale.
     let local_m = f.transform(id)
     sol.transforms[id] = parent.concat({
       ..local_m,
-      x: local_m.x + x + parent_origin_x,
-      y: local_m.y + y + parent_origin_y,
+      x: local_m.x + dx + parent_origin_x,
+      y: local_m.y + dy + parent_origin_y,
     })
   } else {
+    let (dx, dy, dw, dh) = match anim {
+      Some(st) => st.displayed_box(id).unwrap_or((x, y, w, h))
+      None => (x, y, w, h)
+    }
+    sol.boxes[id] = (dx, dy, dw, dh)
     // LayoutComponent (409): position comes from the solved layout slot.
     // Compose rotation/scale when non-identity around the solved slot.
     let a = f.num(id, 15, 0.0)
@@ -2880,9 +2927,15 @@ fn place_layout_child(
       b: sin_a * sx,
       c: -sin_a * sy,
       d: cos_a * sy,
-      x: x + parent_origin_x,
-      y: y + parent_origin_y,
+      x: dx + parent_origin_x,
+      y: dy + parent_origin_y,
     })
+    let disp_size : (Double, Double)? = if anim is Some(_) &&
+      (dw != w || dh != h) {
+      Some((dw, dh))
+    } else {
+      None
+    }
     solve_container_layout(
       f,
       id,
@@ -2898,6 +2951,8 @@ fn place_layout_child(
       lists~,
       lists_by_id~,
       scroll~,
+      disp_size~,
+      anim~,
     )
   }
 }
@@ -3002,6 +3057,8 @@ fn Frame::solve_layout(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  anim~ : LayoutAnimState? = None,
+  apply_scroll~ : Bool = true,
 ) -> LayoutSolution {
   if !has_layout_nodes(f.objects) {
     return empty_layout_solution()
@@ -3017,11 +3074,19 @@ fn Frame::solve_layout(
     }
   }
   sol.boxes[0] = (0.0, 0.0, board_w, board_h)
+  let (solve_w, solve_h) = match anim {
+    Some(st) =>
+      match st.target_size {
+        Some((tw, th)) => (tw, th)
+        None => (board_w, board_h)
+      }
+    None => (board_w, board_h)
+  }
   solve_container_layout(
     f,
     0,
-    board_w,
-    board_h,
+    solve_w,
+    solve_h,
     parent_is_ltr,
     nested,
     nested_by_id,
@@ -3032,16 +3097,19 @@ fn Frame::solve_layout(
     lists~,
     lists_by_id~,
     scroll~,
+    anim~,
   )
-  apply_scroll_offsets(
-    f,
-    sol,
-    collapsed,
-    scroll,
-    scroll_bars,
-    lists~,
-    lists_by_id~,
-  )
+  if apply_scroll {
+    apply_scroll_offsets(
+      f,
+      sol,
+      collapsed,
+      scroll,
+      scroll_bars,
+      lists~,
+      lists_by_id~,
+    )
+  }
   sol
 }
 

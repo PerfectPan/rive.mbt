@@ -480,6 +480,7 @@ fn dispatch_scroll_artboard(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Bool {
   let collapsed = frame.compute_collapsed()
   let (w, h) = resolve_artboard_own_size(
@@ -524,6 +525,7 @@ fn dispatch_scroll_artboard(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   frame.solve_list_constraints(layout, overrides, collapsed, lists)
@@ -598,6 +600,7 @@ fn dispatch_scroll_artboard(
           size_override?=child_size,
           lists=inst.lists,
           lists_by_id=inst.lists_by_id,
+          layout_anim=inst.active_layout_anim(),
         ) {
         return true
       }
@@ -646,6 +649,7 @@ fn dispatch_scroll_artboard(
             lists=inst.lists,
             lists_by_id=inst.lists_by_id,
             parent_is_ltr=row_ltr,
+            layout_anim=inst.active_layout_anim(),
           ) {
           return true
         }
@@ -700,6 +704,7 @@ fn dispatch_scroll_artboard(
           size_override?=child_size,
           lists=inst.lists,
           lists_by_id=inst.lists_by_id,
+          layout_anim=inst.active_layout_anim(),
         ) {
         return true
       }
@@ -748,6 +753,7 @@ fn dispatch_scroll_artboard(
             lists=inst.lists,
             lists_by_id=inst.lists_by_id,
             parent_is_ltr=row_ltr,
+            layout_anim=inst.active_layout_anim(),
           ) {
           return true
         }
@@ -851,6 +857,7 @@ fn advance_scroll_artboard(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
   for s in scrolls {
     s.adopt_pose_offsets(frame)
@@ -885,6 +892,7 @@ fn advance_scroll_artboard(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   for s in scrolls {
     let active = s.is_active_in_frame(frame, layout, collapsed)
@@ -954,6 +962,7 @@ fn advance_nested_scrolls(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
   advance_scroll_artboard(
     parent_frame,
@@ -969,6 +978,7 @@ fn advance_nested_scrolls(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    layout_anim~,
   )
   // Why: a zero-length advance still reaches running physics (see
   // ElasticAxisHelper::advance), so nested boards are visited for dt == 0 too.
@@ -995,6 +1005,7 @@ fn advance_nested_scrolls(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   for inst in nested {
     if is_collapsed(collapsed, inst.spec.id) {
@@ -1028,6 +1039,7 @@ fn advance_nested_scrolls(
       size_override?=child_size,
       lists=inst.lists,
       lists_by_id=inst.lists_by_id,
+      layout_anim=inst.active_layout_anim(),
     )
   }
   for list_state in lists {
@@ -1057,6 +1069,7 @@ fn advance_nested_scrolls(
         lists=row.inst.lists,
         lists_by_id=row.inst.lists_by_id,
         parent_is_ltr=row_ltr,
+        layout_anim=row.inst.active_layout_anim(),
       )
     }
   }

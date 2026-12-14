@@ -1667,6 +1667,7 @@ fn dispatch_pointer_artboard(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_anim~ : LayoutAnimState? = None,
   /// False inside the dragStart/dragEnd passes, which raise no further pass.
   synthetic~ : Bool = true,
 ) -> (Bool, Bool, Array[EventRecord], Bool) {
@@ -1716,6 +1717,7 @@ fn dispatch_pointer_artboard(
     lists~,
     lists_by_id~,
     parent_is_ltr~,
+    anim=layout_anim,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
   frame.solve_list_constraints(layout, overrides, collapsed, lists)
@@ -2038,6 +2040,7 @@ fn dispatch_pointer_artboard(
         hit_text_input_node~,
         lists=inst.lists,
         lists_by_id=inst.lists_by_id,
+        layout_anim=inst.active_layout_anim(),
       )
       queue.focus.active_scope = prev_scope
       if c_hit {
@@ -2157,6 +2160,7 @@ fn dispatch_pointer_artboard(
           lists=inst.lists,
           lists_by_id=inst.lists_by_id,
           parent_is_ltr=row_ltr,
+          layout_anim=inst.active_layout_anim(),
         )
         queue.focus.active_scope = prev_scope
         if running_can_hit && c_hit {
@@ -2295,6 +2299,7 @@ fn dispatch_pointer_artboard(
           lists~,
           lists_by_id~,
           parent_is_ltr~,
+          layout_anim~,
           synthetic=false,
         )
         any_hit = any_hit || pass_hit
