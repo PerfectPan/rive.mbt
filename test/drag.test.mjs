@@ -246,3 +246,76 @@ test("a collapsed artboard rejects capture and cancels an active scroll drag", (
     m.dispose();
   }
 });
+
+// Why: an ancestor and a descendant can share a hit. An overlapping sibling
+// needs a pointer listener of its own to participate in that hit.
+function groupedDrags(drag, phases, second) {
+  const b = new Board("Groups", 180, 100);
+  const group = b.group("Parent");
+  const pad = b.rect(group, 50, 50, 80, 80, 0, "22cc99");
+  const neighbor = b.rect(0, 65, 50, 70, 75, 0, "aa77cc");
+  const targets = { group, pad: pad.id, neighbor: neighbor.id, background: 0 };
+  const listeners = [[phases, 9, "Start"], [drag, 12, "Drag"], [phases, 10, "End"]];
+  if (second) listeners.push([second, 12, "Extra"]);
+  const events = listeners.map(([, , name]) => b.add(128, { 4: name, 5: 0 }));
+  b.add(53, { 55: "Motion" });
+  b.add(57);
+  b.add(63);
+  for (const [i, [target, type]] of listeners.entries()) {
+    b.add(114, { 224: targets[target], 225: type });
+    b.add(168, { 389: events[i] });
+  }
+  return b.bytes();
+}
+
+test("drag phases follow hit groups and preserve the order of simultaneous starts", () => {
+  for (const [drag, phases, second, firstMove, nextMove, release] of [
+    ["group", "pad", null, ["Start", "Drag"], ["Drag"], ["End"]],
+    ["pad", "group", null, ["Start", "Drag"], ["Drag"], ["End"]],
+    ["pad", "neighbor", null, ["Drag"], ["Drag"], []],
+    ["pad", "group", "pad", ["Start", "Drag", "Start", "Extra"], ["Drag", "Extra"], ["End"]],
+    ["background", "pad", "pad", ["Start", "Extra", "Start", "Drag"], ["Extra", "Drag"], ["End"]],
+  ]) {
+    const m = new Movie(groupedDrags(drag, phases, second));
+    try {
+      m.select(0, -1, 0);
+      const events = () => m.takeEvents().map(e => e.name);
+      m.pointerDown(50, 50);
+      assert.deepEqual(events(), []);
+      m.pointerMove(51, 50);
+      assert.deepEqual(events(), firstMove, drag + " to " + phases);
+      m.pointerMove(57, 50);
+      assert.deepEqual(events(), nextMove);
+      m.pointerUp(59, 50);
+      assert.deepEqual(events(), release);
+    } finally {
+      m.dispose();
+    }
+  }
+});
+
+test("the drag-start limit preserves complete passes and later drag actions", () => {
+  const b = new Board("Many", 100, 100);
+  const { id } = b.rect(0, 50, 50, 80, 80, 0, "2277cc");
+  const events = ["Start", "Drag", "End"].map(name => b.add(128, { 4: name, 5: 0 }));
+  b.add(53, { 55: "Motion" });
+  b.add(57);
+  b.add(63);
+  for (const [type, index] of [[9, 0], ...Array(65).fill([12, 1]), [10, 2]]) {
+    b.add(114, { 224: id, 225: type });
+    b.add(168, { 389: events[index] });
+  }
+  const m = new Movie(b.bytes());
+  try {
+    m.select(0, -1, 0);
+    m.pointerDown(50, 50);
+    m.pointerMove(51, 50);
+    assert.deepEqual(m.takeEvents().map(e => e.name), [
+      ...Array(64).fill(["Start", "Drag"]).flat(), "Drag",
+    ]);
+    m.pointerUp(51, 50);
+    assert.deepEqual(m.takeEvents().map(e => e.name), ["End"]);
+  } finally {
+    m.dispose();
+  }
+});

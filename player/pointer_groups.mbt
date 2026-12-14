@@ -104,6 +104,162 @@ fn listener_has_type_button(
 }
 
 ///|
+/// Why: a drag can synthesize another listener pass on its first move. Limit
+/// repeated passes on the same artboard without cutting any pass short.
+const MAX_DRAG_START_PASSES : Int32 = 64
+
+///|
+priv struct PointerListeners {
+  indices : Array[Int32]
+  mut watches_motion : Bool
+  mut watches_down : Bool
+  mut watches_up : Bool
+}
+
+///|
+priv struct PointerPass {
+  order : Array[Int32]
+  seen : Set[Int32]
+  hovered : Set[Int32]
+}
+
+///|
+fn PointerPass::new() -> PointerPass {
+  { order: [], seen: Set([]), hovered: Set([]), }
+}
+
+///|
+/// Why: one target can cover many siblings. Collect its listeners once at
+/// the first eligible drawable, but accumulate hits from every sibling.
+fn PointerPass::add(
+  self : PointerPass,
+  targets : Array[Int32],
+  listeners : Map[Int32, PointerListeners],
+  hit : Bool,
+) -> Unit {
+  let merged : Array[Int32] = []
+  for target in targets {
+    if hit {
+      self.hovered.insert(target)
+    }
+    if self.seen.contains(target) {
+      continue
+    }
+    self.seen.insert(target)
+    let indices = listeners[target].indices
+    if targets.length() == 1 {
+      self.order.append(indices)
+    } else {
+      merged.append(indices)
+    }
+  }
+  // Why: the object and its ancestors share a hit. Their listeners are
+  // interleaved in declaration order within that hit.
+  if !merged.is_empty() {
+    merged.sort()
+    self.order.append(merged)
+  }
+}
+
+///|
+priv struct PointerHitIndex {
+  listeners : Map[Int32, PointerListeners]
+  regular : PointerPass
+  motion : PointerPass
+  action : Int32
+}
+
+///|
+fn PointerHitIndex::new(machine : Machine?, action : Int32) -> PointerHitIndex {
+  let listeners : Map[Int32, PointerListeners] = Map([])
+  if machine is Some(m) {
+    for idx, listener in m.listener_defs {
+      if listener.phase != 0 ||
+        listener.target < 0 ||
+        !listener_has_pointer_triggers(listener) {
+        continue
+      }
+      let group = match listeners.get(listener.target) {
+        Some(g) => g
+        None => {
+          let g : PointerListeners = {
+            indices: [],
+            watches_motion: false,
+            watches_down: false,
+            watches_up: false,
+          }
+          listeners[listener.target] = g
+          g
+        }
+      }
+      group.indices.push(idx)
+      for trigger in listener.triggers {
+        match trigger.kind {
+          0 | 1 | 4 | 12 => group.watches_motion = true
+          2 => group.watches_down = true
+          3 => group.watches_up = true
+          6 => {
+            group.watches_down = true
+            group.watches_up = true
+          }
+          _ => ()
+        }
+      }
+    }
+  }
+  let motion = PointerPass::new()
+  let regular = if action == 2 || action == 3 {
+    PointerPass::new()
+  } else {
+    motion
+  }
+  { listeners, regular, motion, action, }
+}
+
+///|
+/// Why: dragStart and dragEnd only run on components that also track
+/// motion. A group and its shapes may supply different parts of that set.
+fn PointerHitIndex::record(
+  self : PointerHitIndex,
+  frame : Frame,
+  id : Int32,
+  hit : Bool,
+  standalone~ : Bool = false,
+) -> Unit {
+  if self.listeners.is_empty() {
+    return
+  }
+  let targets : Array[Int32] = []
+  let mut motion = false
+  let mut direct = false
+  let mut at = id
+  while true {
+    // Why: overflowing children cannot extend a layout's own hit region.
+    if (at == id || frame.objects[at].kind != 409) &&
+      self.listeners.get(at) is Some(group) {
+      targets.push(at)
+      motion = motion || group.watches_motion
+      direct = direct ||
+        (self.action == 2 && group.watches_down) ||
+        (self.action == 3 && group.watches_up)
+    }
+    if standalone || at == 0 {
+      break
+    }
+    at = int_field(frame.objects[at], 5, 0)
+    if at <= 0 {
+      break
+    }
+  }
+  if motion {
+    self.motion.add(targets, self.listeners, hit)
+  }
+  if (self.action == 2 || self.action == 3) && (motion || direct) {
+    self.regular.add(targets, self.listeners, hit)
+  }
+}
+
+///|
 fn PointerState::group_state(
   self : PointerState,
   group_idx : Int32,
@@ -204,16 +360,6 @@ fn set_pointer_groups_tree(
       }
     }
   }
-}
-
-///|
-/// What the synthetic passes raised inside one pointer event contributed, so
-/// the event that raised them reports it to its own caller and host.
-priv struct SyntheticPassReport {
-  mut any_hit : Bool
-  mut any_fired : Bool
-  mut did_start : Bool
-  mut did_end : Bool
 }
 
 ///|
@@ -344,9 +490,7 @@ fn process_group_pointer_event(
 }
 
 ///|
-/// Normal-phase pointer dispatch for one artboard instance, matching
-/// `StateMachineInstance::{beginListeners,processListeners,endListeners}`.
-/// `hit_targets` holds the listener targets under the pointer in this pass.
+/// Dispatch the eligible listeners of one artboard using its current hit results.
 fn dispatch_pointer_groups(
   board : Board,
   frame : Frame,
@@ -355,7 +499,7 @@ fn dispatch_pointer_groups(
   nested : Array[NestedInstance],
   pointer_state : PointerState,
   source_path : String,
-  hit_targets : Set[Int32],
+  pass : PointerPass,
   content_p : Point,
   action_kind : Int32,
   button : Int32,
@@ -391,14 +535,12 @@ fn dispatch_pointer_groups(
         if st.cancel() {
           drag_ended = st.button
         }
-      } else if action_kind != 1 && hit_targets.contains(listener.target) {
+      } else if action_kind != 1 && pass.hovered.contains(listener.target) {
         st.is_hovered = true
       }
     }
-    for idx, listener in machine.listener_defs {
-      if listener.phase != 0 || !listener_has_pointer_triggers(listener) {
-        continue
-      }
+    for idx in pass.order {
+      let listener = machine.listener_defs[idx]
       let st = pointer_state.group_state(idx)
       let allow_click = !suppress_click &&
         (match pressed {
