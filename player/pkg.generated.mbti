@@ -239,6 +239,8 @@ pub fn Player::pointer_move(Self, Double, Double) -> Bool
 pub fn Player::pointer_up(Self, Double, Double, button? : Int32) -> Bool
 pub fn Player::reset_view_model(Self, name? : String, blank? : Bool) -> Unit raise
 pub fn Player::seek(Self, Double) -> Unit raise
+pub fn Player::semantic_action(Self, String, String) -> Bool
+pub fn Player::semantic_nodes(Self) -> Array[SemanticNode]
 pub fn Player::set_nested_input(Self, String, String, Double) -> Unit raise
 pub fn Player::set_text_run(Self, String, String, path? : Array[String]) -> Bool
 pub fn Player::set_text_run_by_id(Self, Int32, String) -> Bool
@@ -267,6 +269,23 @@ pub struct ReportedEvent {
   target : Int32
   asset_id : Int32
   properties : Array[EventProperty]
+}
+
+#derive(@json.ToJson)
+pub struct SemanticNode {
+  key : String
+  parent_key : String
+  label : String
+  role : Int32
+  selected : Bool
+  expanded : Bool
+  state_flags : UInt32
+  trait_flags : UInt32
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+  actions : Array[String]
 }
 
 #derive(@json.ToJson)

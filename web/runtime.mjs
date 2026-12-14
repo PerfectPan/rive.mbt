@@ -17,6 +17,8 @@ import {
   pointerUpRive,
   resetViewModelRive,
   selectRive,
+  semanticActionRive,
+  semanticNodesRive,
   setNestedInputRive,
   takeEventsRive,
   setTextRunByIdRive,
@@ -94,6 +96,13 @@ export class Movie {
   }
   pointerExit(x, y) {
     return !!pointerExitRive(this.#handle, x, y);
+  }
+  semanticNodes() {
+    return decodeResult(semanticNodesRive(this.#handle));
+  }
+  semanticAction(key, action) {
+    if (typeof key !== "string" || typeof action !== "string") return false;
+    return !!semanticActionRive(this.#handle, key, action);
   }
   events() {
     return decodeResult(eventsRive(this.#handle));

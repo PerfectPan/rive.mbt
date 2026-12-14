@@ -80,6 +80,7 @@ priv struct Machine {
   mut cur_vm_cond : VmConditionSpec?
   mut cur_fire_action : FireAction?
   mut cur_vm_trigger : ListenerTrigger?
+  mut cur_semantic_trigger : ListenerTrigger?
   mut last_component : Int32
   mut unsupported_listener : Bool
   mut has_fire_trigger : Bool
@@ -101,6 +102,7 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     cur_vm_cond: None,
     cur_fire_action: None,
     cur_vm_trigger: None,
+    cur_semantic_trigger: None,
     last_component: 0,
     unsupported_listener: false,
     has_fire_trigger: false,
@@ -139,6 +141,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     m.cur_bindable = Some(parse_bindable_spec(obj))
     m.cur_fire_action = None
     m.cur_vm_trigger = None
+    m.cur_semantic_trigger = None
     return
   }
   match kind {
@@ -161,6 +164,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_listener = None
       m.cur_bindable = None
       m.cur_vm_cond = None
+      m.cur_semantic_trigger = None
     }
     61 | 62 | 63 | 64 | 73 | 76 | 528 => {
       guard m.layers.last() is Some(layer) else {
@@ -202,6 +206,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       m.cur_vm_cond = None
       m.cur_fire_action = None
+      m.cur_semantic_trigger = None
     }
     75 | 77 => {
       guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
@@ -271,6 +276,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
       m.cur_vm_cond = None
       m.cur_fire_action = None
+      m.cur_semantic_trigger = None
     }
     68 | 70 | 71 => {
       guard m.layers.last() is Some(layer) &&
@@ -376,6 +382,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       m.cur_fire_action = Some(fa)
       m.cur_vm_trigger = None
+      m.cur_semantic_trigger = None
       if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
         if m.last_component == 2 && state.edges.last() is Some(edge) {
           edge.fire_actions.push(fa)
@@ -394,13 +401,20 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.target = tgt
       m.cur_bindable = None
       m.cur_fire_action = None
+      m.cur_semantic_trigger = None
       if !is_supported_listener_type(ev) || tgt < 0 || phase != 0 {
         m.unsupported_listener = true
         m.event = -1
         m.cur_listener = None
         m.cur_vm_trigger = None
       } else {
-        let tr : ListenerTrigger = { kind: ev, event_id, button: 0, vm_path, }
+        let tr : ListenerTrigger = {
+          kind: ev,
+          event_id,
+          button: 0,
+          vm_path,
+          semantic_actions: [],
+        }
         let def : ListenerDef = { target: tgt, triggers: [tr], actions: [], }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
@@ -415,6 +429,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
       m.cur_fire_action = None
       m.cur_vm_trigger = None
+      m.cur_semantic_trigger = None
       if tgt < 0 || phase != 0 {
         m.unsupported_listener = true
         m.cur_listener = None
@@ -424,7 +439,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         m.cur_listener = Some(def)
       }
     }
-    658 | 155 | 659 | 660 =>
+    658 | 155 | 659 | 660 => {
+      m.cur_semantic_trigger = None
       match m.cur_listener {
         Some(def) =>
           if kind == 659 {
@@ -433,6 +449,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               event_id: int_field(obj, 962, -1),
               button: 0,
               vm_path: [],
+              semantic_actions: [],
             })
             m.cur_vm_trigger = None
           } else if kind == 660 {
@@ -441,6 +458,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               event_id: -1,
               button: 0,
               vm_path: prop_path_bytes(obj, 963),
+              semantic_actions: [],
             }
             def.triggers.push(tr)
             m.cur_vm_trigger = Some(tr)
@@ -448,7 +466,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             let ev = int_field(obj, 965, 0)
             let button = if kind == 155 { int_field(obj, 468, 0) } else { 0 }
             if is_supported_listener_type(ev) {
-              def.triggers.push({ kind: ev, event_id: -1, button, vm_path: [], })
+              def.triggers.push({
+                kind: ev,
+                event_id: -1,
+                button,
+                vm_path: [],
+                semantic_actions: [],
+              })
             } else {
               m.unsupported_listener = true
             }
@@ -456,8 +480,63 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           }
         None => m.unsupported_listener = true
       }
-    665 | 666 | 669 | 973 => m.unsupported_listener = true
+    }
+    669 => {
+      m.cur_bindable = None
+      m.cur_fire_action = None
+      m.cur_vm_trigger = None
+      m.cur_semantic_trigger = None
+      match m.cur_listener {
+        Some(def) => {
+          let ev = int_field(obj, 965, 0)
+          if ev == 16 {
+            let tr : ListenerTrigger = {
+              kind: 16,
+              event_id: -1,
+              button: 0,
+              vm_path: [],
+              semantic_actions: [],
+            }
+            def.triggers.push(tr)
+            m.cur_semantic_trigger = Some(tr)
+          } else {
+            m.unsupported_listener = true
+          }
+        }
+        None => m.unsupported_listener = true
+      }
+    }
+    670 =>
+      match m.cur_semantic_trigger {
+        Some(tr) =>
+          match obj.props.get(1010) {
+            None =>
+              if !tr.semantic_actions.contains(0) {
+                tr.semantic_actions.push(0)
+              }
+            Some(@rive.Uint(v)) if v <= 2U => {
+              let code = v.reinterpret_as_int()
+              if !tr.semantic_actions.contains(code) {
+                tr.semantic_actions.push(code)
+              }
+            }
+            _ => {
+              // Preserve non-empty constraint so unknown action types never
+              // degrade into wildcard matching.
+              if !tr.semantic_actions.contains(-1) {
+                tr.semantic_actions.push(-1)
+              }
+              m.unsupported_listener = true
+            }
+          }
+        None => m.unsupported_listener = true
+      }
+    665 | 666 | 973 => {
+      m.cur_semantic_trigger = None
+      m.unsupported_listener = true
+    }
     115 | 117 | 118 | 168 | 487 => {
+      m.cur_semantic_trigger = None
       let flags = int_field(obj, 980, 0)
       let parent_kind = (flags >> 1) & 3
       let occurs = flags & 1
@@ -546,7 +625,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
       }
     }
-    126 | 646 => m.unsupported_listener = true
+    126 | 646 => {
+      m.cur_semantic_trigger = None
+      m.unsupported_listener = true
+    }
     _ =>
       if m.unsupported.is_empty() {
         let label = @rive.type_name(kind)

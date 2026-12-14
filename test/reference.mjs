@@ -40,7 +40,7 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, bind 
     if (state) state.advanceAndApply(0);
     else art.advance(0);
     for (const { dt = 0, input, update } of steps) {
-      if (update) update(vm, actual);
+      if (update) update(vm, actual, state);
       if (input) {
         const [idx, v] = input;
         const action = state.input(idx);

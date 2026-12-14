@@ -54,6 +54,23 @@ test "grid placement follows the signed column and span of each player" {
 }
 
 ///|
+test "a semantic action changes only the selected player's tab" {
+  let movie = @player.load(@hex.decode(semantic_tabs))
+  let first = movie.play(machine=0)
+  let second = movie.play(machine=0)
+  let tabs = first.semantic_nodes().filter(n => n.role == 12)
+  assert_eq(tabs.length(), 3)
+  let child = tabs.filter(n => n.label == "Child")[0]
+  assert_eq(child.actions, ["tap"])
+  assert_false(first.semantic_action(child.key, "decrease"))
+  assert_true(first.semantic_action(child.key, "tap"))
+  for (view, label) in [(first, "Child"), (second, "All")] {
+    let selected = view.semantic_nodes().filter(n => n.selected)
+    assert_eq(selected.map(n => n.label), [label])
+  }
+}
+
+///|
 test "native, JS and Wasm-GC expose authored IK endpoints across the package boundary" {
   let movie = @player.load(@hex.decode(two_bone_ik))
   let player = movie.play(clip=0)

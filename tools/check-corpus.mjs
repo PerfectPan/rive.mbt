@@ -61,6 +61,17 @@ function checkFrame(picture, clipCount) {
   }
 }
 
+function checkSemanticTree(nodes) {
+  const seen = new Set();
+  for (const node of nodes) {
+    assert.ok(node.key && !seen.has(node.key), "Duplicate or empty semantic key");
+    assert.ok(node.parent_key === "" || seen.has(node.parent_key), "Missing semantic parent");
+    assert.ok([node.x, node.y, node.width, node.height].every(Number.isFinite), "Invalid semantic bounds");
+    assert.ok(node.width >= 0 && node.height >= 0, "Negative semantic size");
+    seen.add(node.key);
+  }
+}
+
 function inspect(doc) {
   const unavailable = [];
   const boards = doc.info.boards;
@@ -72,6 +83,7 @@ function inspect(doc) {
     function testMode(clip, machine) {
       try {
         doc.select(index, clip, machine);
+        if (machine >= 0) checkSemanticTree(doc.semanticNodes());
         // Observation, a zero-duration state transition and a timed advance
         // take distinct paths through the runtime.
         for (const dt of [undefined, 0, 0.123]) {

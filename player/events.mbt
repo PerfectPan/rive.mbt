@@ -99,6 +99,7 @@ priv struct ListenerTrigger {
   event_id : Int32
   button : Int32
   vm_path : Array[Int32]
+  semantic_actions : Array[Int32]
 }
 
 ///|

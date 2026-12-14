@@ -19,6 +19,7 @@ import { verify as preview } from "./upstream/preview.mjs";
 import { verify as transitions } from "./upstream/transitions.mjs";
 import { verify as hitLayout } from "./upstream/hit-layout.mjs";
 import { verify as curveIds } from "./upstream/curve-ids.mjs";
+import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -42,3 +43,6 @@ test("official fixtures: live controls, pointer dispatch and event history", () 
 test("official fixtures: interrupted transitions and view-model-driven blends", () => transitions(load));
 test("official fixtures: layout hit regions, hidden targets and nested coordinates", () => hitLayout(load));
 test("official fixtures: authored interpolator references and invalid fallbacks", () => curveIds(load));
+test("official fixtures: semantic tab actions, live filters and reference pixels", () => verifyTabs(load));
+test("official fixtures: hidden and zero-area semantic targets", () => verifyVisibility(load));
+test("official fixtures: semantic menus and nested list items", () => verifyLists(load));

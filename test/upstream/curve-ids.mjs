@@ -1,6 +1,6 @@
 // Verifies StateTransition interpolationType 349=4 (ElasticInterpolator / custom
 // interpolator by #350) across 6 real upstream .riv assets, without swallowing
-// genuinely unsupported state machine records such as SemanticInput or ScriptedInterpolator.
+// unsupported records such as ScriptedInterpolator.
 import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
 
@@ -53,11 +53,11 @@ export async function verify(load) {
     assert.ok(m.picture(0.05).draws.length > 0);
   }
 
-  // 4. semantic/data_binding_lists.riv: listItem uses 349=4; Main legitimately stays SemanticInput
+  // 4. semantic/data_binding_lists.riv: listItem uses 349=4.
   {
     const m = new Movie(load("semantic/data_binding_lists.riv"));
     const [, mainBoard] = boardByName(m, "Main");
-    assert.equal(mainBoard.machines[0].unsupported, "SemanticInput");
+    assert.equal(mainBoard.machines[0].unsupported, "");
     const [itemIdx, itemBoard] = boardByName(m, "listItem");
     assert.equal(itemBoard.machines[0].unsupported, "");
     m.select(itemIdx, -1, 0);
@@ -73,11 +73,11 @@ export async function verify(load) {
     assert.ok(m.picture(0.05).draws.length > 0);
   }
 
-  // 6. semantic/simpsons.riv: characterCard & Characters use 349=4; Main legitimately stays SemanticInput
+  // 6. semantic/simpsons.riv: characterCard and Characters use 349=4.
   {
     const m = new Movie(load("semantic/simpsons.riv"));
     const [, mainBoard] = boardByName(m, "Main");
-    assert.equal(mainBoard.machines[0].unsupported, "SemanticInput");
+    assert.equal(mainBoard.machines[0].unsupported, "");
     assert.ok(!mainBoard.warnings.includes("transition interpolation"));
     for (const name of ["characterCard", "Characters"]) {
       const [idx, board] = boardByName(m, name);

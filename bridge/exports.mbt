@@ -432,3 +432,21 @@ pub fn component_prop(
   guard h.active is Some(p) else { return error_json("No active artboard") }
   ({ "value": p.component_prop_json(name, property, path~) } : Json).stringify()
 }
+
+///|
+/// Enumerate currently visible semantic nodes as a JSON array in reading order
+/// without advancing time or mutating state.
+#export_name("semanticNodesRive")
+pub fn semantic_nodes(h : Handle) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  @json.to_json(p.semantic_nodes()).stringify()
+}
+
+///|
+/// Dispatch a semantic action (`"tap"`, `"increase"`, `"decrease"`) to a node
+/// identified by a `key` returned from `semanticNodesRive`.
+#export_name("semanticActionRive")
+pub fn semantic_action(h : Handle, key : String, action : String) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.semantic_action(key, action)
+}

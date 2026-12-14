@@ -65,9 +65,11 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 `_build/reports/corpus.json` 按文件保留状态和警告。没有首帧绘制命令可能源于空白画板、非视觉测试或功能缺失。若元数据摘要有差异，可[生成原生明细](#重新生成基准)后对比同目录下的 `native-*.json` 与 `moonbit-*.json`。
 
+选择可用状态机时，扫描还会检查语义树的键唯一、父节点先于子节点、坐标有限且尺寸非负。节点是否完整、动作能否到达目标需要用[交互样本](../../test/upstream/semantic.mjs)单独验证。对照两套运行时时，先分别从节点列表中找到同一目标，再各自派发操作。两侧的节点编号不能互用。
+
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
 
-[外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，按 `README.mbt.md` 加载[根 README](../../README.md#在-moonbit-中使用) 中标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune`，还会检查指针交互、嵌套布局、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
+[外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，按 `README.mbt.md` 加载[根 README](../../README.md#在-moonbit-中使用) 中标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune`，还会检查指针交互、网格与嵌套布局、语义动作、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
 
 浏览器交互需要手动验证。修改预览时，双击新构建的 `index.html`，在断网状态下播放示例，暂停后拖动进度条，编辑绑定并检查画面。再拖入一个损坏文件，确认出现提示且原画面仍能播放。报告实际测试的浏览器和交互。
 

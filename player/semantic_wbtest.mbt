@@ -1,0 +1,261 @@
+///|
+test "normalize_semantic_label trims and collapses ASCII whitespace" {
+  assert_eq(normalize_semantic_label("  Hello   world \t\n "), "Hello world")
+  assert_eq(normalize_semantic_label("   "), "")
+  assert_eq(normalize_semantic_label("Homer  Simpson"), "Homer Simpson")
+}
+
+///|
+test "resolve_semantic_state_flags merges bit overrides and tri-state check field without clobbering neighbors" {
+  let obj : @rive.RivObject = {
+    kind: 668,
+    props: Map([
+      (5, @rive.Uint(0U)),
+      (988, @rive.Uint(2U | 16U)), // Selected | Toggled
+    ]),
+  }
+  let frame : Frame = {
+    objects: [{ kind: 1, props: Map([]), }, obj],
+    children: [[1], []],
+    pose: Map([
+      ((1, 998), @rive.Uint(2U)), // isChecked = Mixed (2 -> bits 2..3 = 8)
+      ((1, 996), @rive.Flag(true)), // isExpanded = true (bit 0)
+    ]),
+    text_overrides: Map([]),
+    constraints: [],
+    bone_ids: [],
+    has_solo: false,
+  }
+  let flags = resolve_semantic_state_flags(frame, 1)
+  assert_eq(flags, 1U | 2U | 8U | 16U)
+  // Narrowing isChecked to 1 clears the high bit of the 2-bit field while preserving Selected/Toggled.
+  frame.pose[(1, 998)] = @rive.Uint(1U)
+  frame.pose[(1, 997)] = @rive.Flag(false) // clear Selected
+  let flags2 = resolve_semantic_state_flags(frame, 1)
+  assert_eq(flags2, 1U | 4U | 16U)
+}
+
+///|
+test "sort_semantic_children orders by top-to-bottom left-to-right and preserves tie order" {
+  let mk = fn(
+    key : String,
+    valid : Bool,
+    min_x : Double,
+    min_y : Double,
+  ) -> RawSemanticNode {
+    {
+      key,
+      is_boundary: false,
+      hidden: false,
+      owner_id: 0,
+      sd_id: 1,
+      host_path: [],
+      role: 7,
+      label: key,
+      state_flags: 0U,
+      trait_flags: 0U,
+      bounds: {
+        valid,
+        min_x,
+        min_y,
+        max_x: if valid {
+          min_x + 10.0
+        } else {
+          min_x
+        },
+        max_y: if valid {
+          min_y + 10.0
+        } else {
+          min_y
+        },
+      },
+      actions: [],
+      children: [],
+    }
+  }
+  let arena = [
+    mk("empty1", false, 0.0, 0.0),
+    mk("bottom", true, 0.0, 200.0),
+    mk("tieA", true, 10.0, 50.0),
+    mk("tieB", true, 10.0, 50.0),
+    mk("topLeft", true, 0.0, 50.0),
+    mk("empty2", false, 0.0, 0.0),
+  ]
+  let roots = [0, 1, 2, 3, 4, 5]
+  sort_semantic_children(arena, roots, 0)
+  assert_eq(roots.map(i => arena[i].key), [
+    "topLeft", "tieA", "tieB", "bottom", "empty1", "empty2",
+  ])
+}
+
+///|
+test "derive_labels_visit derives text over image, excludes textField, and keeps explicit labels" {
+  let mk = fn(
+    key : String,
+    role : Int32,
+    label : String,
+    children : Array[Int32],
+  ) -> RawSemanticNode {
+    {
+      key,
+      is_boundary: false,
+      hidden: false,
+      owner_id: 0,
+      sd_id: 1,
+      host_path: [],
+      role,
+      label,
+      state_flags: 0U,
+      trait_flags: 0U,
+      bounds: empty_semantic_bounds(),
+      actions: [],
+      children,
+    }
+  }
+  let arena = [
+    mk("btn", 1, "", [1, 2]),
+    mk("img", 8, "Icon", []),
+    mk("txt", 7, "  Play  ", []),
+    mk("tf", 6, "", [4]),
+    mk("tf_txt", 7, "Search", []),
+    mk("explicit_btn", 1, "Explicit", [6]),
+    mk("explicit_child", 7, "Child", []),
+  ]
+  let derived : Map[Int32, String] = Map([])
+  let excluded : Set[Int32] = Set([])
+  for r in [0, 3, 5] {
+    derive_labels_visit(arena, r, derived, excluded, 0)
+  }
+  assert_eq(derived.get(0), Some("Play"))
+  assert_true(excluded.contains(1))
+  assert_true(excluded.contains(2))
+  assert_eq(derived.get(3), None)
+  assert_false(excluded.contains(4))
+  assert_eq(derived.get(5), None)
+  assert_false(excluded.contains(6))
+}
+
+///|
+test "Unicode label remains valid at the bound" {
+  let prefix = "x".repeat(4095)
+  let sample = "🐬中文"
+  let normalized = normalize_semantic_label(prefix + sample)
+  assert_eq(normalized.length(), 4095)
+  assert_eq(normalize_semantic_label(sample), sample)
+  // Exact fit at 4094 + 2 = 4096 keeps the full supplementary code point.
+  let exact = normalize_semantic_label("x".repeat(4094) + "🐬tail")
+  assert_eq(exact.length(), 4096)
+  assert_eq(exact, "x".repeat(4094) + "🐬")
+  // Trailing whitespace before a truncated character must not emit a trailing space.
+  assert_eq(normalize_semantic_label(prefix + "   a").length(), 4095)
+  assert_eq(normalize_semantic_label(prefix + "   🐬").length(), 4095)
+}
+
+///|
+test "infer_text_semantic_label truncates at full code points across runs" {
+  let frame : Frame = {
+    objects: [
+      { kind: 1, props: Map([]), },
+      { kind: 134, props: Map([(5, @rive.Uint(0U))]), },
+      {
+        kind: 135,
+        props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("x".repeat(4095)))]),
+      },
+      {
+        kind: 135,
+        props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("🐬中文"))]),
+      },
+      {
+        kind: 135,
+        props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("tail"))]),
+      },
+    ],
+    children: [[1], [2, 3, 4], [], [], []],
+    pose: Map([]),
+    text_overrides: Map([]),
+    constraints: [],
+    bone_ids: [],
+    has_solo: false,
+  }
+  let inferred = infer_text_semantic_label(frame, 1)
+  assert_eq(inferred.length(), 4095)
+  assert_eq(inferred, "x".repeat(4095))
+  // Single overlong run stops before splitting the supplementary code point.
+  let single : Frame = {
+    objects: [
+      { kind: 1, props: Map([]), },
+      { kind: 134, props: Map([(5, @rive.Uint(0U))]), },
+      {
+        kind: 135,
+        props: Map([
+          (5, @rive.Uint(1U)),
+          (268, @rive.Text("x".repeat(4095) + "🐬" + "y".repeat(2000))),
+        ]),
+      },
+    ],
+    children: [[1], [2], []],
+    pose: Map([]),
+    text_overrides: Map([]),
+    constraints: [],
+    bone_ids: [],
+    has_solo: false,
+  }
+  assert_eq(infer_text_semantic_label(single, 1), "x".repeat(4095))
+}
+
+///|
+test "derive_labels_visit handles Unicode and overlong child text without splitting surrogates" {
+  let mk = fn(
+    key : String,
+    role : Int32,
+    label : String,
+    children : Array[Int32],
+  ) -> RawSemanticNode {
+    {
+      key,
+      is_boundary: false,
+      hidden: false,
+      owner_id: 0,
+      sd_id: 1,
+      host_path: [],
+      role,
+      label,
+      state_flags: 0U,
+      trait_flags: 0U,
+      bounds: empty_semantic_bounds(),
+      actions: [],
+      children,
+    }
+  }
+  let arena = [
+    mk("btn", 1, "", [1, 2, 3]),
+    mk("t1", 7, "x".repeat(4094), []),
+    mk("t2", 7, "🐬中文", []),
+    mk("t3", 7, "after", []),
+    mk("btn2", 1, "", [5, 6]),
+    mk("u1", 7, "  🐬  ", []),
+    mk("u2", 7, "  中文  ", []),
+    mk("btn3", 1, "", [8, 9]),
+    mk("f1", 7, "x".repeat(4093), []),
+    mk("f2", 7, "🐬tail", []),
+    mk("btn4", 1, "", [11]),
+    mk("huge", 7, "   " + "x".repeat(4095) + "🐬" + "z".repeat(4000), []),
+  ]
+  let derived : Map[Int32, String] = Map([])
+  let excluded : Set[Int32] = Set([])
+  for r in [0, 4, 7, 10] {
+    derive_labels_visit(arena, r, derived, excluded, 0)
+  }
+  // 4094 'x' + 1 space + 2-unit '🐬' = 4097 > 4096 -> stops at 4094 without trailing space or 'after'.
+  assert_eq(derived.get(0), Some("x".repeat(4094)))
+  assert_true(excluded.contains(1))
+  assert_true(excluded.contains(2))
+  assert_true(excluded.contains(3))
+  assert_eq(derived.get(4), Some("🐬 中文"))
+  assert_true(excluded.contains(5))
+  assert_true(excluded.contains(6))
+  // 4093 'x' + 1 space + 2-unit '🐬' = 4096 -> exact fit preserves full '🐬'.
+  assert_eq(derived.get(7), Some("x".repeat(4093) + " 🐬"))
+  // Overlong single child with leading whitespace truncates cleanly at 4095 before '🐬'.
+  assert_eq(derived.get(10), Some("x".repeat(4095)))
+}
