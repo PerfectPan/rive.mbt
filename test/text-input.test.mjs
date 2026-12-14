@@ -88,3 +88,33 @@ test("text listener routing: capture, bubble, nested focus path, and mismatched 
     movie.dispose();
   }
 });
+
+test("a field's viewport cannot claim presses outside an ancestor mask", () => {
+  const b = new Board("ClippedInput", 200, 100);
+  const mask = b.rect(0, 25, 25, 50, 50, 0, "ffffff");
+  const viewport = b.add(409, { 5: 0, 7: 160, 8: 40, 196: true });
+  b.add(420, { 5: viewport });
+  const content = b.add(409, { 5: viewport });
+  b.add(420, { 5: content, 655: 1, 656: 2 });
+  b.add(521, { 5: content });
+  const box = b.add(409, { 5: content });
+  b.add(420, { 5: box, 655: 2, 656: 2 });
+  const field = b.add(569, { 5: box });
+  b.add(573, { 5: field, 274: 20 });
+  b.add(653, { 5: field });
+  b.add(42, { 5: viewport, 92: mask.id, 94: 1 });
+  b.add(53, { 55: "SM" });
+  b.add(57);
+  b.add(63);
+  const m = openBoard(b.bytes());
+  try {
+    assert.deepEqual(m.board.warnings, []);
+    for (const [x, expected] of [[120, false], [20, true], [120, false]]) {
+      assert.equal(m.pointerDown(x, 20), expected);
+      m.pointerUp(x, 20);
+      assert.equal(m.hasFocus(), expected);
+    }
+  } finally {
+    m.dispose();
+  }
+});

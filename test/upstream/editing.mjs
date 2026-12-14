@@ -242,12 +242,13 @@ export function verifyFieldViewports(load) {
   const viewport = load("text_input_viewport.riv");
   const host = open(viewport);
   try {
-    for (const [x, y, focused] of [
-      [318, 44, true], [700, 50, false], [318, 44, true], [318, 244, true], [-10, -10, false],
+    for (const [x, y, top] of [
+      [318, 44, 20], [700, 50, null], [318, 44, 20], [318, 244, 220], [-10, -10, null],
     ]) {
       send(host, ["click", x, y]);
       host.picture(0.016);
-      assert.equal(host.hasFocus(), focused, `host at ${x},${y}`);
+      assert.equal(host.hasFocus(), top !== null, `host at ${x},${y}`);
+      assert.equal(host.focusBounds()?.[1] ?? null, top);
     }
   } finally {
     host.dispose();
@@ -256,14 +257,23 @@ export function verifyFieldViewports(load) {
   for (const [board, y] of [[1, 46], [2, 118]]) {
     const m = open(viewport, board);
     try {
+      const caretX = () => {
+        const caret = m.picture().draws.find(d => !d.text && !d.image && d.paths?.length &&
+          d.paints.some(p => p.stops.some(s => s.argb === 0xff000000)));
+        return caret ? caret.transform.x + caret.paths[0].segments[0][0] : undefined;
+      };
+      send(m, ["click", 1, 10]);
+      assert.ok(caretX() < 5);
       // Why: the viewport accepts clicks past the text container, up to its clip.
       send(m, ["click", 298, y]);
       assert.ok(m.hasFocus());
+      assert.ok(caretX() > 40);
       m.pointerDown(320, 24, 2);
       m.pointerUp(320, 24, 2);
       assert.ok(m.hasFocus());
       send(m, ["click", 305, 24]);
       assert.equal(m.hasFocus(), false);
+      assert.equal(caretX(), undefined);
     } finally {
       m.dispose();
     }
