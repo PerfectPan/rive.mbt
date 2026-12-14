@@ -77,6 +77,10 @@ priv struct Board {
   joysticks : Array[JoystickSpec]
   joysticks_before_update : Bool
   view_model_id : Int32
+  global_vm_ids : Array[Int32]
+  manifest : Manifest
+  nested_vms : Map[Int32, NestedHostVmSpec]
+  nested_path_relative : Set[Int32]
   info : BoardInfo
 }
 
@@ -197,6 +201,8 @@ fn board_from(
   callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
   assets~ : Array[FileAsset] = [],
   vm_catalog~ : VmCatalog = empty_vm_catalog(),
+  global_vm_ids~ : Array[Int32] = [],
+  manifest~ : Manifest = empty_manifest(),
   physics~ : Array[ScrollPhysicsSpec] = [],
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
@@ -204,6 +210,8 @@ fn board_from(
   let machines : Array[Machine] = []
   let bindings : Array[ComponentBindSpec] = []
   let nested_paths : Map[Int32, Array[Int32]] = Map([])
+  let nested_path_relative : Set[Int32] = Set([])
+  let mut pending_nested_path : (Array[Int32], Bool)? = None
   let artboard_interpolators : Map[Int32, @rive.Interpolator] = Map([])
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
@@ -227,20 +235,19 @@ fn board_from(
       // Data binding directives attach to the previous object. They do not
       // take component slots.
       if obj.kind == 446 || obj.kind == 447 {
+        pending_nested_path = None
         let target = objects.length() - 1
         let property = int_field(obj, 586, -1)
         let flags = int_field(obj, 587, 0)
         let converter_id = int_field(obj, 660, -1)
         let source_path = prop_path_bytes(obj, 588)
-        if target >= 0 &&
-          property >= 0 &&
-          !source_path.is_empty() &&
-          (flags & 16) == 0 {
+        let is_list_source_bind = objects.get(target) is Some(t) &&
+          t.kind == 559 &&
+          property == 800
+        let path_ok = is_valid_bind_source_path(manifest, source_path, flags)
+        if target >= 0 && property >= 0 && path_ok {
           bindings.push({ target, property, flags, converter_id, source_path, })
           if converter_id >= 0 {
-            let is_list_source_bind = objects.get(target) is Some(t) &&
-              t.kind == 559 &&
-              property == 800
             let conv_ok = if is_list_source_bind {
               is_supported_list_converter(vm_catalog, converter_id, 0)
             } else {
@@ -259,17 +266,26 @@ fn board_from(
         continue
       }
       if obj.kind == 643 {
-        let target = objects.length() - 1
         let p = prop_path_bytes(obj, 920)
-        if target >= 0 &&
-          objects.get(target) is Some(prev) &&
-          prev.kind == 92 &&
-          !p.is_empty() {
-          nested_paths[target] = p
+        let is_rel = number(obj.props.get(921), 0.0) != 0.0
+        if !p.is_empty() {
+          pending_nested_path = Some((p, is_rel))
+        } else {
+          pending_nested_path = None
         }
         continue
       }
       objects.push(obj)
+      let cur_id = objects.length() - 1
+      if is_nested_host_kind(obj.kind) {
+        if pending_nested_path is Some((p, is_rel)) {
+          nested_paths[cur_id] = p
+          if is_rel {
+            nested_path_relative.insert(cur_id)
+          }
+        }
+      }
+      pending_nested_path = None
       if @rive.parse_interpolator(obj) is Some(interp) {
         artboard_interpolators[objects.length() - 1] = interp
       }
@@ -369,6 +385,9 @@ fn board_from(
         521 | 522 => ()
         // extract_component_lists owns 559 / 606 / 625 / 648 validation and warnings.
         559 | 606 | 625 | 648 => ()
+        // Artboard-local ViewModelInstance (437) and scalar overrides are validated
+        // against their NestedArtboard parent below.
+        426 | 432 | 433 | 437 | 442 | 449 | 501 | 566 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(
@@ -427,6 +446,19 @@ fn board_from(
       let pk = objects[parent].kind
       if pk != 1 && pk != 409 {
         warnings.insert("GridTrack")
+      }
+    } else if objects[i].kind == 437 {
+      if !is_nested_host_kind(objects[parent].kind) {
+        warnings.insert("ViewModelInstance")
+      }
+    } else if is_supported_nested_vm_prop_kind(objects[i].kind) {
+      let gp = int_field(objects[parent], 5, 0)
+      let valid_parent = objects[parent].kind == 437 &&
+        gp > 0 &&
+        gp < objects.length() &&
+        is_nested_host_kind(objects[gp].kind)
+      if !valid_parent {
+        warnings.insert(@rive.type_name(objects[i].kind))
       }
     }
     children[parent].push(i)
@@ -539,7 +571,10 @@ fn board_from(
   }
   let meshes = mesh_plans(frame, assets, warnings)
   let order = build_draw_order(objects, children, warnings)
-  let nested = extract_nested(objects, children, nested_paths, warnings)
+  let nested_vms = extract_nested_vms(objects, children, global_vm_ids)
+  let nested = extract_nested(
+    objects, children, nested_paths, nested_vms, bindings, warnings,
+  )
   let lists = extract_component_lists(
     objects, children, bindings, vm_catalog, warnings,
   )
@@ -586,6 +621,10 @@ fn board_from(
     events,
     bindings,
     view_model_id,
+    global_vm_ids,
+    manifest,
+    nested_vms,
+    nested_path_relative,
     media: { assets, meshes, },
     order,
     scrolls,
@@ -615,6 +654,8 @@ pub fn load(data : Bytes) -> Movie raise {
   let assets = collect_assets(source.objects)
   let (font_list, font_assets) = extract_font_assets(assets)
   let vm_catalog = extract_vm_catalog(source.objects)
+  let global_vm_ids = extract_global_vm_ids(source.objects)
+  let manifest = extract_manifest(source.objects)
   // Backboard scroll physics never claim an artboard slot. One that follows a
   // board belongs to the file, not to the board before it.
   let physics : Array[ScrollPhysicsSpec] = []
@@ -664,7 +705,7 @@ pub fn load(data : Bytes) -> Movie raise {
     }
     clips.push(c)
     all_key_binds[c.artboard].push(
-      extract_clip_key_binds(source.objects, decoded_key_sources[i]),
+      extract_clip_key_binds(source.objects, decoded_key_sources[i], manifest~),
     )
   }
   let all_callbacks : Array[Array[Array[@rive.CallbackTrack]]] = Array::makei(
@@ -686,6 +727,8 @@ pub fn load(data : Bytes) -> Movie raise {
       clip_key_binds=all_key_binds[i],
       assets~,
       vm_catalog~,
+      global_vm_ids~,
+      manifest~,
       callbacks=all_callbacks[i],
       physics~,
     )

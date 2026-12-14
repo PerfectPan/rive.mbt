@@ -386,7 +386,11 @@ fn resolve_list_items_for_host(
     }
     return ([], None)
   }
-  guard store.resolve_id_path(parent_ctx, spec.bind_source_path)
+  guard store.resolve_bind_path(
+      parent_ctx,
+      spec.bind_source_path,
+      spec.bind_flags,
+    )
     is Some((src_inst_id, src_prop_idx)) else {
     if !list_state.num_to_list_items.is_empty() {
       list_state.num_to_list_items.clear()

@@ -123,7 +123,7 @@ export function verifyBoundFrames(load) {
   try {
     for (const [clip, machine] of [[-1, 0], [0, -1]]) {
       m.select(0, clip, machine);
-      assert.ok(m.board.warnings.includes("DataBind"));
+      assert.ok(!m.board.warnings.includes("DataBind"));
       const x = dt => m.picture(dt).draws.find(d => d.id === 12).transform.x;
       m.vmSetString("keyfTextStart", "A🐬");
       m.vmSetNumber("startX", 424.25);
@@ -136,6 +136,8 @@ export function verifyBoundFrames(load) {
       near(x(0.25), 120);
       near(x(0.25), 195.524384);
       near(x(0.25), 298.512207);
+      m.picture(0.1);
+      assert.deepEqual(m.textRunsByIds([6]), ["global text end"]);
     }
   } finally {
     m.dispose();

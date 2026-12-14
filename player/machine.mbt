@@ -80,11 +80,10 @@ priv struct Machine {
   mut cur_bindable : BindableSpec?
   mut cur_vm_cond : VmConditionSpec?
   mut cur_focus_cond : FocusConditionSpec?
-  mut cur_fire_action : FireAction?
-  mut cur_vm_trigger : ListenerTrigger?
   mut cur_semantic_trigger : ListenerTrigger?
   mut cur_key_trigger : ListenerTrigger?
   mut cur_gamepad_trigger : ListenerTrigger?
+  mut pending_bind_path : (Array[Int32], Bool)?
   mut last_component : Int32
   mut unsupported_listener : Bool
   mut has_fire_trigger : Bool
@@ -105,11 +104,10 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     cur_bindable: None,
     cur_vm_cond: None,
     cur_focus_cond: None,
-    cur_fire_action: None,
-    cur_vm_trigger: None,
     cur_semantic_trigger: None,
     cur_key_trigger: None,
     cur_gamepad_trigger: None,
+    pending_bind_path: None,
     last_component: 0,
     unsupported_listener: false,
     has_fire_trigger: false,
@@ -166,10 +164,11 @@ fn attach_vm_comparator(m : Machine, comp : VmComparatorSpec) -> Unit {
 ///|
 fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
   let kind = obj.kind
+  if kind != 643 && kind != 614 && kind != 114 && kind != 660 {
+    m.pending_bind_path = None
+  }
   if is_bindable_property_kind(kind) {
     m.cur_bindable = Some(parse_bindable_spec(obj))
-    m.cur_fire_action = None
-    m.cur_vm_trigger = None
     m.cur_semantic_trigger = None
     return
   }
@@ -248,7 +247,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       m.cur_vm_cond = None
       m.cur_focus_cond = None
-      m.cur_fire_action = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
@@ -328,7 +326,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
       m.cur_vm_cond = None
       m.cur_focus_cond = None
-      m.cur_fire_action = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
@@ -437,20 +434,23 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     643 => {
       let p = prop_path_bytes(obj, 920)
+      let is_rel = number(obj.props.get(921), 0.0) != 0.0
       if !p.is_empty() {
-        if m.cur_fire_action is Some(fa) && fa.vm_path.is_empty() {
-          for v in p {
-            fa.vm_path.push(v)
-          }
-        } else if m.cur_vm_trigger is Some(tr) && tr.vm_path.is_empty() {
-          for v in p {
-            tr.vm_path.push(v)
-          }
-        }
+        m.pending_bind_path = Some((p, is_rel))
+      } else {
+        m.pending_bind_path = None
       }
     }
     169 | 614 => {
-      let vm_path = if kind == 614 { prop_path_bytes(obj, 871) } else { [] }
+      let mut vm_path = if kind == 614 { prop_path_bytes(obj, 871) } else { [] }
+      let mut vm_path_relative = false
+      if kind == 614 && vm_path.is_empty() {
+        if m.pending_bind_path is Some((p, is_rel)) {
+          vm_path = p
+          vm_path_relative = is_rel
+        }
+      }
+      m.pending_bind_path = None
       let fa : FireAction = {
         kind,
         occurs: int_field(obj, 393, 0),
@@ -460,12 +460,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           -1
         },
         vm_path,
+        vm_path_relative,
       }
       if kind == 614 && vm_path.is_empty() {
         m.has_fire_trigger = true
       }
-      m.cur_fire_action = Some(fa)
-      m.cur_vm_trigger = None
       m.cur_semantic_trigger = None
       if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
         if m.last_component == 2 && state.edges.last() is Some(edge) {
@@ -480,11 +479,18 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       let tgt = int_field(obj, 224, -1)
       let phase = int_field(obj, 535, 0)
       let event_id = int_field(obj, 399, -1)
-      let vm_path = prop_path_bytes(obj, 868)
+      let mut vm_path = prop_path_bytes(obj, 868)
+      let mut vm_path_relative = false
+      if ev == 11 && vm_path.is_empty() {
+        if m.pending_bind_path is Some((p, is_rel)) {
+          vm_path = p
+          vm_path_relative = is_rel
+        }
+      }
+      m.pending_bind_path = None
       m.event = ev
       m.target = tgt
       m.cur_bindable = None
-      m.cur_fire_action = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
@@ -492,13 +498,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         m.unsupported_listener = true
         m.event = -1
         m.cur_listener = None
-        m.cur_vm_trigger = None
       } else {
         let tr : ListenerTrigger = {
           kind: ev,
           event_id,
           button: 0,
           vm_path,
+          vm_path_relative,
           keys: [],
           semantic_actions: [],
           gamepads: [],
@@ -511,7 +517,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
-        m.cur_vm_trigger = if ev == 11 { Some(tr) } else { None }
         m.cur_key_trigger = if ev == 15 { Some(tr) } else { None }
         m.cur_gamepad_trigger = if ev == 17 { Some(tr) } else { None }
       }
@@ -522,8 +527,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.event = -1
       m.target = tgt
       m.cur_bindable = None
-      m.cur_fire_action = None
-      m.cur_vm_trigger = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
@@ -549,30 +552,38 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         Some(def) =>
           if def.phase != 0 {
             m.unsupported_listener = true
-            m.cur_vm_trigger = None
           } else if kind == 659 {
             def.triggers.push({
               kind: 5,
               event_id: int_field(obj, 962, -1),
               button: 0,
               vm_path: [],
+              vm_path_relative: false,
               semantic_actions: [],
               keys: [],
               gamepads: [],
             })
-            m.cur_vm_trigger = None
           } else if kind == 660 {
+            let mut vm_path = prop_path_bytes(obj, 963)
+            let mut vm_path_relative = false
+            if vm_path.is_empty() {
+              if m.pending_bind_path is Some((p, is_rel)) {
+                vm_path = p
+                vm_path_relative = is_rel
+              }
+            }
+            m.pending_bind_path = None
             let tr : ListenerTrigger = {
               kind: 11,
               event_id: -1,
               button: 0,
-              vm_path: prop_path_bytes(obj, 963),
+              vm_path,
+              vm_path_relative,
               semantic_actions: [],
               keys: [],
               gamepads: [],
             }
             def.triggers.push(tr)
-            m.cur_vm_trigger = Some(tr)
           } else {
             let ev = int_field(obj, 965, 0)
             let button = if kind == 155 { int_field(obj, 468, 0) } else { 0 }
@@ -582,6 +593,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
                 event_id: -1,
                 button,
                 vm_path: [],
+                vm_path_relative: false,
                 keys: [],
                 semantic_actions: [],
                 gamepads: [],
@@ -589,7 +601,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             } else {
               m.unsupported_listener = true
             }
-            m.cur_vm_trigger = None
           }
         None => m.unsupported_listener = true
       }
@@ -598,8 +609,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_gamepad_trigger = None
       m.cur_key_trigger = None
       m.cur_bindable = None
-      m.cur_fire_action = None
-      m.cur_vm_trigger = None
       m.cur_semantic_trigger = None
       match m.cur_listener {
         Some(def) => {
@@ -610,6 +619,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               event_id: -1,
               button: 0,
               vm_path: [],
+              vm_path_relative: false,
               semantic_actions: [],
               keys: [],
               gamepads: [],
@@ -650,7 +660,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     665 => {
       m.cur_semantic_trigger = None
-      m.cur_vm_trigger = None
       m.cur_gamepad_trigger = None
       match m.cur_listener {
         Some(def) => {
@@ -659,6 +668,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             event_id: -1,
             button: 0,
             vm_path: [],
+            vm_path_relative: false,
             keys: [],
             semantic_actions: [],
             gamepads: [],
@@ -711,7 +721,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     }
     973 => {
       m.cur_semantic_trigger = None
-      m.cur_vm_trigger = None
       m.cur_key_trigger = None
       match m.cur_listener {
         Some(def) =>
@@ -724,6 +733,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               event_id: -1,
               button: 0,
               vm_path: [],
+              vm_path_relative: false,
               keys: [],
               gamepads: [],
               semantic_actions: [],
@@ -795,7 +805,6 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     }
     666 => {
       m.cur_semantic_trigger = None
-      m.cur_vm_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
       match m.cur_listener {
@@ -807,6 +816,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               event_id: -1,
               button: 0,
               vm_path: [],
+              vm_path_relative: false,
               keys: [],
               semantic_actions: [],
               gamepads: [],

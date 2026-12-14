@@ -79,6 +79,7 @@ priv struct FireAction {
   occurs : Int32
   event_id : Int32
   vm_path : Array[Int32]
+  vm_path_relative : Bool
 }
 
 ///|
@@ -119,6 +120,7 @@ priv struct ListenerTrigger {
   event_id : Int32
   button : Int32
   vm_path : Array[Int32]
+  vm_path_relative : Bool
   semantic_actions : Array[Int32]
   keys : Array[KeyboardInputSpec]
   gamepads : Array[GamepadInputSpec]
@@ -580,7 +582,8 @@ fn execute_fire_actions(
         bubble_out,
       )
     } else if fa.kind == 614 && !fa.vm_path.is_empty() {
-      if store.resolve_id_path(vm_context, fa.vm_path)
+      let fa_flags = if fa.vm_path_relative { 16 } else { 0 }
+      if store.resolve_bind_path(vm_context, fa.vm_path, fa_flags)
         is Some((inst_id, prop_idx)) {
         store.fire_trigger_cell(inst_id, prop_idx)
       }
@@ -721,6 +724,11 @@ fn report_callbacks_range(
         )
       } else if track.property == 401 {
         ignore(fire_nested_trigger_component(nested, track.target))
+      } else if track.property == 1016 {
+        if frame.objects.get(track.target) is Some(obj) && obj.kind == 501 {
+          let cur = frame.uint(track.target, 687, 0U)
+          frame.pose[(track.target, 687)] = @rive.Uint(cur + 1U)
+        }
       }
       idx += 1
     }

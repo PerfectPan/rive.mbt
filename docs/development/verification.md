@@ -85,6 +85,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
+[跨画板绑定](../../test/upstream/global-bindings.mjs)检查全局触发器、同一属性在不同实例中的覆盖、重绑后的默认值和按名称定位的监听器。[构造的名称表](../../test/name-binding.test.mjs)把数字索引和名称路径指向不同属性，检测表损坏时的误绑定。混合文件只测试普通画板和脚本诊断。
+
 [行画板用例](../../test/upstream/rows.mjs)检查行布局、默认状态机、画板映射、重排、重绑及按下与抬起之间的行替换。要区分模型和行的身份，可以让两行指向同一个模型，只悬停其中一行再交换位置。另用[行输入测试](../../test/list-input.test.mjs)检查滚动、重排和替换后的焦点、手柄与文字路由。
 
 [行尺寸和路径用例](../../test/upstream/overrides.mjs)比较动画中的行尺寸、原点、方向和指针响应。[尺寸组合](../../test/list-size.test.mjs)和无文字的路径动画还比较像素。核对原生绘制时，用 `listTransform()` 乘以 `listItemTransforms()` 中对应行的矩阵。`worldTransformForArtboard()` 会省略行的切线旋转。带文字的行使用估算字宽，位置一致仍可能出现行宽和字形差异。

@@ -961,7 +961,7 @@ fn apply_board_bindings(
       if once && applied_once.contains(idx) {
         continue
       }
-      guard store.resolve_id_path(context, bind.source_path)
+      guard store.resolve_bind_path(context, bind.source_path, bind.flags)
         is Some((inst_id, prop_idx)) else {
         continue
       }
@@ -1046,7 +1046,7 @@ fn eval_bindable_val(
   layer_consumed : Map[(Int32, Int32), UInt64],
 ) -> (DataVal, (Int32, Int32, UInt64)?) {
   if !b.to_target_path.is_empty() {
-    if store.resolve_id_path(context, b.to_target_path)
+    if store.resolve_bind_path(context, b.to_target_path, b.to_target_flags)
       is Some((inst_id, prop_idx)) {
       let cell = store.instances[inst_id].cells[prop_idx]
       let trigger_info : (Int32, Int32, UInt64)? = if b.kind == 503 ||
@@ -1177,7 +1177,7 @@ fn eval_vm_condition(
   match (cond.left, cond.right) {
     (PropertyViewModel(lb), SelfChanged) => {
       if !lb.to_target_path.is_empty() &&
-        store.resolve_id_path(context, lb.to_target_path)
+        store.resolve_bind_path(context, lb.to_target_path, lb.to_target_flags)
         is Some((inst_id, prop_idx)) {
         let cell = store.instances[inst_id].cells[prop_idx]
         if lb.kind == 590 && cell.kind != "list" {
@@ -1195,7 +1195,7 @@ fn eval_vm_condition(
       return (false, touched)
     }
     (PropertyViewModel(lb), ValueTrigger(_)) if lb.kind == 503 => {
-      if store.resolve_id_path(context, lb.to_target_path)
+      if store.resolve_bind_path(context, lb.to_target_path, lb.to_target_flags)
         is Some((inst_id, prop_idx)) {
         let cell = store.instances[inst_id].cells[prop_idx]
         let prev = match layer_consumed.get((inst_id, prop_idx)) {
@@ -1377,7 +1377,7 @@ fn execute_vm_listener_change(
   source~ : InputSource = SrcNone,
 ) -> Bool {
   guard !b.to_source_path.is_empty() else { return false }
-  guard store.resolve_id_path(context, b.to_source_path)
+  guard store.resolve_bind_path(context, b.to_source_path, b.to_source_flags)
     is Some((dst_inst, dst_prop)) else {
     return false
   }
@@ -1405,11 +1405,17 @@ fn execute_vm_listener_change(
     store.fire_trigger_cell(dst_inst, dst_prop)
     return true
   } else if !b.to_target_path.is_empty() {
-    if b.to_target_path.length() == 1 && b.kind == 662 {
+    if (b.to_target_flags & 16) == 0 &&
+      b.to_target_path.length() == 1 &&
+      b.kind == 662 {
       if !context.is_empty() {
         val = VmRef(context[0])
       }
-    } else if store.resolve_id_path(context, b.to_target_path)
+    } else if store.resolve_bind_path(
+        context,
+        b.to_target_path,
+        b.to_target_flags,
+      )
       is Some((src_inst, src_prop)) {
       let src_cell = store.instances[src_inst].cells[src_prop]
       let raw = read_cell_data_val(src_cell, src_inst, src_prop)
@@ -1476,7 +1482,8 @@ fn check_vm_listeners(
     let mut matched = false
     for tr in listener.triggers {
       if tr.kind == 11 && !tr.vm_path.is_empty() {
-        if store.resolve_id_path(context, tr.vm_path)
+        let tr_flags = if tr.vm_path_relative { 16 } else { 0 }
+        if store.resolve_bind_path(context, tr.vm_path, tr_flags)
           is Some((inst_id, prop_idx)) {
           let cell = store.instances[inst_id].cells[prop_idx]
           let prev = match vm_listener_consumed.get((inst_id, prop_idx)) {

@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import { compare } from "../reference.mjs";
+import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { Movie } from "../../web/runtime.mjs";
+
+const labels = p => p.draws.filter(d => d.text).map(d => d.text.paragraphs
+  .flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));
+
+function step(m, n = 1) {
+  for (let i = 0; i < n; i++) m.picture(1 / 60);
+}
+
+export function verifyGlobalSignal(load) {
+  const bytes = load("virtualized_row_hover_exit.riv");
+  const m = new Movie(bytes), peer = new Movie(bytes);
+  try {
+    for (const movie of [m, peer]) {
+      movie.select(0, -1, 0);
+      step(movie, 10);
+      assert.deepEqual(movie.picture().clips, [0]);
+    }
+    m.pointerMove(120, 30);
+    step(m);
+    assert.ok(m.vmGet("virtualItems/0/hover").boolean);
+    assert.ok(m.vmGet("virtualItems/0/badgeHover").boolean);
+    m.pointerMove(320, 30);
+    step(m, 10);
+    assert.equal(m.vmGet("virtualItems/0/hover").boolean, false);
+    assert.ok(m.vmGet("virtualItems/0/leftEvent").boolean);
+    assert.ok(m.vmGet("virtualItems/0/badgeSawLeft").boolean);
+    assert.deepEqual(m.picture().clips, [1]);
+    step(peer, 10);
+    assert.equal(peer.vmGet("virtualItems/0/leftEvent").boolean, false);
+    assert.deepEqual(peer.picture().clips, [0]);
+  } finally {
+    m.dispose();
+    peer.dispose();
+  }
+}
+
+export function verifyGlobalDefaults(load) {
+  const bytes = load("global_viewmodels_test.riv");
+  const m = new Movie(bytes);
+  try {
+    m.select(0, -1, 0);
+    step(m, 4);
+    const initial = m.picture();
+    const runs = labels(initial);
+    assert.deepEqual(runs.slice().sort(),
+      ["main label", "from-global-s2", "s2-override", "from-global-s1", "from-global-s1"].sort());
+    const colors = initial.draws.filter(d => d.text)
+      .map(d => d.text.styles[0].paints[0]?.stops[0]?.argb);
+    const colorFor = label => colors[runs.indexOf(label)];
+    assert.equal(colorFor("s2-override"), 0xff000099);
+    assert.equal(colorFor("from-global-s2"), 0xff009900);
+    assert.deepEqual(colors.filter((_, i) => runs[i] === "from-global-s1"), [0xff990000, 0xff990000]);
+    m.vmSetString("label", "updated");
+    step(m);
+    assert.deepEqual(labels(m.picture()).sort(), runs.map(v => v === "main label" ? "updated" : v).sort());
+    m.resetViewModel();
+    step(m, 2);
+    assert.deepEqual(labels(m.picture()), runs);
+    assert.deepEqual(m.picture().draws, initial.draws);
+  } finally {
+    m.dispose();
+  }
+}
+
+export function verifyGlobalRows(load) {
+  const m = new Movie(load("global_variables_test.riv"));
+  try {
+    m.select(0, -1, 0);
+    step(m, 10);
+    const frame = m.picture();
+    const expected = [...Array(7).fill("€ 25"), "¥ 25", "# 100", "€ 100", "€ 50"];
+    assert.deepEqual(labels(frame).sort(), expected.sort());
+    const colors = frame.draws.filter(d => d.text).map(d => d.text.styles[0].paints[0].stops[0].argb);
+    assert.deepEqual(colors.sort(), [...Array(10).fill(0xff3f3f3f), 0xffad0000].sort());
+    const fills = frame.draws.filter(d => !d.text).map(d => d.paints[0]?.stops[0]?.argb);
+    assert.equal(fills.filter(v => v === 0xff0da200).length, 5);
+    assert.equal(fills.filter(v => v === 0xffdfdfdf).length, 6);
+    assert.ok(m.vmListSwap("listProperty", 0, 1));
+    step(m, 2);
+    assert.deepEqual(labels(m.picture()).sort(), expected);
+    m.resetViewModel();
+    step(m, 10);
+    assert.deepEqual(labels(m.picture()), labels(frame));
+  } finally {
+    m.dispose();
+  }
+}
+
+export function verifyRelativePaths(load) {
+  const m = new Movie(load("relative_data_bind_path.riv"));
+  try {
+    m.select(0, -1, 0);
+    assert.ok(m.info.boards[1].warnings.includes("ScriptedDrawable"));
+    m.vmSetNumber("vm4/yPos", 12);
+    m.vmSetNumber("vm4/vm5/xPos", 88);
+    const child = m.picture(0.1).draws.at(-1);
+    assert.deepEqual([child.transform.x, child.transform.y], [238, 112]);
+    assert.equal(child.paints[0].stops[0].argb, 0xff1c0077);
+
+    m.select(5, -1, 0);
+    m.picture(0.1);
+    assert.deepEqual(m.textRunsByIds([6]), ["Initial value"]);
+    m.vmSetNumber("num", 100);
+    m.picture(0.1);
+    assert.equal(m.vmGet("label").text, "test");
+    assert.deepEqual(m.textRunsByIds([6]), ["test"]);
+
+    m.select(4, -1, 0);
+    const color = () => m.picture(0.1).draws.find(d => d.id === 1).paints[0].stops[0].argb;
+    assert.equal(color(), 0xff047d00);
+    assert.equal(color(), 0xff047d00);
+    m.vmTrigger("reset");
+    assert.equal(color(), 0xff870000);
+    assert.equal(color(), 0xff047d00);
+    assert.equal(m.vmGet("tri").trigger_count, 2);
+  } finally {
+    m.dispose();
+  }
+}
+
+export function verifyLocalValues(load) {
+  const first = new Movie(load("component_stateful_vm_instance.riv"));
+  try {
+    first.select(0, -1, 0);
+    first.picture(0.1);
+    const heights = () => first.picture().draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xff01ff00)
+      .map(d => d.paths[0].segments[2].at(-1) - d.paths[0].segments[0].at(-1));
+    assert.deepEqual(heights(), [100, 10]);
+    for (const h of [200, 50]) {
+      first.vmSetNumber("h", h);
+      step(first, 30);
+      assert.deepEqual(heights(), [h, 10]);
+    }
+  } finally {
+    first.dispose();
+  }
+  const second = new Movie(load("component_stateful_vm_instance_2.riv"));
+  try {
+    second.select(0, -1, 0);
+    assert.deepEqual(labels(second.picture(0.1)), ["Star"]);
+    second.vmSetString("label", "海🌙");
+    step(second, 30);
+    assert.deepEqual(labels(second.picture()), ["海🌙"]);
+    second.resetViewModel();
+    step(second, 2);
+    assert.deepEqual(labels(second.picture()), ["Star"]);
+  } finally {
+    second.dispose();
+  }
+}
+
+export async function verifyKeyedTrigger(load) {
+  const bytes = load("stateful_keyed_trigger.riv");
+  const m = new Movie(bytes), peer = new Movie(bytes);
+  const steps = [{ dt: 0 }, { dt: 0.1 }];
+  try {
+    m.select(0, -1, 0);
+    peer.select(0, -1, 0);
+    const color = (scene = m) => scene.picture().draws.find(d => d.id < 0).paints[0].stops[0].argb;
+    assert.equal(color(), 0xffff0000);
+    m.picture(0.1);
+    assert.equal(color(), 0xff07fb5a);
+    for (const next of [0xff0058e5, 0xff0058e5, 0xffd3e500, 0xffff0000, 0xffff0000, 0xff07fb5a]) {
+      for (let i = 0; i < 10; i++) m.picture(0.016);
+      steps.push({ dt: 0.16 });
+      assert.equal(color(), next);
+      assert.equal(color(peer), 0xffff0000);
+    }
+    assert.deepEqual(m.takeEvents(), []);
+    assert.equal(m.vmGet("triggerProperty").trigger_count, 0);
+  } finally {
+    m.dispose();
+    peer.dispose();
+  }
+  assertStrictPixels("stateful trigger", await compare(bytes, { machine: 0, bind: true, steps }));
+}

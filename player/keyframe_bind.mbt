@@ -32,6 +32,7 @@ fn keyframe_value_prop_key(kind : Int32) -> Int32 {
 fn extract_clip_key_binds(
   objects : Array[@rive.RivObject],
   track_sources : Array[Array[Int32]],
+  manifest~ : Manifest = empty_manifest(),
 ) -> ClipKeyBinds {
   let binds : Map[(Int32, Int32), KeyFrameBindSpec] = Map([])
   let mut has_unsupported = false
@@ -57,8 +58,7 @@ fn extract_clip_key_binds(
         let to_target = (flags & 1) == 0 || (flags & 2) != 0
         if expected_prop >= 0 &&
           prop == expected_prop &&
-          !source_path.is_empty() &&
-          (flags & 16) == 0 &&
+          is_valid_bind_source_path(manifest, source_path, flags) &&
           to_target {
           // First valid bind on a keyframe wins, matching LinearAnimation::addKeyFrameBind.
           if !binds.contains((ti, ki)) {
@@ -87,7 +87,7 @@ fn eval_keyframe_bind(
   if vm_context.is_empty() || spec.source_path.is_empty() {
     return fallback
   }
-  guard store.resolve_id_path(vm_context, spec.source_path)
+  guard store.resolve_bind_path(vm_context, spec.source_path, spec.flags)
     is Some((inst_id, prop_idx)) else {
     return fallback
   }

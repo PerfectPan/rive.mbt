@@ -277,3 +277,29 @@ test "a row's transformed center follows the animated path on each backend" {
   assert_eq(p.picture().draws.filter(d => d.id < 0).length(), 1)
   assert_eq(peer.picture().draws.filter(d => d.id < 0).length(), 20)
 }
+
+///|
+test "only the player containing the exiting row receives its global trigger" {
+  let movie = @player.load(@hex.decode(row_exit))
+  let p = movie.play(machine=0)
+  let peer = movie.play(machine=0)
+  for target in [p, peer] {
+    for _ in 0..<10 {
+      target.advance(1.0 / 60.0)
+    }
+    assert_eq(target.picture().clips, [0])
+  }
+  ignore(p.pointer_move(120.0, 30.0))
+  p.advance(1.0 / 60.0)
+  ignore(p.pointer_move(320.0, 30.0))
+  for _ in 0..<10 {
+    p.advance(1.0 / 60.0)
+    peer.advance(1.0 / 60.0)
+  }
+  guard p.vm_get("virtualItems/0/leftEvent") is Some(left) else {
+    fail("missing exit flag")
+  }
+  assert_true(left.boolean)
+  assert_eq(p.picture().clips, [1])
+  assert_eq(peer.picture().clips, [0])
+}

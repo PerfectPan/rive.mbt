@@ -50,6 +50,7 @@ pub struct Player {
   priv joystick_overrides : Map[Int32, (Double, Double)]
   priv mut vm_store : VmStore
   priv mut vm_root : Int32
+  priv mut vm_globals : Array[Int32]
   priv applied_once : Set[Int32]
   priv bind_sync : Map[Int32, (UInt64, @rive.RivValue)]
   priv vm_listener_consumed : Map[(Int32, Int32), UInt64]
@@ -109,12 +110,19 @@ pub fn Movie::play(
     next_scope,
   )
   let (lists, lists_by_id) = build_component_list_states(b)
-  let vm_store = VmStore::new(self.vm_catalog)
+  let vm_store = VmStore::new(
+    self.vm_catalog,
+    global_vm_ids=b.global_vm_ids,
+    manifest=b.manifest,
+  )
   let vm_root = if b.view_model_id >= 0 {
     vm_store.instantiate_default(b.view_model_id)
   } else {
     -1
   }
+  let vm_globals = vm_store.instantiate_globals(
+    skip_vm_id=if vm_root >= 0 { b.view_model_id } else { -1 },
+  )
   let player : Player = {
     boards: self.boards,
     board: b,
@@ -147,6 +155,7 @@ pub fn Movie::play(
     joystick_overrides: Map([]),
     vm_store,
     vm_root,
+    vm_globals,
     applied_once: Set([]),
     bind_sync: Map([]),
     vm_listener_consumed: Map([]),
@@ -161,6 +170,7 @@ pub fn Movie::play(
 
 ///|
 fn Player::sync_lists(self : Player) -> Bool {
+  sync_nested_local_vms_tree(self.frame, self.nested, self.lists, self.vm_store)
   let ancestors : Array[(Int32, (Int32, Int32)?)] = []
   let reclaim_vm : Ref[Bool] = Ref(false)
   let changed = sync_component_lists_tree(
@@ -188,11 +198,16 @@ fn Player::sync_lists(self : Player) -> Bool {
 
 ///|
 fn Player::vm_context(self : Player) -> Array[Int32] {
+  let ctx : Array[Int32] = []
   if self.vm_root >= 0 {
-    [self.vm_root]
-  } else {
-    []
+    ctx.push(self.vm_root)
   }
+  for gid in self.vm_globals {
+    if gid >= 0 {
+      ctx.push(gid)
+    }
+  }
+  ctx
 }
 
 ///|
@@ -1377,6 +1392,14 @@ fn collect_nested_vm_roots(
     if inst.vm_inst_id >= 0 {
       roots.push(inst.vm_inst_id)
     }
+    if inst.local_active_vm is Some(rt) && rt.inst_id >= 0 {
+      roots.push(rt.inst_id)
+    }
+    for rt in inst.local_global_vms {
+      if rt.inst_id >= 0 {
+        roots.push(rt.inst_id)
+      }
+    }
     collect_nested_vm_roots(inst.nested, roots)
     collect_list_vm_roots(inst.lists, roots)
   }
@@ -1387,6 +1410,11 @@ fn Player::vm_gc_roots(self : Player) -> Array[Int32] {
   let roots : Array[Int32] = []
   if self.vm_root >= 0 {
     roots.push(self.vm_root)
+  }
+  for gid in self.vm_globals {
+    if gid >= 0 {
+      roots.push(gid)
+    }
   }
   collect_nested_vm_roots(self.nested, roots)
   collect_list_vm_roots(self.lists, roots)
@@ -1467,7 +1495,11 @@ pub fn Player::reset_view_model(
   }
   // Why: a replacement needs its own instance budget even when the current
   // graph fills the store. Keep the live store until selection succeeds.
-  let store = VmStore::new(self.vm_store.catalog)
+  let store = VmStore::new(
+    self.vm_store.catalog,
+    global_vm_ids=self.vm_store.global_vm_ids,
+    manifest=self.vm_store.manifest,
+  )
   let next = if blank {
     store.instantiate_blank(self.board.view_model_id)
   } else if name != "" {
@@ -1478,8 +1510,12 @@ pub fn Player::reset_view_model(
     store.instantiate_default(self.board.view_model_id)
   }
   guard next >= 0 else { fail("failed to instantiate view model") }
+  let next_globals = store.instantiate_globals(
+    skip_vm_id=self.board.view_model_id,
+  )
   self.vm_store = store
   self.vm_root = next
+  self.vm_globals = next_globals
   self.applied_once.clear()
   self.bind_sync.clear()
   self.vm_listener_consumed.clear()

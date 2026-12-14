@@ -95,6 +95,10 @@ priv struct NestedInstance {
   scroll_bars : Array[ScrollBarState]
   text_inputs : Map[Int32, TextInputState]
   joystick_overrides : Map[Int32, (Double, Double)]
+  host_vm_spec : NestedHostVmSpec?
+  data_bind_path_relative : Bool
+  mut local_active_vm : NestedVmRuntime?
+  local_global_vms : Array[NestedVmRuntime]
   mut vm_inst_id : Int32
   list_row_key : Int32
   applied_once : Set[Int32]
@@ -109,6 +113,8 @@ fn extract_nested(
   objects : Array[@rive.RivObject],
   children : Array[Array[Int32]],
   nested_paths : Map[Int32, Array[Int32]],
+  nested_vms : Map[Int32, NestedHostVmSpec],
+  bindings : Array[ComponentBindSpec],
   warnings : Set[String],
 ) -> Array[NestedSpec] {
   let specs : Array[NestedSpec] = []
@@ -121,8 +127,24 @@ fn extract_nested(
       Some(p) => p
       None => prop_path_bytes(obj, 582)
     }
+    if nested_vms.get(id) is Some(hs) && hs.extra_standard {
+      warnings.insert("ViewModelInstance")
+    }
     if number(obj.props.get(1014), 0) != 0 {
-      warnings.insert("StatefulNestedArtboard")
+      let has_local_active = match nested_vms.get(id) {
+        Some(hs) => hs.active is Some(_) && !hs.extra_standard
+        None => false
+      }
+      let mut has_artboard_bind = false
+      for b in bindings {
+        if b.target == id && b.property == 197 {
+          has_artboard_bind = true
+          break
+        }
+      }
+      if !has_local_active || has_artboard_bind {
+        warnings.insert("StatefulNestedArtboard")
+      }
     }
     let blend = int_field(obj, 23, 3)
     if blend != 3 {
@@ -474,6 +496,8 @@ fn make_nested_instance(
   children_by_id : Map[Int32, Int32],
   focus : FocusManager,
   focus_scope_id : Int32,
+  host_vm_spec~ : NestedHostVmSpec? = None,
+  data_bind_path_relative~ : Bool = false,
   vm_inst_id~ : Int32 = -1,
   list_row_key~ : Int32 = -1,
 ) -> NestedInstance {
@@ -532,6 +556,10 @@ fn make_nested_instance(
     scroll_bars: build_scroll_bar_states(target_board),
     text_inputs: build_text_input_states(frame),
     joystick_overrides: Map([]),
+    host_vm_spec,
+    data_bind_path_relative,
+    local_active_vm: None,
+    local_global_vms: [],
     vm_inst_id,
     list_row_key,
     applied_once: Set([]),
@@ -584,6 +612,10 @@ fn build_nested_instances(
         children_by_id,
         focus,
         focus_scope_id,
+        host_vm_spec=host_board.nested_vms.get(spec.id),
+        data_bind_path_relative=host_board.nested_path_relative.contains(
+          spec.id,
+        ),
       ),
     )
     by_id[spec.id] = idx
@@ -770,19 +802,27 @@ fn NestedInstance::effective_vm_context(
     }
     return ctx
   }
-  if !self.spec.data_bind_path.is_empty() {
-    if store.resolve_id_path(parent_ctx, self.spec.data_bind_path)
-      is Some((iid, pid)) {
-      let cell = store.instances[iid].cells[pid]
-      if cell.kind == "viewModel" && cell.ref_inst >= 0 {
-        ctx.push(cell.ref_inst)
-      }
+  let has_active_spec = match self.host_vm_spec {
+    Some(hs) => hs.active is Some(_)
+    None => false
+  }
+  if has_active_spec {
+    if self.local_active_vm is Some(active) && active.inst_id >= 0 {
+      ctx.push(active.inst_id)
+    }
+  } else if !self.spec.data_bind_path.is_empty() {
+    let resolved = store.resolve_bind_instance_path(
+      parent_ctx,
+      self.spec.data_bind_path,
+      self.data_bind_path_relative,
+    )
+    if resolved >= 0 {
+      ctx.push(resolved)
     }
   } else if self.board.view_model_id >= 0 {
     let mut parent_has = false
     for cid in parent_ctx {
-      if store.instances.get(cid) is Some(ci) &&
-        ci.vm_id == self.board.view_model_id {
+      if store.get_inst(cid) is Some(ci) && ci.vm_id == self.board.view_model_id {
         parent_has = true
         break
       }
@@ -794,6 +834,11 @@ fn NestedInstance::effective_vm_context(
       if self.vm_inst_id >= 0 {
         ctx.push(self.vm_inst_id)
       }
+    }
+  }
+  for g in self.local_global_vms {
+    if g.inst_id >= 0 && !ctx.contains(g.inst_id) {
+      ctx.push(g.inst_id)
     }
   }
   for cid in parent_ctx {
@@ -1009,6 +1054,7 @@ fn NestedInstance::settle(
   if parent_frame.num(self.spec.id, 895, 0.0) != 0.0 {
     return bubble_out
   }
+  self.sync_local_vms(parent_frame, store)
   let child_ctx = self.effective_vm_context(store, parent_ctx)
   apply_board_bindings(
     self.board,
@@ -1188,6 +1234,7 @@ fn NestedInstance::advance(
   if is_paused {
     return bubble_out
   }
+  self.sync_local_vms(parent_frame, store)
   let child_ctx = self.effective_vm_context(store, parent_ctx)
   apply_board_bindings(
     self.board,
@@ -1434,6 +1481,12 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
   restore_text_inputs_pose(self.frame, self.text_inputs)
   self.applied_once.clear()
   self.bind_sync.clear()
+  if self.local_active_vm is Some(rt) {
+    reset_nested_vm_sync(rt)
+  }
+  for rt in self.local_global_vms {
+    reset_nested_vm_sync(rt)
+  }
   self.cumulated_seconds = 0.0
   for anim in self.animations {
     match anim.runtime {
@@ -1474,6 +1527,8 @@ fn NestedInstance::release_view_models(
   budget : Ref[Int32],
 ) -> Unit {
   self.vm_inst_id = -1
+  self.local_active_vm = None
+  self.local_global_vms.clear()
   self.applied_once.clear()
   self.bind_sync.clear()
   for anim in self.animations {
@@ -1511,6 +1566,7 @@ fn NestedInstance::seek(
   if is_paused {
     return
   }
+  self.sync_local_vms(parent_frame, store)
   let child_ctx = self.effective_vm_context(store, parent_ctx)
   apply_board_bindings(
     self.board,

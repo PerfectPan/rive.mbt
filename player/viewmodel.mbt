@@ -137,6 +137,7 @@ priv struct VmCell {
   enum_id : Int32
   ref_vm : Int32
   symbol_type : Int32
+  mut present : Bool
   mut number : Double
   mut text : String
   mut boolean : Bool
@@ -159,6 +160,8 @@ priv struct VmInstanceRuntime {
 ///|
 priv struct VmStore {
   catalog : VmCatalog
+  global_vm_ids : Array[Int32]
+  manifest : Manifest
   instances : Array[VmInstanceRuntime]
   free_slots : Array[Int32]
   mut live_count : Int32
@@ -180,11 +183,16 @@ fn empty_vm_catalog() -> VmCatalog {
 ///|
 /// Decode a packed sequence of varuint32 IDs stored in a `Blob` property
 /// (`sourcePathIds=588`, `dataBindPathIds=582`, `viewModelPathIds=871/963`, `path=920`).
+/// Rejects truncated, overflowing, or over-deep blobs cleanly instead of
+/// returning a truncated prefix that could bind to the wrong property.
 fn decode_varuint_path(bytes : Bytes) -> Array[Int32] {
   let out : Array[Int32] = []
   let len = bytes.length()
   let mut pos = 0
-  while pos < len && out.length() < 64 {
+  while pos < len {
+    if out.length() >= MAX_VM_DEPTH + 2 {
+      return []
+    }
     let mut val : UInt64 = 0UL
     let mut shift = 0
     let mut ok = false
@@ -199,7 +207,7 @@ fn decode_varuint_path(bytes : Bytes) -> Array[Int32] {
       shift += 7
     }
     if !ok || val > 2147483647UL {
-      break
+      return []
     }
     out.push(val.to_int())
   }
@@ -541,9 +549,32 @@ fn VmCatalog::to_info(self : VmCatalog) -> Array[ViewModelInfo] {
 }
 
 ///|
-fn VmStore::new(catalog : VmCatalog) -> VmStore {
+/// Return file-level global ViewModel indices (`ViewModel::viewModelType == 2`)
+/// in file definition order.
+fn extract_global_vm_ids(objects : Array[@rive.RivObject]) -> Array[Int32] {
+  let out : Array[Int32] = []
+  let mut vm_idx = 0
+  for obj in objects {
+    if obj.kind == 435 {
+      if int_field(obj, 981, 0) == 2 {
+        out.push(vm_idx)
+      }
+      vm_idx += 1
+    }
+  }
+  out
+}
+
+///|
+fn VmStore::new(
+  catalog : VmCatalog,
+  global_vm_ids~ : Array[Int32] = [],
+  manifest~ : Manifest = empty_manifest(),
+) -> VmStore {
   {
     catalog,
+    global_vm_ids,
+    manifest,
     instances: [],
     free_slots: [],
     live_count: 0,
@@ -636,7 +667,10 @@ fn VmStore::cell_to_value(self : VmStore, cell : VmCell) -> VmValue {
 }
 
 ///|
-fn VmStore::make_blank_cells(model : VmModelDef) -> Array[VmCell] {
+fn VmStore::make_blank_cells(
+  model : VmModelDef,
+  present~ : Bool = true,
+) -> Array[VmCell] {
   model.properties.map(fn(p) {
     {
       name: p.name,
@@ -645,6 +679,7 @@ fn VmStore::make_blank_cells(model : VmModelDef) -> Array[VmCell] {
       enum_id: p.enum_id,
       ref_vm: p.ref_vm,
       symbol_type: p.symbol_type,
+      present,
       number: 0.0,
       text: "",
       boolean: false,
@@ -959,6 +994,48 @@ fn VmStore::instantiate_blank(self : VmStore, vm_id : Int32) -> Int32 {
 }
 
 ///|
+/// Instantiate one default instance per global ViewModel (`viewModelType == 2`)
+/// in file definition order for this player's store, bounded by the store's
+/// instance and depth caps.
+fn VmStore::instantiate_globals(
+  self : VmStore,
+  skip_vm_id~ : Int32 = -1,
+) -> Array[Int32] {
+  let globals : Array[Int32] = []
+  for vm_id in self.global_vm_ids {
+    if vm_id != skip_vm_id {
+      let id = self.instantiate_default(vm_id)
+      if id >= 0 {
+        globals.push(id)
+      }
+    }
+  }
+  globals
+}
+
+///|
+/// Allocate a sparse artboard-local `437` ViewModelInstance whose cells are only
+/// marked `present` for explicitly overridden property indices, allowing omitted
+/// sibling properties to fall through to ancestor or global instances.
+fn VmStore::instantiate_sparse_override(
+  self : VmStore,
+  vm_id : Int32,
+  present_props : Array[Int32],
+) -> Int32 {
+  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
+  if self.live_count >= MAX_VM_INSTANCES {
+    return -1
+  }
+  let cells = VmStore::make_blank_cells(model, present=false)
+  for pid in present_props {
+    if cells.get(pid) is Some(cell) {
+      cell.present = true
+    }
+  }
+  self.alloc_inst(vm_id, cells)
+}
+
+///|
 /// Resolve a binary ViewModel path `[vmId, prop0, ..., propN]` against a
 /// context stack of runtime instances (closest first, matching `DataContext`).
 fn VmStore::resolve_id_path(
@@ -991,7 +1068,7 @@ fn VmStore::resolve_id_path(
         ok = false
         break
       }
-      if cell.kind != "viewModel" || cell.ref_inst < 0 {
+      if !cell.present || cell.kind != "viewModel" || cell.ref_inst < 0 {
         ok = false
         break
       }
@@ -1000,13 +1077,157 @@ fn VmStore::resolve_id_path(
     if ok {
       let prop_idx = path[last_idx]
       if self.get_inst(cur_id) is Some(final_inst) &&
-        prop_idx >= 0 &&
-        prop_idx < final_inst.cells.length() {
+        final_inst.cells.get(prop_idx) is Some(leaf_cell) &&
+        leaf_cell.present {
         return Some((cur_id, prop_idx))
       }
     }
   }
   None
+}
+
+///|
+/// Resolve a manifest name path `[seg0, ..., leaf]` against a context stack of
+/// runtime instances (closest local scope, ancestors, then root and globals).
+fn VmStore::resolve_relative_name_path(
+  self : VmStore,
+  context : Array[Int32],
+  names : Array[String],
+) -> (Int32, Int32)? {
+  if names.is_empty() || names.length() > MAX_VM_DEPTH + 1 {
+    return None
+  }
+  let last_idx = names.length() - 1
+  for root_id in context {
+    let mut cur_id = root_id
+    let mut ok = true
+    for i in 0..<last_idx {
+      guard self.get_inst(cur_id) is Some(cur) else {
+        ok = false
+        break
+      }
+      let seg = names[i]
+      let mut next_id = -1
+      for cell in cur.cells {
+        if cell.present &&
+          cell.name == seg &&
+          cell.kind == "viewModel" &&
+          cell.ref_inst >= 0 {
+          next_id = cell.ref_inst
+          break
+        }
+      }
+      if next_id < 0 {
+        ok = false
+        break
+      }
+      cur_id = next_id
+    }
+    if ok {
+      guard self.get_inst(cur_id) is Some(final_inst) else { continue }
+      let leaf = names[last_idx]
+      for idx, cell in final_inst.cells {
+        if cell.present && cell.name == leaf {
+          return Some((cur_id, idx))
+        }
+      }
+    }
+  }
+  None
+}
+
+///|
+/// Resolve either a name-based (`flags & 16 != 0`, via Manifest path ID) or
+/// numeric (`flags & 16 == 0`) DataBind path. Invalid name-based paths return
+/// `None` and never fall back to numeric `[vm_id, prop_idx]` lookup.
+fn VmStore::resolve_bind_path(
+  self : VmStore,
+  context : Array[Int32],
+  path : Array[Int32],
+  flags : Int32,
+) -> (Int32, Int32)? {
+  if (flags & 16) != 0 {
+    guard path.length() == 1 else { return None }
+    guard self.manifest.resolve_path(path[0]) is Some(names) else {
+      return None
+    }
+    return self.resolve_relative_name_path(context, names)
+  }
+  self.resolve_id_path(context, path)
+}
+
+///|
+/// Resolve a `NestedArtboard` data-bind path to a target ViewModel instance ID,
+/// supporting both numeric (`[vm_id, prop0, ...]`) and relative Manifest name
+/// paths (`DataBindPath::isRelative == true`).
+fn VmStore::resolve_bind_instance_path(
+  self : VmStore,
+  context : Array[Int32],
+  path : Array[Int32],
+  is_relative : Bool,
+) -> Int32 {
+  if is_relative {
+    guard path.length() == 1 else { return -1 }
+    guard self.manifest.resolve_path(path[0]) is Some(names) else { return -1 }
+    if names.is_empty() || names.length() > MAX_VM_DEPTH {
+      return -1
+    }
+    for root_id in context {
+      let mut cur_id = root_id
+      let mut ok = true
+      for seg in names {
+        guard self.get_inst(cur_id) is Some(cur) else {
+          ok = false
+          break
+        }
+        let mut next_id = -1
+        for cell in cur.cells {
+          if cell.present &&
+            cell.name == seg &&
+            cell.kind == "viewModel" &&
+            cell.ref_inst >= 0 {
+            next_id = cell.ref_inst
+            break
+          }
+        }
+        if next_id < 0 {
+          ok = false
+          break
+        }
+        cur_id = next_id
+      }
+      if ok && self.get_inst(cur_id) is Some(_) {
+        return cur_id
+      }
+    }
+    return -1
+  }
+  if path.is_empty() {
+    return -1
+  }
+  if path.length() == 1 {
+    let target_vm_id = path[0]
+    for root_id in context {
+      if self.get_inst(root_id) is Some(root_inst) &&
+        root_inst.vm_id == target_vm_id {
+        return root_id
+      }
+    }
+    return -1
+  }
+  match self.resolve_id_path(context, path) {
+    Some((iid, pid)) =>
+      if self.get_inst(iid) is Some(inst) &&
+        inst.cells.get(pid) is Some(cell) &&
+        cell.present &&
+        cell.kind == "viewModel" &&
+        cell.ref_inst >= 0 {
+        cell.ref_inst
+      } else {
+        -1
+      }
+    None => -1
+  }
 }
 
 ///|

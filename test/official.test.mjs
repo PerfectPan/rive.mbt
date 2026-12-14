@@ -5,6 +5,7 @@ import { verify as graph, verifyUnassigned } from "./upstream/graph.mjs";
 import { verify as events } from "./upstream/events.mjs";
 import { verifyAlignment } from "./upstream/alignment.mjs";
 import * as joystick from "./upstream/joystick.mjs";
+import * as globals from "./upstream/global-bindings.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import { verify as text } from "./upstream/text.mjs";
 import * as editing from "./upstream/editing.mjs";
@@ -104,3 +105,10 @@ test("official fixtures: path tangents, pointer positions and row count", () => 
 test("official fixtures: animated list path ranges, offsets and a single item", () => overrides.verifyPathDistance(load));
 
 test("official fixtures: nested cards rewrap after filtering", () => verifyWrappedCards(load));
+
+test("official fixtures: stateful child overrides track parent values", () => globals.verifyLocalValues(load));
+test("official fixtures: keyed callbacks trigger the nested model", () => globals.verifyKeyedTrigger(load));
+test("official fixtures: global trigger from a nested badge", () => globals.verifyGlobalSignal(load));
+test("official fixtures: global defaults and partial overrides", () => globals.verifyGlobalDefaults(load));
+test("official fixtures: relative paths for children, listeners and triggers", () => globals.verifyRelativePaths(load));
+test("official fixtures: global names across generated and model-backed rows", () => globals.verifyGlobalRows(load));
