@@ -627,25 +627,39 @@ fn read_child_spec(
     let ih = f.num(id, 664, -1.0)
     let w_val = if iw >= 0.0 { iw } else { child_w_default }
     let h_val = if ih >= 0.0 { ih } else { child_h_default }
-    let w_units = if obj.props.contains(665) {
-      f.num(id, 665, 1.0).to_int()
-    } else {
-      base_style.w_units
+    // Why: NestedArtboardLayout (452) defaults are fixed (scale=0) and point
+    // (unit=1) per NestedArtboardLayoutBase, unconditionally applied through
+    // StyleOverrider::updateWidthOverride/updateHeightOverride rather than
+    // inheriting the referenced artboard's style when omitted from the wire.
+    // Note upstream updateHeightOverride checks instanceWidthScaleType() == 2
+    // for the hug branch, leaving height overrides unset otherwise.
+    let inst_w_units = f.num(id, 665, 1.0).to_int()
+    let inst_h_units = f.num(id, 666, 1.0).to_int()
+    let inst_w_scale = f.num(id, 667, 0.0).to_int()
+    let inst_h_scale = f.num(id, 668, 0.0).to_int()
+    let (w_scale, w_units) = match inst_w_scale {
+      0 => (0, inst_w_units)
+      1 => (1, 3)
+      2 => (2, 3)
+      _ => (base_style.w_scale, base_style.w_units)
     }
-    let h_units = if obj.props.contains(666) {
-      f.num(id, 666, 1.0).to_int()
-    } else {
-      base_style.h_units
+    let (h_scale, h_units) = match inst_h_scale {
+      0 => (0, inst_h_units)
+      1 => (1, 3)
+      _ =>
+        if inst_w_scale == 2 {
+          (2, 3)
+        } else {
+          (base_style.h_scale, base_style.h_units)
+        }
     }
-    let w_scale = if obj.props.contains(667) {
-      f.num(id, 667, 0.0).to_int()
-    } else {
-      base_style.w_scale
+    let frac_w = match nested_by_id.get(id) {
+      Some(idx) => nested[idx].frame.num(0, 706, 1.0).max(0.0)
+      None => 1.0
     }
-    let h_scale = if obj.props.contains(668) {
-      f.num(id, 668, 0.0).to_int()
-    } else {
-      base_style.h_scale
+    let frac_h = match nested_by_id.get(id) {
+      Some(idx) => nested[idx].frame.num(0, 707, 1.0).max(0.0)
+      None => 1.0
     }
     let mar_start = resolve_unit(
       base_style.mar_l,
@@ -675,8 +689,8 @@ fn read_child_spec(
       h_units,
       w_scale,
       h_scale,
-      frac_w: 1.0,
-      frac_h: 1.0,
+      frac_w,
+      frac_h,
       mar_l,
       mar_r,
       mar_t,
@@ -1088,35 +1102,64 @@ fn resolve_child_base_size(
   )
   let mut w_opt = resolve_optional_unit(spec.w_val, wu, parent_inner_w)
   let mut h_opt = resolve_optional_unit(spec.h_val, hu, parent_inner_h)
-  if (w_opt is None || h_opt is None) && !spec.is_nested_layout {
-    let (hw, hh) = measure_container_hug(
-      f,
-      spec.id,
-      parent_inner_w,
-      parent_inner_h,
-      spec.is_ltr,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
-      depth + 1,
-      probing~,
-    )
-    if w_opt is None {
-      w_opt = Some(hw)
-    }
-    if h_opt is None {
-      h_opt = Some(hh)
+  if w_opt is None || h_opt is None {
+    if spec.is_nested_layout {
+      // Why: NestedArtboardLayout mounts the child artboard's root YGNode into
+      // the parent container. When an axis maps to YGUnitAuto (fill or hug),
+      // its content size comes from measuring the child artboard's own layout
+      // tree rather than its authored width/height.
+      if nested_by_id.get(spec.id) is Some(idx) {
+        let inst = nested[idx]
+        let child_collapsed = inst.frame.compute_collapsed()
+        let child_sol = empty_layout_solution()
+        let (hw, hh) = measure_container_hug(
+          inst.frame,
+          0,
+          w_opt.unwrap_or(parent_inner_w),
+          h_opt.unwrap_or(parent_inner_h),
+          spec.is_ltr,
+          inst.nested,
+          inst.nested_by_id,
+          child_collapsed,
+          inst.board.media,
+          child_sol,
+          depth + 1,
+          probing~,
+        )
+        if w_opt is None {
+          w_opt = Some(hw)
+        }
+        if h_opt is None {
+          h_opt = Some(hh)
+        }
+      }
+    } else {
+      let (hw, hh) = measure_container_hug(
+        f,
+        spec.id,
+        parent_inner_w,
+        parent_inner_h,
+        spec.is_ltr,
+        nested,
+        nested_by_id,
+        collapsed,
+        media,
+        sol,
+        depth + 1,
+        probing~,
+      )
+      if w_opt is None {
+        w_opt = Some(hw)
+      }
+      if h_opt is None {
+        h_opt = Some(hh)
+      }
     }
   }
-  // Why: A filling NestedArtboardLayout (452) maps its axis to YGUnitAuto;
-  // falling back to its authored child artboard width/height would leak that
-  // default size into a parent container's auto flex-basis measurement.
   let mut w = match w_opt {
     Some(v) => v
     None =>
-      if spec.is_nested_layout && spec.w_scale == 1 {
+      if spec.is_nested_layout && spec.w_scale != 0 {
         0.0
       } else {
         spec.w_val
@@ -1125,7 +1168,7 @@ fn resolve_child_base_size(
   let mut h = match h_opt {
     Some(v) => v
     None =>
-      if spec.is_nested_layout && spec.h_scale == 1 {
+      if spec.is_nested_layout && spec.h_scale != 0 {
         0.0
       } else {
         spec.h_val
@@ -1404,15 +1447,14 @@ fn solve_container_layout(
       None
     }
     // Why: LayoutComponent::applyBaseStyle keeps flexBasis=Auto (default 3) for
-    // fill items so containers with children start from their content basis,
-    // whereas LayoutParticipant::applyBaseStyle forces flexBasis=0pt.
+    // fill items (both 409 and hosted 452 artboards) so containers with
+    // children start from their content basis, whereas
+    // LayoutParticipant::applyBaseStyle forces flexBasis=0pt.
     let raw_main = match basis_opt {
       Some(b) => b.max(0.0)
       None =>
         if fill_main {
-          if spec.is_participant ||
-            spec.is_nested_layout ||
-            spec.style.flex_basis_units != 3 {
+          if spec.is_participant || spec.style.flex_basis_units != 3 {
             0.0
           } else if is_row {
             base_w
