@@ -45,6 +45,7 @@ import {
     row_focus: load("focus_traversal_test.riv"),
     row_click: load("component_list_row_click.riv"),
     listener_values: load("listener_input_values.riv"),
+    stick_flags: load("joystick_flag_test.riv"),
     two_bone_ik: load("two_bone_ik.riv"),
     solar_system: load("solar-system.riv"),
   };

@@ -94,6 +94,7 @@ priv struct NestedInstance {
   scrolls : Array[ScrollState]
   scroll_bars : Array[ScrollBarState]
   text_inputs : Map[Int32, TextInputState]
+  joystick_overrides : Map[Int32, (Double, Double)]
   mut vm_inst_id : Int32
   list_row_key : Int32
   applied_once : Set[Int32]
@@ -530,6 +531,7 @@ fn make_nested_instance(
     scrolls: build_scroll_states(target_board),
     scroll_bars: build_scroll_bar_states(target_board),
     text_inputs: build_text_input_states(frame),
+    joystick_overrides: Map([]),
     vm_inst_id,
     list_row_key,
     applied_once: Set([]),
@@ -922,6 +924,8 @@ fn apply_nested_simple(
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  store? : VmStore,
+  vm_context~ : Array[Int32] = [],
 ) -> Unit {
   if board.clips.get(simple.clip_index) is Some(clip) {
     let is_playing = parent_frame.num(spec.id, 201, 0.0) != 0.0
@@ -947,7 +951,14 @@ fn apply_nested_simple(
     }
     let at = advance_simple_state(simple, clip, delta)
     if mix > 0.0 {
-      frame.apply_clip(clip, at, mix)
+      frame.apply_clip(
+        clip,
+        at,
+        mix,
+        key_binds?=board.clip_key_binds.get(simple.clip_index),
+        store?,
+        vm_context~,
+      )
     }
   }
 }
@@ -959,6 +970,8 @@ fn apply_nested_remap(
   parent_frame : Frame,
   spec : NestedAnimSpec,
   clip_index : Int32,
+  store? : VmStore,
+  vm_context~ : Array[Int32] = [],
 ) -> Unit {
   if board.clips.get(clip_index) is Some(clip) {
     let remap_time = parent_frame.num(spec.id, 202, 0.0)
@@ -968,7 +981,14 @@ fn apply_nested_remap(
       let local_sec = global_to_local_seconds(clip, duration_sec * remap_time)
       let raw_frame = local_sec * clip.fps.to_double()
       let at = if clip.quantize { raw_frame.floor() } else { raw_frame }
-      frame.apply_clip(clip, at, mix)
+      frame.apply_clip(
+        clip,
+        at,
+        mix,
+        key_binds?=board.clip_key_binds.get(clip_index),
+        store?,
+        vm_context~,
+      )
     }
   }
 }
@@ -1123,6 +1143,31 @@ fn NestedInstance::settle(
     self.applied_once,
     self.bind_sync,
   )
+  if !self.board.joysticks.is_empty() {
+    apply_board_joysticks(
+      self.board,
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      self.lists,
+      self.lists_by_id,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+      refresh_remaps=true,
+    )
+    apply_board_bindings(
+      self.board,
+      self.frame,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+    )
+  }
   sync_text_inputs(self.frame, self.text_inputs)
   bubble_out
 }
@@ -1167,6 +1212,8 @@ fn NestedInstance::advance(
     join_source_path(parent_path, nested_path_label(self))
   }
   let local_pending : Array[EventRecord] = []
+  let seq_before_joysticks = store.seq
+  let mut axes_after_first : Array[(Double, Double)] = []
   let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
   if !quantized_skip {
     if local_dt > 0.0 {
@@ -1208,6 +1255,8 @@ fn NestedInstance::advance(
             queue,
             local_pending,
             bubble_out,
+            store~,
+            vm_context=child_ctx,
           )
         Remap(clip_index) =>
           apply_nested_remap(
@@ -1216,9 +1265,29 @@ fn NestedInstance::advance(
             parent_frame,
             anim.spec,
             clip_index,
+            store~,
+            vm_context=child_ctx,
           )
         Inactive => ()
       }
+    }
+    apply_board_joysticks(
+      self.board,
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      self.lists,
+      self.lists_by_id,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+      refresh_remaps=false,
+    )
+    if !self.board.joysticks.is_empty() {
+      axes_after_first = snapshot_joystick_axes(self.board, self.frame)
     }
     let own_collapsed = self.frame.compute_collapsed()
     for child in self.nested {
@@ -1305,6 +1374,37 @@ fn NestedInstance::advance(
     self.applied_once,
     self.bind_sync,
   )
+  if !self.board.joysticks.is_empty() &&
+    (
+      quantized_skip ||
+      store.seq != seq_before_joysticks ||
+      !self.board.joysticks_before_update ||
+      joystick_axes_changed(self.board, self.frame, axes_after_first)
+    ) {
+    apply_board_joysticks(
+      self.board,
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      self.lists,
+      self.lists_by_id,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+      refresh_remaps=true,
+    )
+    apply_board_bindings(
+      self.board,
+      self.frame,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+    )
+  }
   sync_text_inputs(self.frame, self.text_inputs)
   if settle {
     let settled = self.settle(
@@ -1320,6 +1420,7 @@ fn NestedInstance::advance(
 ///|
 fn NestedInstance::reset(self : NestedInstance) -> Unit {
   self.frame.pose.clear()
+  restore_joystick_overrides(self.frame, self.joystick_overrides)
   self.pointer_state.clear()
   for scroll in self.scrolls {
     scroll.clear_gesture(self.frame, 0.0)
@@ -1440,6 +1541,8 @@ fn NestedInstance::seek(
     self.cumulated_seconds = raw_sec
     quantized_skip = true
   }
+  let mut axes_after_first : Array[(Double, Double)] = []
+  let seq_before_joysticks = store.seq
   if !quantized_skip {
     let mut has_machine = false
     let empty_pending : Array[EventRecord] = []
@@ -1494,6 +1597,8 @@ fn NestedInstance::seek(
             None,
             empty_pending,
             empty_bubble,
+            store~,
+            vm_context=child_ctx,
           )
         Remap(clip_index) =>
           apply_nested_remap(
@@ -1502,9 +1607,29 @@ fn NestedInstance::seek(
             parent_frame,
             anim.spec,
             clip_index,
+            store~,
+            vm_context=child_ctx,
           )
         Inactive => ()
       }
+    }
+    apply_board_joysticks(
+      self.board,
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      self.lists,
+      self.lists_by_id,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+      refresh_remaps=false,
+    )
+    if !self.board.joysticks.is_empty() {
+      axes_after_first = snapshot_joystick_axes(self.board, self.frame)
     }
     let own_collapsed = self.frame.compute_collapsed()
     for child in self.nested {
@@ -1535,6 +1660,37 @@ fn NestedInstance::seek(
     self.applied_once,
     self.bind_sync,
   )
+  if !self.board.joysticks.is_empty() &&
+    (
+      quantized_skip ||
+      store.seq != seq_before_joysticks ||
+      !self.board.joysticks_before_update ||
+      joystick_axes_changed(self.board, self.frame, axes_after_first)
+    ) {
+    apply_board_joysticks(
+      self.board,
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      self.lists,
+      self.lists_by_id,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+      refresh_remaps=true,
+    )
+    apply_board_bindings(
+      self.board,
+      self.frame,
+      store,
+      child_ctx,
+      self.applied_once,
+      self.bind_sync,
+    )
+  }
   sync_text_inputs(self.frame, self.text_inputs)
   if settle {
     ignore(self.settle(parent_frame, "", store, parent_ctx, None))

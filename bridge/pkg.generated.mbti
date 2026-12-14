@@ -60,6 +60,8 @@ pub fn semantic_action(Handle, String, String) -> Bool
 
 pub fn semantic_nodes(Handle) -> String
 
+pub fn set_joystick(Handle, Int32, Double, Double, String) -> Bool
+
 pub fn set_nested_input(Handle, String, String, Double) -> String
 
 pub fn set_text_run(Handle, String, String, String) -> Bool

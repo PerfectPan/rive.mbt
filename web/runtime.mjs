@@ -28,6 +28,7 @@ import {
   selectRive,
   semanticActionRive,
   semanticNodesRive,
+  setJoystickRive,
   setNestedInputRive,
   setTextRunByIdRive,
   setTextRunRive,
@@ -241,6 +242,23 @@ export class Movie {
   setNestedInput(path, name, value) {
     const error = setNestedInputRive(this.#handle, path, name, value);
     if (error) throw Error(error);
+  }
+  setJoystick(id, x, y, path = "") {
+    if (!Number.isInteger(id) || id < 0 || id > 0x7fffffff) {
+      return false;
+    }
+    if (
+      typeof x !== "number" ||
+      !Number.isFinite(Math.fround(x)) ||
+      typeof y !== "number" ||
+      !Number.isFinite(Math.fround(y))
+    ) {
+      return false;
+    }
+    if (typeof path !== "string") {
+      return false;
+    }
+    return !!setJoystickRive(this.#handle, id, x, y, path);
   }
   fireNestedTrigger(path, name) {
     const error = fireNestedTriggerRive(this.#handle, path, name);

@@ -250,6 +250,7 @@ pub fn Player::scroll(Self, Double, Double, Double, Double) -> Bool
 pub fn Player::seek(Self, Double) -> Unit raise
 pub fn Player::semantic_action(Self, String, String) -> Bool
 pub fn Player::semantic_nodes(Self) -> Array[SemanticNode]
+pub fn Player::set_joystick(Self, Int32, Double, Double, path? : String) -> Bool
 pub fn Player::set_nested_input(Self, String, String, Double) -> Unit raise
 pub fn Player::set_text_run(Self, String, String, path? : Array[String]) -> Bool
 pub fn Player::set_text_run_by_id(Self, Int32, String) -> Bool

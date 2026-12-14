@@ -8,6 +8,8 @@ import {
 // Values
 pub fn animations(RivFile) -> Array[Clip]
 
+pub fn animations_with_key_sources(RivFile) -> (Array[Clip], Array[Array[Array[Int32]]])
+
 pub fn callbacks(RivFile) -> Array[CallbackTrack]
 
 pub fn decode(Bytes) -> RivFile raise DecodeError
@@ -19,6 +21,8 @@ pub fn parse_interpolator(RivObject) -> Interpolator?
 pub fn property_name(Int32) -> String
 
 pub fn sample(Track, Double) -> RivValue?
+
+pub fn sample_with(Track, Double, (Int32, RivValue) -> RivValue) -> RivValue?
 
 pub fn type_name(Int32) -> String
 

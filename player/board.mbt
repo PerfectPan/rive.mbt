@@ -63,6 +63,7 @@ pub struct BoardInfo {
 priv struct Board {
   frame : Frame
   clips : Array[@rive.Clip]
+  clip_key_binds : Array[ClipKeyBinds]
   callbacks : Array[Array[@rive.CallbackTrack]]
   machines : Array[Machine]
   nested : Array[NestedSpec]
@@ -73,6 +74,8 @@ priv struct Board {
   bindings : Array[ComponentBindSpec]
   scrolls : Array[ScrollSpec]
   scroll_bars : Array[ScrollBarSpec]
+  joysticks : Array[JoystickSpec]
+  joysticks_before_update : Bool
   view_model_id : Int32
   info : BoardInfo
 }
@@ -190,6 +193,7 @@ fn validate_trim_mode(obj : @rive.RivObject) -> Unit raise {
 fn board_from(
   records : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
+  clip_key_binds~ : Array[ClipKeyBinds] = [],
   callbacks~ : Array[Array[@rive.CallbackTrack]] = [],
   assets~ : Array[FileAsset] = [],
   vm_catalog~ : VmCatalog = empty_vm_catalog(),
@@ -335,6 +339,7 @@ fn board_from(
         | 138
         | 144
         | 147
+        | 148
         | 163
         | 164
         | 165
@@ -442,6 +447,20 @@ fn board_from(
   let constraints = build_constraints(objects, children, warnings)
   let scrolls = extract_scroll(objects, children, physics, warnings)
   let scroll_bars = extract_scroll_bars(objects, scrolls, warnings)
+  for kb in clip_key_binds {
+    if kb.has_unsupported {
+      warnings.insert("DataBind")
+    }
+    for conv_id in kb.converter_ids {
+      match vm_catalog.converters.get(conv_id) {
+        Some(c) if is_supported_converter_kind(c.kind) => ()
+        _ => warnings.insert("DataConverter")
+      }
+    }
+  }
+  let (joysticks, joysticks_before_update) = extract_joysticks(
+    objects, clips, warnings,
+  )
   let frame : Frame = {
     objects,
     children,
@@ -559,6 +578,7 @@ fn board_from(
   {
     frame,
     clips,
+    clip_key_binds,
     callbacks,
     machines,
     nested,
@@ -570,6 +590,8 @@ fn board_from(
     order,
     scrolls,
     scroll_bars,
+    joysticks,
+    joysticks_before_update,
     info,
   }
 }
@@ -629,11 +651,21 @@ pub fn load(data : Bytes) -> Movie raise {
   let all : Array[Array[@rive.Clip]] = Array::makei(groups.length(), fn(_) {
     []
   })
-  for c in @rive.animations(source) {
+  let all_key_binds : Array[Array[ClipKeyBinds]] = Array::makei(
+    groups.length(),
+    fn(_) { [] },
+  )
+  let (decoded_clips, decoded_key_sources) = @rive.animations_with_key_sources(
+    source,
+  )
+  for i, c in decoded_clips {
     guard all.get(c.artboard) is Some(clips) else {
       fail("invalid artboard reference")
     }
     clips.push(c)
+    all_key_binds[c.artboard].push(
+      extract_clip_key_binds(source.objects, decoded_key_sources[i]),
+    )
   }
   let all_callbacks : Array[Array[Array[@rive.CallbackTrack]]] = Array::makei(
     groups.length(),
@@ -651,6 +683,7 @@ pub fn load(data : Bytes) -> Movie raise {
     let b = board_from(
       records,
       all[i],
+      clip_key_binds=all_key_binds[i],
       assets~,
       vm_catalog~,
       callbacks=all_callbacks[i],

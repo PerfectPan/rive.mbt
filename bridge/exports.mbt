@@ -640,6 +640,23 @@ pub fn text_input(h : Handle, text : String) -> Bool {
 }
 
 ///|
+/// Set the `(x, y)` axis coordinates of a `Joystick` (148) component identified
+/// by its artboard slot ID, optionally addressing a nested artboard by
+/// slash-separated component names. Invalid IDs, paths, or non-finite values
+/// return `false` without mutating other nodes.
+#export_name("setJoystickRive")
+pub fn set_joystick(
+  h : Handle,
+  id : Int32,
+  x : Double,
+  y : Double,
+  path : String,
+) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.set_joystick(id, x, y, path~)
+}
+
+///|
 /// Submit a little-endian v2 gamepad batch buffer. Validates the entire batch
 /// before mutating tracked devices or dispatching listeners; returns `false`
 /// with no state changes on malformed, out-of-range, or unknown-device input.

@@ -231,3 +231,27 @@ test "a replacement at the same index cannot receive the previous press" {
   guard p.vm_get("rows/0/clicked") is Some(after) else { fail("missing row") }
   assert_true(after.boolean)
 }
+
+///|
+test "a caller can trace a sampled axis to the file and override its key values" {
+  let bytes = @hex.decode(stick_flags)
+  let file = @rive.decode(bytes)
+  let (clips, records) = @rive.animations_with_key_sources(file)
+  let track = clips[4].tracks[0]
+  assert_eq(track.target, 1)
+  assert_eq(track.property, 13)
+  let source = records[4][0]
+  assert_eq(source.length(), 2)
+  let original = file.objects[source[0]].get(70)
+  assert_eq(original, Some(@rive.Float32(300.0)))
+  let val = @rive.sample_with(track, 30.0, fn(i, fallback) {
+    if i == 0 { @rive.Float32(200.0) } else { fallback }
+  })
+  assert_eq(val, Some(@rive.Float32(300.0)))
+  assert_eq(@rive.sample(track, 30.0), Some(@rive.Float32(350.0)))
+  let p = @player.load(bytes).play()
+  assert_true(p.set_joystick(10, 1.0, 0.0))
+  assert_eq(p.component_value("invert_x_rect", 13), original)
+  assert_false(p.set_joystick(10, -1.0, 0.0, path="missing"))
+  assert_eq(p.component_value("invert_x_rect", 13), original)
+}

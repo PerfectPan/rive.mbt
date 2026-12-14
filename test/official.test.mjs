@@ -4,6 +4,7 @@ import { verify as runtime } from "./upstream/runtime.mjs";
 import { verify as graph, verifyUnassigned } from "./upstream/graph.mjs";
 import { verify as events } from "./upstream/events.mjs";
 import { verifyAlignment } from "./upstream/alignment.mjs";
+import * as joystick from "./upstream/joystick.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import { verify as text } from "./upstream/text.mjs";
 import * as editing from "./upstream/editing.mjs";
@@ -85,3 +86,7 @@ test("official fixtures: mapped row artboards, direction and recursion", () => r
 test("official fixtures: list focus survives swaps and keys reach the right row", () => rows.verifyRowFocus(load));
 test("official fixtures: list labels and semantic keys follow their rows", () => rows.verifyRowSemantics(load));
 test("official fixtures: list pixels and row machine transitions", () => rows.verifyRowPixels(load));
+
+test("official fixtures: joystick axes, inversion and nested timeline remapping", () => joystick.verifyAxes(load));
+test("official fixtures: bound joystick values and rendered positions", () => joystick.verifyBoundAxes(load));
+test("official fixtures: keyframe bindings in timelines and state machines", () => joystick.verifyBoundFrames(load));

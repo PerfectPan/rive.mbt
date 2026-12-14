@@ -262,13 +262,15 @@ fn parse_keyframe_value(obj : RivObject) -> RivValue? {
 ///|
 priv struct IndexedKey {
   key : Key
+  source : Int32
   index : Int32
 }
 
 ///|
 /// Stable O(n log n) sort by keyframe number with an O(n) fast path when
-/// keyframes are already ordered (the common `.riv` export case).
-fn sort_keys_by_frame(keys : Array[Key]) -> Unit {
+/// keyframes are already ordered (the common `.riv` export case). When
+/// `sources` is provided, its entries permute identically to `keys`.
+fn sort_keys_by_frame(keys : Array[Key], sources? : Array[Int32]) -> Unit {
   let n = keys.length()
   if n <= 1 {
     return
@@ -285,6 +287,10 @@ fn sort_keys_by_frame(keys : Array[Key]) -> Unit {
   }
   let indexed : Array[IndexedKey] = Array::makei(n, i => {
     key: keys[i],
+    source: match sources {
+      Some(s) => s[i]
+      None => -1
+    },
     index: i,
   })
   indexed.sort_by((a, b) => {
@@ -297,6 +303,9 @@ fn sort_keys_by_frame(keys : Array[Key]) -> Unit {
   })
   for i = 0; i < n; i = i + 1 {
     keys[i] = indexed[i].key
+    if sources is Some(s) {
+      s[i] = indexed[i].source
+    }
   }
 }
 
@@ -333,23 +342,24 @@ fn read_track_key(
 }
 
 ///|
-/// Extract all linear animation clips across all artboards in a decoded file.
-///
-/// Tracks are reconstructed from the official `.riv` stream hierarchy:
-/// `Artboard` -> `LinearAnimation` -> `KeyedObject` -> `KeyedProperty` -> `KeyFrame*`.
-/// Interpolators are resolved by artboard component slot index.
-pub fn animations(file : RivFile) -> Array[Clip] {
+fn extract_animations(
+  file : RivFile,
+  collect_sources : Bool,
+) -> (Array[Clip], Array[Array[Array[Int32]]]) {
   let clips : Array[Clip] = []
+  let clip_sources : Array[Array[Array[Int32]]] = []
   let mut artboard_index = -1
   let mut in_artboard_components = false
   let mut artboard_slot = 0
   let mut artboard_interpolators : Map[Int32, Interpolator?] = Map([])
   let mut current_clip : Clip? = None
+  let mut current_clip_sources : Array[Array[Int32]]? = None
   let mut current_target : Int32? = None
   let mut current_track : Track? = None
+  let mut current_track_sources : Array[Int32]? = None
   let mut current_object_track_start = 0
 
-  for obj in file.objects {
+  for obj_index, obj in file.objects {
     match obj.kind {
       TYPE_ARTBOARD => {
         artboard_index += 1
@@ -358,13 +368,16 @@ pub fn animations(file : RivFile) -> Array[Clip] {
         artboard_slot = 1
         artboard_interpolators = Map([])
         current_clip = None
+        current_clip_sources = None
         current_target = None
         current_track = None
+        current_track_sources = None
       }
       TYPE_LINEAR_ANIMATION => {
         in_artboard_components = false
         current_target = None
         current_track = None
+        current_track_sources = None
         if artboard_index >= 0 {
           let duration = prop_int(obj, PROP_LINEAR_DURATION, 60)
           let area = prop_bool(obj, 62, false)
@@ -384,19 +397,30 @@ pub fn animations(file : RivFile) -> Array[Clip] {
           }
           clips.push(clip)
           current_clip = Some(clip)
+          if collect_sources {
+            let cs : Array[Array[Int32]] = []
+            clip_sources.push(cs)
+            current_clip_sources = Some(cs)
+          } else {
+            current_clip_sources = None
+          }
         } else {
           current_clip = None
+          current_clip_sources = None
         }
       }
       TYPE_STATE_MACHINE => {
         in_artboard_components = false
         current_clip = None
+        current_clip_sources = None
         current_target = None
         current_track = None
+        current_track_sources = None
       }
       TYPE_KEYED_OBJECT => {
         in_artboard_components = false
         current_track = None
+        current_track_sources = None
         match current_clip {
           Some(clip) => {
             current_target = Some(prop_int(obj, PROP_KEYED_OBJECT_ID, 0))
@@ -413,8 +437,18 @@ pub fn animations(file : RivFile) -> Array[Clip] {
             let track : Track = { target, property: prop, keys: [], }
             clip.tracks.push(track)
             current_track = Some(track)
+            if current_clip_sources is Some(cs) {
+              let ts : Array[Int32] = []
+              cs.push(ts)
+              current_track_sources = Some(ts)
+            } else {
+              current_track_sources = None
+            }
           }
-          _ => current_track = None
+          _ => {
+            current_track = None
+            current_track_sources = None
+          }
         }
       }
       _ =>
@@ -422,12 +456,21 @@ pub fn animations(file : RivFile) -> Array[Clip] {
           Some(value) =>
             if current_track is Some(track) && current_clip is Some(clip) {
               match read_track_key(obj, value, artboard_interpolators) {
-                Some(key) => track.keys.push(key)
+                Some(key) => {
+                  track.keys.push(key)
+                  if current_track_sources is Some(ts) {
+                    ts.push(obj_index)
+                  }
+                }
                 None => {
                   // A broken reference invalidates this KeyedObject, including
                   // any preceding properties, until the next target begins.
                   clip.tracks.truncate(current_object_track_start)
+                  if current_clip_sources is Some(cs) {
+                    cs.truncate(current_object_track_start)
+                  }
                   current_track = None
+                  current_track_sources = None
                   current_target = None
                 }
               }
@@ -453,12 +496,39 @@ pub fn animations(file : RivFile) -> Array[Clip] {
     }
   }
 
-  for clip in clips {
-    for track in clip.tracks {
-      sort_keys_by_frame(track.keys)
+  for ci, clip in clips {
+    for ti, track in clip.tracks {
+      if collect_sources {
+        sort_keys_by_frame(track.keys, sources=clip_sources[ci][ti])
+      } else {
+        sort_keys_by_frame(track.keys)
+      }
     }
   }
+  (clips, clip_sources)
+}
+
+///|
+/// Extract all linear animation clips across all artboards in a decoded file.
+///
+/// Tracks are reconstructed from the official `.riv` stream hierarchy:
+/// `Artboard` -> `LinearAnimation` -> `KeyedObject` -> `KeyedProperty` -> `KeyFrame*`.
+/// Interpolators are resolved by artboard component slot index.
+pub fn animations(file : RivFile) -> Array[Clip] {
+  let (clips, _) = extract_animations(file, false)
   clips
+}
+
+///|
+/// Extract all linear animation clips together with the source `RivFile.objects`
+/// index of each surviving keyframe. Every index in `sources[c][t][k]` aligns
+/// with `clips[c].tracks[t].keys[k]` after invalid-object truncation and stable
+/// frame sorting so callers can associate trailing metadata (such as data binds)
+/// with the exact keyframe record without re-parsing the object stream.
+pub fn animations_with_key_sources(
+  file : RivFile,
+) -> (Array[Clip], Array[Array[Array[Int32]]]) {
+  extract_animations(file, true)
 }
 
 ///|
@@ -816,21 +886,26 @@ fn eval_factor_segment(from : Key, f : Double) -> Double {
 }
 
 ///|
-/// Sample a track at `frame` (in frames, may be fractional).
+/// Sample a track at `frame` while resolving each touched keyframe's value via
+/// `resolve(key_index, authored_value)` without copying the track.
 ///
 /// Expects `track.keys` sorted by ascending `frame` (guaranteed for tracks
-/// returned by `animations`). Returns `None` if `track.keys` is empty or
-/// `frame` is NaN. Clamps before the first keyframe and after the last keyframe.
-pub fn sample(track : Track, frame : Double) -> RivValue? {
+/// returned by `animations` and `animations_with_key_sources`). Returns `None`
+/// if `track.keys` is empty or `frame` is NaN.
+pub fn sample_with(
+  track : Track,
+  frame : Double,
+  resolve : (Int32, RivValue) -> RivValue,
+) -> RivValue? {
   let n = track.keys.length()
   if n == 0 || frame.is_nan() {
     return None
   }
   if frame <= track.keys[0].frame.to_double() {
-    return Some(track.keys[0].value)
+    return Some(resolve(0, track.keys[0].value))
   }
   if frame >= track.keys[n - 1].frame.to_double() {
-    return Some(track.keys[n - 1].value)
+    return Some(resolve(n - 1, track.keys[n - 1].value))
   }
 
   // Binary search for the first keyframe with key.frame >= frame.
@@ -846,21 +921,33 @@ pub fn sample(track : Track, frame : Double) -> RivValue? {
   }
   let to = track.keys[lo]
   if frame == to.frame.to_double() || lo == 0 {
-    return Some(to.value)
+    return Some(resolve(lo, to.value))
   }
   let from = track.keys[lo - 1]
+  let from_val = resolve(lo - 1, from.value)
   if from.interpolation == Hold || to.frame <= from.frame {
-    return Some(from.value)
+    return Some(from_val)
   }
+  let to_val = resolve(lo, to.value)
 
   let f = (frame - from.frame.to_double()) / (to.frame - from.frame).to_double()
-  match (from.value, to.value) {
+  match (from_val, to_val) {
     (Float32(v0), Float32(v1)) =>
       Some(Float32(eval_float_segment(from, v0, v1, f)))
     (Color(c0), Color(c1)) => {
       let t = eval_factor_segment(from, f)
       Some(Color(color_lerp(c0, c1, t)))
     }
-    _ => Some(from.value)
+    _ => Some(from_val)
   }
+}
+
+///|
+/// Sample a track at `frame` (in frames, may be fractional).
+///
+/// Expects `track.keys` sorted by ascending `frame` (guaranteed for tracks
+/// returned by `animations`). Returns `None` if `track.keys` is empty or
+/// `frame` is NaN. Clamps before the first keyframe and after the last keyframe.
+pub fn sample(track : Track, frame : Double) -> RivValue? {
+  sample_with(track, frame, fn(_, value) { value })
 }

@@ -47,6 +47,7 @@ pub struct Player {
   priv scroll_bars : Array[ScrollBarState]
   priv text_inputs : Map[Int32, TextInputState]
   priv mut scroll_clock : Double
+  priv joystick_overrides : Map[Int32, (Double, Double)]
   priv mut vm_store : VmStore
   priv mut vm_root : Int32
   priv applied_once : Set[Int32]
@@ -143,6 +144,7 @@ pub fn Movie::play(
     scroll_bars: build_scroll_bar_states(b),
     text_inputs: build_text_input_states(frame),
     scroll_clock: 0.0,
+    joystick_overrides: Map([]),
     vm_store,
     vm_root,
     applied_once: Set([]),
@@ -286,6 +288,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   }
   restore_text_inputs_pose(self.frame, self.text_inputs)
   self.focus.pending_reveals.clear()
+  restore_joystick_overrides(self.frame, self.joystick_overrides)
   for s in self.scrolls {
     s.clear_gesture(self.frame, self.scroll_clock)
   }
@@ -410,12 +413,16 @@ fn Frame::apply_clip(
   c : @rive.Clip,
   at : Double,
   weight : Double,
+  key_binds? : ClipKeyBinds,
+  store? : VmStore,
+  vm_context~ : Array[Int32] = [],
 ) -> Unit {
   if weight == 0.0 {
     return
   }
-  for track in c.tracks {
-    if @rive.sample(track, at) is Some(value) {
+  for i, track in c.tracks {
+    if sample_track_bound(track, i, at, key_binds, store, vm_context)
+      is Some(value) {
       let k = (track.target, track.property)
       f.pose[k] = if weight != 1.0 {
         crossfade(f.value(track.target, track.property), value, weight)
@@ -538,9 +545,37 @@ fn Player::evaluate(
       self.clock += dt
     }
     let t = frame_time(self.clock, c, self.scrubbing, 1)
-    self.frame.apply_clip(c, t, 1)
+    self.frame.apply_clip(
+      c,
+      t,
+      1,
+      key_binds?=self.board.clip_key_binds.get(self.clip),
+      store=self.vm_store,
+      vm_context=ctx,
+    )
     self.active_clips.push(self.clip)
     self.active_frames.push(t)
+  }
+  let seq_before_joysticks = self.vm_store.seq
+  apply_board_joysticks(
+    self.board,
+    self.frame,
+    self.nested,
+    self.nested_by_id,
+    self.scrolls,
+    self.scroll_bars,
+    self.lists,
+    self.lists_by_id,
+    self.vm_store,
+    ctx,
+    self.applied_once,
+    self.bind_sync,
+    refresh_remaps=false,
+  )
+  let axes_after_first = if self.board.joysticks.is_empty() {
+    []
+  } else {
+    snapshot_joystick_axes(self.board, self.frame)
   }
   if tick is Some(dt) {
     if !self.scrubbing && dt > 0.0 && dt.is_finite() {
@@ -876,6 +911,37 @@ fn Player::evaluate(
     self.applied_once,
     self.bind_sync,
   )
+  if !self.board.joysticks.is_empty() &&
+    (
+      events_mutated ||
+      self.vm_store.seq != seq_before_joysticks ||
+      !self.board.joysticks_before_update ||
+      joystick_axes_changed(self.board, self.frame, axes_after_first)
+    ) {
+    apply_board_joysticks(
+      self.board,
+      self.frame,
+      self.nested,
+      self.nested_by_id,
+      self.scrolls,
+      self.scroll_bars,
+      self.lists,
+      self.lists_by_id,
+      self.vm_store,
+      ctx,
+      self.applied_once,
+      self.bind_sync,
+      refresh_remaps=tick is Some(_),
+    )
+    apply_board_bindings(
+      self.board,
+      self.frame,
+      self.vm_store,
+      ctx,
+      self.applied_once,
+      self.bind_sync,
+    )
+  }
   sync_text_inputs(self.frame, self.text_inputs)
   ignore(self.sync_lists())
   self.sync_focus_state()

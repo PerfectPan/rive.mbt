@@ -11,6 +11,7 @@ ownership, step order and failure boundaries.
 | Symptom | Start here | Guard against |
 | --- | --- | --- |
 | A file fails to decode or a track samples incorrectly | [decoder](decoder.mbt), [animation](animation.mbt) | Mixing record offsets, component slots and file-level IDs |
+| An animated value uses the wrong model or lags by one frame | [keyframe bindings](player/keyframe_bind.mbt), [joystick sampling](player/joystick.mbt), [nested remaps](player/nested.mbt) | Reconstructing the key order after parsing or writing resolved values into a shared track |
 | A board loads but selection, timing, events or binding are wrong | [import](player/board.mbt), [playback](player/playback.mbt), [nested instances](player/nested.mbt) | Shared clocks or mutable state leaking between players |
 | Reordering rows moves focus or hover to a replacement | [model list](player/viewmodel_list.mbt), [row mapping](player/component_list.mbt), [instance reuse](player/component_list_sync.mbt) | Using a list index or a shared model instance as the identity of a row |
 | A shape moves but its hit area does not | [layout](player/layout.mbt), [constraints](player/constraints.mbt), [pointer dispatch](player/events.mbt) | Fixing only the Canvas output while the MoonBit geometry stays wrong |
