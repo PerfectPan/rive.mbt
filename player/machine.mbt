@@ -818,13 +818,29 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         None => m.unsupported_listener = true
       }
     }
-    115 | 117 | 118 | 168 | 487 | 652 | 672 | 1037 => {
+    115 | 117 | 118 | 126 | 168 | 487 | 652 | 672 | 1037 => {
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       let flags = int_field(obj, 980, 0)
       let parent_kind = (flags >> 1) & 3
       let occurs = flags & 1
-      let action : ListenerActionSpec = if kind == 168 {
+      let action : ListenerActionSpec = if kind == 126 {
+        {
+          kind: 126,
+          occurs,
+          input: -1,
+          nested_input: -1,
+          value: 0.0,
+          event_id: -1,
+          bindable: None,
+          input_value: 0U,
+          input_value_index: 0U,
+          focus_target: -1,
+          traversal_kind: 0,
+          align_target: int_field(obj, 240, -1),
+          preserve_offset: number(obj.props.get(541), 0.0) != 0.0,
+        }
+      } else if kind == 168 {
         {
           kind: 168,
           occurs,
@@ -837,6 +853,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           input_value_index: 0U,
           focus_target: -1,
           traversal_kind: 0,
+          align_target: -1,
+          preserve_offset: false,
         }
       } else if kind == 487 {
         let b = m.cur_bindable
@@ -869,6 +887,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           input_value_index,
           focus_target: -1,
           traversal_kind: 0,
+          align_target: -1,
+          preserve_offset: false,
         }
       } else if kind == 652 {
         {
@@ -883,6 +903,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           input_value_index: 0U,
           focus_target: int_field(obj, 952, -1),
           traversal_kind: 0,
+          align_target: -1,
+          preserve_offset: false,
         }
       } else if kind == 672 {
         {
@@ -897,6 +919,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           input_value_index: 0U,
           focus_target: -1,
           traversal_kind: int_field(obj, 1011, 0),
+          align_target: -1,
+          preserve_offset: false,
         }
       } else if kind == 1037 {
         {
@@ -911,6 +935,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           input_value_index: 0U,
           focus_target: -1,
           traversal_kind: 0,
+          align_target: -1,
+          preserve_offset: false,
         }
       } else {
         let input = int_field(obj, 227, -1)
@@ -932,6 +958,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           input_value_index: 0U,
           focus_target: -1,
           traversal_kind: 0,
+          align_target: -1,
+          preserve_offset: false,
         }
       }
       if parent_kind == 1 {
@@ -947,7 +975,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         match m.cur_listener {
           Some(def) =>
-            if kind == 168 ||
+            if kind == 126 ||
+              kind == 168 ||
               kind == 487 ||
               kind == 652 ||
               kind == 672 ||
@@ -980,7 +1009,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
       }
     }
-    126 | 646 => {
+    646 => {
       m.cur_semantic_trigger = None
       m.unsupported_listener = true
     }

@@ -109,6 +109,8 @@ priv struct ListenerActionSpec {
   input_value_index : UInt32
   focus_target : Int32
   traversal_kind : Int32
+  align_target : Int32
+  preserve_offset : Bool
 }
 
 ///|
@@ -181,19 +183,19 @@ fn ClipClock::reset(self : ClipClock) -> Unit {
 priv struct PointerState {
   hovered : Set[Int32]
   pressed : Map[Int32, Set[Int32]]
-  mut last_pos : Point?
+  target_prev_pos : Map[Int32, Point]
 }
 
 ///|
 fn PointerState::new() -> PointerState {
-  { hovered: Set([]), pressed: Map([]), last_pos: None, }
+  { hovered: Set([]), pressed: Map([]), target_prev_pos: Map([]), }
 }
 
 ///|
 fn PointerState::clear(self : PointerState) -> Unit {
   self.hovered.clear()
   self.pressed.clear()
-  self.last_pos = None
+  self.target_prev_pos.clear()
 }
 
 ///|
@@ -426,8 +428,26 @@ fn execute_listener_action(
   bubble_out : Array[EventRecord],
   invocation~ : ListenerInvocation = InvNone,
   input_source~ : InputSource = SrcNone,
+  world_overrides? : Map[Int32, Matrix],
 ) -> Bool {
   match action.kind {
+    126 => {
+      let source = match input_source {
+        SrcNone =>
+          match pointer_pos {
+            Some(p) => SrcPointer(p, p)
+            None => SrcNone
+          }
+        s => s
+      }
+      apply_listener_align_target(
+        frame,
+        action.align_target,
+        action.preserve_offset,
+        source,
+        world_overrides,
+      )
+    }
     168 => {
       emit_event_id(
         board,
@@ -1567,6 +1587,7 @@ fn fire_pointer_listeners(
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
   prev_pos? : Point,
+  world_overrides? : Map[Int32, Matrix],
 ) -> Bool {
   let input_source = match pointer_pos {
     Some(p) =>
@@ -1596,6 +1617,7 @@ fn fire_pointer_listeners(
             local_pending,
             bubble_out,
             input_source~,
+            world_overrides?,
           ) {
           fired = true
         }
@@ -1870,12 +1892,19 @@ fn dispatch_pointer_artboard(
   }
 
   // Check artboard bounds for target 0 listeners and nested bounds hits.
-  let bg_p = bg_transform.invert_or_identity().apply(world_pt)
+  let bg_p_opt = match invert_matrix(bg_transform) {
+    Some(inv) => Some(inv.apply(world_pt))
+    None => None
+  }
   if action_kind != 1 &&
     w > 0.0 &&
     h > 0.0 &&
     point_in_masks(world_pt, effective_masks) {
-    if bg_p.x >= 0.0 && bg_p.x <= w && bg_p.y >= 0.0 && bg_p.y <= h {
+    if bg_p_opt is Some(bg_p) &&
+      bg_p.x >= 0.0 &&
+      bg_p.x <= w &&
+      bg_p.y >= 0.0 &&
+      bg_p.y <= h {
       any_hit = true
       if listener_targets.contains(0) {
         hit_targets.insert(0)
@@ -1883,16 +1912,38 @@ fn dispatch_pointer_artboard(
     }
   }
 
-  let prev_pos = match pointer_state.last_pos {
-    Some(p) => p
-    None => bg_p
+  let content_p_opt = match invert_matrix(content_transform) {
+    Some(inv) => Some(inv.apply(world_pt))
+    None => None
   }
-  if machine is Some(m) {
+  if machine is Some(m) && content_p_opt is Some(content_p) {
+    // Why: track the last point seen while each target was hit (across move,
+    // down, and up). A missing entry means first entry or re-entry after a
+    // miss/exit, so previousPosition resets to content_p matching
+    // ListenerGroup::processEvent without altering hover enter/exit dispatch.
+    let target_prev = fn(target_id : Int32) -> Point {
+      match pointer_state.target_prev_pos.get(target_id) {
+        Some(p) => p
+        None => content_p
+      }
+    }
+    let prune_unhit_prev = fn() -> Unit {
+      let stale : Array[Int32] = []
+      for id, _ in pointer_state.target_prev_pos {
+        if !hit_targets.contains(id) {
+          stale.push(id)
+        }
+      }
+      for id in stale {
+        pointer_state.target_prev_pos.remove(id)
+      }
+    }
     match action_kind {
       // pointerMove (4): fire exit for left targets, enter for new targets, move for current.
       4 => {
         for prev in pointer_state.hovered {
           if !hit_targets.contains(prev) {
+            let prev_pos = target_prev(prev)
             if fire_pointer_listeners(
                 board,
                 frame,
@@ -1905,18 +1956,22 @@ fn dispatch_pointer_artboard(
                 button,
                 store,
                 vm_context,
-                Some(bg_p),
+                Some(content_p),
                 queue,
                 local_pending,
                 bubble_out,
                 prev_pos~,
+                world_overrides=overrides,
               ) {
               any_fired = true
             }
           }
         }
+        prune_unhit_prev()
         for cur in hit_targets {
-          if !pointer_state.hovered.contains(cur) {
+          let is_enter = !pointer_state.hovered.contains(cur)
+          let prev_pos = target_prev(cur)
+          if is_enter {
             if fire_pointer_listeners(
                 board,
                 frame,
@@ -1929,11 +1984,12 @@ fn dispatch_pointer_artboard(
                 button,
                 store,
                 vm_context,
-                Some(bg_p),
+                Some(content_p),
                 queue,
                 local_pending,
                 bubble_out,
                 prev_pos~,
+                world_overrides=overrides,
               ) {
               any_fired = true
             }
@@ -1950,14 +2006,16 @@ fn dispatch_pointer_artboard(
               button,
               store,
               vm_context,
-              Some(bg_p),
+              Some(content_p),
               queue,
               local_pending,
               bubble_out,
               prev_pos~,
+              world_overrides=overrides,
             ) {
             any_fired = true
           }
+          pointer_state.target_prev_pos[cur] = content_p
         }
         pointer_state.hovered.clear()
         for cur in hit_targets {
@@ -1967,6 +2025,7 @@ fn dispatch_pointer_artboard(
       // pointerExit (1): exit all currently hovered targets.
       1 => {
         for prev in pointer_state.hovered {
+          let prev_pos = target_prev(prev)
           if fire_pointer_listeners(
               board,
               frame,
@@ -1979,22 +2038,26 @@ fn dispatch_pointer_artboard(
               button,
               store,
               vm_context,
-              Some(bg_p),
+              Some(content_p),
               queue,
               local_pending,
               bubble_out,
               prev_pos~,
+              world_overrides=overrides,
             ) {
             any_fired = true
           }
         }
         pointer_state.hovered.clear()
+        pointer_state.target_prev_pos.clear()
       }
       // pointerDown (2): fire down on hit targets and remember pressed targets for click.
       2 => {
+        prune_unhit_prev()
         let pressed_set : Set[Int32] = Set([])
         for cur in hit_targets {
           pressed_set.insert(cur)
+          let prev_pos = target_prev(cur)
           if fire_pointer_listeners(
               board,
               frame,
@@ -2007,22 +2070,26 @@ fn dispatch_pointer_artboard(
               button,
               store,
               vm_context,
-              Some(bg_p),
+              Some(content_p),
               queue,
               local_pending,
               bubble_out,
               prev_pos~,
+              world_overrides=overrides,
             ) {
             any_fired = true
           }
+          pointer_state.target_prev_pos[cur] = content_p
         }
         pointer_state.pressed[button] = pressed_set
       }
       // pointerUp (3): fire up on hit targets and click on targets that were also pressed.
       3 => {
+        prune_unhit_prev()
         let was_pressed = pointer_state.pressed.get(button)
         pointer_state.pressed.remove(button)
         for cur in hit_targets {
+          let prev_pos = target_prev(cur)
           if fire_pointer_listeners(
               board,
               frame,
@@ -2035,11 +2102,12 @@ fn dispatch_pointer_artboard(
               button,
               store,
               vm_context,
-              Some(bg_p),
+              Some(content_p),
               queue,
               local_pending,
               bubble_out,
               prev_pos~,
+              world_overrides=overrides,
             ) {
             any_fired = true
           }
@@ -2056,15 +2124,17 @@ fn dispatch_pointer_artboard(
                 button,
                 store,
                 vm_context,
-                Some(bg_p),
+                Some(content_p),
                 queue,
                 local_pending,
                 bubble_out,
                 prev_pos~,
+                world_overrides=overrides,
               ) {
               any_fired = true
             }
           }
+          pointer_state.target_prev_pos[cur] = content_p
         }
       }
       _ => ()
@@ -2076,7 +2146,6 @@ fn dispatch_pointer_artboard(
       any_fired = true
     }
   }
-  pointer_state.last_pos = Some(bg_p)
   (any_hit, any_fired, bubble_out)
 }
 

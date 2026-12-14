@@ -3,6 +3,7 @@ import { load } from "./upstream/snapshot.mjs";
 import { verify as runtime } from "./upstream/runtime.mjs";
 import { verify as graph, verifyUnassigned } from "./upstream/graph.mjs";
 import { verify as events } from "./upstream/events.mjs";
+import { verifyAlignment } from "./upstream/alignment.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import { verify as text } from "./upstream/text.mjs";
 import * as editing from "./upstream/editing.mjs";
@@ -71,3 +72,5 @@ test("official fixtures: caret, selection, masking and binding updates", () => e
 test("official fixtures: text capture and unclaimed listener writes", () => editing.verifyTextRouting(load));
 test("official fixtures: point selection and Unicode paste limits", () => editing.verifyTextInteraction(load));
 test("official fixtures: viewport hits, host blur and scrolling through a field", () => editing.verifyFieldViewports(load));
+
+test("official fixtures: pointer alignment on entry, drag and re-entry", () => verifyAlignment(load));
