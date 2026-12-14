@@ -249,7 +249,7 @@ fn SemanticGeometry::text_size(
   id : Int32,
 ) -> (Double, Double) {
   let f = self.frame
-  let (est_w, est_h) = estimate_text_intrinsic(f, id)
+  let (est_w, est_h) = estimate_text_intrinsic(f, id, media=self.media)
   match self.layout.text_slots.get(id) {
     Some((slot_w, slot_h, w_scale, h_scale)) =>
       (

@@ -1321,10 +1321,11 @@ fn Frame::hit_text(
   overrides : Map[Int32, Matrix],
   layout : LayoutSolution,
   world_pt : Point,
+  media~ : Media = empty_media(),
 ) -> Bool {
   let (tw, th) = match layout.text_slots.get(id) {
     Some((slot_w, slot_h, w_scale, h_scale)) => {
-      let (est_w, est_h) = estimate_text_intrinsic(f, id)
+      let (est_w, est_h) = estimate_text_intrinsic(f, id, media~)
       let w = if (w_scale == 0 || w_scale == 1) && slot_w > 0.0 {
         slot_w
       } else {
@@ -1341,7 +1342,7 @@ fn Frame::hit_text(
       let sizing = f.num(id, 284, 0.0).to_int()
       let aw = f.num(id, 285, 0.0)
       let ah = f.num(id, 286, 0.0)
-      let (est_w, est_h) = estimate_text_intrinsic(f, id)
+      let (est_w, est_h) = estimate_text_intrinsic(f, id, media~)
       let w = if sizing >= 1 && aw > 0.0 { aw } else { est_w }
       let h = if sizing >= 2 && ah > 0.0 { ah } else { est_h }
       (w, h)
@@ -1596,7 +1597,15 @@ fn hit_drawable_in_board(
         id, content_transform, masks, overrides, layout, world_pt,
       )
     134 =>
-      frame.hit_text(id, content_transform, masks, overrides, layout, world_pt)
+      frame.hit_text(
+        id,
+        content_transform,
+        masks,
+        overrides,
+        layout,
+        world_pt,
+        media=board.media,
+      )
     100 =>
       frame.hit_image(
         id,

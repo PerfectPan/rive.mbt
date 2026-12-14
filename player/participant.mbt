@@ -478,7 +478,7 @@ fn measure_participant_intrinsic(
       let b = compute_shape_intrinsic_bounds(f, host_id, collapsed)
       (b.width, b.height)
     }
-    134 => estimate_text_intrinsic(f, host_id)
+    134 => estimate_text_intrinsic(f, host_id, media~)
     100 =>
       match media.assets.get(f.int_prop(host_id, 206, -1)) {
         Some(asset) if asset.info.image => image_asset_dimensions(asset)

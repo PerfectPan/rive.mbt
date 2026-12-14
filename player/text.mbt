@@ -407,32 +407,8 @@ fn Frame::text_draw_with(
   let mut has_any_text = false
   let mut has_any_paint = false
 
-  // Find a fallback style among direct children if a run references a missing styleId.
-  let mut first_style_id = -1
-  for child in f.children[id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      first_style_id = child
-      break
-    }
-  }
-
-  for child in f.children[id] {
-    if f.objects[child].kind != 135 {
-      continue
-    }
+  for (child, resolved_style_id) in f.text_run_styles(id) {
     let content = f.str(child, 268, "")
-    let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
-    let requested_style = if raw_style <= 2147483647U {
-      raw_style.reinterpret_as_int()
-    } else {
-      -1
-    }
-    let resolved_style_id = if f.objects.get(requested_style) is Some(sobj) &&
-      is_text_style_kind(sobj.kind) {
-      requested_style
-    } else {
-      first_style_id
-    }
     if resolved_style_id < 0 {
       continue
     }

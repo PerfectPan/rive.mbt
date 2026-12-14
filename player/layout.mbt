@@ -46,6 +46,9 @@ priv struct LayoutSolution {
   /// containers re-measure accurately under changed constraints while repeated
   /// queries under identical constraints stay O(1).
   hug_memo : Map[(Int32, Int64, Int64), (Double, Double)]
+  /// Embedded fonts read while measuring text, by file asset index, so one
+  /// solve parses each font once.
+  font_tables : Map[Int32, SfntFont?]
 }
 
 ///|
@@ -64,6 +67,7 @@ fn empty_layout_solution() -> LayoutSolution {
     text_slots: Map([]),
     path_sizes: Map([]),
     hug_memo: Map([]),
+    font_tables: Map([]),
   }
 }
 
@@ -922,126 +926,18 @@ fn effective_axis_unit(
 }
 
 ///|
-fn estimate_text_intrinsic(f : Frame, text_id : Int32) -> (Double, Double) {
-  let sizing = f.num(text_id, 284, 0.0).to_int()
-  let authored_w = f.num(text_id, 285, 0.0).max(0.0)
-  let authored_h = f.num(text_id, 286, 0.0).max(0.0)
-  if sizing == 2 && authored_w > 0.0 && authored_h > 0.0 {
-    return (authored_w, authored_h)
-  }
-  let mut first_style = -1
-  for child in f.children[text_id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      first_style = child
-      break
-    }
-  }
-  let para_spacing = f.num(text_id, 371, 0.0).max(0.0)
-  let mut max_line_w = 0.0
-  let mut cur_line_w = 0.0
-  let mut cur_line_h = 0.0
-  let mut total_h = 0.0
-  let mut has_text = false
-
-  fn char_advance(
-    ch : Char,
-    font_size : Double,
-    letter_spacing : Double,
-  ) -> Double {
-    let cp = ch.to_int()
-    let ratio = if cp == 0x20 {
-      0.32
-    } else if (cp >= 0x2E80 && cp <= 0x9FFF) ||
-      (cp >= 0xAC00 && cp <= 0xD7AF) ||
-      (cp >= 0xFF00 && cp <= 0xFFEF) {
-      1.0
-    } else {
-      0.58
-    }
-    font_size * ratio + letter_spacing
-  }
-
-  for child in f.children[text_id] {
-    if f.objects[child].kind != 135 {
-      continue
-    }
-    let content = f.str(child, 268, "")
-    if content.is_empty() {
-      continue
-    }
-    has_text = true
-    let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
-    let sid = if raw_style <= 2147483647U {
-      let cand = raw_style.reinterpret_as_int()
-      if f.objects.get(cand) is Some(sobj) && is_text_style_kind(sobj.kind) {
-        cand
-      } else {
-        first_style
-      }
-    } else {
-      first_style
-    }
-    let font_size = if sid >= 0 { f.num(sid, 274, 12.0).max(1.0) } else { 12.0 }
-    let raw_lh = if sid >= 0 { f.num(sid, 370, -1.0) } else { -1.0 }
-    let line_h = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
-    let letter_spacing = if sid >= 0 { f.num(sid, 390, 0.0) } else { 0.0 }
-    if line_h > cur_line_h {
-      cur_line_h = line_h
-    }
-    let chars = content.to_array()
-    let len = chars.length()
-    let mut i = 0
-    while i < len {
-      let ch = chars[i]
-      if ch == '\r' || ch == '\n' {
-        if cur_line_w > max_line_w {
-          max_line_w = cur_line_w
-        }
-        total_h += cur_line_h + para_spacing
-        cur_line_w = 0.0
-        cur_line_h = line_h
-        if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
-          i += 2
-        } else {
-          i += 1
-        }
-      } else if ch == '\u{2028}' {
-        if cur_line_w > max_line_w {
-          max_line_w = cur_line_w
-        }
-        total_h += cur_line_h
-        cur_line_w = 0.0
-        cur_line_h = line_h
-        i += 1
-      } else {
-        cur_line_w += char_advance(ch, font_size, letter_spacing)
-        i += 1
-      }
-    }
-  }
-  if !has_text {
-    return (authored_w, authored_h)
-  }
-  if cur_line_w > max_line_w {
-    max_line_w = cur_line_w
-  }
-  total_h += cur_line_h
-  if sizing == 1 && authored_w > 0.0 {
-    let wrapped_lines = (max_line_w / authored_w).ceil().max(1.0)
-    let est_h = (total_h * wrapped_lines).max(authored_h)
-    return (authored_w, est_h)
-  }
-  (max_line_w.max(authored_w), total_h.max(authored_h))
-}
-
-///|
-fn measure_leaf_intrinsic(f : Frame, id : Int32) -> (Double, Double) {
+fn measure_leaf_intrinsic(
+  f : Frame,
+  id : Int32,
+  media~ : Media = empty_media(),
+  fonts~ : Map[Int32, SfntFont?] = Map([]),
+) -> (Double, Double) {
   let mut max_w = 0.0
   let mut max_h = 0.0
   for child in f.children[id] {
     let k = f.objects[child].kind
     if k == 134 {
-      let (tw, th) = estimate_text_intrinsic(f, child)
+      let (tw, th) = estimate_text_intrinsic(f, child, media~, fonts~)
       if tw > max_w {
         max_w = tw
       }
@@ -1738,7 +1634,7 @@ fn measure_container_hug(
       style.intrinsically_sized ||
       force_hug_h
     let (lw, lh) = if measure_w || measure_h {
-      measure_leaf_intrinsic(f, id)
+      measure_leaf_intrinsic(f, id, media~, fonts=sol.font_tables)
     } else {
       (0.0, 0.0)
     }

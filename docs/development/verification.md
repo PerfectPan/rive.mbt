@@ -113,6 +113,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 比较[填充和描边文字](../../test/upstream/text.mjs)时，给 `compare` 传入 `embeddedFonts: true`。Node 没有浏览器的字体注册表，漏掉这一步会用系统字体绘制。用例要求内嵌字体全部注册成功，并在对照结束后释放本次注册的字体。即使字体相同，Canvas 绘制的字形边缘也可能和官方轮廓不同。
 
+[垂直裁切对照](../../test/upstream/text-trim.mjs)以 `text_vertical_trim_test.riv` 的原生布局框为准，首帧推进 0.1 秒，随后每次推进 0.16 秒。检查首行、显式换行、另一种字体和相邻框的位移，再对照官方画面。[字体表测试](../../player/font_metrics_wbtest.mbt)单独覆盖字偶间距、复合字形、损坏记录与回退。
+
 核对 `fit_font_size_test.riv` 时，选第一个状态机并绑定默认模型。先推进 0.1 秒，此后每触发一次 `trigger` 再推进 0.1 秒。[字号对照](../../test/upstream/text.mjs)会经过文字变长、容器变矮和溢出方式改变的画面。若只有长词换行位置不符，先核对测量和绘制时光学尺寸轴 `opsz` 是否相同。
 
 [文字范围测试](../../test/upstream/text-modifier.mjs)连续检查透明度和描边位移。像素比较之外，用同一帧去掉文字后的画面作为底图，确认完全透明时没有残影。核对 `modifier_to_run.riv` 要把折行处隐藏的空格计入字符索引。[构造用例](../../test/text-modifier.test.mjs)另查组合字符、范围叠加、变换中心和超限回退。
