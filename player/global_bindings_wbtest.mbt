@@ -246,12 +246,14 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
     pose: {},
     text_overrides: {},
     template_once: {},
+    styled_runs: {},
   }
   let peer_frame = {
     ..board.frame,
     pose: {},
     text_overrides: {},
     template_once: {},
+    styled_runs: {},
   }
   let queue = EventQueue::new()
   let local_pending : Array[EventRecord] = []

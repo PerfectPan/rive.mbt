@@ -1311,19 +1311,15 @@ fn Frame::hit_layout_box(
 }
 
 ///|
-/// Hit-test a Text (134) node against its resolved box (layout slot, authored
-/// fixed size, or estimated intrinsic bounds) and clip masks.
-fn Frame::hit_text(
+/// The box a Text is hit-tested against: its layout slot, authored fixed size,
+/// or estimated intrinsic bounds.
+fn text_hit_box(
   f : Frame,
   id : Int32,
-  content_transform : Matrix,
-  inherited_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
   layout : LayoutSolution,
-  world_pt : Point,
   media~ : Media = empty_media(),
-) -> Bool {
-  let (tw, th) = match layout.text_slots.get(id) {
+) -> (Double, Double) {
+  match layout.text_slots.get(id) {
     Some((slot_w, slot_h, w_scale, h_scale)) => {
       let (est_w, est_h) = estimate_text_intrinsic(f, id, media~)
       let w = if (w_scale == 0 || w_scale == 1) && slot_w > 0.0 {
@@ -1348,6 +1344,22 @@ fn Frame::hit_text(
       (w, h)
     }
   }
+}
+
+///|
+/// Hit-test a Text (134) node against its resolved box (layout slot, authored
+/// fixed size, or estimated intrinsic bounds) and clip masks.
+fn Frame::hit_text(
+  f : Frame,
+  id : Int32,
+  content_transform : Matrix,
+  inherited_masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  world_pt : Point,
+  media~ : Media = empty_media(),
+) -> Bool {
+  let (tw, th) = text_hit_box(f, id, layout, media~)
   if tw <= 0.0 || th <= 0.0 {
     return false
   }
@@ -1679,6 +1691,9 @@ fn dispatch_pointer_artboard(
   layout_anim~ : LayoutAnimState? = None,
   /// False inside the dragStart/dragEnd passes, which raise no further pass.
   synthetic~ : Bool = true,
+  /// Global text styles of this artboard instance, whose machines may listen
+  /// to the runs drawn with them.
+  text_styles~ : TextStyles? = None,
 ) -> (Bool, Bool, Array[EventRecord], Bool) {
   // Returns (any_hit, any_fired, bubble_events_to_parent, any_opaque).
   let local_pending : Array[EventRecord] = []
@@ -1891,6 +1906,7 @@ fn dispatch_pointer_artboard(
     }
   }
   let hosted : Array[NestedInstance] = []
+  let style_hits : Set[Int32] = Set([])
   let record_hit = fn(id : Int32, hit : Bool) -> Unit {
     hits.record(frame, id, hit)
     if frame.objects[id].kind == 134 {
@@ -1928,6 +1944,15 @@ fn dispatch_pointer_artboard(
         }
       }
       record_hit(id, hit)
+      if hit &&
+        action_kind != 1 &&
+        kind == 134 &&
+        text_styles is Some(ts) &&
+        ts.listens {
+        collect_text_run_hits(
+          frame, id, content_transform, overrides, layout, world_pt, style_hits,
+        )
+      }
     } else if kind == 569 {
       let mut ti_hit = false
       if !contents_collapsed {
@@ -2050,6 +2075,7 @@ fn dispatch_pointer_artboard(
         lists=inst.lists,
         lists_by_id=inst.lists_by_id,
         layout_anim=inst.active_layout_anim(),
+        text_styles=Some(inst.text_styles),
       )
       queue.focus.active_scope = prev_scope
       if c_hit {
@@ -2170,6 +2196,7 @@ fn dispatch_pointer_artboard(
           lists_by_id=inst.lists_by_id,
           parent_is_ltr=row_ltr,
           layout_anim=inst.active_layout_anim(),
+          text_styles=Some(inst.text_styles),
         )
         queue.focus.active_scope = prev_scope
         if running_can_hit && c_hit {
@@ -2220,6 +2247,21 @@ fn dispatch_pointer_artboard(
   let content_p_opt = match invert_matrix(content_transform) {
     Some(inv) => Some(inv.apply(world_pt))
     None => None
+  }
+  // Style machines listening to runs draw with their Text, so they take this
+  // event here, before the artboard's own listeners.
+  if text_styles is Some(ts) && ts.listens && content_p_opt is Some(style_p) {
+    let style_action = if contents_collapsed && action_kind != 1 {
+      1
+    } else {
+      action_kind
+    }
+    if ts.dispatch_pointer(
+        style_hits, style_p, style_action, button, overrides, vm_context, store,
+        queue, source_path, bubble_out,
+      ) {
+      any_fired = true
+    }
   }
   if machine is Some(m) && content_p_opt is Some(content_p) {
     hits.record(frame, 0, inside, standalone=true)
@@ -2310,6 +2352,7 @@ fn dispatch_pointer_artboard(
           parent_is_ltr~,
           layout_anim~,
           synthetic=false,
+          text_styles~,
         )
         any_hit = any_hit || pass_hit
         any_fired = any_fired || pass_fired

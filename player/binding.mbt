@@ -143,6 +143,7 @@ fn read_cell_data_val(
     "enum" => EnumVal(cell.enum_index, cell.enum_id)
     "trigger" => Trigger(cell.trigger_count)
     "symbol" => UintVal(cell.symbol_index)
+    "artboard" => UintVal(cell.number.to_int().reinterpret_as_uint())
     "viewModel" => VmRef(cell.ref_inst)
     "list" => ListVal(inst_id, prop_idx)
     _ => Empty
@@ -929,6 +930,14 @@ fn apply_bind_to_target(
       }
       _ => ()
     }
+    return
+  }
+  // Why: a run's styleId (272) bound to an artboard property names a file
+  // artboard, not a component ID. Writing it would point the run at an
+  // unrelated component; the text style resolver reads the property itself.
+  if frame.objects[bind.target].kind == 135 &&
+    bind.property == 272 &&
+    cell.kind == "artboard" {
     return
   }
   if data_val_to_riv_value(converted) is Some(rv) {

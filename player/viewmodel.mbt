@@ -123,6 +123,8 @@ priv struct VmPropDef {
   enum_id : Int32
   ref_vm : Int32
   symbol_type : Int32
+  /// The property's direction marks it an input (`ViewModelProperty::isInput`).
+  input : Bool
 }
 
 ///|
@@ -274,6 +276,14 @@ fn vm_prop_kind_label(kind : Int32) -> String {
     598 => "artboard"
     _ => "unknown"
   }
+}
+
+///|
+/// Whether a property's componentProps (957) marks it an input: direction bits
+/// 0-1 are input (1) or both (3) (`ViewModelProperty::isInput`).
+fn is_vm_input_direction(component_props : Int32) -> Bool {
+  let direction = component_props & 3
+  direction == 1 || direction == 3
 }
 
 ///|
@@ -661,6 +671,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             enum_id: int_field(obj, 574, -1),
             ref_vm: int_field(obj, 565, -1),
             symbol_type: int_field(obj, 875, 0),
+            input: is_vm_input_direction(int_field(obj, 957, 0)),
           })
         }
         cur_list_val = None
@@ -700,6 +711,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
           let prop_id = int_field(obj, 554, -1)
           let num_v = match kind {
             442 => number(obj.props.get(575), 0.0)
+            599 => int_field(obj, 846, -1).to_double()
             _ => 0.0
           }
           let str_v = match kind {
@@ -905,7 +917,11 @@ fn VmStore::make_blank_cells(
       ref_vm: p.ref_vm,
       symbol_type: p.symbol_type,
       present,
-      number: 0.0,
+      number: if p.kind == 598 {
+        -1.0
+      } else {
+        0.0
+      },
       text: "",
       boolean: false,
       color: 0xFF000000U,
@@ -1042,7 +1058,7 @@ fn VmStore::instantiate_template_inner(
     for tv in tmpl.values {
       guard cells.get(tv.prop_id) is Some(cell) else { continue }
       match tv.kind {
-        442 => cell.number = tv.number
+        442 | 599 => cell.number = tv.number
         433 => cell.text = tv.text
         449 => cell.boolean = tv.boolean
         426 => cell.color = tv.color
@@ -1739,6 +1755,31 @@ fn VmStore::set_enum_index(
   }
   if cell.enum_index != index {
     cell.enum_index = index
+    cell.changed_seq = self.next_seq()
+  }
+}
+
+///|
+fn VmStore::set_artboard(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  index : Int32,
+  board_count : Int32,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "artboard" else {
+    fail("view model property is not an artboard: " + path)
+  }
+  guard index == -1 || (index >= 0 && index < board_count) else {
+    fail("artboard index out of range")
+  }
+  let next = index.to_double()
+  if cell.number != next {
+    cell.number = next
     cell.changed_seq = self.next_seq()
   }
 }

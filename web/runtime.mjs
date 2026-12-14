@@ -43,6 +43,7 @@ import {
   vmListRemoveRive,
   vmListSwapRive,
   vmPropertiesRive,
+  vmSetArtboardRive,
   vmSetBooleanRive,
   vmSetColorRive,
   vmSetEnumNameRive,
@@ -291,6 +292,14 @@ export class Movie {
       typeof indexOrName === "string"
         ? vmSetEnumNameRive(this.#handle, path, indexOrName)
         : vmSetEnumRive(this.#handle, path, indexOrName);
+    if (error) throw Error(error);
+  }
+  vmSetArtboard(path, index) {
+    const error = vmSetArtboardRive(
+      this.#handle,
+      path,
+      requireInt32(index, "index"),
+    );
     if (error) throw Error(error);
   }
   vmTrigger(path) {

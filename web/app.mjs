@@ -7,8 +7,11 @@ import {
   argbToHexAndAlpha,
   collectViewModelFields,
   createPointerBridge,
+  dropdownChoices,
+  dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  syncDropdownControl,
   syncTextRunControls,
   wheelToBoardScroll,
 } from "./preview-logic.mjs";
@@ -256,10 +259,11 @@ function renderEvents() {
 function applyBindingChange(kind, path, value) {
   ui.auto.checked = false;
   autoClock = 0;
-  if (!applyViewModelEdit(movie, kind, path, value)) return;
+  const applied = applyViewModelEdit(movie, kind, path, value);
   // Refresh via picture(0) even when paused so bindings & listeners take effect,
   // while preserving the current play/pause state.
-  show(movie.picture(0));
+  if (applied) show(movie.picture(0));
+  return applied;
 }
 function buildBindings() {
   vmControls = [];
@@ -341,17 +345,20 @@ function buildBindings() {
       wrap.append(picker, alphaSlider, readout);
       row.append(label, wrap);
       vmControls.push({ field, control: picker, alphaInput: alphaSlider, alphaReadout: readout });
-    } else if (field.kind === "enum") {
+    } else if (field.kind === "enum" || field.kind === "artboard") {
       const box = document.createElement("div");
       box.className = "dropdown";
       const sel = document.createElement("select");
       sel.id = cid;
-      field.enumValues.forEach((optName, optIdx) => {
-        sel.append(option(optName || ("选项 " + (optIdx + 1)), optIdx));
-      });
-      sel.value = String(field.value?.enum_index ?? 0);
+      for (const choice of dropdownChoices(field)) {
+        sel.append(option(choice.label, choice.value));
+      }
+      sel.value = dropdownValue(field.kind, field.value);
       sel.addEventListener("change", guard(() => {
-        applyBindingChange("enum", field.path, Number(sel.value));
+        // A rejected choice goes back to the value in effect.
+        if (!applyBindingChange(field.kind, field.path, Number(sel.value))) {
+          syncBindings(true);
+        }
       }));
       const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
       const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
@@ -407,9 +414,8 @@ function syncBindings(force = false) {
       if (alphaReadout) {
         alphaReadout.textContent = Math.round((alpha / 255) * 100) + "%";
       }
-    } else if (field.kind === "enum") {
-      const next = String(val.enum_index ?? 0);
-      if (control.value !== next) control.value = next;
+    } else if (field.kind === "enum" || field.kind === "artboard") {
+      syncDropdownControl(control, field, val, option);
     }
   }
 }

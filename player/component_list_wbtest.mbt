@@ -3,7 +3,14 @@ test "number-to-list clamps huge/invalid doubles and reclaims shrunk VM instance
   let model : VmModelDef = {
     name: "Item",
     properties: [
-      { name: "idx", kind: 564, enum_id: -1, ref_vm: -1, symbol_type: 15, },
+      {
+        name: "idx",
+        kind: 564,
+        enum_id: -1,
+        ref_vm: -1,
+        symbol_type: 15,
+        input: false,
+      },
     ],
     instances: [{ name: "Default", values: [], }],
   }

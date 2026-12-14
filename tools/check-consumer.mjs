@@ -53,6 +53,7 @@ import {
   const files = {
     radio: readFileSync(join(root, "examples/radio.riv")),
     styled_text: styledText(),
+    global_style: load("text_style_global_binding.riv"),
     light_switch: load("light_switch.riv"),
     solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
     grid_placement: load("layout/grid_placement_bound.riv"),

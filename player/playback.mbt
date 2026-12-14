@@ -46,6 +46,9 @@ pub struct Player {
   priv scrolls : Array[ScrollState]
   priv scroll_bars : Array[ScrollBarState]
   priv text_inputs : Map[Int32, TextInputState]
+  priv text_styles : TextStyles
+  /// Whether the board, a nested artboard or a list row may own text styles.
+  priv uses_text_styles : Bool
   priv mut scroll_clock : Double
   priv joystick_overrides : Map[Int32, (Double, Double)]
   priv mut vm_store : VmStore
@@ -104,6 +107,7 @@ pub fn Movie::play(
     pose: {},
     text_overrides: {},
     template_once: Map([]),
+    styled_runs: {},
   }
   let budget : Ref[Int32] = Ref(0)
   let next_scope : Ref[Int32] = Ref(1)
@@ -114,6 +118,7 @@ pub fn Movie::play(
     budget,
     focus,
     next_scope,
+    ancestors=[board],
   )
   let (lists, lists_by_id) = build_component_list_states(b)
   let vm_store = VmStore::new(
@@ -129,6 +134,10 @@ pub fn Movie::play(
   let vm_globals = vm_store.instantiate_globals(
     skip_vm_id=if vm_root >= 0 { b.view_model_id } else { -1 },
   )
+  let text_styles = TextStyles::new(self.boards, ancestors=[board], board=b)
+  let uses_text_styles = !text_styles.boards.is_empty() ||
+    tree_uses_text_styles(nested, lists) ||
+    !lists.is_empty()
   let player : Player = {
     boards: self.boards,
     board: b,
@@ -157,6 +166,8 @@ pub fn Movie::play(
     scrolls: build_scroll_states(b),
     scroll_bars: build_scroll_bar_states(b),
     text_inputs: build_text_input_states(frame),
+    text_styles,
+    uses_text_styles,
     scroll_clock: 0.0,
     joystick_overrides: Map([]),
     vm_store,
@@ -1117,11 +1128,47 @@ fn Player::evaluate(
   }
   sync_text_inputs(self.frame, self.text_inputs)
   ignore(self.sync_lists())
+  // After the list sync so rows mounted in this tick resolve their styles too.
+  if self.uses_text_styles {
+    self.sync_text_styles(ctx, tick, emit_queue)
+  }
   mark_virtual_rows_layout_ready(self.nested, self.lists)
   self.sync_layout_animations(
     animate=tick is Some(_) && self.layout_anim.initialized,
   )
   self.sync_focus_state()
+}
+
+///|
+/// Keep the global text styles of every artboard instance current: which
+/// artboard each handle draws, the bindings and machines of each style, and
+/// the runs they resolve. `tick` is None when a seek rebuilds the pose, which
+/// moves no style machine.
+fn Player::sync_text_styles(
+  self : Player,
+  ctx : Array[Int32],
+  tick : Double?,
+  queue : EventQueue?,
+) -> Unit {
+  let mut dropped = self.text_styles.resolve(self.frame, self.vm_store)
+  if resolve_text_styles_tree(self.nested, self.lists, self.vm_store) {
+    dropped = true
+  }
+  // Why: reclaim before the next phase instances a style, so a handle that
+  // just swapped can allocate even when the store was full.
+  if dropped {
+    self.vm_store.reclaim_unreachable(self.vm_gc_roots())
+  }
+  self.text_styles.evaluate(self.frame, ctx, self.vm_store, queue, tick, "")
+  evaluate_text_styles_tree(
+    self.nested,
+    self.lists,
+    ctx,
+    self.vm_store,
+    queue,
+    tick,
+    "",
+  )
 }
 
 ///|
@@ -1271,6 +1318,7 @@ fn Player::dispatch_pointer_xy(
     lists=self.lists,
     lists_by_id=self.lists_by_id,
     layout_anim=self.active_layout_anim(),
+    text_styles=Some(self.text_styles),
   )
   let hit_ti = hit_text_input_node.val >= 0
   if action_kind == 2 &&
@@ -1550,6 +1598,18 @@ pub fn Player::vm_set_enum_name(
 }
 
 ///|
+/// Point an artboard property at another artboard of this file by index, or at
+/// `-1` to clear it. Any other index raises and leaves the value unchanged.
+/// Call `advance(0.0)` to apply pending bindings without advancing time.
+pub fn Player::vm_set_artboard(
+  self : Player,
+  path : String,
+  index : Int32,
+) -> Unit raise {
+  self.vm_store.set_artboard(self.vm_root, path, index, self.boards.length())
+}
+
+///|
 /// Fire a ViewModel trigger property by path. The underlying counter increments
 /// monotonically and is never reset by advance().
 pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
@@ -1591,6 +1651,8 @@ fn Player::vm_gc_roots(self : Player) -> Array[Int32] {
   }
   collect_nested_vm_roots(self.nested, roots)
   collect_list_vm_roots(self.lists, roots)
+  self.text_styles.collect_vm_roots(roots)
+  collect_text_styles_tree_roots(self.nested, self.lists, roots)
   roots
 }
 
@@ -1699,6 +1761,8 @@ pub fn Player::reset_view_model(
   for inst in self.nested {
     inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))
   }
+  self.text_styles.release()
+  self.frame.styled_runs.clear()
   release_component_lists_view_models(self.lists, self.nested_budget)
   self.focus.reveal_target = None
   self.focus.reveal_frames = 0

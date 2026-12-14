@@ -119,6 +119,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [文字范围测试](../../test/upstream/text-modifier.mjs)连续检查透明度和描边位移。像素比较之外，用同一帧去掉文字后的画面作为底图，确认完全透明时没有残影。核对 `modifier_to_run.riv` 要把折行处隐藏的空格计入字符索引。[构造用例](../../test/text-modifier.test.mjs)另查组合字符、范围叠加、变换中心和超限回退。
 
+[跨画板文字用例](../../test/upstream/global-text.mjs)同时检查两个播放器的字号、颜色、列表重排与嵌套卡片的悬停。用 `text_style_global_binding.riv` 手动复查预览时，暂停后将数据绑定中的 `style` 依次改成 Body、Plain、清空。字号应先缩小、保持不变、再恢复。最后点击复原，确认选择回到 Heading。
+
 [文字背景与装饰](../../test/upstream/text-adornment.mjs)除了比较整幅图，还分别检查每条基线上下的颜色。小字号下漏画一条线对全帧平均误差影响很小。修改背景轮廓时，用[相邻行与孔洞测试](../../test/text-adornment.test.mjs)核对合并和绕向，再把三行文字改成一行，确认原位置没有残余颜色。
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。

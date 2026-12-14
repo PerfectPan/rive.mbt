@@ -265,6 +265,7 @@ pub fn Player::vm_list_length(Self, String) -> Int32?
 pub fn Player::vm_list_remove(Self, String, Int32) -> Bool raise
 pub fn Player::vm_list_swap(Self, String, Int32, Int32) -> Bool raise
 pub fn Player::vm_properties(Self, path? : String) -> Array[VmPropertyEntry]
+pub fn Player::vm_set_artboard(Self, String, Int32) -> Unit raise
 pub fn Player::vm_set_boolean(Self, String, Bool) -> Unit raise
 pub fn Player::vm_set_color(Self, String, UInt32) -> Unit raise
 pub fn Player::vm_set_enum(Self, String, Int32) -> Unit raise

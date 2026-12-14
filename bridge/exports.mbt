@@ -411,6 +411,19 @@ pub fn vm_set_enum_name(h : Handle, path : String, name : String) -> String {
 }
 
 ///|
+/// Point a view-model artboard property at a file artboard index. `-1` clears
+/// it; an unknown path, another property type or an index outside the file
+/// returns an error string and leaves the value unchanged.
+#export_name("vmSetArtboardRive")
+pub fn vm_set_artboard(h : Handle, path : String, index : Int32) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.vm_set_artboard(path, index) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
 /// Increment the trigger count for a view-model path. The player processes
 /// listeners on its next tick.
 #export_name("vmTriggerRive")

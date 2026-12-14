@@ -4,13 +4,18 @@ import { readFileSync } from "node:fs";
 import { Movie } from "../web/runtime.mjs";
 import {
   EventLog,
+  MAX_ARTBOARD_CHOICES,
   applyViewModelEdit,
   argbToHexAndAlpha,
+  artboardChoiceLabel,
   clientToBoard,
   collectViewModelFields,
   createPointerBridge,
+  dropdownChoices,
+  dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  syncDropdownControl,
   syncTextRunControls,
   wheelToBoardScroll,
 } from "../web/preview-logic.mjs";
@@ -174,6 +179,136 @@ test("collectViewModelFields skips unsupported kinds, stays bounded on deep/cycl
   assert.deepEqual(fakeMovie.last, ["enum", "mode", 0]);
   assert.equal(applyViewModelEdit(fakeMovie, "color", "tint", 0x80112233), true);
   assert.deepEqual(fakeMovie.last, ["color", "tint", 0x80112233]);
+});
+
+test("artboard dropdowns share one bounded list, keep a later choice visible and never interpret artboard names", () => {
+  const hostile = "<img src=x onerror=alert(1)>";
+  const boards = Array.from({ length: 600 }, (_, i) => ({ name: i === 3 ? hostile : "" }));
+  const writes = [];
+  const fake = {
+    info: { view_models: [], boards },
+    board: { view_model_id: 0 },
+    vmProperties: () => ["first", "second", "third"].map((name) => ({
+      name, kind: "artboard", value: { kind: "artboard", number: 2 },
+    })),
+    vmSetArtboard(path, index) { writes.push([path, index]); },
+  };
+  const fields = collectViewModelFields(fake);
+  assert.equal(fields.length, 3);
+  assert.equal(fields[0].choices.length, MAX_ARTBOARD_CHOICES + 1);
+  assert.equal(fields[0].choices, fields[1].choices, "One list serves every artboard property");
+  assert.deepEqual(fields[0].choices.slice(0, 2), [
+    { value: -1, label: "清空" },
+    { value: 0, label: "画板 1" },
+  ]);
+  // The name is handed over as the string it is; the page sets it as text.
+  assert.equal(dropdownChoices(fields[0])[4].label, hostile);
+
+  // An artboard beyond the listed ones is still offered when it is chosen.
+  fake.vmProperties = () => [
+    { name: "late", kind: "artboard", value: { kind: "artboard", number: 599 } },
+    { name: "early", kind: "artboard", value: { kind: "artboard", number: 5 } },
+  ];
+  const [late, early] = collectViewModelFields(fake);
+  assert.equal(late.choices.at(-1).value, 599);
+  assert.equal(late.choices.at(-1).label, "画板 600");
+  assert.equal(early.choices.length, MAX_ARTBOARD_CHOICES + 1);
+  assert.equal(dropdownValue("artboard", { number: 599 }), "599");
+  assert.equal(dropdownValue("artboard", { number: 1.5 }), "");
+  assert.equal(dropdownValue("artboard", null), "");
+  assert.equal(artboardChoiceLabel(late, 598), "画板 599");
+
+  // A file without artboards, or a property that is not a number, offers the clear choice only.
+  const empty = collectViewModelFields({ ...fake, info: { boards: [] } });
+  assert.deepEqual(dropdownChoices(empty[0]), [{ value: -1, label: "清空" }]);
+  assert.deepEqual(writes, []);
+});
+
+test("a dropdown follows its value with one extra artboard choice at most, and none for a value outside its list", () => {
+  function makeOption(label, value) {
+    return { label, value: String(value), removed: false, remove() { this.removed = true; } };
+  }
+  // Mimics <select>: an option leaves through remove(), and a value no option
+  // has shows as no selection.
+  function makeSelect(field, value = "") {
+    const options = dropdownChoices(field).map((choice) => makeOption(choice.label, choice.value));
+    let shown = options.some((o) => o.value === value) ? value : "";
+    return {
+      get options() { return options.filter((o) => !o.removed); },
+      get value() { return shown; },
+      set value(next) { shown = options.some((o) => !o.removed && o.value === next) ? next : ""; },
+      append(o) { options.push(o); },
+    };
+  }
+  const labels = (control) => Array.from(control.options, (o) => o.label);
+  const late = (control) =>
+    Array.from(control.options, (o) => o.value).filter((v) => Number(v) >= MAX_ARTBOARD_CHOICES);
+
+  // An enum index past its members names no choice, so none is added for it.
+  const mode = { kind: "enum", enumValues: ["Idle", "Run"] };
+  const modeSelect = makeSelect(mode);
+  assert.equal(syncDropdownControl(modeSelect, mode, { enum_index: 1 }, makeOption), true);
+  assert.equal(modeSelect.value, "1");
+  for (const bad of [{ enum_index: 7 }, { enum_index: -1 }, { enum_index: 1.5 }]) {
+    syncDropdownControl(modeSelect, mode, bad, makeOption);
+    assert.deepEqual(labels(modeSelect), ["Idle", "Run"]);
+    assert.equal(modeSelect.value, "");
+  }
+  assert.equal(syncDropdownControl(modeSelect, mode, { enum_index: 0 }, makeOption), true);
+  assert.equal(modeSelect.value, "0");
+  assert.equal(syncDropdownControl(modeSelect, mode, { enum_index: 0 }, makeOption), false);
+
+  // The clear choice and the artboards a dropdown has room for stay; an
+  // artboard past them is the one extra choice, whichever came before it.
+  const boards = Array.from({ length: 150 }, (_, i) => ({ name: "b" + i }));
+  const artboardField = (number) => collectViewModelFields({
+    info: { view_models: [], boards },
+    board: { view_model_id: 0 },
+    vmProperties: () => [{ name: "style", kind: "artboard", value: { kind: "artboard", number } }],
+  })[0];
+  const regular = MAX_ARTBOARD_CHOICES + 1;
+  const field = artboardField(2);
+  const select = makeSelect(field, "2");
+  assert.equal(select.options.length, regular);
+  let peak = 0;
+  for (let index = MAX_ARTBOARD_CHOICES; index < boards.length; index++) {
+    syncDropdownControl(select, field, { number: index }, makeOption);
+    assert.deepEqual(late(select), [String(index)]);
+    assert.equal(select.value, String(index));
+    peak = Math.max(peak, select.options.length);
+  }
+  assert.equal(peak, regular + 1, "A value that keeps moving never grows the list");
+  assert.equal(select.options.at(-1).label, "b149");
+  // An index that is no artboard of the file adds none either.
+  for (const bad of [{ number: 150 }, { number: -2 }, { number: 1.5 }, null, undefined]) {
+    syncDropdownControl(select, field, bad, makeOption);
+    assert.deepEqual(late(select), []);
+    assert.equal(select.options.length, regular);
+    assert.equal(select.value, "");
+  }
+  // A listed artboard, and the clear choice, leave no extra choice behind.
+  syncDropdownControl(select, field, { number: 99 }, makeOption);
+  syncDropdownControl(select, field, { number: 5 }, makeOption);
+  assert.equal(select.value, "5");
+  assert.equal(select.options.length, regular);
+  syncDropdownControl(select, field, { number: 99 }, makeOption);
+  syncDropdownControl(select, field, { number: -1 }, makeOption);
+  assert.equal(select.value, "-1");
+  assert.equal(select.options.length, regular);
+
+  // A property that starts on a late artboard is offered it when built. That
+  // choice is temporary like the one of any later value.
+  const startingLate = artboardField(149);
+  const lateSelect = makeSelect(startingLate, "149");
+  assert.equal(lateSelect.options.length, regular + 1);
+  assert.equal(syncDropdownControl(lateSelect, startingLate, { number: 149 }, makeOption), false);
+  syncDropdownControl(lateSelect, startingLate, { number: 118 }, makeOption);
+  assert.equal(lateSelect.options.length, regular + 1);
+  assert.deepEqual(Array.from(lateSelect.options, (o) => o.value).slice(-2), ["63", "118"]);
+  assert.equal(lateSelect.value, "118");
+  syncDropdownControl(lateSelect, startingLate, { number: 0 }, makeOption);
+  assert.equal(lateSelect.options.length, regular);
+  assert.equal(lateSelect.value, "0");
 });
 
 test("EventLog deduplicates consecutive events, caps length, clears cleanly and formats OpenURL/audio safely as plain text", () => {

@@ -69,6 +69,7 @@ fn make_text_input_frame(
     pose: {},
     text_overrides: {},
     template_once: {},
+    styled_runs: {},
     constraints: [],
     bone_ids: [],
     has_solo: false,

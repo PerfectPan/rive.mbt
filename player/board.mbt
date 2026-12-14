@@ -86,6 +86,8 @@ priv struct Board {
   has_nested_vm_writeback : Bool
   nested_path_relative : Set[Int32]
   info : BoardInfo
+  /// What this artboard is as a text style; not one unless it has a paint.
+  style_info : TextStyleInfo
 }
 
 ///|
@@ -392,7 +394,8 @@ fn board_from(
         | 1039
         | 1058
         | 1066
-        | 1068 => ()
+        | 1068
+        | 1101 => ()
         // The constraints stay in the component slots so parent and target
         // references resolve. extract_scroll / extract_scroll_bars own their warnings.
         521 | 522 => ()
@@ -460,8 +463,13 @@ fn board_from(
       if pk != 1 && pk != 409 {
         warnings.insert("GridTrack")
       }
+    } else if objects[i].kind == 1101 {
+      if !is_text_style_global_parent_kind(objects[parent].kind) {
+        warnings.insert("TextStyleGlobal")
+      }
     } else if objects[i].kind == 437 {
-      if !is_nested_host_kind(objects[parent].kind) {
+      if !is_nested_host_kind(objects[parent].kind) &&
+        objects[parent].kind != 1101 {
         warnings.insert("ViewModelInstance")
       }
     } else if is_supported_nested_vm_prop_kind(objects[i].kind) {
@@ -469,7 +477,7 @@ fn board_from(
       let valid_parent = objects[parent].kind == 437 &&
         gp > 0 &&
         gp < objects.length() &&
-        is_nested_host_kind(objects[gp].kind)
+        (is_nested_host_kind(objects[gp].kind) || objects[gp].kind == 1101)
       if !valid_parent {
         warnings.insert(@rive.type_name(objects[i].kind))
       }
@@ -516,6 +524,7 @@ fn board_from(
     pose: {},
     text_overrides: {},
     template_once: Map([]),
+    styled_runs: {},
     constraints,
     bone_ids,
     has_solo,
@@ -538,7 +547,19 @@ fn board_from(
     height <= 65536.0 else {
     fail("invalid artboard size")
   }
+  // Components precede animations and state machines in a .riv stream, so by
+  // the first machine record the whole board is known.
+  let mut is_text_style = false
+  for obj in objects {
+    if is_text_style_kind(obj.kind) {
+      is_text_style = true
+      break
+    }
+  }
   for m in machines {
+    if !is_text_style {
+      m.drop_targetless_listeners()
+    }
     m.resolve_interpolators(objects, artboard_interpolators)
     m.validate(clips.length())
     if m.unsupported_listener {
@@ -657,6 +678,7 @@ fn board_from(
     artboard_interpolators,
     has_layout_anim,
     info,
+    style_info: empty_text_style_info(),
   }
 }
 
@@ -765,8 +787,13 @@ pub fn load(data : Bytes) -> Movie raise {
     }
     boards.push(b)
   }
+  // What each artboard is as a text style is fixed once all of them exist.
+  for i in 0..<boards.length() {
+    boards[i] = { ..boards[i], style_info: analyze_text_style(boards[i]), }
+  }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   validate_list_override_boards(boards, extra_warnings)
+  validate_text_style_globals(boards, extra_warnings)
   let mut any_nested_vm_writeback = false
   let mut any_layout_anim = false
   for b in boards {

@@ -156,6 +156,22 @@ fn is_text_style_kind(kind : Int32) -> Bool {
 }
 
 ///|
+fn is_text_style_ref_kind(kind : Int32) -> Bool {
+  is_text_style_kind(kind) || kind == 1101
+}
+
+///|
+/// The first local text style among a Text's direct children, or -1.
+fn first_text_style_child(f : Frame, text_id : Int32) -> Int32 {
+  for child in f.children[text_id] {
+    if is_text_style_kind(f.objects[child].kind) {
+      return child
+    }
+  }
+  -1
+}
+
+///|
 /// Decode an OpenType 4-byte tag uint32 into a 4-character ASCII string.
 fn decode_tag(tag : UInt32) -> String {
   let chars : Array[Char] = []
@@ -407,17 +423,30 @@ fn Frame::text_draw_with(
   let mut has_any_text = false
   let mut has_any_paint = false
 
-  for (child, resolved_style_id) in f.text_run_styles(id) {
-    let content = f.str(child, 268, "")
-    if resolved_style_id < 0 {
-      continue
+  let style_draws : Map[Int32, TextStyleDraw] = Map([])
+  if f.styled_runs.get(id) is Some(styled) {
+    for run in styled {
+      if !run.text.is_empty() {
+        has_any_text = true
+        drawn_style_ids.insert(run.key)
+      }
+      used_style_ids.insert(run.key)
+      style_draws[run.key] = run.style
+      run_style_ids.push((run.run_id, run.key, run.text))
     }
-    if !content.is_empty() {
-      has_any_text = true
-      drawn_style_ids.insert(resolved_style_id)
+  } else {
+    for (child, resolved_style_id) in f.text_run_styles(id) {
+      let content = f.str(child, 268, "")
+      if resolved_style_id < 0 {
+        continue
+      }
+      if !content.is_empty() {
+        has_any_text = true
+        drawn_style_ids.insert(resolved_style_id)
+      }
+      used_style_ids.insert(resolved_style_id)
+      run_style_ids.push((child, resolved_style_id, content))
     }
-    used_style_ids.insert(resolved_style_id)
-    run_style_ids.push((child, resolved_style_id, content))
   }
 
   if !has_any_text || used_style_ids.is_empty() {
@@ -442,7 +471,10 @@ fn Frame::text_draw_with(
     }
   }
   for sid in ordered_style_ids {
-    let resolved = f.resolve_text_style(sid, id)
+    let resolved = match style_draws.get(sid) {
+      Some(style) => style
+      None => f.resolve_text_style(sid, id)
+    }
     if drawn_style_ids.contains(sid) && text_style_draws(resolved) {
       has_any_paint = true
     }

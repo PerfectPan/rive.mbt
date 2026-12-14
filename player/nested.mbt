@@ -112,6 +112,7 @@ priv struct NestedInstance {
   /// first frame matches upstream timing without reusing dirty row instances.
   mut layout_ready : Bool
   layout_anim : LayoutAnimState
+  text_styles : TextStyles
 }
 
 ///|
@@ -506,12 +507,14 @@ fn make_nested_instance(
   data_bind_path_relative~ : Bool = false,
   vm_inst_id~ : Int32 = -1,
   list_row_key~ : Int32 = -1,
+  text_styles~ : TextStyles = empty_text_styles(),
 ) -> NestedInstance {
   let frame : Frame = {
     ..target_board.frame,
     pose: {},
     text_overrides: {},
     template_once: Map([]),
+    styled_runs: {},
   }
   let (lists, lists_by_id) = build_component_list_states(target_board)
   let animations : Array[NestedAnimState] = []
@@ -580,6 +583,7 @@ fn make_nested_instance(
     focus,
     layout_ready: true,
     layout_anim: LayoutAnimState::new(),
+    text_styles,
   }
 }
 
@@ -591,6 +595,7 @@ fn build_nested_instances(
   budget : Ref[Int32],
   focus : FocusManager,
   next_scope : Ref[Int32],
+  ancestors~ : Array[Int32] = [],
 ) -> (Array[NestedInstance], Map[Int32, Int32]) raise {
   let instances : Array[NestedInstance] = []
   let by_id : Map[Int32, Int32] = Map([])
@@ -607,6 +612,8 @@ fn build_nested_instances(
     guard boards.get(spec.artboard_id) is Some(target_board) else {
       fail("nested artboard reference out of range")
     }
+    let chain : Array[Int32] = ancestors.copy()
+    chain.push(spec.artboard_id)
     let (children, children_by_id) = build_nested_instances(
       boards,
       target_board,
@@ -614,6 +621,7 @@ fn build_nested_instances(
       budget,
       focus,
       next_scope,
+      ancestors=chain,
     )
     let idx = instances.length()
     instances.push(
@@ -629,6 +637,7 @@ fn build_nested_instances(
         data_bind_path_relative=host_board.nested_path_relative.contains(
           spec.id,
         ),
+        text_styles=TextStyles::new(boards, ancestors=chain, board=target_board),
       ),
     )
     by_id[spec.id] = idx
@@ -1583,6 +1592,8 @@ fn NestedInstance::release_view_models(
   for child in self.nested {
     child.release_view_models(budget, parent_frame=Some(self.frame))
   }
+  self.text_styles.release()
+  self.frame.styled_runs.clear()
   release_component_lists_view_models(self.lists, budget)
 }
 

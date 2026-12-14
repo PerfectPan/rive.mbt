@@ -27,6 +27,7 @@ fn grid_frame(objects : Array[@rive.RivObject]) -> Frame {
     pose: Map([]),
     text_overrides: Map([]),
     template_once: Map([]),
+    styled_runs: Map([]),
     constraints: [],
     bone_ids: [],
     has_solo: false,

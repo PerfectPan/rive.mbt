@@ -236,6 +236,9 @@ fn estimate_text_intrinsic(
   if sizing == 2 && authored_w > 0.0 && authored_h > 0.0 {
     return (authored_w, authored_h)
   }
+  if f.styled_runs.contains(text_id) {
+    return estimate_text_legacy(f, text_id)
+  }
   let runs : Array[MeasuredRun] = []
   let texts : Array[Array[Char]] = []
   let mut measured = false
@@ -334,13 +337,7 @@ fn measure_text_run(
 /// Each TextValueRun (135) of a Text with the style it draws with: the text
 /// style it names, else the Text's first style, else none (-1).
 fn Frame::text_run_styles(f : Frame, id : Int32) -> Array[(Int32, Int32)] {
-  let mut first_style = -1
-  for child in f.children[id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      first_style = child
-      break
-    }
-  }
+  let first_style = first_text_style_child(f, id)
   let out : Array[(Int32, Int32)] = []
   for child in f.children[id] {
     if f.objects[child].kind != 135 {
@@ -723,13 +720,6 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
   if sizing == 2 && authored_w > 0.0 && authored_h > 0.0 {
     return (authored_w, authored_h)
   }
-  let mut first_style = -1
-  for child in f.children[text_id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      first_style = child
-      break
-    }
-  }
   let para_spacing = f.num(text_id, 371, 0.0).max(0.0)
   let mut max_line_w = 0.0
   let mut cur_line_w = 0.0
@@ -737,48 +727,66 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
   let mut total_h = 0.0
   let mut has_text = false
 
-  fn char_advance(
-    ch : Char,
-    font_size : Double,
-    letter_spacing : Double,
-  ) -> Double {
-    let cp = ch.to_int()
-    let ratio = if cp == 0x20 {
-      0.32
-    } else if (cp >= 0x2E80 && cp <= 0x9FFF) ||
-      (cp >= 0xAC00 && cp <= 0xD7AF) ||
-      (cp >= 0xFF00 && cp <= 0xFFEF) {
-      1.0
-    } else {
-      0.58
+  // A Text whose runs reach another artboard is measured by its resolved runs.
+  let styled : Array[(String, Double, Double, Double)] = match
+    f.styled_runs.get(text_id) {
+    Some(runs) =>
+      runs
+      .filter(run => !run.text.is_empty())
+      .map(run => {
+        let size = run.style.font_size.max(1.0)
+        let line_h = if run.style.line_height >= 0.0 {
+          run.style.line_height
+        } else {
+          size * 1.2
+        }
+        (run.text, size, line_h, run.style.letter_spacing)
+      })
+    None => {
+      let mut first_style = -1
+      for child in f.children[text_id] {
+        if is_text_style_kind(f.objects[child].kind) {
+          first_style = child
+          break
+        }
+      }
+      let own : Array[(String, Double, Double, Double)] = []
+      for child in f.children[text_id] {
+        if f.objects[child].kind != 135 {
+          continue
+        }
+        let content = f.str(child, 268, "")
+        if content.is_empty() {
+          continue
+        }
+        let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
+        let sid = if raw_style <= 2147483647U {
+          let cand = raw_style.reinterpret_as_int()
+          if f.objects.get(cand) is Some(sobj) && is_text_style_kind(sobj.kind) {
+            cand
+          } else {
+            first_style
+          }
+        } else {
+          first_style
+        }
+        let font_size = if sid >= 0 {
+          f.num(sid, 274, 12.0).max(1.0)
+        } else {
+          12.0
+        }
+        let raw_lh = if sid >= 0 { f.num(sid, 370, -1.0) } else { -1.0 }
+        let line_h = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
+        let letter_spacing = if sid >= 0 { f.num(sid, 390, 0.0) } else { 0.0 }
+        own.push((content, font_size, line_h, letter_spacing))
+      }
+      own
     }
-    font_size * ratio + letter_spacing
   }
 
-  for child in f.children[text_id] {
-    if f.objects[child].kind != 135 {
-      continue
-    }
-    let content = f.str(child, 268, "")
-    if content.is_empty() {
-      continue
-    }
+  for entry in styled {
+    let (content, font_size, line_h, letter_spacing) = entry
     has_text = true
-    let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
-    let sid = if raw_style <= 2147483647U {
-      let cand = raw_style.reinterpret_as_int()
-      if f.objects.get(cand) is Some(sobj) && is_text_style_kind(sobj.kind) {
-        cand
-      } else {
-        first_style
-      }
-    } else {
-      first_style
-    }
-    let font_size = if sid >= 0 { f.num(sid, 274, 12.0).max(1.0) } else { 12.0 }
-    let raw_lh = if sid >= 0 { f.num(sid, 370, -1.0) } else { -1.0 }
-    let line_h = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
-    let letter_spacing = if sid >= 0 { f.num(sid, 390, 0.0) } else { 0.0 }
     if line_h > cur_line_h {
       cur_line_h = line_h
     }
@@ -808,7 +816,7 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
         cur_line_h = line_h
         i += 1
       } else {
-        cur_line_w += char_advance(ch, font_size, letter_spacing)
+        cur_line_w += estimated_char_advance(ch, font_size, letter_spacing)
         i += 1
       }
     }

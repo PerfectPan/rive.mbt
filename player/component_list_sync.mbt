@@ -109,6 +109,11 @@ fn build_list_row_instance(
       focus_scope_id,
       vm_inst_id=item_inst_id,
       list_row_key=row_key,
+      text_styles=TextStyles::new(
+        boards,
+        ancestors=[board_id],
+        board=target_board,
+      ),
     ),
   )
 }

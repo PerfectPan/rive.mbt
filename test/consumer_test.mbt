@@ -350,3 +350,25 @@ test "renderers can read text trim, adornments and modifier ranges" {
   assert_eq(range.modify_to, 0.5)
   assert_eq(range.run, [0, 2])
 }
+
+///|
+test "a global style can change on just one player of a shared movie" {
+  let movie = @player.load(@hex.decode(global_style))
+  let first = movie.play()
+  let second = movie.play()
+  for (board, size) in [(2, 30.0), (3, 30.0), (-1, 48.0), (1, 48.0)] {
+    first.vm_set_artboard("style", board)
+    first.advance(0.0)
+    guard first.vm_get("style") is Some(value) else {
+      fail("missing artboard binding")
+    }
+    assert_eq(value.kind, "artboard")
+    assert_eq(value.number, board.to_double())
+    for (p, expected) in [(first, size), (second, 48.0)] {
+      let draws = p.picture().draws
+      assert_eq(draws.length(), 1)
+      guard draws[0].text is Some(text) else { fail("expected a heading") }
+      assert_eq(text.styles[0].font_size, expected)
+    }
+  }
+}

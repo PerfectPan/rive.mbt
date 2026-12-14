@@ -7,6 +7,9 @@ priv struct Frame {
   /// Values captured by `Once` binds on string templates, keyed by the board
   /// binding, the template and the bind's slot in it.
   template_once : Map[(Int32, Int32, Int32), DataVal]
+  /// Runs of the Texts whose styles reach another artboard, by Text ID. Drawing,
+  /// hit testing and measurement all read the same resolved runs.
+  styled_runs : Map[Int32, Array[StyledRun]]
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
   has_solo : Bool

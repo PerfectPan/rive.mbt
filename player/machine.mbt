@@ -86,6 +86,8 @@ priv struct Machine {
   mut pending_bind_path : (Array[Int32], Bool)?
   mut last_component : Int32
   mut unsupported_listener : Bool
+  /// A listener with no target is registered; only a text style artboard runs it.
+  mut targetless_listener : Bool
   mut has_fire_trigger : Bool
 }
 
@@ -110,8 +112,30 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     pending_bind_path: None,
     last_component: 0,
     unsupported_listener: false,
+    targetless_listener: false,
     has_fire_trigger: false,
   }
+}
+
+///|
+/// A text style artboard serves its targetless listeners the runs drawn with
+/// it. Elsewhere they have no hit area, so drop them and keep the warning a
+/// listener without target always produced.
+fn Machine::drop_targetless_listeners(m : Machine) -> Unit {
+  if !m.targetless_listener {
+    return
+  }
+  let kept : Array[ListenerDef] = []
+  for def in m.listener_defs {
+    if def.target >= 0 {
+      kept.push(def)
+    }
+  }
+  m.listener_defs.clear()
+  for def in kept {
+    m.listener_defs.push(def)
+  }
+  m.unsupported_listener = true
 }
 
 ///|
@@ -499,7 +523,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
       let phase_ok = phase == 0 || (phase == 1 && ev == 2 && flags == 0)
-      if !is_supported_listener_type(ev) || tgt < 0 || !phase_ok || flags != 0 {
+      if !is_supported_listener_type(ev) || !phase_ok || flags != 0 {
         m.unsupported_listener = true
         m.event = -1
         m.cur_listener = None
@@ -522,6 +546,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
+        if tgt < 0 {
+          // A listener with no target: inert here unless a text style serves
+          // it its runs (see TextStyles). board_from drops it elsewhere. The
+          // direct-input summary lists targeted listeners only.
+          m.targetless_listener = true
+          m.event = -1
+        }
         m.cur_key_trigger = if ev == 15 { Some(tr) } else { None }
         m.cur_gamepad_trigger = if ev == 17 { Some(tr) } else { None }
       }
@@ -536,7 +567,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
-      if tgt < 0 || (phase != 0 && phase != 1) || flags != 0 {
+      if (phase != 0 && phase != 1) || flags != 0 {
         m.unsupported_listener = true
         m.cur_listener = None
       } else {
@@ -548,6 +579,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
         m.listener_defs.push(def)
         m.cur_listener = Some(def)
+        if tgt < 0 {
+          // A listener with no target: inert here unless a text style serves
+          // it its runs (see TextStyles). board_from drops it elsewhere.
+          m.targetless_listener = true
+        }
       }
     }
     658 | 155 | 659 | 660 => {

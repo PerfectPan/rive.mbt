@@ -5,7 +5,18 @@ const EDITABLE_VM_KINDS = new Set([
   "color",
   "enum",
   "trigger",
+  "artboard",
 ]);
+
+// A file can hold hundreds of artboards and as many artboard properties. A
+// dropdown lists at most this many of them, and every one shares a single list.
+export const MAX_ARTBOARD_CHOICES = 64;
+
+const CLEAR_ARTBOARD = { value: -1, label: "清空" };
+
+function artboardChoice(boards, index) {
+  return { value: index, label: boards[index]?.name || "画板 " + (index + 1) };
+}
 
 // Show a compact decimal only if a float32 read recovers the same stored value.
 export function formatDisplayNumber(value) {
@@ -76,6 +87,24 @@ export function collectViewModelFields(
   const rootVmId = movie.board?.view_model_id ?? -1;
   const rootSchema = rootVmId >= 0 ? schemas[rootVmId] ?? null : null;
   const fields = [];
+  const boards = Array.isArray(movie.info?.boards) ? movie.info.boards : [];
+  let artboardList = null;
+
+  // The listed artboards, plus the one already chosen when the file has more
+  // of them than a dropdown shows.
+  function artboardChoices(current) {
+    if (!boards.length) return [CLEAR_ARTBOARD];
+    const listed = Number.isInteger(current) &&
+      current >= MAX_ARTBOARD_CHOICES && current < boards.length;
+    if (!listed && artboardList) return artboardList;
+    const choices = [CLEAR_ARTBOARD];
+    for (let i = 0; i < Math.min(boards.length, MAX_ARTBOARD_CHOICES); i++) {
+      choices.push(artboardChoice(boards, i));
+    }
+    if (listed) choices.push(artboardChoice(boards, current));
+    else artboardList = choices;
+    return choices;
+  }
   // Shared or cyclic models can have many paths and no editable leaves at all.
   // A limit on field count alone would fail to bound these expansions.
   let modelsLeft = 64;
@@ -125,19 +154,88 @@ export function collectViewModelFields(
         continue;
       }
 
-      fields.push({
+      const field = {
         path,
         name: item.name,
         label: prefix ? prefix.replaceAll("/", " / ") + " / " + item.name : item.name,
         kind: item.kind,
         enumValues,
         value: item.value ?? null,
-      });
+      };
+      if (item.kind === "artboard") {
+        field.boards = boards;
+        field.choices = artboardChoices(item.value?.number);
+      }
+      fields.push(field);
     }
   }
 
   walk("", rootSchema, 0);
   return fields;
+}
+
+/**
+ * What a dropdown field offers: an enum's members, or the file's artboards
+ * after a choice that clears the property.
+ */
+export function dropdownChoices(field) {
+  if (field?.kind === "artboard") {
+    return Array.isArray(field.choices) ? field.choices : [];
+  }
+  return (Array.isArray(field?.enumValues) ? field.enumValues : [])
+    .map((name, index) => ({ value: index, label: name || "选项 " + (index + 1) }));
+}
+
+/**
+ * The choice a dropdown field's current value selects, or "" when the value
+ * names none of them.
+ */
+export function dropdownValue(kind, value) {
+  if (kind === "artboard") {
+    const index = value?.number;
+    return Number.isInteger(index) && index >= -1 ? String(index) : "";
+  }
+  return String(value?.enum_index ?? 0);
+}
+
+/**
+ * Label of an artboard a dropdown does not list, for a value that reached it
+ * from elsewhere than the dropdown.
+ */
+export function artboardChoiceLabel(field, index) {
+  return field?.boards?.[index]?.name || "画板 " + (index + 1);
+}
+
+/**
+ * Select the choice a dropdown field's value names. The control keeps the
+ * choices it is built with, and one more while the value is an artboard beyond
+ * them: that extra choice replaces the one an earlier value named, the one
+ * the control was built with too. A value that names no artboard of the file,
+ * or no member of an enum, adds none. `makeOption(label, value)` builds the
+ * option element. Returns true when the control changed.
+ */
+export function syncDropdownControl(control, field, value, makeOption) {
+  const next = dropdownValue(field.kind, value);
+  const boards = Array.isArray(field.boards) ? field.boards : [];
+  const regular = field.kind === "artboard"
+    ? Math.min(boards.length, MAX_ARTBOARD_CHOICES) + 1
+    : Array.isArray(field.enumValues)
+      ? field.enumValues.length
+      : 0;
+  const index = Number(next);
+  const extra = field.kind === "artboard" &&
+    index >= MAX_ARTBOARD_CHOICES && index < boards.length;
+  // Only this function adds a choice past the regular ones, so the control is
+  // up to date when it shows the value with no more options than that takes.
+  if (control.value === next && control.options.length === regular + (extra ? 1 : 0)) {
+    return false;
+  }
+  while (control.options.length > regular) {
+    control.options[control.options.length - 1].remove();
+  }
+  if (extra) control.append(makeOption(artboardChoiceLabel(field, index), next));
+  control.value = next;
+  return true;
 }
 
 /**
@@ -169,6 +267,20 @@ export function applyViewModelEdit(movie, kind, path, rawValue) {
         const idx = Math.trunc(Number(rawValue));
         if (!Number.isFinite(idx) || idx < 0) return false;
         movie.vmSetEnum(path, idx);
+      }
+      return true;
+    }
+    case "artboard": {
+      // An artboard of this file, or -1 to clear the property. Anything else
+      // is rejected here, and the runtime rejects what it cannot resolve,
+      // before either writes a value.
+      if (typeof rawValue !== "number" || !Number.isInteger(rawValue) || rawValue < -1) {
+        return false;
+      }
+      try {
+        movie.vmSetArtboard(path, rawValue);
+      } catch {
+        return false;
       }
       return true;
     }
