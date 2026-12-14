@@ -321,3 +321,38 @@ test("a group mask blocks pointer listeners on the obscured part of a shape", ()
   assert.deepEqual(m.takeEvents().map((e) => e.name), ["Visible"]);
   m.dispose();
 });
+
+test("capture observes a press from the artboard towards the target before normal handling", () => {
+  for (const multi of [false, true]) {
+    for (const order of [[1, 2], [2, 1, 0], [3, 2, 1, 0]]) {
+      const b = new Builder("Press", 180, 120);
+      const group = b.add(2, { 4: "Host", 5: 0, 13: 40, 14: 40 });
+      const { shape } = b.rect(group, 20, 20, 40, 40, 0xff00aacc);
+      const targets = [0, group, shape, shape];
+      b.raw(53, { 55: "Press" });
+      for (const name of ["Root", "Group", "Target", "Last"]) b.raw(56, { 138: name, 140: 0 });
+      b.raw(57);
+      b.raw(63);
+      for (const id of order) {
+        const listener = { 224: targets[id], 535: id === 3 ? 0 : 1 };
+        if (multi) {
+          b.raw(654, listener);
+          b.raw(658, { 965: 2 });
+        } else {
+          b.raw(114, { ...listener, 225: 2 });
+        }
+        b.raw(118, { 227: id, 229: id + 1 });
+        b.raw(118, { 227: 3, 229: id + 1 });
+      }
+      const m = new Movie(pack([b]));
+      try {
+        m.select(0, -1, 0);
+        m.picture(0);
+        assert.equal(m.pointerDown(60, 60), true);
+        assert.deepEqual(m.picture(0.016).inputs, [order.includes(0) ? 1 : 0, 2, 3, order.includes(3) ? 4 : 3]);
+      } finally {
+        m.dispose();
+      }
+    }
+  }
+});

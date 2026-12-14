@@ -10,7 +10,6 @@ priv struct ComponentListSpec {
   map_rules : Map[Int32, Int32]
   overrides : Array[ComponentListOverrideSpec]
   follow_constraints : Array[ListFollowPathSpec]
-  virtualized_scroll : Bool
   has_valid_bind : Bool
 }
 
@@ -30,7 +29,13 @@ priv struct ComponentListRow {
 /// Per-player mutable runtime state for one `ArtboardComponentList (559)` host.
 priv struct ComponentListState {
   spec : ComponentListSpec
+  mut items : Array[VmListItem]
+  mut item_boards : Array[Int32]
+  mut item_sizes : Array[(Double, Double)]
   mut rows : Array[ComponentListRow?]
+  mut virtualized : Bool
+  window_order : Array[Int32]
+  window_visible : Set[Int32]
   mut num_to_list_vm_id : Int32
   num_to_list_items : Array[VmListItem]
 }
@@ -61,8 +66,8 @@ fn is_supported_list_converter(
 }
 
 ///|
-/// Check whether a `559` host sits under a virtualized or infinite
-/// `ScrollConstraint (521)` so those unsupported scroll modes retain diagnostics.
+/// Check whether a `559` host sits under an unsupported `ScrollConstraint (521)`
+/// (such as non-virtualized infinite scroll) so unsupported modes retain diagnostics.
 fn list_has_unsupported_scroll_parent(
   objects : Array[@rive.RivObject],
   children : Array[Array[Int32]],
@@ -79,7 +84,7 @@ fn list_has_unsupported_scroll_parent(
     if objects[sibling].kind == 521 {
       let virtualize = number(objects[sibling].props.get(850), 0.0) != 0.0
       let infinite = number(objects[sibling].props.get(851), 0.0) != 0.0
-      if virtualize || infinite {
+      if infinite && !virtualize {
         return true
       }
     }
@@ -91,7 +96,7 @@ fn list_has_unsupported_scroll_parent(
 /// Extract `ArtboardComponentList (559)` specifications, `ArtboardListMapRule (648)`
 /// mappings, `ArtboardComponentListOverride (606)` sizing overrides, and
 /// `ListFollowPathConstraint (625)` list constraints while preserving explicit
-/// warnings for unverified modes (virtualized/infinite scroll, orphan/invalid
+/// warnings for unverified modes (non-virtualized infinite scroll, orphan/invalid
 /// overrides or constraints, invalid bindings).
 fn extract_component_lists(
   objects : Array[@rive.RivObject],
@@ -137,10 +142,10 @@ fn extract_component_lists(
     if int_field(obj, 23, 3) != 3 {
       keep_warning = true
     }
-    let virtualized_scroll = list_has_unsupported_scroll_parent(
+    let unsupported_scroll = list_has_unsupported_scroll_parent(
       objects, children, id,
     )
-    if virtualized_scroll {
+    if unsupported_scroll {
       keep_warning = true
     }
     let map_rules : Map[Int32, Int32] = Map([])
@@ -160,7 +165,7 @@ fn extract_component_lists(
           overrides.push(ov)
         }
       } else if child.kind == 625 {
-        if virtualized_scroll {
+        if unsupported_scroll {
           warnings.insert("ListFollowPathConstraint")
         } else if validate_and_extract_list_follow_path(
             child_id, child, id, objects, warnings,
@@ -205,7 +210,6 @@ fn extract_component_lists(
       map_rules,
       overrides,
       follow_constraints,
-      virtualized_scroll,
       has_valid_bind,
     })
   }
@@ -222,13 +226,77 @@ fn build_component_list_states(
     let idx = states.length()
     states.push({
       spec,
+      items: [],
+      item_boards: [],
+      item_sizes: [],
       rows: [],
+      virtualized: false,
+      window_order: [],
+      window_visible: Set([]),
       num_to_list_vm_id: -1,
       num_to_list_items: [],
     })
     by_id[spec.id] = idx
   }
   (states, by_id)
+}
+
+///|
+fn ComponentListState::item_size_at(
+  self : ComponentListState,
+  index : Int32,
+) -> (Double, Double) {
+  if index >= 0 && index < self.item_sizes.length() {
+    self.item_sizes[index]
+  } else {
+    (0.0, 0.0)
+  }
+}
+
+///|
+fn ComponentListState::set_item_size_at(
+  self : ComponentListState,
+  index : Int32,
+  w : Double,
+  h : Double,
+) -> Bool {
+  if index < 0 || index >= self.item_sizes.length() {
+    return false
+  }
+  let nw = sanitize_virtual_dim(w)
+  let nh = sanitize_virtual_dim(h)
+  let (ow, oh) = self.item_sizes[index]
+  if (ow - nw).abs() > 1.0e-4 || (oh - nh).abs() > 1.0e-4 {
+    self.item_sizes[index] = (nw, nh)
+    true
+  } else {
+    false
+  }
+}
+
+///|
+/// Find the `ScrollState` whose `content` directly hosts this `559` list
+/// component and has `virtualize` active, matching `ScrollConstraint::buildDependencies`.
+fn find_list_virtual_scroll(
+  f : Frame,
+  scrolls : Array[ScrollState],
+  list_id : Int32,
+) -> ScrollState? {
+  if scrolls.is_empty() || list_id <= 0 || list_id >= f.objects.length() {
+    return None
+  }
+  let parent_id = int_field(f.objects[list_id], 5, 0)
+  if parent_id <= 0 ||
+    parent_id >= f.objects.length() ||
+    f.objects[parent_id].kind != 409 {
+    return None
+  }
+  for s in scrolls {
+    if s.spec.content == parent_id && s.virtualize(f) {
+      return Some(s)
+    }
+  }
+  None
 }
 
 ///|
@@ -475,7 +543,13 @@ fn release_component_lists_view_models(
         }
       }
     }
+    list_state.items = []
+    list_state.item_boards = []
+    list_state.item_sizes = []
     list_state.rows = []
+    list_state.virtualized = false
+    list_state.window_order.clear()
+    list_state.window_visible.clear()
     list_state.num_to_list_items.clear()
     list_state.num_to_list_vm_id = -1
   }
@@ -515,11 +589,22 @@ fn ordered_list_row_indices(
   store : VmStore?,
 ) -> Array[Int32] {
   let n = list_state.rows.length()
-  let indices : Array[Int32] = Array::makei(n, fn(i) { i })
-  guard store is Some(vm_store) else { return indices }
+  let base_indices : Array[Int32] = if list_state.virtualized &&
+    !list_state.window_order.is_empty() {
+    let out : Array[Int32] = []
+    for idx in list_state.window_order {
+      if idx >= 0 && idx < n && list_state.rows[idx] is Some(_) {
+        out.push(idx)
+      }
+    }
+    out
+  } else {
+    Array::makei(n, fn(i) { i })
+  }
+  guard store is Some(vm_store) else { return base_indices }
   let mut uses_draw_index = false
-  for row_opt in list_state.rows {
-    if row_opt is Some(row) &&
+  for idx in base_indices {
+    if list_state.rows[idx] is Some(row) &&
       vm_store.get_inst(row.item_inst_id) is Some(vm_inst) {
       for cell in vm_inst.cells {
         if cell.symbol_type == 16 && cell.kind == "number" {
@@ -533,23 +618,27 @@ fn ordered_list_row_indices(
     }
   }
   if !uses_draw_index {
-    return indices
+    return base_indices
   }
-  let keys : Array[(Double, Int32)] = Array::makei(n, fn(i) {
-    let mut dv = 0.0
-    if list_state.rows[i] is Some(row) &&
-      vm_store.get_inst(row.item_inst_id) is Some(vm_inst) {
-      for cell in vm_inst.cells {
-        if cell.symbol_type == 16 && cell.kind == "number" {
-          if cell.number.is_finite() {
-            dv = cell.number
+  let keys : Array[(Double, Int32, Int32)] = Array::makei(
+    base_indices.length(),
+    fn(pos) {
+      let i = base_indices[pos]
+      let mut dv = 0.0
+      if list_state.rows[i] is Some(row) &&
+        vm_store.get_inst(row.item_inst_id) is Some(vm_inst) {
+        for cell in vm_inst.cells {
+          if cell.symbol_type == 16 && cell.kind == "number" {
+            if cell.number.is_finite() {
+              dv = cell.number
+            }
+            break
           }
-          break
         }
       }
-    }
-    (dv, i)
-  })
+      (dv, pos, i)
+    },
+  )
   keys.sort_by(fn(a, b) {
     if a.0 < b.0 {
       -1
@@ -559,7 +648,7 @@ fn ordered_list_row_indices(
       a.1.compare(b.1)
     }
   })
-  keys.map(k => k.1)
+  keys.map(k => k.2)
 }
 
 ///|

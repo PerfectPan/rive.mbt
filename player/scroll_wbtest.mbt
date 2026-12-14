@@ -153,7 +153,6 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
   ignore(extract_scroll(objects, children, phys_base, w_base))
   assert_true(w_base.contains("ScrollPhysics"))
 
-  // Virtualized ScrollConstraint skips both the constraint and dependent scrollbar with warnings.
   let virt_objects = [
     objects[0],
     objects[1],
@@ -166,10 +165,19 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
   let w_virt : Set[String] = Set([])
   let s_virt = extract_scroll(virt_objects, children, phys_clamped, w_virt)
   let b_virt = extract_scroll_bars(virt_objects, s_virt, w_virt)
-  assert_eq(s_virt.length(), 0)
-  assert_eq(b_virt.length(), 0)
-  assert_true(w_virt.contains("ScrollConstraint"))
-  assert_true(w_virt.contains("ScrollBarConstraint"))
+  assert_eq(s_virt.length(), 1)
+  assert_eq(b_virt.length(), 1)
+  assert_true(w_virt.is_empty())
+
+  // Why: infinite scrolling requires a virtual window. Its dependent
+  // scrollbar must stay inactive if the scroll constraint is rejected.
+  virt_objects[3] = make_obj(521, [(5, @rive.Uint(2U)), (851, @rive.Flag(true))])
+  let bad : Set[String] = Set([])
+  let rejected = extract_scroll(virt_objects, children, phys_clamped, bad)
+  assert_true(rejected.is_empty())
+  assert_true(extract_scroll_bars(virt_objects, rejected, bad).is_empty())
+  assert_true(bad.contains("ScrollConstraint"))
+  assert_true(bad.contains("ScrollBarConstraint"))
 }
 
 ///|

@@ -91,6 +91,10 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [行尺寸和路径用例](../../test/upstream/overrides.mjs)比较动画中的行尺寸、原点、方向和指针响应。[尺寸组合](../../test/list-size.test.mjs)和无文字的路径动画还比较像素。核对原生绘制时，用 `listTransform()` 乘以 `listItemTransforms()` 中对应行的矩阵。`worldTransformForArtboard()` 会省略行的切线旋转。带文字的行使用估算字宽，位置一致仍可能出现行宽和字形差异。
 
+[虚拟列表用例](../../test/upstream/windows.mjs)同时检查挂载范围、滚动、焦点和行回收时的离开事件。复现嵌套导航要记录每两次按键之间的推进次数和时长。连续按键与等滚动结束后再按键会经过不同的挂载状态。循环列表的行大小相同时，还要检查标签，防止只对上间距却选错行。[路径组合](../../test/virtual-path.test.mjs)分别检查普通列表和虚拟列表的定位。
+
+[按下事件测试](../../test/events.test.mjs)让父子监听器写入同一个输入值。交换声明顺序后，捕获阶段仍应先执行父级，普通阶段的写入仍应最后生效。
+
 [手柄用例](../../test/upstream/gamepad.mjs)向官方 Web 运行时和本实现提交同一批有效记录，比较设备状态与转换后的绑定值。错误批次只验证本实现的整批拒绝行为。上游解析器可能已经投递损坏记录之前的事件。测试使用合成的协议字节，无需连接实体手柄。
 
 [画板摇杆用例](../../test/upstream/joystick.mjs)检查反向轴、嵌套重映射和关键帧绑定。核对首帧时要让两边都先求值零秒。`select` 已经执行这一步，随后调用 `picture(0.016)` 会推进动画。跟踪错位的绑定时可先用[来源索引测试](../../animation_key_sources_test.mbt)核对排序，再用[播放器测试](../../test/keyframe-bind.test.mjs)观察端点和中间帧。

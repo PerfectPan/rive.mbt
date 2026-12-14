@@ -33,6 +33,21 @@ priv struct ScrollBarSpec {
 }
 
 ///|
+/// Why: upstream `m_rowPool` reuses recycled row artboards, carrying over
+/// layout readiness and inner scroll offsets (which are not reset by property
+/// recorders). Storing only those pure numeric snapshots preserves nested
+/// scroll/reveal timing while instantiating fresh state machines, pointers,
+/// and focus scopes so recycled slots can never leak stale input or focus.
+priv struct PooledRowSnapshot {
+  scroll_offsets : Array[(Double, Double)]
+  inner_pools : Array[Map[(Int32, Int32), Array[PooledRowSnapshot]]]
+}
+
+///|
+/// Bounded pool stack depth per `(list_host_id, board_id)`.
+const MAX_POOLED_ROW_SNAPSHOTS : Int32 = 64
+
+///|
 /// Playback-owned mutable state of one ScrollConstraint. Offsets represent
 /// content displacement in viewport space (negative toward trailing content).
 /// Owned strictly by `Player` or `NestedInstance`; `picture()` only reads it.
@@ -58,6 +73,21 @@ priv struct ScrollState {
   mut synced_x : Double
   mut synced_y : Double
   physics : ScrollPhysicsRuntime
+  /// Per-player virtualized layout & anchoring state (populated when `virtualize` is active).
+  mut virtual_layout : VirtualLayout?
+  mut virtual_segment_hosts : Array[Int32]
+  mut virtual_is_column : Bool
+  mut virtual_windows_columns : Bool
+  mut virtual_valid : Bool
+  mut anchor_item : Int32
+  mut anchor_host_id : Int32
+  mut anchor_item_id : UInt64
+  mut anchor_start : Double
+  mut anchor_count : Int32
+  /// LIFO pool snapshots per `(list_host_id, board_id)` to mirror upstream
+  /// `m_rowPool` layout-readiness and carried-over inner scroll offsets without
+  /// reusing dirty state machine, pointer, or focus instances.
+  pooled_rows : Map[(Int32, Int32), Array[PooledRowSnapshot]]
 }
 
 ///|
@@ -91,6 +121,17 @@ fn ScrollState::new(spec : ScrollSpec, f : Frame) -> ScrollState {
     synced_x: init_x,
     synced_y: init_y,
     physics: ScrollPhysicsRuntime::new(spec.physics),
+    virtual_layout: None,
+    virtual_segment_hosts: [],
+    virtual_is_column: true,
+    virtual_windows_columns: false,
+    virtual_valid: false,
+    anchor_item: -1,
+    anchor_host_id: -1,
+    anchor_item_id: 0UL,
+    anchor_start: 0.0,
+    anchor_count: 0,
+    pooled_rows: Map([]),
   }
 }
 
@@ -177,6 +218,37 @@ fn ScrollState::threshold(self : ScrollState, f : Frame) -> Double {
 }
 
 ///|
+fn ScrollState::virtualize(self : ScrollState, f : Frame) -> Bool {
+  f.num(self.spec.id, 850, 0.0) != 0.0
+}
+
+///|
+fn ScrollState::infinite(self : ScrollState, f : Frame) -> Bool {
+  self.virtualize(f) && f.num(self.spec.id, 851, 0.0) != 0.0
+}
+
+///|
+fn ScrollState::virtualize_buffer(self : ScrollState, f : Frame) -> Int32 {
+  let raw = f.uint(self.spec.id, 221, 0U)
+  let limit = MAX_VIRTUAL_BUFFER.reinterpret_as_uint()
+  if raw > limit {
+    MAX_VIRTUAL_BUFFER
+  } else {
+    raw.reinterpret_as_int()
+  }
+}
+
+///|
+fn ScrollState::loops_x(self : ScrollState, f : Frame) -> Bool {
+  self.infinite(f) && (!self.virtual_is_column || self.virtual_windows_columns)
+}
+
+///|
+fn ScrollState::loops_y(self : ScrollState, f : Frame) -> Bool {
+  self.infinite(f) && self.virtual_is_column
+}
+
+///|
 fn ScrollState::scroll_active(self : ScrollState) -> Bool {
   self.dragging ||
   self.scrollbar_dragging ||
@@ -207,8 +279,16 @@ fn ScrollState::sync_metrics_to_pose(
 ) -> Unit {
   self.sync_to_pose(f)
   let (max_x, max_y) = self.max_offsets(f, sol)
-  let pct_x = if max_x != 0.0 { self.offset_x / max_x } else { 0.0 }
-  let pct_y = if max_y != 0.0 { self.offset_y / max_y } else { 0.0 }
+  let pct_x = if max_x.is_finite() && max_x != 0.0 {
+    self.offset_x / max_x
+  } else {
+    0.0
+  }
+  let pct_y = if max_y.is_finite() && max_y != 0.0 {
+    self.offset_y / max_y
+  } else {
+    0.0
+  }
   f.pose[(self.spec.id, 761)] = @rive.Float32(
     if pct_x.is_finite() {
       pct_x
@@ -278,7 +358,7 @@ fn scroll_node_depth(objects : Array[@rive.RivObject], id : Int32) -> Int32 {
 
 ///|
 /// Collect valid ScrollConstraint (521) entries on a board, sorted outermost
-/// first so nested scrolls compose cleanly. Invalid setups, virtualized or
+/// first so nested scrolls compose cleanly. Invalid setups or non-virtualized
 /// infinite views retain "ScrollConstraint" warnings.
 fn extract_scroll(
   objects : Array[@rive.RivObject],
@@ -307,7 +387,7 @@ fn extract_scroll(
     let dir_ok = dir >= 0 && dir <= 2
     let virtualize = number(objects[id].props.get(850), 0.0) != 0.0
     let infinite = number(objects[id].props.get(851), 0.0) != 0.0
-    if !content_ok || !viewport_ok || !dir_ok || virtualize || infinite {
+    if !content_ok || !viewport_ok || !dir_ok || (infinite && !virtualize) {
       warnings.insert("ScrollConstraint")
       continue
     }

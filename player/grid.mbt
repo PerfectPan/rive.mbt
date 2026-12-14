@@ -496,6 +496,7 @@ fn solve_grid_container(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_origin_x~ : Double = 0.0,
   parent_origin_y~ : Double = 0.0,
+  scroll~ : Array[ScrollState] = [],
 ) -> Unit {
   if flow_specs.is_empty() {
     return
@@ -772,6 +773,7 @@ fn solve_grid_container(
       lists_by_id~,
       parent_origin_x~,
       parent_origin_y~,
+      scroll~,
     )
   }
 }

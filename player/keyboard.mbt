@@ -614,6 +614,9 @@ fn Player::dispatch_node_key(
   system_modifier : Int32,
 ) -> (Bool, Bool) {
   let node = self.focus.nodes[node_id]
+  if node.is_structural() {
+    return (false, false)
+  }
   let ctx = self.vm_context()
   if node.scope_id == 0 {
     match self.machine {

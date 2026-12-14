@@ -1509,15 +1509,20 @@ fn Frame::hit_image(
 }
 
 ///|
-fn collect_pointer_targets(m : Machine?) -> Set[Int32] {
+fn collect_pointer_targets(m : Machine?, phase~ : Int32 = 0) -> Set[Int32] {
   let targets : Set[Int32] = Set([])
   guard m is Some(machine) else { return targets }
   for listener in machine.listener_defs {
-    if listener.target < 0 || listener.phase != 0 {
+    if listener.target < 0 || listener.phase != phase {
       continue
     }
     for tr in listener.triggers {
-      if tr.kind == 0 ||
+      if phase == 1 {
+        if tr.kind == 2 {
+          targets.insert(listener.target)
+          break
+        }
+      } else if tr.kind == 0 ||
         tr.kind == 1 ||
         tr.kind == 2 ||
         tr.kind == 3 ||
@@ -1559,8 +1564,9 @@ fn listener_matches_pointer(
   listener : ListenerDef,
   event_type : Int32,
   button : Int32,
+  phase~ : Int32 = 0,
 ) -> Bool {
-  if listener.phase != 0 {
+  if listener.phase != phase {
     return false
   }
   for tr in listener.triggers {
@@ -1596,6 +1602,7 @@ fn fire_pointer_listeners(
   bubble_out : Array[EventRecord],
   prev_pos? : Point,
   world_overrides? : Map[Int32, Matrix],
+  phase~ : Int32 = 0,
 ) -> Bool {
   let input_source = match pointer_pos {
     Some(p) =>
@@ -1608,7 +1615,7 @@ fn fire_pointer_listeners(
   let mut fired = false
   for listener in machine.listener_defs {
     if listener.target == target &&
-      listener_matches_pointer(listener, event_type, button) {
+      listener_matches_pointer(listener, event_type, button, phase~) {
       for act in listener.actions {
         if execute_listener_action(
             board,
@@ -1633,6 +1640,76 @@ fn fire_pointer_listeners(
     }
   }
   fired
+}
+
+///|
+fn hit_drawable_in_board(
+  board : Board,
+  frame : Frame,
+  id : Int32,
+  content_transform : Matrix,
+  masks : Array[ClipPath],
+  overrides : Map[Int32, Matrix],
+  layout : LayoutSolution,
+  collapsed : Array[Bool],
+  world_pt : Point,
+) -> Bool {
+  match frame.objects[id].kind {
+    3 =>
+      frame.hit_shape(
+        id,
+        content_transform,
+        masks,
+        overrides,
+        world_pt,
+        collapsed,
+        path_sizes=layout.path_sizes,
+      )
+    409 =>
+      frame.hit_layout_box(
+        id, content_transform, masks, overrides, layout, world_pt,
+      )
+    134 =>
+      frame.hit_text(id, content_transform, masks, overrides, layout, world_pt)
+    100 =>
+      frame.hit_image(
+        id,
+        content_transform,
+        masks,
+        overrides,
+        board.media,
+        world_pt,
+      )
+    _ => false
+  }
+}
+
+///|
+/// Collect matching ancestor targets for `id` in outer-to-inner order so
+/// capture-phase listeners run ancestors before descendants, deduplicating
+/// targets while preserving top-most hit order among equal depths.
+fn record_capture_ancestors(
+  f : Frame,
+  id : Int32,
+  capture_targets : Set[Int32],
+  seen : Set[Int32],
+  out : Array[(Int32, Int32, Int32)],
+) -> Unit {
+  let chain : Array[Int32] = []
+  let mut at = id
+  while at > 0 {
+    if capture_targets.contains(at) && (at == id || f.objects[at].kind != 409) {
+      chain.push(at)
+    }
+    at = int_field(f.objects[at], 5, 0)
+  }
+  for i = chain.length() - 1; i >= 0; i = i - 1 {
+    let tid = chain[i]
+    if !seen.contains(tid) {
+      seen.insert(tid)
+      out.push((scroll_node_depth(f.objects, tid), out.length(), tid))
+    }
+  }
 }
 
 ///|
@@ -1736,12 +1813,130 @@ fn dispatch_pointer_artboard(
     lists_by_id~,
   )
   let listener_targets = collect_pointer_targets(machine)
+  let capture_targets = if action_kind == 2 {
+    collect_pointer_targets(machine, phase=1)
+  } else {
+    Set([])
+  }
   let hit_targets : Set[Int32] = Set([])
   let mut any_hit = false
   let mut any_fired = scroll_changed
   let mut any_opaque = false
 
+  if action_kind == 2 {
+    pointer_state.pressed.remove(button)
+  }
   let drawables = frame.ordered_drawables(board.order)
+  // Capture-phase pointer down runs ancestor-first on this board (outermost
+  // scope before inner targets, respecting top-most opaque occlusion) before
+  // descending into nested artboards or list rows.
+  if action_kind == 2 && !capture_targets.is_empty() && machine is Some(m) {
+    let cap_seen : Set[Int32] = Set([])
+    let cap_ordered : Array[(Int32, Int32, Int32)] = []
+    let bg_p_cap = bg_transform.invert_or_identity().apply(world_pt)
+    let content_p_cap = content_transform.invert_or_identity().apply(world_pt)
+    if capture_targets.contains(0) &&
+      w > 0.0 &&
+      h > 0.0 &&
+      point_in_masks(world_pt, effective_masks) &&
+      bg_p_cap.x >= 0.0 &&
+      bg_p_cap.x <= w &&
+      bg_p_cap.y >= 0.0 &&
+      bg_p_cap.y <= h {
+      cap_seen.insert(0)
+      cap_ordered.push((0, 0, 0))
+    }
+    let mut cap_occluded = false
+    for i = drawables.length() - 1; i >= 0; i = i - 1 {
+      if cap_occluded {
+        break
+      }
+      let id = drawables[i]
+      if is_collapsed(collapsed, id) ||
+        layout.hidden.contains(id) ||
+        frame.is_hidden_in_chain(id) {
+        continue
+      }
+      let kind = frame.objects[id].kind
+      if kind != 3 && kind != 409 && kind != 134 && kind != 100 {
+        continue
+      }
+      let masks = frame.layout_masks(
+        id, content_transform, effective_masks, overrides, layout,
+      )
+      if hit_drawable_in_board(
+          board, frame, id, content_transform, masks, overrides, layout, collapsed,
+          world_pt,
+        ) {
+        record_capture_ancestors(
+          frame, id, capture_targets, cap_seen, cap_ordered,
+        )
+        if kind == 134 {
+          for child in frame.children[id] {
+            if frame.objects[child].kind == 135 &&
+              capture_targets.contains(child) &&
+              !cap_seen.contains(child) {
+              cap_seen.insert(child)
+              cap_ordered.push(
+                (
+                  scroll_node_depth(frame.objects, child),
+                  cap_ordered.length(),
+                  child,
+                ),
+              )
+            }
+          }
+        }
+        if (frame.int_prop(id, 129, 0) & 8) != 0 {
+          cap_occluded = true
+        }
+      }
+    }
+    cap_ordered.sort_by(fn(a, b) {
+      let c = a.0.compare(b.0)
+      if c != 0 {
+        c
+      } else {
+        a.1.compare(b.1)
+      }
+    })
+    for entry in cap_ordered {
+      let cap_id = entry.2
+      any_hit = true
+      if fire_pointer_listeners(
+          board,
+          frame,
+          m,
+          values,
+          nested,
+          source_path,
+          cap_id,
+          2,
+          button,
+          store,
+          vm_context,
+          Some(content_p_cap),
+          queue,
+          local_pending,
+          bubble_out,
+          prev_pos?=pointer_state.target_prev_pos.get(cap_id),
+          world_overrides=overrides,
+          phase=1,
+        ) {
+        any_fired = true
+      }
+    }
+    if !cap_seen.is_empty() {
+      let existing = match pointer_state.pressed.get(button) {
+        Some(s) => s
+        None => Set([])
+      }
+      for cap_id in cap_seen {
+        existing.insert(cap_id)
+      }
+      pointer_state.pressed[button] = existing
+    }
+  }
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
     if is_collapsed(collapsed, id) ||
@@ -1753,66 +1948,25 @@ fn dispatch_pointer_artboard(
     let masks = frame.layout_masks(
       id, content_transform, effective_masks, overrides, layout,
     )
-    if kind == 3 {
+    if kind == 3 || kind == 409 || kind == 134 || kind == 100 {
       if action_kind != 1 &&
-        frame.hit_shape(
-          id,
-          content_transform,
-          masks,
-          overrides,
+        hit_drawable_in_board(
+          board, frame, id, content_transform, masks, overrides, layout, collapsed,
           world_pt,
-          collapsed,
-          path_sizes=layout.path_sizes,
         ) {
         any_hit = true
         if (frame.int_prop(id, 129, 0) & 8) != 0 {
           any_opaque = true
         }
         record_hit_ancestors(frame, id, listener_targets, hit_targets)
-      }
-    } else if kind == 409 {
-      if action_kind != 1 &&
-        frame.hit_layout_box(
-          id, content_transform, masks, overrides, layout, world_pt,
-        ) {
-        any_hit = true
-        if (frame.int_prop(id, 129, 0) & 8) != 0 {
-          any_opaque = true
-        }
-        record_hit_ancestors(frame, id, listener_targets, hit_targets)
-      }
-    } else if kind == 134 {
-      if action_kind != 1 &&
-        frame.hit_text(
-          id, content_transform, masks, overrides, layout, world_pt,
-        ) {
-        any_hit = true
-        if (frame.int_prop(id, 129, 0) & 8) != 0 {
-          any_opaque = true
-        }
-        record_hit_ancestors(frame, id, listener_targets, hit_targets)
-        for child in frame.children[id] {
-          if frame.objects[child].kind == 135 &&
-            listener_targets.contains(child) {
-            hit_targets.insert(child)
+        if kind == 134 {
+          for child in frame.children[id] {
+            if frame.objects[child].kind == 135 &&
+              listener_targets.contains(child) {
+              hit_targets.insert(child)
+            }
           }
         }
-      }
-    } else if kind == 100 {
-      if action_kind != 1 &&
-        frame.hit_image(
-          id,
-          content_transform,
-          masks,
-          overrides,
-          board.media,
-          world_pt,
-        ) {
-        any_hit = true
-        if (frame.int_prop(id, 129, 0) & 8) != 0 {
-          any_opaque = true
-        }
-        record_hit_ancestors(frame, id, listener_targets, hit_targets)
       }
     } else if kind == 569 {
       if action_kind == 2 && button == 0 {
@@ -2208,7 +2362,10 @@ fn dispatch_pointer_artboard(
       // pointerDown (2): fire down on hit targets and remember pressed targets for click.
       2 => {
         prune_unhit_prev()
-        let pressed_set : Set[Int32] = Set([])
+        let pressed_set : Set[Int32] = match pointer_state.pressed.get(button) {
+          Some(existing) => existing
+          None => Set([])
+        }
         for cur in hit_targets {
           pressed_set.insert(cur)
           let prev_pos = target_prev(cur)

@@ -67,9 +67,12 @@ fn validate_and_extract_list_follow_path(
 /// lists in this artboard, storing each constrained row's local transform
 /// (`m_artboardTransforms[artboard]`) into `layout.list_row_transforms`.
 /// Why: Measures the target path's contours once per constraint and reuses
-/// the measured arc-length table across all rows. Drawing composes the full
-/// rotated matrix (`list_world * row_m`), while pointer hit-testing and host
-/// queries use only `(row_m.x, row_m.y)`, matching `ArtboardComponentList`.
+/// the measured arc-length table across all rows. Skips path constraints while
+/// `list_state.virtualized` is active (matching `ArtboardComponentList::updateConstraints`
+/// checking `!virtualizationEnabled()`) so the virtualized viewport places rows.
+/// Drawing composes the full rotated matrix (`list_world * row_m`), while pointer
+/// hit-testing and host queries use only `(row_m.x, row_m.y)`, matching
+/// `ArtboardComponentList`.
 fn Frame::solve_list_constraints(
   f : Frame,
   layout : LayoutSolution,
@@ -98,7 +101,7 @@ fn Frame::solve_list_constraints(
         }
       }
     }
-    if spec.follow_constraints.is_empty() || spec.virtualized_scroll {
+    if spec.follow_constraints.is_empty() || list_state.virtualized {
       continue
     }
     let realized_indices : Array[Int32] = []

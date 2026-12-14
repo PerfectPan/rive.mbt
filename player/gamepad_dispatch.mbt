@@ -245,6 +245,10 @@ fn Player::dispatch_gamepad_invocation(
   // Bubble from primary focus up through all ancestors.
   while cur >= 0 {
     let node = self.focus.nodes[cur]
+    if node.is_structural() {
+      cur = node.parent
+      continue
+    }
     if node.scope_id == 0 {
       if self.machine is Some(m) {
         let prev_scope = self.events.focus.active_scope

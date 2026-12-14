@@ -51,6 +51,13 @@ fn scroll_layout_padding(
 }
 
 ///|
+fn ScrollState::min_offsets(self : ScrollState, f : Frame) -> (Double, Double) {
+  let min_x = if self.loops_x(f) { 1.0 / 0.0 } else { 0.0 }
+  let min_y = if self.loops_y(f) { 1.0 / 0.0 } else { 0.0 }
+  (min_x, min_y)
+}
+
+///|
 /// Compute `(viewport_w, viewport_h, content_w, content_h, max_x, max_y)`
 /// matching `ScrollConstraint::viewportWidth/Height`, `contentWidth/Height`,
 /// and `maxOffsetX/Y`.
@@ -61,7 +68,7 @@ fn ScrollState::extents(
 ) -> (Double, Double, Double, Double, Double, Double) {
   let dir = self.direction(f)
   let (vw, vh) = scroll_box_size(f, sol, self.spec.viewport)
-  let (cx, cy, cw, ch) = match sol.boxes.get(self.spec.content) {
+  let (cx, cy, raw_cw, raw_ch) = match sol.boxes.get(self.spec.content) {
     Some(b) => b
     None =>
       (
@@ -73,14 +80,49 @@ fn ScrollState::extents(
   }
   let vp_w = if dir == 1 { vw } else { (vw - cx).max(0.0) }
   let vp_h = if dir == 0 { vh } else { (vh - cy).max(0.0) }
+  let mut cw = raw_cw
+  let mut ch = raw_ch
+  if self.virtualize(f) && self.virtual_layout is Some(vl) {
+    let (cp_l, cp_r, cp_t, cp_b) = scroll_layout_padding(
+      f,
+      self.spec.content,
+      raw_cw,
+      raw_ch,
+    )
+    let is_inf = self.infinite(f)
+    if self.virtual_is_column {
+      ch = if is_inf {
+        vl.cycle_extent()
+      } else if vl.is_grid &&
+        vl.rows_laid_out() &&
+        f.read_layout_style(self.spec.content).h_scale == 2 {
+        raw_ch
+      } else {
+        vl.extent() + cp_t + cp_b
+      }
+      if self.loops_x(f) {
+        cw = vl.column_cycle_extent()
+      }
+    } else {
+      cw = if is_inf { vl.cycle_extent() } else { vl.extent() + cp_l + cp_r }
+    }
+  }
   let (_, pad_r, _, pad_b) = scroll_layout_padding(
     f,
     self.spec.viewport,
     vw,
     vh,
   )
-  let max_x = (vp_w - cw - pad_r).min(0.0)
-  let max_y = (vp_h - ch - pad_b).min(0.0)
+  let max_x = if self.loops_x(f) {
+    -1.0 / 0.0
+  } else {
+    (vp_w - cw - pad_r).min(0.0)
+  }
+  let max_y = if self.loops_y(f) {
+    -1.0 / 0.0
+  } else {
+    (vp_h - ch - pad_b).min(0.0)
+  }
   (vp_w, vp_h, cw, ch, max_x, max_y)
 }
 
@@ -108,7 +150,13 @@ fn ScrollState::visible_ratios(
 
 ///|
 fn clamp_scroll_offset(value : Double, max_offset : Double) -> Double {
-  if !value.is_finite() || max_offset >= 0.0 {
+  if !value.is_finite() {
+    return 0.0
+  }
+  if !max_offset.is_finite() {
+    return if max_offset < 0.0 { value } else { 0.0 }
+  }
+  if max_offset >= 0.0 {
     0.0
   } else {
     value.clamp(min=max_offset, max=0.0)
@@ -173,16 +221,43 @@ fn ScrollState::clamped_offsets(
   sol : LayoutSolution,
 ) -> (Double, Double) {
   let (max_x, max_y) = self.max_offsets(f, sol)
+  let (min_x, min_y) = self.min_offsets(f)
+  let lx = self.loops_x(f)
+  let ly = self.loops_y(f)
   let (cx, cy) = if self.physics.enabled() {
-    self.physics.clamp(max_x, max_y, 0.0, 0.0, self.offset_x, self.offset_y)
+    self.physics.clamp(max_x, max_y, min_x, min_y, self.offset_x, self.offset_y)
   } else {
     (
-      clamp_scroll_offset(self.offset_x, max_x),
-      clamp_scroll_offset(self.offset_y, max_y),
+      if lx {
+        self.offset_x
+      } else {
+        clamp_scroll_offset(self.offset_x, max_x)
+      },
+      if ly {
+        self.offset_y
+      } else {
+        clamp_scroll_offset(self.offset_y, max_y)
+      },
     )
   }
-  let ox = if self.constrains_x(f) && max_x < 0.0 { cx } else { 0.0 }
-  let oy = if self.constrains_y(f) && max_y < 0.0 { cy } else { 0.0 }
+  let ox = if self.constrains_x(f) && (lx || max_x < 0.0) {
+    if lx {
+      self.offset_x
+    } else {
+      cx
+    }
+  } else {
+    0.0
+  }
+  let oy = if self.constrains_y(f) && (ly || max_y < 0.0) {
+    if ly {
+      self.offset_y
+    } else {
+      cy
+    }
+  } else {
+    0.0
+  }
   (ox, oy)
 }
 
@@ -195,10 +270,12 @@ fn ScrollState::is_overscrolled(
   let (max_x, max_y) = self.max_offsets(f, sol)
   (
     self.constrains_x(f) &&
+    !self.loops_x(f) &&
     self.offset_x != clamp_scroll_offset(self.offset_x, max_x)
   ) ||
   (
     self.constrains_y(f) &&
+    !self.loops_y(f) &&
     self.offset_y != clamp_scroll_offset(self.offset_y, max_y)
   )
 }
@@ -251,14 +328,27 @@ fn ScrollState::collect_snap_points(
     if f.objects[cid].kind == 559 {
       if lists_by_id.get(cid) is Some(lidx) {
         let list_state = lists[lidx]
-        for row_idx, row_opt in list_state.rows {
-          if row_opt is Some(_) &&
-            sol.list_row_boxes.get((cid, row_idx)) is Some((bx, by, bw, bh)) {
-            if (cx && bw <= 0.0) || (cy && bh <= 0.0) {
+        if self.virtualize(f) && self.virtual_layout is Some(_) {
+          let count = list_state.items.length()
+          for row_idx in 0..<count {
+            let (iw, ih) = list_state.item_size_at(row_idx)
+            if (cx && iw <= 0.0) || (cy && ih <= 0.0) {
               continue
             }
-            pts_x.push(bx)
-            pts_y.push(by)
+            let (vx, vy) = self.virtual_item_position(cid, row_idx)
+            pts_x.push(vx)
+            pts_y.push(vy)
+          }
+        } else {
+          for row_idx, row_opt in list_state.rows {
+            if row_opt is Some(_) &&
+              sol.list_row_boxes.get((cid, row_idx)) is Some((bx, by, bw, bh)) {
+              if (cx && bw <= 0.0) || (cy && bh <= 0.0) {
+                continue
+              }
+              pts_x.push(bx)
+              pts_y.push(by)
+            }
           }
         }
       }
@@ -368,7 +458,41 @@ fn nearest_snap_offset(
   current_offset : Double,
   max_offset : Double,
   points : Array[Double],
+  content_size~ : Double = 0.0,
+  loops~ : Bool = false,
 ) -> Double {
+  if loops {
+    let section = if content_size.is_finite() && content_size > 0.0 {
+      content_size
+    } else {
+      1.0
+    }
+    let end_target = -current_offset
+    let multiple = (end_target / section).floor()
+    let rem = end_target - multiple * section
+    let mod_end = if rem < 0.0 {
+      rem + section
+    } else if rem >= section {
+      rem - section
+    } else {
+      rem
+    }
+    let mut closest = 1.0e30
+    let mut best = end_target
+    for p in points {
+      let diff = (p - mod_end).abs()
+      if diff < closest {
+        closest = diff
+        best = p + multiple * section
+      }
+      let next_diff = (p + section - mod_end).abs()
+      if next_diff < closest {
+        closest = next_diff
+        best = p + (multiple + 1.0) * section
+      }
+    }
+    return -best
+  }
   let max_target = -max_offset
   let end_target = -clamp_scroll_offset(current_offset, max_offset)
   let mut closest = 1.0e30
@@ -406,14 +530,28 @@ fn ScrollState::snap_immediately(
     lists~,
     lists_by_id~,
   )
-  let (max_x, max_y) = self.max_offsets(f, sol)
+  let (_, _, cw, ch, max_x, max_y) = self.extents(f, sol)
+  let lx = self.loops_x(f)
+  let ly = self.loops_y(f)
   let prev_x = self.offset_x
   let prev_y = self.offset_y
-  if self.constrains_x(f) && max_x < 0.0 && !pts_x.is_empty() {
-    self.offset_x = nearest_snap_offset(self.offset_x, max_x, pts_x)
+  if self.constrains_x(f) && (lx || max_x < 0.0) && !pts_x.is_empty() {
+    self.offset_x = nearest_snap_offset(
+      self.offset_x,
+      max_x,
+      pts_x,
+      content_size=cw,
+      loops=lx,
+    )
   }
-  if self.constrains_y(f) && max_y < 0.0 && !pts_y.is_empty() {
-    self.offset_y = nearest_snap_offset(self.offset_y, max_y, pts_y)
+  if self.constrains_y(f) && (ly || max_y < 0.0) && !pts_y.is_empty() {
+    self.offset_y = nearest_snap_offset(
+      self.offset_y,
+      max_y,
+      pts_y,
+      content_size=ch,
+      loops=ly,
+    )
   }
   self.sync_metrics_to_pose(f, sol)
   self.offset_x != prev_x || self.offset_y != prev_y
@@ -577,7 +715,8 @@ fn apply_scroll_bars(
 /// Apply all active ScrollConstraints (and dependent ScrollBarConstraints) to
 /// `sol.transforms` in outer-to-inner order. The content box itself remains
 /// stationary; only its layout children and their subtrees move, matching
-/// `ScrollConstraint::constrainChild`.
+/// `ScrollConstraint::constrainChild`. Virtualized list hosts place realized
+/// rows directly from the current `VirtualLayout` and clamped scroll offsets.
 fn apply_scroll_offsets(
   f : Frame,
   sol : LayoutSolution,
@@ -587,23 +726,19 @@ fn apply_scroll_offsets(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
-  ignore(lists)
-  ignore(lists_by_id)
   if !scrolls.is_empty() {
     for state in scrolls {
       if !state.is_active_in_frame(f, sol, collapsed) {
         continue
       }
+      let is_virt = state.virtualize(f) && state.virtual_layout is Some(_)
       let strength = f.num(state.spec.id, 172, 1.0).clamp(min=0.0, max=1.0)
-      if strength <= 0.0 {
+      if strength <= 0.0 && !is_virt {
         continue
       }
       let (ox, oy) = state.clamped_offsets(f, sol)
       let lx = ox * strength
       let ly = oy * strength
-      if lx == 0.0 && ly == 0.0 {
-        continue
-      }
       let content_world = world_of(f, state.spec.content, sol.transforms)
       let dx = content_world.a * lx + content_world.c * ly
       let dy = content_world.b * lx + content_world.d * ly
@@ -613,7 +748,20 @@ fn apply_scroll_offsets(
         if sol.hidden.contains(child) {
           continue
         }
-        shift_layout_subtree(f, child, dx, dy, sol, 0)
+        if is_virt && f.objects[child].kind == 559 {
+          // Virtualized list rows are placed directly below from VirtualLayout
+          // relative to content_world, so do not double-shift the list host.
+          sol.transforms[child] = content_world
+          continue
+        }
+        if lx != 0.0 || ly != 0.0 {
+          shift_layout_subtree(f, child, dx, dy, sol, 0)
+        }
+      }
+      if is_virt {
+        apply_virtual_scroll_placements(
+          f, sol, collapsed, state, lists, lists_by_id,
+        )
       }
     }
   }

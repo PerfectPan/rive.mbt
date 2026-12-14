@@ -303,3 +303,24 @@ test "only the player containing the exiting row receives its global trigger" {
   assert_eq(p.picture().clips, [1])
   assert_eq(peer.picture().clips, [0])
 }
+
+///|
+test "navigation mounts the next row and releases the old focus" {
+  let p = @player.load(@hex.decode(window_focus)).play(machine=0)
+  for _ in 0..<4 {
+    p.advance(0.016)
+  }
+  assert_eq(p.picture().layouts.filter(b => b.name == "Target").length(), 4)
+  for _ in 0..<5 {
+    assert_true(p.focus_next())
+  }
+  for _ in 0..<60 {
+    p.advance(0.016)
+  }
+  guard p.vm_get("items/4/focused") is Some(focused) else { fail("missing row") }
+  assert_true(focused.boolean)
+  assert_eq(p.focus_bounds(), [0.0, 150.0, 200.0, 200.0])
+  assert_eq(p.picture().layouts.filter(b => b.name == "Target").length(), 4)
+  p.clear_focus()
+  assert_false(p.has_focus())
+}

@@ -43,6 +43,7 @@ import {
     scroll_view: load("layout/layout_scroll_vertical.riv"),
     list_changes: load("transition_self_comparator_test.riv"),
     row_focus: load("focus_traversal_test.riv"),
+    window_focus: load("virtualized_focus_rows.riv"),
     row_exit: load("virtualized_row_hover_exit.riv"),
     row_click: load("component_list_row_click.riv"),
     row_path: load("component_list_follow_path_distance.riv"),

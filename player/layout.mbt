@@ -1298,6 +1298,7 @@ fn distribute_flex_line(
   remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  scroll~ : Array[ScrollState] = [],
 ) -> Unit {
   let n = items.length()
   let mut used_main = main_gap * (n - 1).to_double().max(0.0)
@@ -1342,6 +1343,7 @@ fn distribute_flex_line(
           remeasure_depth=remeasure_depth + 1,
           lists~,
           lists_by_id~,
+          scroll~,
         )
         item.cross_size = next_cross.max(item.min_cross).min(item.max_cross)
       }
@@ -1369,6 +1371,7 @@ fn measure_flex_child_cross_at_main(
   remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  scroll~ : Array[ScrollState] = [],
 ) -> Double {
   if spec.is_participant {
     let (pw, ph) = resolve_participant_base_size(
@@ -1451,6 +1454,7 @@ fn measure_flex_child_cross_at_main(
         remeasure_depth~,
         lists~,
         lists_by_id~,
+        scroll~,
       )
       is Some((hw, hh)) {
       cross_opt = Some(if is_row { hh } else { hw })
@@ -1502,6 +1506,7 @@ fn measure_exact_main_flex(
   remeasure_depth : Int32,
   lists : Array[ComponentListState],
   lists_by_id : Map[Int32, Int32],
+  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double)? {
   let avail_main = if is_row { inner_w } else { inner_h }
   let avail_cross = if is_row { inner_h } else { inner_w }
@@ -1567,6 +1572,7 @@ fn measure_exact_main_flex(
       remeasure_depth~,
       lists~,
       lists_by_id~,
+      scroll~,
     )
     let item = make_flex_item(spec, cw, ch, is_row, avail_main, avail_cross)
     fixed_main += item.main_size + item.main_mar_start + item.main_mar_end
@@ -1596,6 +1602,7 @@ fn measure_exact_main_flex(
       remeasure_depth~,
       lists~,
       lists_by_id~,
+      scroll~,
     )
     flex_item.cross_size = flex_cross
       .max(flex_item.min_cross)
@@ -1619,6 +1626,7 @@ fn measure_exact_main_flex(
       remeasure_depth~,
       lists~,
       lists_by_id~,
+      scroll~,
     )
   }
   let mut measured_main = gaps
@@ -1664,6 +1672,7 @@ fn measure_container_hug(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   force_hug_w~ : Bool = false,
   force_hug_h~ : Bool = false,
+  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double) {
   let exact_flags = (if exact_w { 1 } else { 0 }) |
     (if exact_h { 2 } else { 0 })
@@ -1701,6 +1710,16 @@ fn measure_container_hug(
     resolve_unit(style.pad_b, style.pad_b_units, avail_h) +
     resolve_unit(style.bor_t, style.bor_t_units, avail_h) +
     resolve_unit(style.bor_b, style.bor_b_units, avail_h)
+  if !scroll.is_empty() &&
+    virtual_scroll_hug_size(
+      f, id, scroll, lists, lists_by_id, collapsed, pad_h, pad_v, avail_w, avail_h,
+    )
+    is Some(vsz) {
+    if !probing && !force_hug_w && !force_hug_h {
+      sol.hug_memo[memo_key] = vsz
+    }
+    return vsz
+  }
   let inner_w = (avail_w - pad_h).max(0.0)
   let inner_h = (avail_h - pad_v).max(0.0)
   let child_items : Array[LayoutChildItem] = []
@@ -1763,9 +1782,27 @@ fn measure_container_hug(
     !probing &&
     exact_main &&
     measure_exact_main_flex(
-      f, child_items, is_row, is_ltr, inner_w, inner_h, main_gap, pad_h, pad_v, exact_w,
-      exact_h, nested, nested_by_id, collapsed, media, sol, depth, remeasure_depth,
-      lists, lists_by_id,
+      f,
+      child_items,
+      is_row,
+      is_ltr,
+      inner_w,
+      inner_h,
+      main_gap,
+      pad_h,
+      pad_v,
+      exact_w,
+      exact_h,
+      nested,
+      nested_by_id,
+      collapsed,
+      media,
+      sol,
+      depth,
+      remeasure_depth,
+      lists,
+      lists_by_id,
+      scroll~,
     )
     is Some(res) {
     if remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
@@ -1827,6 +1864,7 @@ fn measure_container_hug(
       remeasure_depth~,
       lists~,
       lists_by_id~,
+      scroll~,
     )
     if is_stack {
       let outer_w = cw + spec.mar_l + spec.mar_r
@@ -1928,6 +1966,7 @@ fn measure_spec_content(
   remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double)? {
   if spec.list_row_inst is Some(row_inst) {
     let row_collapsed = row_inst.frame.compute_collapsed()
@@ -1953,6 +1992,7 @@ fn measure_spec_content(
         lists_by_id=row_inst.lists_by_id,
         force_hug_w=spec.w_scale == 2,
         force_hug_h=spec.h_scale == 2,
+        scroll=row_inst.scrolls,
       ),
     )
   }
@@ -1984,6 +2024,7 @@ fn measure_spec_content(
           remeasure_depth~,
           lists=inst.lists,
           lists_by_id=inst.lists_by_id,
+          scroll=inst.scrolls,
         ),
       )
     }
@@ -2008,6 +2049,7 @@ fn measure_spec_content(
       remeasure_depth~,
       lists~,
       lists_by_id~,
+      scroll~,
     ),
   )
 }
@@ -2030,6 +2072,7 @@ fn resolve_child_base_size(
   remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double) {
   if spec.is_participant {
     return resolve_participant_base_size(
@@ -2099,6 +2142,7 @@ fn resolve_child_base_size(
         remeasure_depth~,
         lists~,
         lists_by_id~,
+        scroll~,
       )
       is Some((hw, hh)) {
       if spec.list_row_inst is Some(_) {
@@ -2202,6 +2246,7 @@ fn solve_container_layout(
   depth : Int32,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  scroll~ : Array[ScrollState] = [],
 ) -> Unit {
   if depth > 48 {
     return
@@ -2338,6 +2383,7 @@ fn solve_container_layout(
       exact_h=child_exact_h,
       lists~,
       lists_by_id~,
+      scroll~,
     )
     if is_stack {
       let auto_mar_start = spec.style.mar_l_units == 3
@@ -2437,6 +2483,7 @@ fn solve_container_layout(
         lists_by_id~,
         parent_origin_x=origin_dx,
         parent_origin_y=origin_dy,
+        scroll~,
       )
       continue
     }
@@ -2469,6 +2516,7 @@ fn solve_container_layout(
       lists_by_id~,
       parent_origin_x=origin_dx,
       parent_origin_y=origin_dy,
+      scroll~,
     )
   }
 
@@ -2517,6 +2565,7 @@ fn solve_container_layout(
       depth,
       lists~,
       lists_by_id~,
+      scroll~,
     )
     let mut max_cross = 0.0
     let mut has_fill_cross = false
@@ -2665,6 +2714,7 @@ fn solve_container_layout(
         lists_by_id~,
         parent_origin_x=origin_dx,
         parent_origin_y=origin_dy,
+        scroll~,
       )
     }
     cross_cursor += line.cross_size
@@ -2690,6 +2740,7 @@ fn solve_container_layout(
       depth + 1,
       lists~,
       lists_by_id~,
+      scroll~,
     )
     let pos_start = resolve_optional_unit(
       spec.style.pos_l,
@@ -2755,6 +2806,7 @@ fn solve_container_layout(
       lists_by_id~,
       parent_origin_x=origin_dx,
       parent_origin_y=origin_dy,
+      scroll~,
     )
   }
 }
@@ -2778,6 +2830,7 @@ fn place_layout_child(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_origin_x~ : Double = 0.0,
   parent_origin_y~ : Double = 0.0,
+  scroll~ : Array[ScrollState] = [],
 ) -> Unit {
   if spec.list_row_idx >= 0 {
     sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = (
@@ -2844,6 +2897,7 @@ fn place_layout_child(
       depth,
       lists~,
       lists_by_id~,
+      scroll~,
     )
   }
 }
@@ -2977,6 +3031,7 @@ fn Frame::solve_layout(
     0,
     lists~,
     lists_by_id~,
+    scroll~,
   )
   apply_scroll_offsets(
     f,

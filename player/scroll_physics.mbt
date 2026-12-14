@@ -87,6 +87,25 @@ fn ElasticAxisHelper::new(
 }
 
 ///|
+fn clamp_axis_range(
+  value : Double,
+  range_min : Double,
+  range_max : Double,
+) -> Double {
+  if !value.is_finite() {
+    return 0.0
+  }
+  let mut v = value
+  if range_min.is_finite() && v < range_min {
+    v = range_min
+  }
+  if range_max.is_finite() && v > range_max {
+    v = range_max
+  }
+  v
+}
+
+///|
 fn ElasticAxisHelper::clamp(
   self : ElasticAxisHelper,
   range_min : Double,
@@ -96,9 +115,9 @@ fn ElasticAxisHelper::clamp(
   if !value.is_finite() {
     return 0.0
   }
-  if value < range_min {
+  if range_min.is_finite() && value < range_min {
     range_min - @math.pow(-(value - range_min), self.elastic_factor)
-  } else if value > range_max {
+  } else if range_max.is_finite() && value > range_max {
     range_max + @math.pow(value - range_max, self.elastic_factor)
   } else {
     value
@@ -113,6 +132,7 @@ fn ElasticAxisHelper::run(
   range_max : Double,
   value : Double,
   snap_points : Array[Double],
+  content_size~ : Double = 0.0,
 ) -> Unit {
   self.is_running = true
   self.friction = self.base_friction
@@ -124,31 +144,77 @@ fn ElasticAxisHelper::run(
   } else {
     self.speed = 0.0
   }
-  self.target = value.clamp(min=range_min, max=range_max)
+  self.target = clamp_axis_range(value, range_min, range_max)
   self.current = value
   if can_scroll && !snap_points.is_empty() {
     let end_target = -(self.current + self.speed / self.friction)
-    let max_target = -range_min
+    let is_infinite = !range_max.is_finite()
+    let section = if content_size.is_finite() && content_size > 0.0 {
+      content_size
+    } else {
+      1.0
+    }
+    let multiple = if is_infinite {
+      (end_target / section).floor()
+    } else {
+      0.0
+    }
+    let mod_end = if is_infinite {
+      let rem = end_target - multiple * section
+      if rem < 0.0 {
+        rem + section
+      } else if rem >= section {
+        rem - section
+      } else {
+        rem
+      }
+    } else {
+      end_target
+    }
     let mut closest = 1.0e30
     let mut best = 0.0
     for p in snap_points {
-      let diff = (p - end_target).abs()
+      let diff = (p - mod_end).abs()
       if diff < closest {
         closest = diff
-        best = p
+        best = p + multiple * section
+      }
+      if is_infinite {
+        let next_diff = (p + section - mod_end).abs()
+        if next_diff < closest {
+          closest = next_diff
+          best = p + (multiple + 1.0) * section
+        }
       }
     }
     // Include the padded end-of-scroll as a snap candidate so a fling past the
     // last item does not snap backward and drop trailing viewport padding.
-    let end_diff = (max_target - end_target).abs()
-    if end_diff < closest {
-      best = max_target
+    let clamped_snap = if !is_infinite && range_min.is_finite() {
+      let max_target = -range_min
+      let end_diff = (max_target - mod_end).abs()
+      if end_diff < closest {
+        best = max_target
+      }
+      best.clamp(min=0.0, max=max_target)
+    } else {
+      best
     }
-    let clamped_snap = best.clamp(min=0.0, max=max_target)
     self.speed = -(clamped_snap + self.current) * self.friction
     self.snap_target = Some(-clamped_snap)
   } else {
     self.snap_target = None
+  }
+}
+
+///|
+fn ElasticAxisHelper::shift(self : ElasticAxisHelper, delta : Double) -> Unit {
+  if !delta.is_finite() || delta == 0.0 {
+    return
+  }
+  self.current += delta
+  self.target += delta
+  if self.snap_target is Some(st) {
+    self.snap_target = Some(st + delta)
   }
 }
 
@@ -186,19 +252,14 @@ fn ElasticAxisHelper::advance(
     // Upstream integrates the whole step in O(1); a step this large can only
     // overflow, so fall back to the clamped stop instead of subdividing.
     self.current = if moved.is_finite() { moved } else { self.target }
-    if self.current < self.run_min || self.current > self.run_max {
+    if (self.run_min.is_finite() && self.current < self.run_min) ||
+      (self.run_max.is_finite() && self.current > self.run_max) {
       self.friction *= 4.0
     }
     self.speed += -self.speed * (elapsed_seconds * self.friction).min(1.0)
     if !self.speed.is_finite() || self.speed.abs() < 5.0 {
       self.speed = 0.0
-      self.target = if self.current < self.run_min {
-        self.run_min
-      } else if self.current > self.run_max {
-        self.run_max
-      } else {
-        self.current
-      }
+      self.target = clamp_axis_range(self.current, self.run_min, self.run_max)
     }
     return self.current
   }
@@ -372,7 +433,24 @@ fn ScrollPhysicsRuntime::clamp(
       (cx, cy)
     }
     PhysicsClamped | PhysicsNone =>
-      (val_x.clamp(min=min_x, max=max_x), val_y.clamp(min=min_y, max=max_y))
+      (
+        clamp_axis_range(val_x, min_x, max_x),
+        clamp_axis_range(val_y, min_y, max_y),
+      )
+  }
+}
+
+///|
+fn ScrollPhysicsRuntime::shift(
+  self : ScrollPhysicsRuntime,
+  dx : Double,
+  dy : Double,
+) -> Unit {
+  if self.helper_x is Some(hx) {
+    hx.shift(dx)
+  }
+  if self.helper_y is Some(hy) {
+    hy.shift(dy)
   }
 }
 
@@ -387,21 +465,37 @@ fn ScrollPhysicsRuntime::run(
   val_y : Double,
   snaps_x : Array[Double],
   snaps_y : Array[Double],
+  content_w~ : Double = 0.0,
+  content_h~ : Double = 0.0,
 ) -> Unit {
   match self.kind {
     PhysicsNone => ()
     PhysicsClamped => {
       self.is_running = true
-      self.clamped_x = val_x.clamp(min=min_x, max=max_x)
-      self.clamped_y = val_y.clamp(min=min_y, max=max_y)
+      self.clamped_x = clamp_axis_range(val_x, min_x, max_x)
+      self.clamped_y = clamp_axis_range(val_y, min_y, max_y)
     }
     PhysicsElastic(_, _, _) => {
       self.is_running = true
       if self.helper_x is Some(hx) {
-        hx.run(self.accel_x, min_x, max_x, val_x, snaps_x)
+        hx.run(
+          self.accel_x,
+          min_x,
+          max_x,
+          val_x,
+          snaps_x,
+          content_size=content_w,
+        )
       }
       if self.helper_y is Some(hy) {
-        hy.run(self.accel_y, min_y, max_y, val_y, snaps_y)
+        hy.run(
+          self.accel_y,
+          min_y,
+          max_y,
+          val_y,
+          snaps_y,
+          content_size=content_h,
+        )
       }
     }
   }

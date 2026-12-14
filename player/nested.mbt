@@ -106,6 +106,11 @@ priv struct NestedInstance {
   mut cumulated_seconds : Double
   focus_scope_id : Int32
   focus : FocusManager
+  /// Why: freshly created virtualized rows have not run a layout pass when
+  /// same-frame focus reveal queries their bounds, whereas rows taking a
+  /// recycled pool slot already had solved bounds. Clearing this until end of
+  /// first frame matches upstream timing without reusing dirty row instances.
+  mut layout_ready : Bool
 }
 
 ///|
@@ -567,6 +572,7 @@ fn make_nested_instance(
     cumulated_seconds: 0.0,
     focus_scope_id,
     focus,
+    layout_ready: true,
   }
 }
 

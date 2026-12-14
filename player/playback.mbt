@@ -173,23 +173,60 @@ fn Player::sync_lists(self : Player) -> Bool {
   sync_nested_local_vms_tree(self.frame, self.nested, self.lists, self.vm_store)
   let ancestors : Array[(Int32, (Int32, Int32)?)] = []
   let reclaim_vm : Ref[Bool] = Ref(false)
-  let changed = sync_component_lists_tree(
+  let ctx = self.vm_context()
+  let lists_changed = sync_component_lists_tree(
     self.boards,
+    self.frame,
+    self.scrolls,
     self.nested,
     self.lists,
+    "",
     self.vm_store,
-    self.vm_context(),
+    ctx,
     0,
     self.nested_budget,
     self.focus,
+    self.events,
     self.next_scope,
     self.next_row_key,
     ancestors,
     reclaim_vm,
   )
+  let virt_changed = if has_any_virtual_scrolls(
+      self.frame,
+      self.scrolls,
+      self.nested,
+      self.lists,
+    ) {
+    sync_virtual_scrolls_artboard(
+      self.boards,
+      self.frame,
+      self.board.media,
+      self.scrolls,
+      self.scroll_bars,
+      self.nested,
+      self.nested_by_id,
+      self.lists,
+      self.lists_by_id,
+      "",
+      self.vm_store,
+      ctx,
+      0,
+      self.nested_budget,
+      self.focus,
+      self.events,
+      self.next_scope,
+      self.next_row_key,
+      ancestors,
+      reclaim_vm,
+    )
+  } else {
+    false
+  }
   if reclaim_vm.val {
     self.vm_store.reclaim_unreachable(self.vm_gc_roots())
   }
+  let changed = lists_changed || virt_changed
   if changed {
     self.rebuild_focus_tree()
   }
@@ -303,6 +340,8 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   }
   restore_text_inputs_pose(self.frame, self.text_inputs)
   self.focus.pending_reveals.clear()
+  self.focus.reveal_target = None
+  self.focus.reveal_frames = 0
   restore_joystick_overrides(self.frame, self.joystick_overrides)
   for s in self.scrolls {
     s.clear_gesture(self.frame, self.scroll_clock)
@@ -612,6 +651,7 @@ fn Player::evaluate(
       lists=self.lists,
       lists_by_id=self.lists_by_id,
     )
+    ignore(self.sync_lists())
     let settle = self.machine is Some(_)
     let collapsed = self.frame.compute_collapsed()
     let seq_before_nested = self.vm_store.seq
@@ -686,11 +726,15 @@ fn Player::evaluate(
     }
     ignore(self.sync_lists())
     // Sync focus flags, eligibility and bounds after root + nested advances,
-    // then apply pending focus requests and re-home any newly hidden target.
+    // then apply pending focus requests, resolve virtualized reveals, and
+    // re-home any newly hidden target.
     self.sync_focus_state()
     let mut focus_changed = false
     if emit_queue is Some(_) {
       if self.focus.drain_pending(true) {
+        focus_changed = true
+      }
+      if self.resolve_virtual_reveal(false) {
         focus_changed = true
       }
       if self.focus.drop_focus_if_target_hidden() {
@@ -874,6 +918,10 @@ fn Player::evaluate(
           focus_changed = true
           events_mutated = true
         }
+        if self.resolve_virtual_reveal(false) {
+          focus_changed = true
+          events_mutated = true
+        }
         if self.focus.drop_focus_if_target_hidden() {
           focus_changed = true
           events_mutated = true
@@ -892,10 +940,11 @@ fn Player::evaluate(
     if emit_queue is Some(_) {
       self.sync_focus_state()
       let final_pend = self.focus.drain_pending(false)
+      let final_virt = self.resolve_virtual_reveal(new_frame)
       let final_drop = self.focus.drop_focus_if_target_hidden()
       let final_rev = self.process_focus_reveals()
       let final_ev = self.process_focus_events()
-      if final_pend || final_drop || final_rev || final_ev {
+      if final_pend || final_virt || final_drop || final_rev || final_ev {
         let final_collapsed = self.frame.compute_collapsed()
         for inst in self.nested {
           ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
@@ -959,6 +1008,7 @@ fn Player::evaluate(
   }
   sync_text_inputs(self.frame, self.text_inputs)
   ignore(self.sync_lists())
+  mark_virtual_rows_layout_ready(self.nested, self.lists)
   self.sync_focus_state()
 }
 
@@ -1204,7 +1254,15 @@ pub fn Player::scroll(
     lists_by_id=self.lists_by_id,
   )
   if handled {
+    let seq_before = self.vm_store.seq
+    ignore(self.sync_lists())
     self.sync_focus_state()
+    if self.vm_store.seq != seq_before ||
+      !self.focus.pending.is_empty() ||
+      !self.focus.pending_reveals.is_empty() ||
+      !self.focus.queued_events.is_empty() {
+      self.tick(0.0)
+    }
   }
   handled
 }
@@ -1526,6 +1584,11 @@ pub fn Player::reset_view_model(
     inst.release_view_models(self.nested_budget)
   }
   release_component_lists_view_models(self.lists, self.nested_budget)
+  self.focus.reveal_target = None
+  self.focus.reveal_frames = 0
+  for s in self.scrolls {
+    s.pooled_rows.clear()
+  }
   let ctx = self.vm_context()
   apply_board_bindings(
     self.board,

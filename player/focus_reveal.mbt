@@ -15,6 +15,7 @@ priv struct RevealBoardFrame {
   collapsed : Array[Bool]
   layout : LayoutSolution
   overrides : Map[Int32, Matrix]
+  layout_ready : Bool
 }
 
 ///|
@@ -62,6 +63,7 @@ fn find_reveal_chain(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
+  layout_ready~ : Bool = true,
 ) -> Bool {
   if depth > MAX_NESTED_DEPTH + 1 {
     return false
@@ -114,6 +116,7 @@ fn find_reveal_chain(
     collapsed,
     layout,
     overrides,
+    layout_ready,
   }
   out.push(entry)
   if scope_id == target_scope_id {
@@ -188,6 +191,7 @@ fn find_reveal_chain(
           lists=inst.lists,
           lists_by_id=inst.lists_by_id,
           parent_is_ltr=row_ltr,
+          layout_ready=inst.layout_ready,
         ) {
         return true
       }
@@ -221,10 +225,42 @@ fn find_closest_layout_ancestor(frame : Frame, start_id : Int32) -> Int32 {
 }
 
 ///|
+/// Transform reveal bounds across an artboard host boundary the way
+/// `FocusData::scrollIntoView` does (`host->worldTransformForArtboard` applied
+/// to the min/max corners). Why: unlike `mapped_rect`, a zero-area box stays
+/// valid, so an just-mounted row still reaches its enclosing scroll views.
+fn transform_reveal_bounds(m : Matrix, b : SemanticBounds) -> SemanticBounds {
+  if !b.valid {
+    return empty_semantic_bounds()
+  }
+  let p0 = m.apply(pt(b.min_x, b.min_y))
+  let p1 = m.apply(pt(b.max_x, b.min_y))
+  let p2 = m.apply(pt(b.min_x, b.max_y))
+  let p3 = m.apply(pt(b.max_x, b.max_y))
+  let min_x = p0.x.min(p1.x).min(p2.x).min(p3.x)
+  let min_y = p0.y.min(p1.y).min(p2.y).min(p3.y)
+  let max_x = p0.x.max(p1.x).max(p2.x).max(p3.x)
+  let max_y = p0.y.max(p1.y).max(p2.y).max(p3.y)
+  if !min_x.is_finite() ||
+    !min_y.is_finite() ||
+    !max_x.is_finite() ||
+    !max_y.is_finite() {
+    return empty_semantic_bounds()
+  }
+  { valid: true, min_x, min_y, max_x, max_y, }
+}
+
+///|
 fn reveal_layout_bounds(
   level : RevealBoardFrame,
   layout_id : Int32,
 ) -> SemanticBounds {
+  if !level.layout_ready {
+    // Why: matches upstream `LayoutComponent::worldBounds()` returning an empty
+    // box before a freshly created virtualized row runs its first layout pass,
+    // so an enclosing scroll waits rather than shifting prematurely.
+    return { valid: true, min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0, }
+  }
   let k = level.frame.objects[layout_id].kind
   if k == 1 {
     return mapped_rect(level.local_bg, 0.0, 0.0, level.w, level.h)
@@ -483,13 +519,7 @@ fn Player::scroll_focus_into_view(
       }
     }
     if level_idx > 0 {
-      elem_bounds = mapped_rect(
-        level.rel_to_parent,
-        elem_bounds.min_x,
-        elem_bounds.min_y,
-        elem_bounds.max_x,
-        elem_bounds.max_y,
-      )
+      elem_bounds = transform_reveal_bounds(level.rel_to_parent, elem_bounds)
       if !elem_bounds.valid {
         break
       }
@@ -518,4 +548,200 @@ fn Player::process_focus_reveals(self : Player) -> Bool {
     }
   }
   moved
+}
+
+///|
+/// Mirrors `sourceArtboardMayHoldFocus` in `artboard_component_list.cpp`:
+/// returns `true` when `board_id` contains any `FocusData (653)`, any
+/// `ArtboardComponentList (559)`, or any static nested artboard that may hold focus.
+fn board_may_hold_focus(
+  boards : Array[Board],
+  board_id : Int32,
+  visited : Set[Int32],
+) -> Bool {
+  if board_id < 0 || board_id >= boards.length() || visited.contains(board_id) {
+    return false
+  }
+  visited.insert(board_id)
+  let b = boards[board_id]
+  for obj in b.frame.objects {
+    if obj.kind == 653 || obj.kind == 559 {
+      return true
+    }
+  }
+  for ns in b.nested {
+    if board_may_hold_focus(boards, ns.artboard_id, visited) {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Check whether every component from `comp_id` up to root `0` in `level` is
+/// visible and eligible for focus traversal (non-collapsed, not display:none,
+/// not hidden, positive render opacity).
+fn component_shown_in_level(level : RevealBoardFrame, comp_id : Int32) -> Bool {
+  if comp_id < 0 || comp_id >= level.frame.objects.length() {
+    return false
+  }
+  if level.frame.num(0, 18, 1.0) <= 0.0 {
+    return false
+  }
+  if is_collapsed(level.collapsed, comp_id) ||
+    level.layout.hidden.contains(comp_id) ||
+    is_layout_display_none_in_chain(level.frame, comp_id) ||
+    level.frame.is_hidden_in_chain(comp_id) {
+    return false
+  }
+  let (_, alpha) = level.frame.world_with(
+    comp_id,
+    level.local_content,
+    level.overrides,
+  )
+  alpha > 0.0
+}
+
+///|
+/// Mirrors `ArtboardComponentList::revealFocusRow(row, begin)`: checks whether
+/// an unrealized virtualized row `(scope_id, host_id, row_idx)` is worth
+/// waiting for during focus traversal, and when `begin == true`, initiates a
+/// scroll to bring it into the viewport so it will be realized.
+fn Player::reveal_virtual_focus_row(
+  self : Player,
+  scope_id : Int32,
+  host_id : Int32,
+  row_idx : Int32,
+  begin : Bool,
+) -> Bool {
+  if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
+    return false
+  }
+  let chain : Array[RevealBoardFrame] = []
+  if !find_reveal_chain(
+      0,
+      scope_id,
+      self.frame,
+      self.board.media,
+      self.scrolls,
+      self.scroll_bars,
+      self.nested,
+      self.nested_by_id,
+      true,
+      None,
+      None,
+      identity(),
+      -1,
+      0,
+      chain,
+      lists=self.lists,
+      lists_by_id=self.lists_by_id,
+    ) ||
+    chain.is_empty() {
+    return false
+  }
+  // Verify visibility all the way down the artboard host chain to `host_id`.
+  for i in 0..<chain.length() {
+    let lv = chain[i]
+    let check_id = if i + 1 < chain.length() {
+      chain[i + 1].host_id_in_parent
+    } else {
+      host_id
+    }
+    if !component_shown_in_level(lv, check_id) {
+      return false
+    }
+  }
+  let inner = chain[chain.length() - 1]
+  guard inner.lists_by_id.get(host_id) is Some(lidx) else { return false }
+  let ls = inner.lists[lidx]
+  if !ls.virtualized || row_idx < 0 || row_idx >= ls.items.length() {
+    return false
+  }
+  if row_idx < ls.rows.length() && ls.rows[row_idx] is Some(_) {
+    return false
+  }
+  if row_idx >= ls.item_boards.length() {
+    return false
+  }
+  let bid = ls.item_boards[row_idx]
+  if bid < 0 || !board_may_hold_focus(self.boards, bid, Set([])) {
+    return false
+  }
+  guard find_list_virtual_scroll(inner.frame, inner.scrolls, host_id)
+    is Some(scroll) else {
+    return false
+  }
+  if !scroll.is_active_in_frame(inner.frame, inner.layout, inner.collapsed) {
+    return false
+  }
+  if !scroll.virtual_valid {
+    scroll.refresh_virtual_layout(
+      inner.frame,
+      inner.layout,
+      inner.collapsed,
+      inner.lists,
+      inner.lists_by_id,
+    )
+  }
+  let (raw_sx, raw_sy) = scroll.virtual_item_position(host_id, row_idx)
+  let (content_x, content_y, _, _) = match
+    inner.layout.boxes.get(scroll.spec.content) {
+    Some(b) => b
+    None => (0.0, 0.0, 0.0, 0.0)
+  }
+  let sx = if scroll.virtual_is_column { raw_sx + content_x } else { raw_sx }
+  let sy = if scroll.virtual_is_column { raw_sy } else { raw_sy + content_y }
+  let (sw, sh) = ls.item_size_at(row_idx)
+  let (vp_w, vp_h, _, _, _, _) = scroll.extents(inner.frame, inner.layout)
+  let scrolls_x = scroll.constrains_x(inner.frame)
+  let scrolls_y = scroll.constrains_y(inner.frame)
+  if (!scrolls_x && (sx >= vp_w || sx + sw <= 0.0)) ||
+    (!scrolls_y && (sy >= vp_h || sy + sh <= 0.0)) {
+    return false
+  }
+  if !begin {
+    return true
+  }
+  let cur_x = scroll.effective_offset_x()
+  let cur_y = scroll.effective_offset_y()
+  let mut target_x = cur_x
+  let mut target_y = cur_y
+  if scrolls_x {
+    if sx + target_x < 0.0 || sw > vp_w {
+      target_x = -sx
+    } else if sx + sw + target_x > vp_w {
+      target_x = vp_w - sx - sw
+    }
+  }
+  if scrolls_y {
+    if sy + target_y < 0.0 || sh > vp_h {
+      target_y = -sy
+    } else if sy + sh + target_y > vp_h {
+      target_y = vp_h - sy - sh
+    }
+  }
+  if target_x != cur_x || target_y != cur_y {
+    let (snapped_x, snapped_y) = scroll.nearest_snap_offset_in_direction(
+      inner.frame,
+      inner.layout,
+      inner.collapsed,
+      cur_x,
+      cur_y,
+      target_x,
+      target_y,
+      lists=inner.lists,
+      lists_by_id=inner.lists_by_id,
+    )
+    ignore(
+      scroll.scroll_to_position(
+        inner.frame,
+        inner.layout,
+        snapped_x,
+        snapped_y,
+        self.scroll_clock,
+      ),
+    )
+  }
+  true
 }

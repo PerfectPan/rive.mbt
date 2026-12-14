@@ -155,13 +155,6 @@ export function verifyRowMapping(load) {
       assert.ok(p.draws.every(d => Number.isFinite(d.transform.y)));
     }
   });
-  for (const [file, warnings] of [
-    ["component_list_virtualized", ["ScrollConstraint", "ArtboardComponentList"]],
-  ]) {
-    scene(load(file + ".riv"), m => {
-      for (const warning of warnings) assert.ok(m.board.warnings.includes(warning), file + ": " + warning);
-    });
-  }
 }
 
 export function verifyRowFocus(load) {

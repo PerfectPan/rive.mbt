@@ -478,6 +478,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       let ev = int_field(obj, 225, 0)
       let tgt = int_field(obj, 224, -1)
       let phase = int_field(obj, 535, 0)
+      let flags = int_field(obj, 1137, 0)
       let event_id = int_field(obj, 399, -1)
       let mut vm_path = prop_path_bytes(obj, 868)
       let mut vm_path_relative = false
@@ -494,7 +495,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
-      if !is_supported_listener_type(ev) || tgt < 0 || phase != 0 {
+      let phase_ok = phase == 0 || (phase == 1 && ev == 2 && flags == 0)
+      if !is_supported_listener_type(ev) || tgt < 0 || !phase_ok || flags != 0 {
         m.unsupported_listener = true
         m.event = -1
         m.cur_listener = None
@@ -511,7 +513,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
         let def : ListenerDef = {
           target: tgt,
-          phase: 0,
+          phase,
           triggers: [tr],
           actions: [],
         }
@@ -524,13 +526,14 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     654 => {
       let tgt = int_field(obj, 224, -1)
       let phase = int_field(obj, 535, 0)
+      let flags = int_field(obj, 1137, 0)
       m.event = -1
       m.target = tgt
       m.cur_bindable = None
       m.cur_semantic_trigger = None
       m.cur_key_trigger = None
       m.cur_gamepad_trigger = None
-      if tgt < 0 || (phase != 0 && phase != 1) {
+      if tgt < 0 || (phase != 0 && phase != 1) || flags != 0 {
         m.unsupported_listener = true
         m.cur_listener = None
       } else {
@@ -550,7 +553,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_gamepad_trigger = None
       match m.cur_listener {
         Some(def) =>
-          if def.phase != 0 {
+          if def.phase != 0 && (kind == 659 || kind == 660) {
             m.unsupported_listener = true
           } else if kind == 659 {
             def.triggers.push({
@@ -587,7 +590,8 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           } else {
             let ev = int_field(obj, 965, 0)
             let button = if kind == 155 { int_field(obj, 468, 0) } else { 0 }
-            if is_supported_listener_type(ev) {
+            let phase_ok = def.phase == 0 || (def.phase == 1 && ev == 2)
+            if is_supported_listener_type(ev) && phase_ok {
               def.triggers.push({
                 kind: ev,
                 event_id: -1,

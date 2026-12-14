@@ -29,6 +29,7 @@ import { verifyTabs, verifyVisibility, verifyLists, verifyWrappedCards } from ".
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 import * as scroll from "./upstream/scroll.mjs";
 import * as rows from "./upstream/rows.mjs";
+import * as windows from "./upstream/windows.mjs";
 import * as overrides from "./upstream/overrides.mjs";
 import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
@@ -112,3 +113,13 @@ test("official fixtures: global trigger from a nested badge", () => globals.veri
 test("official fixtures: global defaults and partial overrides", () => globals.verifyGlobalDefaults(load));
 test("official fixtures: relative paths for children, listeners and triggers", () => globals.verifyRelativePaths(load));
 test("official fixtures: global names across generated and model-backed rows", () => globals.verifyGlobalRows(load));
+
+test("official fixtures: virtualized carousel, grid and hidden rows", () => windows.verifyWindows(load));
+test("official fixtures: infinite snapping crosses the cycle boundary", () => windows.verifyInfiniteSnap(load));
+test("official fixtures: focus enters and leaves a moving window", () => windows.verifyWindowFocus(load));
+test("official fixtures: a nested row's scroll view handles the wheel first", () => windows.verifyNestedWindows(load));
+test("official fixtures: nested focus survives reuse of a scrolled group", () => windows.verifyPooledFocus(load));
+test("official fixtures: repeated Tab reaches a pending nested focus stop", () => windows.verifyRapidFocus(load));
+test("official fixtures: pending row focus can be cancelled, moved and replaced", () => windows.verifyPendingFocus(load));
+test("official fixtures: recycling a hovered row delivers its exit actions", () => windows.verifyRecycling(load));
+test("official fixtures: virtualized drawing before and after a scroll", () => windows.verifyWindowPixels(load));

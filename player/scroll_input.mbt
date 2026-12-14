@@ -17,16 +17,16 @@ fn ScrollState::can_consume(
   let cur_y = clamp_scroll_offset(self.offset_y, max_y)
   let moves_x = self.constrains_x(f) &&
     sx != 0.0 &&
-    clamp_scroll_offset(self.offset_x + sx, max_x) != cur_x
+    (self.loops_x(f) || clamp_scroll_offset(self.offset_x + sx, max_x) != cur_x)
   let moves_y = self.constrains_y(f) &&
     sy != 0.0 &&
-    clamp_scroll_offset(self.offset_y + sy, max_y) != cur_y
+    (self.loops_y(f) || clamp_scroll_offset(self.offset_y + sy, max_y) != cur_y)
   moves_x || moves_y
 }
 
 ///|
-/// Wheel detent path: clamped, no velocity accumulation, cancels any running
-/// fling/settle so the detent is not overwritten on the next advance.
+/// Wheel detent path: clamped (except looping axes), no velocity accumulation,
+/// cancels any running fling/settle so the detent is not overwritten on the next advance.
 fn ScrollState::scroll_by(
   self : ScrollState,
   f : Frame,
@@ -41,10 +41,18 @@ fn ScrollState::scroll_by(
   let prev_x = self.offset_x
   let prev_y = self.offset_y
   if self.constrains_x(f) {
-    self.offset_x = clamp_scroll_offset(self.offset_x + sx, max_x)
+    self.offset_x = if self.loops_x(f) {
+      self.offset_x + sx
+    } else {
+      clamp_scroll_offset(self.offset_x + sx, max_x)
+    }
   }
   if self.constrains_y(f) {
-    self.offset_y = clamp_scroll_offset(self.offset_y + sy, max_y)
+    self.offset_y = if self.loops_y(f) {
+      self.offset_y + sy
+    } else {
+      clamp_scroll_offset(self.offset_y + sy, max_y)
+    }
   }
   self.sync_metrics_to_pose(f, sol)
   self.offset_x != prev_x || self.offset_y != prev_y
@@ -77,20 +85,28 @@ fn ScrollState::drag_view(
     }
     if self.physics.kind is PhysicsClamped {
       let (max_x, max_y) = self.max_offsets(f, sol)
-      if self.constrains_x(f) {
+      if self.constrains_x(f) && !self.loops_x(f) {
         self.offset_x = clamp_scroll_offset(self.offset_x, max_x)
       }
-      if self.constrains_y(f) {
+      if self.constrains_y(f) && !self.loops_y(f) {
         self.offset_y = clamp_scroll_offset(self.offset_y, max_y)
       }
     }
   } else {
     let (max_x, max_y) = self.max_offsets(f, sol)
     if self.constrains_x(f) {
-      self.offset_x = clamp_scroll_offset(self.offset_x + sx, max_x)
+      self.offset_x = if self.loops_x(f) {
+        self.offset_x + sx
+      } else {
+        clamp_scroll_offset(self.offset_x + sx, max_x)
+      }
     }
     if self.constrains_y(f) {
-      self.offset_y = clamp_scroll_offset(self.offset_y + sy, max_y)
+      self.offset_y = if self.loops_y(f) {
+        self.offset_y + sy
+      } else {
+        clamp_scroll_offset(self.offset_y + sy, max_y)
+      }
     }
   }
   self.sync_metrics_to_pose(f, sol)
@@ -114,6 +130,7 @@ fn ScrollState::scroll_to_position(
   now : Double,
 ) -> Bool {
   let (max_x, max_y) = self.max_offsets(f, sol)
+  let (min_x, min_y) = self.min_offsets(f)
   let cx = self.constrains_x(f)
   let cy = self.constrains_y(f)
   let tx = if cx && target_x.is_finite() { target_x } else { self.offset_x }
@@ -134,8 +151,8 @@ fn ScrollState::scroll_to_position(
         ty,
         max_x,
         max_y,
-        0.0,
-        0.0,
+        min_x,
+        min_y,
         cx,
         cy,
       )
@@ -184,7 +201,8 @@ fn ScrollState::start_physics(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
-  let (max_x, max_y) = self.max_offsets(f, sol)
+  let (_, _, cw, ch, max_x, max_y) = self.extents(f, sol)
+  let (min_x, min_y) = self.min_offsets(f)
   let (snaps_x, snaps_y) = self.collect_snap_points(
     f,
     sol,
@@ -196,18 +214,20 @@ fn ScrollState::start_physics(
     self.physics.run(
       max_x,
       max_y,
-      0.0,
-      0.0,
+      min_x,
+      min_y,
       self.offset_x,
       self.offset_y,
       snaps_x,
       snaps_y,
+      content_w=cw,
+      content_h=ch,
     )
     if self.physics.kind is PhysicsClamped {
-      if self.constrains_x(f) {
+      if self.constrains_x(f) && !self.loops_x(f) {
         self.offset_x = clamp_scroll_offset(self.offset_x, max_x)
       }
-      if self.constrains_y(f) {
+      if self.constrains_y(f) && !self.loops_y(f) {
         self.offset_y = clamp_scroll_offset(self.offset_y, max_y)
       }
       if self.snap(f) {
@@ -633,30 +653,14 @@ fn dispatch_scroll_artboard(
     }
   }
 
-  // 3. Check root artboard viewport (0) first, then drawables in draw order
-  // (outer viewports before nested viewports and child artboards).
-  if try_wheel_on_viewport(
-      frame,
-      scrolls,
-      nested,
-      0,
-      bg_transform,
-      content_transform,
-      effective_masks,
-      overrides,
-      layout,
-      collapsed,
-      w,
-      h,
-      world_pt,
-      world_delta,
-      now,
-      lists~,
-    ) {
-    return true
-  }
+  // 3. Try hosted nested artboards and mounted list rows BEFORE enclosing
+  // viewports on this board, matching upstream DrawableProxy hit ordering
+  // (children are visited ahead of their enclosing LayoutComponent's proxy).
+  // Visit list rows top-first (`ordered_list_row_indices` reversed) and clip
+  // against ancestor layout masks so clipped or hidden rows cannot steal input.
   let drawables = frame.ordered_drawables(board.order)
-  for id in drawables {
+  for i = drawables.length() - 1; i >= 0; i = i - 1 {
+    let id = drawables[i]
     if is_collapsed(collapsed, id) ||
       layout.hidden.contains(id) ||
       frame.is_hidden_in_chain(id) {
@@ -669,10 +673,13 @@ fn dispatch_scroll_artboard(
       let masks = frame.layout_masks(
         id, content_transform, effective_masks, overrides, layout,
       )
-      let (nested_world, _) = frame.world_with(id, content_transform, overrides)
       let child_masks = frame.ancestor_masks(
         id, content_transform, masks, overrides,
       )
+      if !point_in_masks(world_pt, child_masks) {
+        continue
+      }
+      let (nested_world, _) = frame.world_with(id, content_transform, overrides)
       let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
         frame, id, inst, nested_world, layout,
       )
@@ -699,15 +706,23 @@ fn dispatch_scroll_artboard(
     } else if kind == 559 {
       guard lists_by_id.get(id) is Some(lidx) else { continue }
       let list_state = lists[lidx]
+      if list_state.rows.is_empty() {
+        continue
+      }
       let masks = frame.layout_masks(
         id, content_transform, effective_masks, overrides, layout,
       )
-      let (list_world, _) = frame.world_with(id, content_transform, overrides)
       let list_masks = frame.ancestor_masks(
         id, content_transform, masks, overrides,
       )
-      for row_idx, row_opt in list_state.rows {
-        guard row_opt is Some(row) else { continue }
+      if !point_in_masks(world_pt, list_masks) {
+        continue
+      }
+      let (list_world, _) = frame.world_with(id, content_transform, overrides)
+      let order = ordered_list_row_indices(list_state, None)
+      for k = order.length() - 1; k >= 0; k = k - 1 {
+        let row_idx = order[k]
+        guard list_state.rows[row_idx] is Some(row) else { continue }
         if layout.list_row_hidden.contains((id, row_idx)) {
           continue
         }
@@ -737,7 +752,39 @@ fn dispatch_scroll_artboard(
           return true
         }
       }
-    } else if kind == 409 &&
+    }
+  }
+
+  // 4. Fall back to scroll viewports owned directly by this artboard (root
+  // viewport 0 first, then LayoutComponent viewports in draw order so
+  // same-board enclosing viewports keep upstream diagonal/chaining behavior).
+  if try_wheel_on_viewport(
+      frame,
+      scrolls,
+      nested,
+      0,
+      bg_transform,
+      content_transform,
+      effective_masks,
+      overrides,
+      layout,
+      collapsed,
+      w,
+      h,
+      world_pt,
+      world_delta,
+      now,
+      lists~,
+    ) {
+    return true
+  }
+  for id in drawables {
+    if is_collapsed(collapsed, id) ||
+      layout.hidden.contains(id) ||
+      frame.is_hidden_in_chain(id) {
+      continue
+    }
+    if frame.objects[id].kind == 409 &&
       try_wheel_on_viewport(
         frame,
         scrolls,

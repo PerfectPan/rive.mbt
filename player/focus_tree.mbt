@@ -61,13 +61,23 @@ priv struct FocusNode {
 }
 
 ///|
+fn FocusNode::is_structural(self : FocusNode) -> Bool {
+  self.fd_id < 0
+}
+
+///|
 /// Per-player focus tree, primary focus, pending focus requests, and queued
 /// focus/blur notifications. Never shared across players.
 priv struct FocusManager {
   nodes : Array[FocusNode]
   roots : Array[Int32]
   node_by_target : Map[(Int32, Int32), Int32]
+  virt_row_nodes : Map[(Int32, Int32, UInt64), Int32]
+  virt_row_by_node : Map[Int32, (Int32, Int32, Int32, UInt64)]
   mut primary : Int32
+  mut reveal_target : (Int32, Int32, UInt64)?
+  mut reveal_forward : Bool
+  mut reveal_frames : Int32
   pending : Array[PendingFocusKind]
   queued_events : Array[FocusEventItem]
   pending_reveals : Array[(Int32, Int32)]
@@ -83,7 +93,12 @@ fn FocusManager::new() -> FocusManager {
     nodes: [],
     roots: [],
     node_by_target: Map([]),
+    virt_row_nodes: Map([]),
+    virt_row_by_node: Map([]),
     primary: -1,
+    reveal_target: None,
+    reveal_forward: true,
+    reveal_frames: 0,
     pending: [],
     queued_events: [],
     pending_reveals: [],
@@ -177,6 +192,56 @@ fn FocusManager::add_node(
 }
 
 ///|
+/// Add a structural scope or virtualized list-row placeholder node to the focus
+/// tree (matching `ArtboardComponentList::listScopeFocusNode` / `m_listRowFocusNodes`).
+fn FocusManager::add_structural_node(
+  self : FocusManager,
+  parent : Int32,
+  virt_list_scope : Int32,
+  virt_list_host_id : Int32,
+  virt_row_index : Int32,
+  virt_item_id : UInt64,
+) -> Int32 {
+  let id = self.nodes.length()
+  let node : FocusNode = {
+    scope_id: -1,
+    fd_id: -1,
+    target_id: -1,
+    parent,
+    children: [],
+    can_focus: false,
+    can_traverse: false,
+    edge_behavior: 0,
+    tab_index: 0,
+    has_focus: false,
+    eligible: false,
+    has_bounds: false,
+    bounds_min_x: 0.0,
+    bounds_min_y: 0.0,
+    bounds_max_x: 0.0,
+    bounds_max_y: 0.0,
+    has_pos: false,
+    pos_x: 0.0,
+    pos_y: 0.0,
+    captures_input: false,
+  }
+  self.nodes.push(node)
+  if virt_row_index >= 0 {
+    let key = (virt_list_scope, virt_list_host_id, virt_item_id)
+    self.virt_row_nodes[key] = id
+    self.virt_row_by_node[id] = (
+      virt_list_scope, virt_list_host_id, virt_row_index, virt_item_id,
+    )
+  }
+  if parent >= 0 {
+    self.nodes[parent].children.push(id)
+  } else {
+    self.roots.push(id)
+  }
+  id
+}
+
+///|
 /// Mirrors `buildFocusTreeVisit` in `src/artboard.cpp`: depth-first in container
 /// child order, registering at most one direct `FocusData` child per container
 /// before visiting its sibling children and nested artboards.
@@ -221,27 +286,63 @@ fn build_focus_tree_visit(
   } else if kind == 559 {
     if lists_by_id.get(comp_id) is Some(lidx) {
       let list_state = lists[lidx]
-      for row_opt in list_state.rows {
-        guard row_opt is Some(row) else { continue }
-        let inst = row.inst
-        let child_machines : Array[Machine] = []
-        for anim in inst.animations {
-          if anim.runtime is Machine(sm) {
-            child_machines.push(sm.machine)
+      if list_state.virtualized {
+        let list_scope = fm.add_structural_node(parent_focus, -1, -1, -1, 0UL)
+        let total = list_state.items.length()
+        for row_idx in 0..<total {
+          let row_node = fm.add_structural_node(
+            list_scope,
+            scope_id,
+            comp_id,
+            row_idx,
+            list_state.items[row_idx].item_id,
+          )
+          if row_idx < list_state.rows.length() &&
+            list_state.rows[row_idx] is Some(row) {
+            let inst = row.inst
+            let child_machines : Array[Machine] = []
+            for anim in inst.animations {
+              if anim.runtime is Machine(sm) {
+                child_machines.push(sm.machine)
+              }
+            }
+            build_focus_tree_visit(
+              fm,
+              inst.focus_scope_id,
+              inst.frame,
+              child_machines,
+              inst.nested,
+              inst.nested_by_id,
+              0,
+              row_node,
+              lists=inst.lists,
+              lists_by_id=inst.lists_by_id,
+            )
           }
         }
-        build_focus_tree_visit(
-          fm,
-          inst.focus_scope_id,
-          inst.frame,
-          child_machines,
-          inst.nested,
-          inst.nested_by_id,
-          0,
-          parent_focus,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
-        )
+      } else {
+        for row_opt in list_state.rows {
+          guard row_opt is Some(row) else { continue }
+          let inst = row.inst
+          let child_machines : Array[Machine] = []
+          for anim in inst.animations {
+            if anim.runtime is Machine(sm) {
+              child_machines.push(sm.machine)
+            }
+          }
+          build_focus_tree_visit(
+            fm,
+            inst.focus_scope_id,
+            inst.frame,
+            child_machines,
+            inst.nested,
+            inst.nested_by_id,
+            0,
+            parent_focus,
+            lists=inst.lists,
+            lists_by_id=inst.lists_by_id,
+          )
+        }
       }
     }
   }
@@ -301,7 +402,7 @@ fn Player::rebuild_focus_tree(self : Player) -> Unit {
   let mut cur = fm.primary
   while cur >= 0 && cur < fm.nodes.length() {
     let n = fm.nodes[cur]
-    if n.has_focus {
+    if n.has_focus && !n.is_structural() {
       old_focused_chain.push((n.scope_id, n.target_id))
     }
     cur = n.parent
@@ -327,6 +428,8 @@ fn Player::rebuild_focus_tree(self : Player) -> Unit {
   fm.nodes.clear()
   fm.roots.clear()
   fm.node_by_target.clear()
+  fm.virt_row_nodes.clear()
+  fm.virt_row_by_node.clear()
   fm.primary = -1
   fm.captured_presses.clear()
   fm.pending.clear()
@@ -421,7 +524,7 @@ fn FocusManager::has_focus_at(
 
 ///|
 fn FocusManager::has_focus_nodes(self : FocusManager) -> Bool {
-  !self.nodes.is_empty()
+  !self.node_by_target.is_empty()
 }
 
 ///|
@@ -451,33 +554,45 @@ fn FocusManager::notify_focus_change(
   while cur >= 0 && cur != common_ancestor && self.nodes[cur].has_focus {
     let n = self.nodes[cur]
     n.has_focus = false
-    self.queued_events.push({
-      scope_id: n.scope_id,
-      target_id: n.target_id,
-      is_focus: false,
-      by_traversal: false,
-    })
+    if !n.is_structural() {
+      self.queued_events.push({
+        scope_id: n.scope_id,
+        target_id: n.target_id,
+        is_focus: false,
+        by_traversal: false,
+      })
+    }
     cur = n.parent
   }
   cur = new_focus
   while cur >= 0 && cur != common_ancestor && !self.nodes[cur].has_focus {
     let n = self.nodes[cur]
     n.has_focus = true
-    self.pending_reveals.push((n.scope_id, n.target_id))
-    self.queued_events.push({
-      scope_id: n.scope_id,
-      target_id: n.target_id,
-      is_focus: true,
-      by_traversal: self.is_traversing,
-    })
+    if !n.is_structural() {
+      self.pending_reveals.push((n.scope_id, n.target_id))
+      self.queued_events.push({
+        scope_id: n.scope_id,
+        target_id: n.target_id,
+        is_focus: true,
+        by_traversal: self.is_traversing,
+      })
+    }
     cur = n.parent
   }
 }
 
 ///|
-fn FocusManager::set_focus(self : FocusManager, node_id : Int32) -> Unit {
+fn FocusManager::set_focus(
+  self : FocusManager,
+  node_id : Int32,
+  ends_reveal~ : Bool = true,
+) -> Unit {
   if node_id >= 0 && !self.node_eligible_for_focus(node_id) {
     return
+  }
+  if ends_reveal {
+    self.reveal_target = None
+    self.reveal_frames = 0
   }
   if node_id == self.primary {
     return
@@ -488,7 +603,14 @@ fn FocusManager::set_focus(self : FocusManager, node_id : Int32) -> Unit {
 }
 
 ///|
-fn FocusManager::clear_focus(self : FocusManager) -> Unit {
+fn FocusManager::clear_focus(
+  self : FocusManager,
+  ends_reveal~ : Bool = true,
+) -> Unit {
+  if ends_reveal {
+    self.reveal_target = None
+    self.reveal_frames = 0
+  }
   if self.primary >= 0 {
     let old_focus = self.primary
     self.primary = -1
@@ -510,12 +632,12 @@ fn FocusManager::drop_focus_if_target_hidden(self : FocusManager) -> Bool {
       stop = anc
     }
     if stop >= 0 {
-      self.set_focus(stop)
+      self.set_focus(stop, ends_reveal=false)
       return true
     }
     anc = self.nodes[anc].parent
   }
-  self.clear_focus()
+  self.clear_focus(ends_reveal=false)
   true
 }
 
@@ -676,7 +798,7 @@ fn sync_focus_artboard(
   }
 
   for node in fm.nodes {
-    if node.scope_id != scope_id {
+    if node.is_structural() || node.scope_id != scope_id {
       continue
     }
     node.sync_flags(frame)
