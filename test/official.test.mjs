@@ -10,6 +10,7 @@ import * as globals from "./upstream/global-bindings.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import * as layoutAnimation from "./upstream/layout-animation.mjs";
 import { verify as text, verifyEmbeddedFonts, verifyFontFit } from "./upstream/text.mjs";
+import * as textPaint from "./upstream/text-adornment.mjs";
 import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
@@ -44,6 +45,9 @@ test("official fixtures: transform, distance, rotation and IK constraints", () =
 test("official fixtures: font assets, text runs, alignment and runtime edits", () => text(load));
 test("official fixtures: embedded fonts shape filled and stroked text", () => verifyEmbeddedFonts(load));
 test("official fixtures: refit text after changing content, height and overflow", () => verifyFontFit(load));
+test("official fixtures: text backgrounds follow the edited lines", () => textPaint.verifyBackground(load));
+test("official fixtures: underline and strike paints follow each baseline", () => textPaint.verifyDecoration(load));
+test("official fixtures: text adornments preserve independent diagnostics", () => textPaint.verifyWarnings(load));
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));

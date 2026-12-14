@@ -1,9 +1,18 @@
 // Canvas text uses embedded or locally available fonts. Never fetch font data.
+import {
+  drawTextBackgrounds,
+  drawTextDecorations,
+  prepareTextAdornments,
+  readDecorationMetrics,
+} from "./text-adornment.mjs";
 
 const FALLBACK_STACK = 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
 
 let nextFontId = 1;
 const movieFontState = new WeakMap();
+// Why: the renderer receives the family map alone. Its lifetime matches
+// the loaded fonts whose line metrics we need when drawing decorations.
+const fontMetricsByMap = new WeakMap();
 
 function detectFontFormat(bytes) {
   if (!bytes || bytes.length < 4) return null;
@@ -38,6 +47,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
     return existing;
   }
 
+  const decorationMetrics = new Map();
   const state = {
     families: new Map(), // global asset index -> CSS font-family name
     faces: new Set(),    // FontFace objects added to document.fonts
@@ -63,11 +73,13 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
       }
       state.faces.clear();
       state.families.clear();
+      decorationMetrics.clear();
       if (movieFontState.get(movie) === state) {
         movieFontState.delete(movie);
       }
     },
   };
+  fontMetricsByMap.set(state.families, decorationMetrics);
   if (onReady) state.listeners.add(onReady);
   movieFontState.set(movie, state);
 
@@ -88,6 +100,11 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
       continue;
     }
     const family = `RiveFont_${nextFontId++}_${idx}`;
+    const parsedMetrics = readDecorationMetrics(raw);
+    const registerLoaded = () => {
+      state.families.set(idx, family);
+      if (parsedMetrics) decorationMetrics.set(idx, parsedMetrics);
+    };
     if (typeof registerFont === "function") {
       try {
         const res = registerFont(family, raw, fontInfo);
@@ -97,7 +114,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
             res.then(
               () => {
                 if (state.disposed) return;
-                state.families.set(idx, family);
+                registerLoaded();
               },
               () => {
                 if (state.disposed) return;
@@ -109,7 +126,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
             }),
           );
         } else if (res !== false) {
-          state.families.set(idx, family);
+          registerLoaded();
         } else {
           state.failed.add(idx);
           state.warnings.push(`字体「${fontInfo.name || "#" + idx}」不可用，已降级系统字体`);
@@ -133,7 +150,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
             if (state.disposed) return;
             globalThis.document.fonts.add(loaded);
             state.faces.add(loaded);
-            state.families.set(idx, family);
+            registerLoaded();
           },
           () => {
             if (state.disposed) return;
@@ -908,6 +925,26 @@ export function drawText(ctx, shape, helpers, fontMap) {
     }
   }
 
+  // Why: backgrounds and lines share the glyphs' trimmed baseline.
+  if (topTrim) {
+    for (const line of renderLines) {
+      line.top -= topTrim;
+      line.bottom -= topTrim;
+      line.baseline -= topTrim;
+    }
+  }
+  const adornments = prepareTextAdornments(
+    td,
+    renderLines,
+    stylesMetrics,
+    (text) => splitGraphemes(text).length,
+  );
+  const fontMetricsMap = fontMap ? fontMetricsByMap.get(fontMap) : null;
+  if (adornments) {
+    drawTextBackgrounds(ctx, shape, helpers, adornments);
+    drawTextDecorations(ctx, shape, helpers, adornments, fontMetricsMap, false);
+  }
+
   for (const line of renderLines) {
     const isRtl = line.direction === "rtl";
     ctx.direction = isRtl ? "rtl" : "ltr";
@@ -925,7 +962,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
         continue;
       }
       applyStyleFont(ctx, sm.fontStr, sm.variation);
-      const baseline = line.baseline - topTrim;
+      const baseline = line.baseline;
       for (const paint of style.paints) {
         ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
         ctx.globalAlpha = shape.opacity * paint.opacity;
@@ -941,6 +978,10 @@ export function drawText(ctx, shape, helpers, fontMap) {
       }
       cursorX += chunk.width;
     }
+  }
+
+  if (adornments) {
+    drawTextDecorations(ctx, shape, helpers, adornments, fontMetricsMap, true);
   }
 
   ctx.restore();

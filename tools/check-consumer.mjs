@@ -6,13 +6,17 @@ import { fileURLToPath } from "node:url";
 import { Board } from "./artboards/format.mjs";
 import { load } from "../test/upstream/snapshot.mjs";
 
-// Why: the upstream trim scene embeds 10 MiB of fonts. This check only needs
-// a text node whose two trim edges differ across the public package boundary.
-function trimmedText() {
-  const board = new Board("Trim", 100, 80);
+// Why: the upstream trim scene embeds 10 MiB of fonts. A constructed text
+// node keeps the external rendering checks independent of font loading.
+function styledText() {
+  const board = new Board("Text", 100, 80);
   const text = board.add(134, { 5: 0, 1026: 0x0102 });
   const style = board.add(137, { 5: text, 274: 20 });
   board.paint(style, "112233");
+  const background = board.add(1069, { 5: style, 1071: 4 });
+  board.paint(background, "ffd400");
+  const strike = board.add(207, { 5: style, 1149: 1, 1150: 2 });
+  board.paint(strike, "cd1033");
   board.add(135, { 5: text, 268: "Hg", 272: style });
   return Buffer.from(board.bytes());
 }
@@ -46,7 +50,7 @@ import {
   copyFileSync(join(root, "test/consumer_test.mbt"), join(client, "consumer_test.mbt"));
   const files = {
     radio: readFileSync(join(root, "examples/radio.riv")),
-    trimmed_text: trimmedText(),
+    styled_text: styledText(),
     light_switch: load("light_switch.riv"),
     solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
     grid_placement: load("layout/grid_placement_bound.riv"),

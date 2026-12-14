@@ -309,6 +309,8 @@ fn Frame::text_input_draws(
             font_slant: 0.0,
             axes: [],
             paints: [],
+            background: None,
+            decorations: [],
           }
         }
         let style_draw : TextStyleDraw = { ..base_style, paints, }

@@ -113,6 +113,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 核对 `fit_font_size_test.riv` 时，选第一个状态机并绑定默认模型。先推进 0.1 秒，此后每触发一次 `trigger` 再推进 0.1 秒。[字号对照](../../test/upstream/text.mjs)会经过文字变长、容器变矮和溢出方式改变的画面。若只有长词换行位置不符，先核对测量和绘制时光学尺寸轴 `opsz` 是否相同。
 
+[文字背景与装饰](../../test/upstream/text-adornment.mjs)除了比较整幅图，还分别检查每条基线上下的颜色。小字号下漏画一条线对全帧平均误差影响很小。修改背景轮廓时，用[相邻行与孔洞测试](../../test/text-adornment.test.mjs)核对合并和绕向，再把三行文字改成一行，确认原位置没有残余颜色。
+
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
 
 ## 离线预览

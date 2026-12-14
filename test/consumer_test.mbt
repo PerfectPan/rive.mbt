@@ -326,10 +326,19 @@ test "navigation mounts the next row and releases the old focus" {
 }
 
 ///|
-test "renderers receive the two text trim edges separately" {
-  let movie = @player.load(@hex.decode(trimmed_text))
+test "renderers can read text trim, background and decoration paints" {
+  let movie = @player.load(@hex.decode(styled_text))
   let p = movie.play()
   guard p.picture().draws[0].text is Some(text) else { fail("expected text") }
   assert_eq(text.vertical_trim_top, 2)
   assert_eq(text.vertical_trim_bottom, 1)
+  let style = text.styles[0]
+  guard style.background is Some(bg) else { fail("missing text background") }
+  assert_eq(bg.corner_radius, 4.0)
+  assert_eq(bg.paints[0].stops[0].argb, 0xFFFFD400U)
+  assert_eq(style.decorations.length(), 1)
+  let strike = style.decorations[0]
+  assert_eq(strike.kind, 1)
+  assert_eq(strike.thickness, 2.0)
+  assert_eq(strike.paints[0].stops[0].argb, 0xFFCD1033U)
 }

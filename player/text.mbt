@@ -49,7 +49,12 @@ pub struct TextStyleDraw {
   font_weight : Double
   font_slant : Double
   axes : Array[TextAxis]
+  /// Paints of the style's glyphs.
   paints : Array[Paint]
+  /// Absent if no background paint is visible.
+  background : TextBackgroundDraw?
+  /// Visible lines in declaration order.
+  decorations : Array[TextDecorationDraw]
 }
 
 ///|
@@ -238,11 +243,20 @@ fn Frame::resolve_text_style(
   let mut font_slant = 0.0
   let axes : Array[TextAxis] = []
   let paints : Array[Paint] = []
+  let mut background : TextBackgroundDraw? = None
+  let decorations : Array[TextDecorationDraw] = []
+  // Why: only TextStylePaint owns adornments. Its last background wins.
+  let adorned = f.objects[style_id].kind == 137
   for child in f.children[style_id] {
     match f.objects[child].kind {
       20 | 24 =>
         if f.paint(child, text_id, []) is Some(paint) {
           paints.push(paint)
+        }
+      1069 if adorned => background = f.text_background(child, text_id)
+      207 if adorned =>
+        if f.text_decoration(child, text_id) is Some(decoration) {
+          decorations.push(decoration)
         }
       144 => {
         let tag_raw = f.uint(child, 289, 0U)
@@ -270,6 +284,8 @@ fn Frame::resolve_text_style(
     font_slant,
     axes,
     paints,
+    background,
+    decorations,
   }
 }
 
@@ -377,7 +393,9 @@ fn Frame::text_draw_with(
   let transform = offset.concat(local_world)
   let styles : Array[TextStyleDraw] = []
   let style_slot : Map[Int32, Int32] = Map([])
-  let run_entries : Array[(Int32, Int32, String)] = []
+  let run_style_ids : Array[(Int32, Int32, String)] = []
+  let used_style_ids : Set[Int32] = Set([])
+  let drawn_style_ids : Set[Int32] = Set([])
   let mut has_any_text = false
   let mut has_any_paint = false
 
@@ -395,9 +413,6 @@ fn Frame::text_draw_with(
       continue
     }
     let content = f.str(child, 268, "")
-    if !content.is_empty() {
-      has_any_text = true
-    }
     let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
     let requested_style = if raw_style <= 2147483647U {
       raw_style.reinterpret_as_int()
@@ -413,24 +428,52 @@ fn Frame::text_draw_with(
     if resolved_style_id < 0 {
       continue
     }
-    let slot = match style_slot.get(resolved_style_id) {
-      Some(s) => s
-      None => {
-        let resolved = f.resolve_text_style(resolved_style_id, id)
-        if !resolved.paints.is_empty() {
-          has_any_paint = true
-        }
-        let s = styles.length()
-        styles.push(resolved)
-        style_slot[resolved_style_id] = s
-        s
-      }
+    if !content.is_empty() {
+      has_any_text = true
+      drawn_style_ids.insert(resolved_style_id)
     }
-    run_entries.push((child, slot, content))
+    used_style_ids.insert(resolved_style_id)
+    run_style_ids.push((child, resolved_style_id, content))
   }
 
-  if !has_any_text || !has_any_paint || styles.is_empty() {
+  if !has_any_text || used_style_ids.is_empty() {
     return None
+  }
+
+  // Why: Text::draw paints direct child styles' backgrounds and decorations in
+  // style child order before any non-child (global) styles, regardless of the
+  // order runs reference them.
+  let ordered_style_ids : Array[Int32] = []
+  for child in f.children[id] {
+    if used_style_ids.contains(child) && !style_slot.contains(child) {
+      style_slot[child] = ordered_style_ids.length()
+      ordered_style_ids.push(child)
+    }
+  }
+  for entry in run_style_ids {
+    let sid = entry.1
+    if !style_slot.contains(sid) {
+      style_slot[sid] = ordered_style_ids.length()
+      ordered_style_ids.push(sid)
+    }
+  }
+  for sid in ordered_style_ids {
+    let resolved = f.resolve_text_style(sid, id)
+    if drawn_style_ids.contains(sid) && text_style_draws(resolved) {
+      has_any_paint = true
+    }
+    styles.push(resolved)
+  }
+
+  if !has_any_paint || styles.is_empty() {
+    return None
+  }
+
+  let run_entries : Array[(Int32, Int32, String)] = []
+  for entry in run_style_ids {
+    if style_slot.get(entry.1) is Some(slot) {
+      run_entries.push((entry.0, slot, entry.2))
+    }
   }
 
   let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)

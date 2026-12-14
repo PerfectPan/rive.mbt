@@ -305,6 +305,8 @@ fn board_from(
         3 => shape_count += 1
         20 | 24 => check_paint_blend(obj, warnings)
         47 => validate_trim_mode(obj)
+        // Checked with their paints once the child lists are complete.
+        1069 | 207 => ()
         1
         | 2
         | 4
@@ -478,6 +480,7 @@ fn board_from(
       depth += 1
     }
   }
+  validate_text_adornment_warnings(objects, children, warnings)
   validate_layout_warnings(objects, warnings)
   validate_participant_warnings(objects, warnings)
   let constraints = build_constraints(objects, children, warnings)
