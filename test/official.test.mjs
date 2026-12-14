@@ -9,7 +9,7 @@ import * as joystick from "./upstream/joystick.mjs";
 import * as globals from "./upstream/global-bindings.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import * as layoutAnimation from "./upstream/layout-animation.mjs";
-import { verify as text } from "./upstream/text.mjs";
+import { verify as text, verifyEmbeddedFonts } from "./upstream/text.mjs";
 import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
@@ -42,6 +42,7 @@ test("official fixtures: isolate cyclic edges while keeping valid nested artboar
 test("official fixtures: pointer events, keyed callbacks and nested inputs", () => events(load));
 test("official fixtures: transform, distance, rotation and IK constraints", () => motion(load));
 test("official fixtures: font assets, text runs, alignment and runtime edits", () => text(load));
+test("official fixtures: embedded fonts shape filled and stroked text", () => verifyEmbeddedFonts(load));
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));

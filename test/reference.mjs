@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { createCanvas } from "@napi-rs/canvas";
+import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { Movie } from "../web/runtime.mjs";
 import { drawFrame } from "../web/canvas.mjs";
+import { prepareFonts } from "../web/text.mjs";
 import { official, flushOfficialImages } from "./official-runtime.mjs";
 
 export { official };
 
-export async function compare(bytes, { board = 0, clip = -1, machine = -1, bind = false, steps = [{ dt: 0 }] } = {}) {
+export async function compare(bytes, {
+  board = 0, clip = -1, machine = -1, bind = false, embeddedFonts = false, steps = [{ dt: 0 }],
+} = {}) {
   const R = await official();
   const source = await R.load(bytes, undefined, false);
   assert.ok(source);
@@ -29,13 +32,26 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, bind 
   const state = machine >= 0 ? new R.StateMachineInstance(art.stateMachineByIndex(machine), art) : null;
   const anim = clip >= 0 ? new R.LinearAnimationInstance(art.animationByIndex(clip), art) : null;
   const metrics = [];
-  let vm;
+  const fontKeys = [];
+  let vm, fonts;
   try {
+    if (embeddedFonts) {
+      fonts = prepareFonts(actual, {
+        registerFont(family, raw) {
+          const key = GlobalFonts.register(Buffer.from(raw), family);
+          if (!key) return false;
+          fontKeys.push(key);
+          return true;
+        },
+      });
+      await fonts.ready;
+      assert.ok(fonts.families.size, "Missing embedded fonts");
+      assert.equal(fonts.failed.size, 0, fonts.warnings.join(", "));
+    }
     if (bind) {
-      assert.ok(state, "View model comparison needs a state machine");
       vm = source.defaultArtboardViewModel(art)?.defaultInstance();
       assert.ok(vm, "Missing default view model");
-      state.bindViewModelInstance(vm);
+      (state ?? art).bindViewModelInstance(vm);
     }
     if (state) state.advanceAndApply(0);
     else art.advance(0);
@@ -71,7 +87,7 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, bind 
       renderer.flush();
       R.resolveAnimationFrame();
       const picture = actual.picture(dt);
-      drawFrame(canvas.getContext("2d"), actual.board, picture);
+      drawFrame(canvas.getContext("2d"), actual.board, picture, fonts);
       const A = goal.getContext("2d").getImageData(0, 0, w, h).data;
       const B = canvas.getContext("2d").getImageData(0, 0, w, h).data;
       let sum = 0, far = 0, nonempty = 0;
@@ -90,6 +106,8 @@ export async function compare(bytes, { board = 0, clip = -1, machine = -1, bind 
     }
     return metrics;
   } finally {
+    fonts?.dispose();
+    if (fontKeys.length) GlobalFonts.removeBatch(fontKeys);
     actual.dispose();
     state?.delete();
     vm?.delete();

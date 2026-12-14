@@ -15,7 +15,16 @@ import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
 import { drawFrame } from "../../web/canvas.mjs";
 import { prepareFonts } from "../../web/text.mjs";
-import { official } from "../reference.mjs";
+import { compare, official } from "../reference.mjs";
+
+export async function verifyEmbeddedFonts(load) {
+  // Why: a fallback face can still paint a legible word. Compare the same
+  // outlines and advances as the reference, allowing for rasterization.
+  for (const name of ["hello_world.riv", "text_stroke_test.riv"]) {
+    const [frame] = await compare(load(name), { embeddedFonts: true });
+    assert.ok(frame.mean < 1.2 && frame.fraction < 0.02, name + " " + JSON.stringify(frame));
+  }
+}
 
 function makeCanvas(width, height) {
   const canvas = globalThis.document.createElement("canvas");

@@ -109,6 +109,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
 
+比较[填充和描边文字](../../test/upstream/text.mjs)时，给 `compare` 传入 `embeddedFonts: true`。Node 没有浏览器的字体注册表，漏掉这一步会用系统字体绘制。用例要求内嵌字体全部注册成功，并在对照结束后释放本次注册的字体。即使字体相同，Canvas 绘制的字形边缘也可能和官方轮廓不同。
+
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
 
 ## 离线预览
