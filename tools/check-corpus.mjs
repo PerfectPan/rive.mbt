@@ -53,7 +53,13 @@ function checkText(text) {
   }
 }
 
-function checkFrame(picture, clipCount) {
+function checkFrame(picture, board, machine) {
+  const clipCount = board.timelines.length;
+  const layers = machine?.layers ?? (clipCount ? 1 : 0);
+  assert.equal(picture.inputs.length, machine?.inputs.length ?? 0, "Wrong input count");
+  for (const values of [picture.clips, picture.frames, picture.rates]) {
+    assert.equal(values.length, layers, "Wrong playback layer count");
+  }
   const validClip = (n) => Number.isInteger(n) && n >= 0 && n < clipCount;
   assert.ok(picture.clips.every((n) => n === -1 || validClip(n)), "Invalid active clip");
   for (const values of [picture.frames, picture.rates, picture.inputs]) {
@@ -109,6 +115,16 @@ function checkFocus(doc) {
   assert.ok(bounds[0] <= bounds[2] && bounds[1] <= bounds[3], "Inverted focus bounds");
 }
 
+function checkReadback(doc, frame) {
+  const queued = doc.events();
+  const nodes = doc.semanticNodes();
+  checkSemanticTree(nodes);
+  checkFocus(doc);
+  assert.deepEqual(doc.picture(), frame, "Inspection changed the playback frame");
+  assert.deepEqual(doc.semanticNodes(), nodes, "Inspection changed the semantic tree");
+  assert.deepEqual(doc.events(), queued, "Inspection changed the event queue");
+}
+
 function inspect(doc) {
   const unavailable = [];
   const boards = doc.info.boards;
@@ -125,8 +141,11 @@ function inspect(doc) {
         // take distinct paths through the runtime.
         for (const dt of [undefined, 0, 0.123]) {
           const frame = doc.picture(dt);
-          checkFrame(frame, board.timelines.length);
-          if (machine >= 0) checkFocus(doc);
+          checkFrame(frame, board, board.machines[machine]);
+          if (machine >= 0) {
+            if (dt > 0) checkReadback(doc, frame);
+            else checkFocus(doc);
+          }
           frames++;
           if (index === 0 && dt === undefined && machine === initial &&
               clip === (initial < 0 && board.timelines.length ? 0 : -1)) {
