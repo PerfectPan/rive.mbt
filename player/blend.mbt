@@ -449,7 +449,9 @@ fn evaluate_machine_pose(
       None => 0
     }
     if tick is Some(dt) {
-      if cur.advance(dt) is Some(done_arc) && !scrubbing {
+      if cur.advance(dt, state=layer.states[cur.selected], clips=board.clips)
+        is Some(done_arc) &&
+        !scrubbing {
         if queue is Some(q) {
           execute_fire_actions(
             board,
@@ -583,6 +585,25 @@ fn evaluate_machine_pose(
                 arc.actions,
                 store,
                 vm_context,
+                q,
+                local_pending,
+                bubble_out,
+              )
+            }
+            // Why: report keys crossed on entry before another transition
+            // can replace this state and reset its callback clock.
+            if cur.elapsed > 0.0 &&
+              to_state.sources.is_empty() &&
+              to_state.clip >= 0 {
+              advance_clip_clock_callbacks(
+                cur.clip_clock,
+                board,
+                frame,
+                nested,
+                source_path,
+                to_state.clip,
+                cur.elapsed,
+                to_state.speed,
                 q,
                 local_pending,
                 bubble_out,

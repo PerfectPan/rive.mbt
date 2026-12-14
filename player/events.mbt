@@ -11,7 +11,7 @@ const MAX_EVENT_ITERATIONS : Int32 = 32
 const MAX_SETTLE_PASSES : Int32 = 8
 
 ///|
-/// Maximum loop/ping-pong wrap segments scanned for timeline callbacks in one step.
+/// Maximum ping-pong segments scanned for timeline callbacks in one step.
 const MAX_LOOP_CALLBACK_WRAPS : Int32 = 64
 
 ///|
@@ -820,30 +820,16 @@ fn advance_clip_clock_callbacks(
       } else if direction == -1 && frames < start {
         clock.time = start / fps
       }
-    1 =>
-      if direction == 1 && frames >= end {
-        let total_spans = ((frames - start) / range).floor().to_int()
-        let remainder = (frames - start) % range
-        clock.time = (start + remainder) / fps
+    1 => {
+      let forward = direction == 1
+      if (forward && frames >= end) || (!forward && frames <= start) {
+        let offset = if forward { frames - start } else { start - frames }
+        let remaining = offset % range
+        clock.time = (if forward { start + remaining } else { end - remaining }) /
+          fps
+        // Why: the reference reports the outgoing interval above and the
+        // final partial loop here. Intermediate full wraps do not replay events.
         if !tracks.is_empty() {
-          let extra_full = (total_spans - 1).min(MAX_LOOP_CALLBACK_WRAPS)
-          for _ in 0..<extra_full {
-            report_callbacks_range(
-              board,
-              frame,
-              nested,
-              source_path,
-              clip,
-              tracks,
-              start / fps,
-              end / fps,
-              speed_dir,
-              false,
-              queue,
-              local_pending,
-              bubble_out,
-            )
-          }
           report_callbacks_range(
             board,
             frame,
@@ -851,46 +837,7 @@ fn advance_clip_clock_callbacks(
             source_path,
             clip,
             tracks,
-            start / fps,
-            clock.time,
-            speed_dir,
-            false,
-            queue,
-            local_pending,
-            bubble_out,
-          )
-        }
-      } else if direction == -1 && frames <= start {
-        let total_spans = ((end - frames) / range).floor().to_int()
-        let remainder = ((start - frames) % range).abs()
-        clock.time = (end - remainder) / fps
-        if !tracks.is_empty() {
-          let extra_full = (total_spans - 1).min(MAX_LOOP_CALLBACK_WRAPS)
-          for _ in 0..<extra_full {
-            report_callbacks_range(
-              board,
-              frame,
-              nested,
-              source_path,
-              clip,
-              tracks,
-              end / fps,
-              start / fps,
-              speed_dir,
-              false,
-              queue,
-              local_pending,
-              bubble_out,
-            )
-          }
-          report_callbacks_range(
-            board,
-            frame,
-            nested,
-            source_path,
-            clip,
-            tracks,
-            end / fps,
+            (if forward { start } else { end }) / fps,
             clock.time,
             speed_dir,
             false,
@@ -900,6 +847,7 @@ fn advance_clip_clock_callbacks(
           )
         }
       }
+    }
     2 => {
       let mut from_pong = true
       let mut wraps = 0

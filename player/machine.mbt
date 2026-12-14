@@ -1166,6 +1166,10 @@ priv struct Cursor {
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
   mut transition_reset : Map[(Int32, Int32), @rive.RivValue]
+  /// Time beyond the end of the selected state's clip left by its last
+  /// `advance`, offered to the next state by `transition`. Cleared by every
+  /// advance, as `StateMachineLayerInstance::advance` clears it per frame.
+  mut spilled : Double
   focus : FocusManager
   focus_scope : Int32
 }
@@ -1192,8 +1196,62 @@ fn Cursor::new(
     reset_pose: Map([]),
     last_reset: Map([]),
     transition_reset: Map([]),
+    spilled: 0.0,
     focus,
     focus_scope: scope,
+  }
+}
+
+///|
+/// Why: exit times use distance travelled in the clip, including its
+/// authored speed. A blend state has no single clip clock.
+fn State::playback_rate(self : State, clips : Array[@rive.Clip]) -> Double {
+  if self.sources.is_empty() && clips.get(self.clip) is Some(clip) {
+    (self.speed * clip.speed).abs()
+  } else {
+    self.speed.abs()
+  }
+}
+
+///|
+/// Only the step that crosses a boundary can carry time into the next
+/// state. An animation waiting at its end must not accumulate time.
+fn cursor_spilled_time(
+  elapsed : Double,
+  dt : Double,
+  state : State,
+  clips : Array[@rive.Clip],
+) -> Double {
+  guard dt > 0.0 &&
+    state.sources.is_empty() &&
+    clips.get(state.clip) is Some(clip) else {
+    return 0.0
+  }
+  let span = clip.duration_seconds()
+  let rate = state.playback_rate(clips)
+  guard span > 0.0 && rate > 0.0 && rate.is_finite() else { return 0.0 }
+  // Why: measuring from the start of the active interval handles work
+  // areas and reverse playback with the same distance calculation.
+  let previous = elapsed * rate
+  let step = dt * rate
+  guard previous.is_finite() && step.is_finite() else { return 0.0 }
+  if clip.loop_mode == 0 {
+    if previous >= span || previous + step <= span {
+      return 0.0
+    }
+    return (previous + step - span) / clip.speed.abs()
+  }
+  let distance = previous % span + step
+  if distance < span {
+    return 0.0
+  }
+  // Why: LinearAnimationInstance reports the last reflection in clip
+  // seconds for ping-pong, and rescales the final wrap for a loop.
+  let tail = distance % span
+  if clip.loop_mode == 2 {
+    tail
+  } else {
+    tail / clip.speed.abs()
   }
 }
 
@@ -1228,7 +1286,7 @@ fn Cursor::next(
         continue
       }
       if (arc.flags & 4) != 0 &&
-        c.elapsed * state.speed.abs() <
+        c.elapsed * state.playback_rate(clips) <
         arc_time(
           arc.exit_time,
           (arc.flags & 8) != 0,
@@ -1283,7 +1341,13 @@ fn Cursor::next(
 }
 
 ///|
-fn Cursor::advance(c : Cursor, dt : Double) -> Arc? {
+fn Cursor::advance(
+  c : Cursor,
+  dt : Double,
+  state~ : State,
+  clips~ : Array[@rive.Clip],
+) -> Arc? {
+  c.spilled = cursor_spilled_time(c.elapsed, dt, state, clips)
   c.elapsed += dt
   c.progress += dt
   if !c.hold {
@@ -1367,8 +1431,11 @@ fn Cursor::transition(
   c.active_transition = Some(arc)
   c.transition_completed = c.duration <= 0.0
   c.mix_from = if !c.transition_completed && was_mixing { 0.0 } else { 1.0 }
-  c.elapsed = 0.0
+  // Why: one step can cross several short states before the pose is read.
+  let spill = c.spilled
+  c.elapsed = spill
   c.clip_clock.reset()
   c.selected = arc.to
+  c.spilled = cursor_spilled_time(0.0, spill, layer.states[arc.to], clips)
   Some((old_selected, arc))
 }
