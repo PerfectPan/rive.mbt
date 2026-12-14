@@ -931,13 +931,22 @@ fn measure_leaf_intrinsic(
   id : Int32,
   media~ : Media = empty_media(),
   fonts~ : Map[Int32, SfntFont?] = Map([]),
+  avail_w~ : Double = -1.0,
+  avail_h~ : Double = -1.0,
 ) -> (Double, Double) {
   let mut max_w = 0.0
   let mut max_h = 0.0
   for child in f.children[id] {
     let k = f.objects[child].kind
     if k == 134 {
-      let (tw, th) = estimate_text_intrinsic(f, child, media~, fonts~)
+      let (tw, th) = estimate_text_intrinsic(
+        f,
+        child,
+        media~,
+        fonts~,
+        avail_w~,
+        avail_h~,
+      )
       if tw > max_w {
         max_w = tw
       }
@@ -1634,7 +1643,18 @@ fn measure_container_hug(
       style.intrinsically_sized ||
       force_hug_h
     let (lw, lh) = if measure_w || measure_h {
-      measure_leaf_intrinsic(f, id, media~, fonts=sol.font_tables)
+      // Why: a fitFontSize text fits the space this hug is bounded by. An
+      // unbounded hug or a probe offers none, so there the text keeps its
+      // authored size, as upstream's undefined measure mode does.
+      let bounded = !(style.hug_unbounded || probing)
+      measure_leaf_intrinsic(
+        f,
+        id,
+        media~,
+        fonts=sol.font_tables,
+        avail_w=if bounded { inner_w } else { -1.0 },
+        avail_h=if bounded { inner_h } else { -1.0 },
+      )
     } else {
       (0.0, 0.0)
     }

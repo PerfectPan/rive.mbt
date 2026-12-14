@@ -332,6 +332,7 @@ test "renderers can read text trim, adornments and modifier ranges" {
   guard p.picture().draws[0].text is Some(text) else { fail("expected text") }
   assert_eq(text.vertical_trim_top, 2)
   assert_eq(text.vertical_trim_bottom, 1)
+  assert_true(text.fit_font_scale is None)
   let style = text.styles[0]
   guard style.background is Some(bg) else { fail("missing text background") }
   assert_eq(bg.corner_radius, 4.0)
@@ -371,4 +372,21 @@ test "a global style can change on just one player of a shared movie" {
       assert_eq(text.styles[0].font_size, expected)
     }
   }
+}
+
+///|
+test "a renderer gets the same scale as the title's measured slot" {
+  let movie = @player.load(@hex.decode(fitted_title))
+  let player = movie.play(machine=0)
+  player.advance(0.0)
+  let frame = player.picture()
+  let draws = frame.draws.filter(d => d.id == 7)
+  guard draws.length() == 1 && draws[0].text is Some(title) else {
+    fail("missing title")
+  }
+  guard title.fit_font_scale is Some(scale) else { fail("missing fitted scale") }
+  assert_eq(title.styles[0].font_size, 175.0)
+  assert_true((scale * title.styles[0].font_size - 121.0).abs() < 0.01)
+  let slot = frame.layouts.filter(b => b.id == 5)
+  assert_true((slot[0].height - 292.81).abs() < 0.5)
 }

@@ -472,13 +472,15 @@ fn measure_participant_intrinsic(
   host_id : Int32,
   media : Media,
   collapsed : Array[Bool],
+  avail_w~ : Double = -1.0,
+  avail_h~ : Double = -1.0,
 ) -> (Double, Double) {
   match f.objects[host_id].kind {
     3 => {
       let b = compute_shape_intrinsic_bounds(f, host_id, collapsed)
       (b.width, b.height)
     }
-    134 => estimate_text_intrinsic(f, host_id, media~)
+    134 => estimate_text_intrinsic(f, host_id, media~, avail_w~, avail_h~)
     100 =>
       match media.assets.get(f.int_prop(host_id, 206, -1)) {
         Some(asset) if asset.info.image => image_asset_dimensions(asset)
@@ -506,7 +508,17 @@ fn resolve_participant_base_size(
   let need_w = spec.w_scale == 2
   let need_h = spec.h_scale == 2
   let (iw, ih) = if need_w || need_h {
-    measure_participant_intrinsic(f, spec.id, media, collapsed)
+    // Why: a fitFontSize text fits the space on offer. A hug without a bound
+    // or a probe offers none, so there the text keeps its authored size.
+    let bounded = !(spec.style.hug_unbounded || probing)
+    measure_participant_intrinsic(
+      f,
+      spec.id,
+      media,
+      collapsed,
+      avail_w=if bounded { avail_w } else { -1.0 },
+      avail_h=if bounded { avail_h } else { -1.0 },
+    )
   } else {
     (0.0, 0.0)
   }

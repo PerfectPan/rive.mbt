@@ -111,6 +111,12 @@ pub struct TextDraw {
   /// Lower edge of an auto-sized box. Zero keeps the full line.
   /// Values 1, 2 and 3 use the baseline, natural descent or last line's ink.
   vertical_trim_bottom : Int32
+  /// Scale of the font a layout slot already fitted this text to, as a
+  /// fraction of the authored size. It is present when the text asks for
+  /// fitFontSize and hugs on an axis: the slot was measured from the same
+  /// fit, so the host draws at this scale instead of fitting again. Absent
+  /// for free text and for boxes the host fits itself.
+  fit_font_scale : Double?
   styles : Array[TextStyleDraw]
   paragraphs : Array[TextParagraphDraw]
   /// Range modifiers that can change a character in this frame. Absent when the
@@ -408,6 +414,8 @@ fn Frame::text_draw_with(
   is_root : Bool,
   overrides : Map[Int32, Matrix],
   layout_slot? : (Double, Double, Int32, Int32),
+  media~ : Media = empty_media(),
+  fonts~ : Map[Int32, SfntFont?] = Map([]),
 ) -> Draw? {
   let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
   let opacity = own_alpha * parent_alpha
@@ -529,6 +537,19 @@ fn Frame::text_draw_with(
     fit_from_baseline: f.num(id, 703, 1.0) != 0.0,
     vertical_trim_top: trim_top,
     vertical_trim_bottom: trim_bottom,
+    fit_font_scale: match layout_slot {
+      Some((slot_w, slot_h, w_scale, h_scale)) =>
+        f.slot_text_fit(
+          id,
+          slot_w,
+          slot_h,
+          w_scale == 0 || w_scale == 1,
+          h_scale == 0 || h_scale == 1,
+          media,
+          fonts,
+        )
+      None => None
+    },
     styles,
     paragraphs,
     modifiers: f.text_modifiers(id, run_entries, scalars),

@@ -73,6 +73,8 @@ fn make_text_input_frame(
     constraints: [],
     bone_ids: [],
     has_solo: false,
+    layout_sizes_box: false,
+    fit_resizes_box: false,
   }
 }
 

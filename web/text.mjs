@@ -893,8 +893,15 @@ export function drawText(ctx, shape, helpers, fontMap) {
   ctx.textAlign = "left";
 
   const emCache = new Map();
+  // Why: a slot that hugs the text was measured from the core's own fit.
+  // Fitting into it again with the host's metrics can only find a smaller
+  // size, which leaves the dead space the fit was meant to remove.
   const fitFontScale =
-    td.overflow === 5 ? solveFitFontScale(ctx, td, fontMap, emCache) : 1;
+    td.overflow === 5
+      ? typeof td.fit_font_scale === "number"
+        ? td.fit_font_scale
+        : solveFitFontScale(ctx, td, fontMap, emCache)
+      : 1;
   const layout = layoutTextAtScale(ctx, td, fitFontScale, fontMap, emCache);
   const { stylesMetrics, lines, minY, maxWidth, totalHeight, boxWidth, boxHeight, topTrim } =
     layout;

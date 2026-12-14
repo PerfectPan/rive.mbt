@@ -27,6 +27,8 @@ test "resolve_semantic_state_flags merges bit overrides and tri-state check fiel
     constraints: [],
     bone_ids: [],
     has_solo: false,
+    layout_sizes_box: false,
+    fit_resizes_box: false,
   }
   let flags = resolve_semantic_state_flags(frame, 1)
   assert_eq(flags, 1U | 2U | 8U | 16U)
@@ -180,6 +182,8 @@ test "infer_text_semantic_label truncates at full code points across runs" {
     constraints: [],
     bone_ids: [],
     has_solo: false,
+    layout_sizes_box: false,
+    fit_resizes_box: false,
   }
   let inferred = infer_text_semantic_label(frame, 1)
   assert_eq(inferred.length(), 4095)
@@ -205,6 +209,8 @@ test "infer_text_semantic_label truncates at full code points across runs" {
     constraints: [],
     bone_ids: [],
     has_solo: false,
+    layout_sizes_box: false,
+    fit_resizes_box: false,
   }
   assert_eq(infer_text_semantic_label(single, 1), "x".repeat(4095))
 }

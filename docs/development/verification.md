@@ -123,6 +123,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [跨画板文字用例](../../test/upstream/global-text.mjs)同时检查两个播放器的字号、颜色、列表重排与嵌套卡片的悬停。用 `text_style_global_binding.riv` 手动复查预览时，暂停后将数据绑定中的 `style` 依次改成 Body、Plain、清空。字号应先缩小、保持不变、再恢复。最后点击复原，确认选择回到 Heading。
 
+[标题布局对照](../../test/upstream/text-hug.mjs)用 `fit_font_size_hug_test.riv` 同时检查绘制字号、文字布局框和下方色条的位置。在内存中分别调整文件次版本、关闭随字号调整尺寸的选项、启用上下裁切，核对相同字号下容器保留的高度。将长标题换成短词再换回去，可以发现错误复用了上一次的布局尺寸。
+
 [文字背景与装饰](../../test/upstream/text-adornment.mjs)除了比较整幅图，还分别检查每条基线上下的颜色。小字号下漏画一条线对全帧平均误差影响很小。修改背景轮廓时，用[相邻行与孔洞测试](../../test/text-adornment.test.mjs)核对合并和绕向，再把三行文字改成一行，确认原位置没有残余颜色。
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。

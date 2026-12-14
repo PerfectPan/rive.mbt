@@ -30,6 +30,9 @@ priv struct TextToken {
 priv struct MeasuredLine {
   /// Advance up to the last character that is not a space.
   width : Double
+  /// Advance up to the end of the line, the trailing space included. Upstream
+  /// ends a line after that space, so this is the width a box takes from it.
+  advance : Double
   /// The ascent the first line of the text uses, which ignores a custom line height.
   real_ascent : Double
   ascent : Double
@@ -181,6 +184,7 @@ fn LineFill::finish(
     } else {
       (self.cursor - self.trailing).max(0.0)
     },
+    advance: self.cursor.max(0.0),
     real_ascent: if empty {
       runs[0].natural_ascent
     } else {
@@ -224,11 +228,16 @@ fn LineFill::finish(
 /// are measured from its tables the way the host lays them out, so a slot
 /// that hugs the text is the size it is drawn at. Text without a readable
 /// embedded font keeps the constant estimate it always had.
+/// A fitFontSize text that resizes its box is measured at the size that fits
+/// the space a layout offers, `avail_w` by `avail_h`. An offer without a
+/// finite positive width bounds nothing.
 fn estimate_text_intrinsic(
   f : Frame,
   text_id : Int32,
   media~ : Media = empty_media(),
   fonts~ : Map[Int32, SfntFont?] = Map([]),
+  avail_w~ : Double = -1.0,
+  avail_h~ : Double = -1.0,
 ) -> (Double, Double) {
   let sizing = f.num(text_id, 284, 0.0).to_int()
   let authored_w = f.num(text_id, 285, 0.0).max(0.0)
@@ -236,16 +245,66 @@ fn estimate_text_intrinsic(
   if sizing == 2 && authored_w > 0.0 && authored_h > 0.0 {
     return (authored_w, authored_h)
   }
-  if f.styled_runs.contains(text_id) {
+  guard measure_text(f, text_id, media, fonts) is Some(measured) else {
     return estimate_text_legacy(f, text_id)
+  }
+  let break_width = measured_break_width(f, text_id, sizing, authored_w)
+  if f.resizes_fitted_text(text_id) &&
+    measured.proportional &&
+    avail_w > 0.0 &&
+    avail_w.is_finite() {
+    // Why: the fit runs against what the layout offers now. The slot of a
+    // previous solve is either the authored size or already shrunk, and
+    // fitting to it again would shrink the text a second time.
+    let box_w = if sizing == 1 && authored_w > 0.0 {
+      authored_w
+    } else {
+      avail_w
+    }
+    let box_h = if avail_h.is_finite() { Some(avail_h.max(0.0)) } else { None }
+    return measured.fitted_extent(
+      f, text_id, break_width, box_w, box_h, sizing, authored_w,
+    )
+  }
+  measured.intrinsic_size(f, text_id, sizing, authored_w)
+}
+
+///|
+/// A Text's runs with the font each draws with, ready to be laid out.
+priv struct MeasuredText {
+  runs : Array[MeasuredRun]
+  texts : Array[Array[Char]]
+  /// The tokens of each explicit line, in order.
+  line_tokens : Array[Array[TextToken]]
+  paragraphs : Int32
+  /// False when a font size lies outside the range its run measures it at,
+  /// so the laid-out text is not in fixed proportion to the authored one.
+  proportional : Bool
+}
+
+///|
+/// The runs of a Text, or `None` when they reach a text style artboard or
+/// none of them draws with a readable embedded font.
+fn measure_text(
+  f : Frame,
+  text_id : Int32,
+  media : Media,
+  fonts : Map[Int32, SfntFont?],
+) -> MeasuredText? {
+  if f.styled_runs.contains(text_id) {
+    return None
   }
   let runs : Array[MeasuredRun] = []
   let texts : Array[Array[Char]] = []
   let mut measured = false
+  let mut proportional = true
   for (run_id, style_id) in f.text_run_styles(text_id) {
     let content = f.str(run_id, 268, "")
     if content.is_empty() {
       continue
+    }
+    if style_id >= 0 && f.num(style_id, 274, 12.0) > MAX_MEASURED_FONT_SIZE {
+      proportional = false
     }
     let run = measure_text_run(f, style_id, media, fonts)
     if run.font is Some(_) {
@@ -255,10 +314,287 @@ fn estimate_text_intrinsic(
     texts.push(content.to_array())
   }
   if !measured {
-    return estimate_text_legacy(f, text_id)
+    return None
   }
-  measure_text_runs(f, text_id, runs, texts, sizing, authored_w)
+  let (line_tokens, paragraphs) = measure_text_tokens(texts)
+  Some({ runs, texts, line_tokens, paragraphs, proportional, })
 }
+
+///|
+/// Whether a layout measures this Text at the size that fits its box: it asks
+/// for fitFontSize, the file is since 7.4 and the author left
+/// fitFontSizeResizesBox on.
+fn Frame::resizes_fitted_text(f : Frame, text_id : Int32) -> Bool {
+  f.fit_resizes_box &&
+  f.num(text_id, 287, 0.0).to_int() == 5 &&
+  f.num(text_id, 315, 1.0) != 0.0
+}
+
+///|
+/// The scale a layout slot fits a fitFontSize text to, or `None` when the
+/// host has to find the size itself: the slot does not size the text's box,
+/// the file keeps that box from the authored size, the text does not ask for
+/// the fit, or no embedded font can be measured.
+fn Frame::slot_text_fit(
+  f : Frame,
+  text_id : Int32,
+  slot_w : Double,
+  slot_h : Double,
+  width_boxed : Bool,
+  height_boxed : Bool,
+  media : Media,
+  fonts : Map[Int32, SfntFont?],
+) -> Double? {
+  // Why: a box the layout fixes on both axes is fitted by the host, whose
+  // font engine shapes the text. A hug axis is measured from the core's own
+  // reading of the font, so the size has to come from the same reading or
+  // the slot and the text disagree by a size.
+  if !f.layout_sizes_box ||
+    (width_boxed && height_boxed) ||
+    f.num(text_id, 287, 0.0).to_int() != 5 {
+    return None
+  }
+  guard measure_text(f, text_id, media, fonts) is Some(measured) else {
+    return None
+  }
+  if !measured.proportional {
+    return None
+  }
+  let authored_w = f.num(text_id, 285, 0.0).max(0.0)
+  let break_width = measured_break_width(
+    f,
+    text_id,
+    f.num(text_id, 284, 0.0).to_int(),
+    authored_w,
+  )
+  Some(
+    measured.fit_scale(
+      f,
+      text_id,
+      break_width,
+      slot_w.max(0.0),
+      Some(slot_h.max(0.0)),
+    ),
+  )
+}
+
+///|
+/// The width a line breaks at: only a box with a width of its own wraps, and
+/// only with wrap on.
+fn measured_break_width(
+  f : Frame,
+  text_id : Int32,
+  sizing : Int32,
+  authored_w : Double,
+) -> Double {
+  if sizing != 0 && authored_w > 0.0 && f.num(text_id, 683, 0.0).to_int() != 1 {
+    authored_w
+  } else {
+    -1.0
+  }
+}
+
+///|
+/// The lines of the text with every run at `scale` times its font size.
+fn MeasuredText::lines_at(
+  self : MeasuredText,
+  f : Frame,
+  text_id : Int32,
+  break_width : Double,
+  scale : Double,
+) -> Array[MeasuredLine] {
+  let runs : Array[MeasuredRun] = []
+  for run in self.runs {
+    runs.push(run.scaled(scale))
+  }
+  let (trim_top, trim_bottom) = f.text_trim(text_id)
+  measured_text_lines(
+    self.line_tokens,
+    runs,
+    self.texts,
+    break_width,
+    f.num(text_id, 446, 0.0).to_int(),
+    ink=trim_top == 3 || trim_bottom == 3,
+  )
+}
+
+///|
+/// The advance of the widest line, up to its trailing space, and the height
+/// of laid-out lines without the space a trim takes off.
+fn MeasuredText::extent(
+  self : MeasuredText,
+  f : Frame,
+  text_id : Int32,
+  lines : Array[MeasuredLine],
+  paragraph_spacing : Double,
+) -> (Double, Double) {
+  let mut advance = 0.0
+  let mut height = paragraph_spacing * (self.paragraphs - 1).to_double()
+  for index, line in lines {
+    if line.advance > advance {
+      advance = line.advance
+    }
+    let ascent = if index == 0 { line.real_ascent } else { line.ascent }
+    height += ascent + line.descent
+  }
+  let (trim_top, trim_bottom) = f.text_trim(text_id)
+  let (top_trim, bottom_trim) = measured_vertical_trim(
+    trim_top, trim_bottom, lines,
+  )
+  (advance, (height - top_trim - bottom_trim).max(0.0))
+}
+
+///|
+/// How far the text may reach past the box, in pixels, and still fit.
+const FIT_BOX_SLACK : Double = 1.0e-6
+
+///|
+/// The scale of the largest integer font size whose laid-out text fits
+/// `box_w` and the height `box_h`, when it has one, as upstream
+/// Text::fitFontScale searches for it: the authored size first, then halving
+/// the range down to 1. Text grows with its font, so a size that does not fit
+/// rules out every size above it.
+fn MeasuredText::fit_scale(
+  self : MeasuredText,
+  f : Frame,
+  text_id : Int32,
+  break_width : Double,
+  box_w : Double,
+  box_h : Double?,
+) -> Double {
+  let mut max_size = 0.0
+  for index, chars in self.texts {
+    if !chars.is_empty() && self.runs[index].size > max_size {
+      max_size = self.runs[index].size
+    }
+  }
+  if max_size <= 1.0 {
+    return 1.0
+  }
+  let spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6)
+
+  fn fits(top : Int32) -> Bool {
+    let scale = top.to_double() / max_size
+    let lines = self.lines_at(f, text_id, break_width, scale)
+    let (advance, height) = self.extent(f, text_id, lines, spacing * scale)
+    // Why: a hug slot is this same advance and height once the layout has
+    // added and removed its padding. Without a slack the round-off of that
+    // trip would drop the text one size below the one the slot was made for.
+    advance <= box_w + FIT_BOX_SLACK &&
+    (box_h is None || height <= box_h.unwrap() + FIT_BOX_SLACK)
+  }
+
+  // Above 2^24 a float skips integers, so the search never goes past it.
+  let top = max_size.floor().min(16_777_216.0).to_int()
+  if fits(top) {
+    return top.to_double() / max_size
+  }
+  let mut lo = 1
+  let mut hi = top - 1
+  let mut best = 1
+  while lo <= hi {
+    let mid = lo + (hi - lo) / 2
+    if fits(mid) {
+      best = mid
+      lo = mid + 1
+    } else {
+      hi = mid - 1
+    }
+  }
+  best.to_double() / max_size
+}
+
+///|
+/// The size of the text at the scale that fits the box. It comes from the
+/// same layout the fit judged, so a slot that hugs it holds the text exactly.
+fn MeasuredText::fitted_extent(
+  self : MeasuredText,
+  f : Frame,
+  text_id : Int32,
+  break_width : Double,
+  box_w : Double,
+  box_h : Double?,
+  sizing : Int32,
+  authored_w : Double,
+) -> (Double, Double) {
+  let scale = self.fit_scale(f, text_id, break_width, box_w, box_h)
+  let lines = self.lines_at(f, text_id, break_width, scale)
+  let spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6) * scale
+  let (advance, height) = self.extent(f, text_id, lines, spacing)
+  let height = text_height_from_origin(f, text_id, lines, height)
+  if sizing == 0 {
+    (advance, height)
+  } else {
+    (authored_w, height)
+  }
+}
+
+///|
+/// The height a layout sees: from the top of the first line, or from its
+/// baseline when the origin is the baseline, as upstream Text::measure
+/// reports it.
+fn text_height_from_origin(
+  f : Frame,
+  text_id : Int32,
+  lines : Array[MeasuredLine],
+  height : Double,
+) -> Double {
+  if f.num(text_id, 377, 0.0).to_int() == 1 && lines.length() > 0 {
+    (height - lines[0].real_ascent).max(0.0)
+  } else {
+    height
+  }
+}
+
+///|
+/// The size of the text as authored: the widest line up to its last
+/// character that is not a space, and its height. A box with a width of its
+/// own keeps that width.
+fn MeasuredText::intrinsic_size(
+  self : MeasuredText,
+  f : Frame,
+  text_id : Int32,
+  sizing : Int32,
+  authored_w : Double,
+) -> (Double, Double) {
+  let lines = self.lines_at(
+    f,
+    text_id,
+    measured_break_width(f, text_id, sizing, authored_w),
+    1.0,
+  )
+  let paragraph_spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6)
+  let mut max_line_w = 0.0
+  let mut height = paragraph_spacing * (self.paragraphs - 1).to_double()
+  for index, line in lines {
+    if line.width > max_line_w {
+      max_line_w = line.width
+    }
+    let ascent = if index == 0 { line.real_ascent } else { line.ascent }
+    height += ascent + line.descent
+  }
+  // A baseline origin puts the origin on the first baseline, so the height the
+  // layout sees starts there, as upstream Text::measure reports it.
+  if f.num(text_id, 377, 0.0).to_int() == 1 && lines.length() > 0 {
+    height -= lines[0].real_ascent
+  }
+  let (trim_top, trim_bottom) = f.text_trim(text_id)
+  let (top_trim, bottom_trim) = measured_vertical_trim(
+    trim_top, trim_bottom, lines,
+  )
+  let height = (height - top_trim - bottom_trim).max(0.0)
+  if sizing == 0 {
+    (max_line_w, height)
+  } else {
+    (authored_w, height)
+  }
+}
+
+///|
+/// The largest font size a run is measured at. Above it the laid-out text
+/// is no longer in proportion to the authored one, so no scale taken from
+/// the measurement describes the text a host draws.
+const MAX_MEASURED_FONT_SIZE : Double = 1.0e6
 
 ///|
 fn measure_text_run(
@@ -270,7 +606,7 @@ fn measure_text_run(
   let has_style = style_id >= 0
   let size = (if has_style { f.num(style_id, 274, 12.0) } else { 12.0 }).clamp(
     min=0.5,
-    max=1.0e6,
+    max=MAX_MEASURED_FONT_SIZE,
   )
   let raw_line_height = if has_style {
     f.num(style_id, 370, -1.0)
@@ -330,6 +666,25 @@ fn measure_text_run(
       min=-1.0e6,
       max=1.0e6,
     ),
+  }
+}
+
+///|
+/// The run at `scale` times its font size. A custom line height and letter
+/// spacing are absolute values that scale with the font, as upstream
+/// makeStyled scales them, so the layout stays a uniform scale of the
+/// authored one.
+fn MeasuredRun::scaled(self : MeasuredRun, scale : Double) -> MeasuredRun {
+  {
+    ..self,
+    size: self.size * scale,
+    cap: self.cap * scale,
+    ex: self.ex * scale,
+    natural_ascent: self.natural_ascent * scale,
+    natural_descent: self.natural_descent * scale,
+    ascent: self.ascent * scale,
+    descent: self.descent * scale,
+    letter_spacing: self.letter_spacing * scale,
   }
 }
 
@@ -603,52 +958,58 @@ fn measured_vertical_trim(
 }
 
 ///|
-fn measure_text_runs(
-  f : Frame,
-  text_id : Int32,
+/// The visual lines of each explicit line in `line_tokens`, laid out the way
+/// the host draws it. `break_width` is the width a line may wrap at; a width
+/// that is not positive never wraps. The outlines are read only for an ink
+/// trim.
+fn measured_text_lines(
+  line_tokens : Array[Array[TextToken]],
   runs : Array[MeasuredRun],
   texts : Array[Array[Char]],
-  sizing : Int32,
-  authored_w : Double,
-) -> (Double, Double) {
+  break_width : Double,
+  word_break : Int32,
+  ink~ : Bool,
+) -> Array[MeasuredLine] {
   let lines : Array[MeasuredLine] = []
-  let tokens : Array[TextToken] = []
-  // Only a box with a width of its own wraps: not autoWidth, with wrap on.
-  let max_width = if sizing != 0 &&
-    authored_w > 0.0 &&
-    f.num(text_id, 683, 0.0).to_int() != 1 {
-    authored_w
-  } else {
-    -1.0
-  }
-  let word_break = f.num(text_id, 446, 0.0).to_int()
-  // Only an edge at an outline needs the outlines read.
-  let (trim_top, trim_bottom) = f.text_trim(text_id)
-  let ink = trim_top == 3 || trim_bottom == 3
-
-  fn flush_line() -> Unit {
+  for tokens in line_tokens {
     break_measured_tokens(
       tokens,
       runs,
       texts,
-      max_width,
+      break_width,
       word_break,
       lines,
       ink~,
     )
-    tokens.clear()
+  }
+  lines
+}
+
+///|
+/// The tokens of each explicit line of `texts`, and how many paragraphs the
+/// lines form.
+fn measure_text_tokens(
+  texts : Array[Array[Char]],
+) -> (Array[Array[TextToken]], Int32) {
+  let line_tokens : Array[Array[TextToken]] = []
+  let mut tokens : Array[TextToken] = []
+  let mut paragraphs = 1
+
+  fn flush_line(
+    line_tokens : Array[Array[TextToken]],
+    tokens : Array[TextToken],
+  ) -> Array[TextToken] {
+    line_tokens.push(tokens)
+    []
   }
 
-  // Every paragraph after the first opens with the paragraph spacing.
-  let paragraph_spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6)
-  let mut paragraphs = 1
   for run_index, chars in texts {
     let count = chars.length()
     let mut i = 0
     while i < count {
       let ch = chars[i]
       if is_text_line_break(ch) {
-        flush_line()
+        tokens = flush_line(line_tokens, tokens)
         if ch != '\u{2028}' {
           paragraphs += 1
         }
@@ -684,31 +1045,8 @@ fn measure_text_runs(
       i = j
     }
   }
-  flush_line()
-
-  let mut max_line_w = 0.0
-  let mut height = paragraph_spacing * (paragraphs - 1).to_double()
-  for index, line in lines {
-    if line.width > max_line_w {
-      max_line_w = line.width
-    }
-    let ascent = if index == 0 { line.real_ascent } else { line.ascent }
-    height += ascent + line.descent
-  }
-  // A baseline origin puts the origin on the first baseline, so the height the
-  // layout sees starts there, as upstream Text::measure reports it.
-  if f.num(text_id, 377, 0.0).to_int() == 1 && lines.length() > 0 {
-    height -= lines[0].real_ascent
-  }
-  let (top_trim, bottom_trim) = measured_vertical_trim(
-    trim_top, trim_bottom, lines,
-  )
-  let height = (height - top_trim - bottom_trim).max(0.0)
-  if sizing == 0 {
-    (max_line_w, height)
-  } else {
-    (authored_w, height)
-  }
+  line_tokens.push(tokens)
+  (line_tokens, paragraphs)
 }
 
 ///|

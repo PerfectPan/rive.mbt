@@ -237,3 +237,25 @@ test("invalid participant hosts and misplaced grid items retain warnings", () =>
     movie.dispose();
   }
 });
+
+test("a text box with no usable style keeps its bounds and emits no glyphs", () => {
+  for (const overflow of [0, 5]) {
+    const b = new Board("No style", 400, 120);
+    const row = addLayoutBox(b, 0, "Label", { style: { 655: 2, 656: 2 } });
+    const text = b.add(134, { 5: row.id, 287: overflow, 683: 1 });
+    b.add(135, { 5: text, 268: "Missing", 272: 27 });
+    const bytes = b.bytes();
+    bytes[5] = 4;
+    const m = new Movie(bytes);
+    try {
+      m.select(0);
+      const frame = m.picture(0);
+      const box = frame.layouts.find(item => item.id === row.id);
+      assertBoxClose([box.x, box.y, box.width, box.height], [0, 0, 48.72, 14.4], "unresolved style");
+      assert.equal(frame.draws.length, 0);
+      assert.deepEqual(m.picture(), frame);
+    } finally {
+      m.dispose();
+    }
+  }
+});

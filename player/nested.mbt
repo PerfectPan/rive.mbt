@@ -2183,6 +2183,8 @@ fn display_artboard(
           is_root,
           overrides,
           layout_slot?=layout.text_slots.get(id),
+          media~,
+          fonts=layout.font_tables,
         )
       409 => {
         let (bw, bh) = match layout.boxes.get(id) {

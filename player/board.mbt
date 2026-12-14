@@ -212,6 +212,7 @@ fn board_from(
   global_vm_ids~ : Array[Int32] = [],
   manifest~ : Manifest = empty_manifest(),
   physics~ : Array[ScrollPhysicsSpec] = [],
+  file_minor~ : Int32 = 0,
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
   let bone_ids : Array[Int32] = []
@@ -529,6 +530,10 @@ fn board_from(
     constraints,
     bone_ids,
     has_solo,
+    // Why: upstream Text::import reads the version gates once per file; a
+    // decoder accepts only major 7, so the minor version alone decides them.
+    layout_sizes_box: file_minor >= 3,
+    fit_resizes_box: file_minor >= 4,
   }
   let raw_w = objects[0].props.get(7)
   let raw_h = objects[0].props.get(8)
@@ -781,6 +786,7 @@ pub fn load(data : Bytes) -> Movie raise {
       manifest~,
       callbacks=all_callbacks[i],
       physics~,
+      file_minor=source.minor,
     )
     total_components += b.info.components
     guard total_components <= MAX_TOTAL_COMPONENTS else {

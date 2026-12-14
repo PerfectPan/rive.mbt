@@ -341,6 +341,7 @@ fn Frame::text_input_draws(
           fit_from_baseline: false,
           vertical_trim_top: 0,
           vertical_trim_bottom: 0,
+          fit_font_scale: None,
           styles: [style_draw],
           paragraphs,
           modifiers: None,

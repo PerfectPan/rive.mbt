@@ -11,6 +11,7 @@ import { verify as motion } from "./upstream/motion.mjs";
 import * as layoutAnimation from "./upstream/layout-animation.mjs";
 import { verify as text, verifyEmbeddedFonts, verifyFontFit } from "./upstream/text.mjs";
 import * as textModifier from "./upstream/text-modifier.mjs";
+import { verifyHug, verifyHugVersions } from "./upstream/text-hug.mjs";
 import { verifyTrim } from "./upstream/text-trim.mjs";
 import * as globalText from "./upstream/global-text.mjs";
 import * as textPaint from "./upstream/text-adornment.mjs";
@@ -65,6 +66,8 @@ test("official fixtures: select and clear a style board in the offline preview",
 test("official fixtures: font assets, text runs, alignment and runtime edits", () => text(load));
 test("official fixtures: embedded fonts shape filled and stroked text", () => verifyEmbeddedFonts(load));
 test("official fixtures: animated trim positions the whole text column", () => verifyTrim(load));
+test("official fixtures: a fitted title moves the adjacent bar", () => verifyHug(load));
+test("official fixtures: fitting follows text trim and versioned sizing", () => verifyHugVersions(load));
 test("official fixtures: refit text after changing content, height and overflow", () => verifyFontFit(load));
 test("official fixtures: text backgrounds follow the edited lines", () => textPaint.verifyBackground(load));
 test("official fixtures: underline and strike paints follow each baseline", () => textPaint.verifyDecoration(load));

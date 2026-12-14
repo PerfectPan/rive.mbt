@@ -348,6 +348,7 @@ pub struct TextDraw {
   fit_from_baseline : Bool
   vertical_trim_top : Int32
   vertical_trim_bottom : Int32
+  fit_font_scale : Double?
   styles : Array[TextStyleDraw]
   paragraphs : Array[TextParagraphDraw]
   modifiers : TextModifiersDraw?
