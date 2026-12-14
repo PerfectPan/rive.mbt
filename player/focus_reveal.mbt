@@ -66,10 +66,11 @@ fn find_reveal_chain(
   if depth > MAX_NESTED_DEPTH + 1 {
     return false
   }
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (frame.num(0, 7, 0.0), frame.num(0, 8, 0.0))
-  }
+  let collapsed = frame.compute_collapsed()
+  let (w, h) = resolve_artboard_own_size(
+    frame, is_root, size_override, nested, nested_by_id, collapsed, media, lists,
+    lists_by_id, parent_is_ltr,
+  )
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
@@ -84,7 +85,6 @@ fn find_reveal_chain(
   } else {
     identity()
   }
-  let collapsed = frame.compute_collapsed()
   let layout = frame.solve_layout(
     w,
     h,
@@ -99,6 +99,7 @@ fn find_reveal_chain(
     parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  frame.solve_list_constraints(layout, overrides, collapsed, lists)
   let entry : RevealBoardFrame = {
     frame,
     scrolls,
@@ -161,6 +162,9 @@ fn find_reveal_chain(
     let (list_world, _) = frame.world_with(hid, local_content, overrides)
     for row_idx, row_opt in list_state.rows {
       guard row_opt is Some(row) else { continue }
+      if layout.list_row_hidden.contains((hid, row_idx)) {
+        continue
+      }
       let inst = row.inst
       let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
         hid, row_idx, inst, list_world, layout,

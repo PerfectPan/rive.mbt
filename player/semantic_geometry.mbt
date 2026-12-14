@@ -143,10 +143,19 @@ fn SemanticGeometry::new(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
 ) -> SemanticGeometry {
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (frame.num(0, 7, 0.0), frame.num(0, 8, 0.0))
-  }
+  let collapsed = frame.compute_collapsed()
+  let (w, h) = resolve_artboard_own_size(
+    frame,
+    is_root,
+    size_override,
+    nested,
+    nested_by_id,
+    collapsed,
+    board.media,
+    lists,
+    lists_by_id,
+    parent_is_ltr,
+  )
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
@@ -161,7 +170,6 @@ fn SemanticGeometry::new(
   } else {
     parent_transform
   }
-  let collapsed = frame.compute_collapsed()
   let layout = frame.solve_layout(
     w,
     h,
@@ -175,6 +183,8 @@ fn SemanticGeometry::new(
     lists_by_id~,
     parent_is_ltr~,
   )
+  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  frame.solve_list_constraints(layout, overrides, collapsed, lists)
   let n = frame.objects.length()
   {
     frame,
@@ -183,7 +193,7 @@ fn SemanticGeometry::new(
     content_transform,
     board_w: w,
     board_h: h,
-    overrides: frame.solve_constraints(worlds=layout.transforms, collapsed~),
+    overrides,
     collapsed,
     layout,
     nested,
@@ -396,6 +406,9 @@ fn SemanticGeometry::measure(
           let acc = PointBounds::new()
           for row_idx, row_opt in list_state.rows {
             guard row_opt is Some(row) else { continue }
+            if self.layout.list_row_hidden.contains((id, row_idx)) {
+              continue
+            }
             let inst = row.inst
             let (child_transform, child_size, _) = resolve_list_row_transform(
               id,

@@ -461,10 +461,19 @@ fn dispatch_scroll_artboard(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   parent_is_ltr~ : Bool = true,
 ) -> Bool {
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (frame.num(0, 7, 0), frame.num(0, 8, 0))
-  }
+  let collapsed = frame.compute_collapsed()
+  let (w, h) = resolve_artboard_own_size(
+    frame,
+    is_root,
+    size_override,
+    nested,
+    nested_by_id,
+    collapsed,
+    board.media,
+    lists,
+    lists_by_id,
+    parent_is_ltr,
+  )
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (frame.num(0, 11, 0), frame.num(0, 12, 0))
@@ -483,7 +492,6 @@ fn dispatch_scroll_artboard(
   if !is_root && w > 0.0 && h > 0.0 && frame.num(0, 196, 1) != 0 {
     effective_masks.push(clip_rect(w, h, bg_transform))
   }
-  let collapsed = frame.compute_collapsed()
   let layout = frame.solve_layout(
     w,
     h,
@@ -498,6 +506,7 @@ fn dispatch_scroll_artboard(
     parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  frame.solve_list_constraints(layout, overrides, collapsed, lists)
 
   // 1. Keep routing to a latched scroll view in this board until it goes idle.
   for s in scrolls {
@@ -699,6 +708,9 @@ fn dispatch_scroll_artboard(
       )
       for row_idx, row_opt in list_state.rows {
         guard row_opt is Some(row) else { continue }
+        if layout.list_row_hidden.contains((id, row_idx)) {
+          continue
+        }
         let inst = row.inst
         let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
           id, row_idx, inst, list_world, layout,

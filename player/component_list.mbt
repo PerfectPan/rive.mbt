@@ -8,6 +8,9 @@ priv struct ComponentListSpec {
   bind_converter_id : Int32
   bind_flags : Int32
   map_rules : Map[Int32, Int32]
+  overrides : Array[ComponentListOverrideSpec]
+  follow_constraints : Array[ListFollowPathSpec]
+  virtualized_scroll : Bool
   has_valid_bind : Bool
 }
 
@@ -85,9 +88,11 @@ fn list_has_unsupported_scroll_parent(
 }
 
 ///|
-/// Extract `ArtboardComponentList (559)` specifications and `ArtboardListMapRule (648)`
-/// mappings for one board while preserving explicit warnings for unverified modes
-/// (virtualized/infinite scroll, overrides, list constraints, invalid bindings).
+/// Extract `ArtboardComponentList (559)` specifications, `ArtboardListMapRule (648)`
+/// mappings, `ArtboardComponentListOverride (606)` sizing overrides, and
+/// `ListFollowPathConstraint (625)` list constraints while preserving explicit
+/// warnings for unverified modes (virtualized/infinite scroll, orphan/invalid
+/// overrides or constraints, invalid bindings).
 fn extract_component_lists(
   objects : Array[@rive.RivObject],
   children : Array[Array[Int32]],
@@ -107,6 +112,24 @@ fn extract_component_lists(
       }
       continue
     }
+    if obj.kind == 606 {
+      let parent_id = int_field(obj, 5, 0)
+      if parent_id <= 0 ||
+        parent_id >= objects.length() ||
+        objects[parent_id].kind != 559 {
+        warnings.insert("ArtboardComponentListOverride")
+      }
+      continue
+    }
+    if obj.kind == 625 {
+      let parent_id = int_field(obj, 5, 0)
+      if parent_id <= 0 ||
+        parent_id >= objects.length() ||
+        objects[parent_id].kind != 559 {
+        warnings.insert("ListFollowPathConstraint")
+      }
+      continue
+    }
     if obj.kind != 559 {
       continue
     }
@@ -114,10 +137,15 @@ fn extract_component_lists(
     if int_field(obj, 23, 3) != 3 {
       keep_warning = true
     }
-    if list_has_unsupported_scroll_parent(objects, children, id) {
+    let virtualized_scroll = list_has_unsupported_scroll_parent(
+      objects, children, id,
+    )
+    if virtualized_scroll {
       keep_warning = true
     }
     let map_rules : Map[Int32, Int32] = Map([])
+    let overrides : Array[ComponentListOverrideSpec] = []
+    let follow_constraints : Array[ListFollowPathSpec] = []
     for child_id in children[id] {
       let child = objects[child_id]
       if child.kind == 648 {
@@ -126,8 +154,20 @@ fn extract_component_lists(
         if vm_id >= 0 && ab_id >= 0 {
           map_rules[vm_id] = ab_id
         }
-      } else if child.kind == 606 || child.kind == 625 {
-        keep_warning = true
+      } else if child.kind == 606 {
+        if validate_and_extract_list_override(child_id, child, warnings)
+          is Some(ov) {
+          overrides.push(ov)
+        }
+      } else if child.kind == 625 {
+        if virtualized_scroll {
+          warnings.insert("ListFollowPathConstraint")
+        } else if validate_and_extract_list_follow_path(
+            child_id, child, id, objects, warnings,
+          )
+          is Some(fc) {
+          follow_constraints.push(fc)
+        }
       }
     }
     let mut bind_source_path : Array[Int32] = []
@@ -163,6 +203,9 @@ fn extract_component_lists(
       bind_converter_id,
       bind_flags,
       map_rules,
+      overrides,
+      follow_constraints,
+      virtualized_scroll,
       has_valid_bind,
     })
   }
@@ -519,14 +562,33 @@ fn ordered_list_row_indices(
 /// Resolve the child transform, optional layout size override, and inherited
 /// horizontal direction for one mounted list row. Shared across drawing,
 /// pointer hit testing, scroll, focus, and semantics.
+/// Why: `ArtboardComponentList::draw` applies the full `m_artboardTransforms`
+/// matrix (including tangent rotation from `ListFollowPathConstraint`), while
+/// `listToLocal` / `worldTransformForArtboard` only use its translation
+/// `(tx, ty)` and keep pointer hit-testing unrotated in the row's frame.
 fn resolve_list_row_transform(
   host_id : Int32,
   row_idx : Int32,
   row_inst : NestedInstance,
   list_world : Matrix,
   layout : LayoutSolution,
+  apply_row_rotation~ : Bool = false,
 ) -> (Matrix, (Double, Double)?, Bool) {
-  match layout.list_row_boxes.get((host_id, row_idx)) {
+  let key = (host_id, row_idx)
+  let parent_ltr = layout.list_row_ltr.get(key).unwrap_or(true)
+  let size_override : (Double, Double)? = match layout.list_row_boxes.get(key) {
+    Some((_, _, bw, bh)) => Some((bw, bh))
+    None => layout.list_row_sizes.get(key)
+  }
+  if layout.list_row_transforms.get(key) is Some(row_m) {
+    let local_m = if apply_row_rotation {
+      row_m
+    } else {
+      { ..identity(), x: row_m.x, y: row_m.y, }
+    }
+    return (list_world.concat(local_m), size_override, parent_ltr)
+  }
+  match layout.list_row_boxes.get(key) {
     Some((bx, by, bw, bh)) => {
       let ox = row_inst.frame.num(0, 11, 0.0)
       let oy = row_inst.frame.num(0, 12, 0.0)
@@ -535,16 +597,13 @@ fn resolve_list_row_transform(
         x: bx + ox * bw,
         y: by + oy * bh,
       })
-      let parent_ltr = layout.list_row_ltr
-        .get((host_id, row_idx))
-        .unwrap_or(true)
       (child_transform, Some((bw, bh)), parent_ltr)
     }
     None => {
       let rx = row_inst.frame.num(0, 13, 0.0)
       let ry = row_inst.frame.num(0, 14, 0.0)
       let child_transform = list_world.concat({ ..identity(), x: rx, y: ry, })
-      (child_transform, None, true)
+      (child_transform, size_override, parent_ltr)
     }
   }
 }

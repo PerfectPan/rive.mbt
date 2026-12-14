@@ -553,6 +553,9 @@ fn collect_semantic_artboard(
         break
       }
       guard row_opt is Some(row) else { continue }
+      if geom.layout.list_row_hidden.contains((host_id, row_idx)) {
+        continue
+      }
       let inst = row.inst
       let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
         host_id,

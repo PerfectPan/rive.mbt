@@ -17,18 +17,6 @@ fn normalize_dir(dx : Double, dy : Double) -> Point {
 }
 
 ///|
-fn cubic_eval_pos(
-  p0 : Point,
-  p1 : Point,
-  p2 : Point,
-  p3 : Point,
-  t : Double,
-) -> Point {
-  let (_, _, _, mid, _, _, _) = split_cubic(p0, p1, p2, p3, t)
-  mid
-}
-
-///|
 fn cubic_pos_tan(
   p0 : Point,
   p1 : Point,
@@ -37,7 +25,7 @@ fn cubic_pos_tan(
   t : Double,
 ) -> (Point, Point) {
   let u = t.clamp(min=0.0, max=1.0)
-  let pos = cubic_eval_pos(p0, p1, p2, p3, u)
+  let pos = eval_cubic_point(p0, p1, p2, p3, u)
   let mt = 1.0 - u
   let dx = 3.0 * mt * mt * (p1.x - p0.x) +
     6.0 * mt * u * (p2.x - p1.x) +
@@ -50,10 +38,10 @@ fn cubic_pos_tan(
     // Handle zero-derivative endpoints (e.g. coinciding control handle) by
     // stepping slightly along the curve or falling back to chord direction.
     if u < 0.5 {
-      let probe = cubic_eval_pos(p0, p1, p2, p3, (u + 1.0e-3).min(1.0))
+      let probe = eval_cubic_point(p0, p1, p2, p3, (u + 1.0e-3).min(1.0))
       tan = normalize_dir(probe.x - pos.x, probe.y - pos.y)
     } else {
-      let probe = cubic_eval_pos(p0, p1, p2, p3, (u - 1.0e-3).max(0.0))
+      let probe = eval_cubic_point(p0, p1, p2, p3, (u - 1.0e-3).max(0.0))
       tan = normalize_dir(pos.x - probe.x, pos.y - probe.y)
     }
     if tan.x == 0.0 && tan.y == 0.0 {
@@ -93,23 +81,35 @@ fn contour_pos_tan(mc : MeasuredContour, raw_dist : Double) -> (Point, Point) {
 }
 
 ///|
-/// Match Rive's PathMeasure::atPercentage: wrap negative and >1 values modulo 1,
-/// preserve 1.0 at the end of the path, and return zero pos/tan for degenerate
-/// or empty paths.
-fn sample_contours_at_pct(
+/// Measure all finite contours once so multi-item callers (such as
+/// `ListFollowPathConstraint`) avoid rebuilding arc-length tables per row.
+fn measure_follow_contours(
+  contours : Array[Contour],
+) -> (Array[MeasuredContour], Double) {
+  let measured : Array[MeasuredContour] = []
+  let mut total_length = 0.0
+  for c in contours {
+    if measure_contour_wang(c) is Some(mc) {
+      total_length += mc.length
+      measured.push(mc)
+    }
+  }
+  (measured, total_length)
+}
+
+///|
+/// Sample `(position, unit_tangent)` at normalized progress `raw_pct` on a
+/// pre-measured contour list. Mirrors `PathMeasure::atPercentage`: wraps
+/// negative and `> 1` values modulo 1, preserves `1.0` at the path end, and
+/// returns finite fallback coordinates for empty or zero-length contours.
+fn sample_measured_contours_at_pct(
+  measured : Array[MeasuredContour],
+  total_length : Double,
   contours : Array[Contour],
   raw_pct : Double,
 ) -> (Point, Point) {
   if contours.is_empty() || !raw_pct.is_finite() {
     return (pt(0.0, 0.0), pt(0.0, 0.0))
-  }
-  let measured : Array[MeasuredContour] = []
-  let mut total_length = 0.0
-  for c in contours {
-    if measure_contour(c) is Some(mc) {
-      total_length += mc.length
-      measured.push(mc)
-    }
   }
   if measured.is_empty() || total_length <= TRIM_EPS {
     // Degenerate zero-length contour: land on first finite vertex if present.
@@ -201,31 +201,28 @@ fn Frame::collect_shape_follow_contours(
 }
 
 ///|
-fn apply_follow_path_constraint(
+/// Mirrors `FollowPathConstraint::targetTransform(distanceOffset)` using a
+/// pre-measured path contour list. Shared by `FollowPathConstraint (165)` and
+/// `ListFollowPathConstraint (625)`.
+fn follow_path_target_transform(
   f : Frame,
-  cid : Int32,
   owner : Int32,
   target : Int32,
+  target_kind : Int32,
   worlds : Map[Int32, Matrix],
-  collapsed : Array[Bool],
-) -> Unit {
-  if target <= 0 || is_collapsed(collapsed, target) {
-    return
-  }
-  let target_kind = f.objects[target].kind
-  let strength = f.num(cid, 172, 1.0)
-  let orient = f.num(cid, 364, 1.0) != 0.0
-  let use_offset = f.num(cid, 365, 0.0) != 0.0
-  let dist_pct = f.num(cid, 363, 0.0)
+  measured : Array[MeasuredContour],
+  total_length : Double,
+  contours : Array[Contour],
+  dist_pct : Double,
+  strength : Double,
+  orient : Bool,
+  use_offset : Bool,
+) -> Matrix {
   let mut tb = world_of(f, target, worlds)
   if target_kind == 3 || is_path_kind(target_kind) {
-    let contours : Array[Contour] = []
-    if target_kind == 3 {
-      f.collect_shape_follow_contours(target, worlds, collapsed, contours)
-    } else {
-      f.collect_path_contour(target, worlds, contours)
-    }
-    let (pos, tan) = sample_contours_at_pct(contours, dist_pct)
+    let (pos, tan) = sample_measured_contours_at_pct(
+      measured, total_length, contours, dist_pct,
+    )
     if orient {
       let comp_b = tb.decompose()
       let two_pi = @math.PI * 2.0
@@ -249,17 +246,35 @@ fn apply_follow_path_constraint(
     let off = if use_offset { f.component_xy(owner) } else { pt(0.0, 0.0) }
     tb = { ..tb, x: pos.x + off.x, y: pos.y + off.y, }
   }
+  tb
+}
+
+///|
+/// Mirrors `FollowPathConstraint::constrainHelper`: maps `target_m` through
+/// `sourceSpace` / `destSpace` and blends translation + optional tangent
+/// rotation into `comp_transform` while preserving scale and skew.
+fn follow_path_constrain_transform(
+  f : Frame,
+  cid : Int32,
+  target : Int32,
+  comp_transform : Matrix,
+  parent_world : Matrix,
+  target_m : Matrix,
+  worlds : Map[Int32, Matrix],
+  strength : Double,
+  orient : Bool,
+) -> Matrix? {
+  let mut tb = target_m
   if f.num(cid, 179, 0.0) == 1.0 {
     guard invert_matrix(parent_world_of(f, target, worlds)) is Some(inv) else {
-      return
+      return None
     }
     tb = inv.concat(tb)
   }
   if f.num(cid, 180, 0.0) == 1.0 {
-    tb = parent_world_of(f, owner, worlds).concat(tb)
+    tb = parent_world.concat(tb)
   }
-  let world_a = world_of(f, owner, worlds)
-  let comp_a = world_a.decompose()
+  let comp_a = comp_transform.decompose()
   let comp_b = tb.decompose()
   let ti = 1.0 - strength
   let rot = if orient {
@@ -267,14 +282,61 @@ fn apply_follow_path_constraint(
   } else {
     comp_a.rotation % (@math.PI * 2.0)
   }
-  worlds[owner] = compose_decomposed({
-    x: comp_a.x * ti + comp_b.x * strength,
-    y: comp_a.y * ti + comp_b.y * strength,
-    scale_x: comp_a.scale_x,
-    scale_y: comp_a.scale_y,
-    rotation: rot,
-    skew: comp_a.skew,
-  })
+  Some(
+    compose_decomposed({
+      x: comp_a.x * ti + comp_b.x * strength,
+      y: comp_a.y * ti + comp_b.y * strength,
+      scale_x: comp_a.scale_x,
+      scale_y: comp_a.scale_y,
+      rotation: rot,
+      skew: comp_a.skew,
+    }),
+  )
+}
+
+///|
+fn apply_follow_path_constraint(
+  f : Frame,
+  cid : Int32,
+  owner : Int32,
+  target : Int32,
+  worlds : Map[Int32, Matrix],
+  collapsed : Array[Bool],
+) -> Unit {
+  if target <= 0 || is_collapsed(collapsed, target) {
+    return
+  }
+  let target_kind = f.objects[target].kind
+  let strength = f.num(cid, 172, 1.0)
+  let orient = f.num(cid, 364, 1.0) != 0.0
+  let use_offset = f.num(cid, 365, 0.0) != 0.0
+  let dist_pct = f.num(cid, 363, 0.0)
+  let contours : Array[Contour] = []
+  if target_kind == 3 {
+    f.collect_shape_follow_contours(target, worlds, collapsed, contours)
+  } else if is_path_kind(target_kind) {
+    f.collect_path_contour(target, worlds, contours)
+  }
+  let (measured, total_length) = measure_follow_contours(contours)
+  let tb = follow_path_target_transform(
+    f, owner, target, target_kind, worlds, measured, total_length, contours, dist_pct,
+    strength, orient, use_offset,
+  )
+  let world_a = world_of(f, owner, worlds)
+  if follow_path_constrain_transform(
+      f,
+      cid,
+      target,
+      world_a,
+      parent_world_of(f, owner, worlds),
+      tb,
+      worlds,
+      strength,
+      orient,
+    )
+    is Some(next_m) {
+    worlds[owner] = next_m
+  }
 }
 
 ///|

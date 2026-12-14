@@ -367,8 +367,8 @@ fn board_from(
         // The constraints stay in the component slots so parent and target
         // references resolve. extract_scroll / extract_scroll_bars own their warnings.
         521 | 522 => ()
-        // extract_component_lists owns 559 / 648 validation and warnings.
-        559 | 648 => ()
+        // extract_component_lists owns 559 / 606 / 625 / 648 validation and warnings.
+        559 | 606 | 625 | 648 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(
@@ -696,6 +696,7 @@ pub fn load(data : Bytes) -> Movie raise {
     boards.push(b)
   }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
+  validate_list_override_boards(boards, extra_warnings)
   for i in 0..<boards.length() {
     let b = boards[i]
     let merged : Set[String] = Set::from_array(b.info.warnings)

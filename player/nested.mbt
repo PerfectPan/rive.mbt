@@ -1873,12 +1873,16 @@ fn display_component_list_host(
   )
   for row_idx in ordered_list_row_indices(list_state, vm_store) {
     guard list_state.rows[row_idx] is Some(row) else { continue }
+    if layout.list_row_hidden.contains((id, row_idx)) {
+      continue
+    }
     let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
       id,
       row_idx,
       row.inst,
       list_world,
       layout,
+      apply_row_rotation=true,
     )
     display_artboard(
       row.inst.frame,
@@ -1934,10 +1938,11 @@ fn display_artboard(
   if board_alpha <= 0.0 {
     return
   }
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (f.num(0, 7, 0), f.num(0, 8, 0))
-  }
+  let collapsed = f.compute_collapsed()
+  let (w, h) = resolve_artboard_own_size(
+    f, is_root, size_override, nested, nested_by_id, collapsed, media, lists, lists_by_id,
+    parent_is_ltr,
+  )
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (f.num(0, 11, 0), f.num(0, 12, 0))
@@ -1952,7 +1957,6 @@ fn display_artboard(
   } else {
     parent_transform
   }
-  let collapsed = f.compute_collapsed()
   let layout = f.solve_layout(
     w,
     h,
@@ -1967,6 +1971,7 @@ fn display_artboard(
     parent_is_ltr~,
   )
   let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
+  f.solve_list_constraints(layout, overrides, collapsed, lists)
   f.collect_bones(
     content_transform, board_alpha, overrides, collapsed, bones_out,
   )

@@ -157,8 +157,6 @@ export function verifyRowMapping(load) {
   });
   for (const [file, warnings] of [
     ["component_list_virtualized", ["ScrollConstraint", "ArtboardComponentList"]],
-    ["artboard_list_overrides", ["ArtboardComponentListOverride", "ArtboardComponentList"]],
-    ["component_list_follow_path", ["ListFollowPathConstraint", "ArtboardComponentList"]],
   ]) {
     scene(load(file + ".riv"), m => {
       for (const warning of warnings) assert.ok(m.board.warnings.includes(warning), file + ": " + warning);

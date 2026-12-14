@@ -31,6 +31,12 @@ priv struct LayoutSolution {
   list_row_boxes : Map[(Int32, Int32), (Double, Double, Double, Double)]
   /// Inherited horizontal layout direction (`true` = LTR) for each mounted `559` list row.
   list_row_ltr : Map[(Int32, Int32), Bool]
+  /// Mounted `559` list rows collapsed by `display: none` on the row artboard.
+  list_row_hidden : Set[(Int32, Int32)]
+  /// Per-row transform in list space from `ListFollowPathConstraint (625)`.
+  list_row_transforms : Map[(Int32, Int32), Matrix]
+  /// Standalone size override for non-layout `559` list rows with `606` overrides.
+  list_row_sizes : Map[(Int32, Int32), (Double, Double)]
   /// Resolved inner content size (w, h, w_scale, h_scale) for Text inside LayoutComponent.
   text_slots : Map[Int32, (Double, Double, Int32, Int32)]
   /// Propagated (width, height) for ParametricPath children (4/7/8/51/52) inside LayoutComponent.
@@ -49,6 +55,9 @@ fn empty_layout_solution() -> LayoutSolution {
     nested_sizes: Map([]),
     list_row_boxes: Map([]),
     list_row_ltr: Map([]),
+    list_row_hidden: Set([]),
+    list_row_transforms: Map([]),
+    list_row_sizes: Map([]),
     text_slots: Map([]),
     path_sizes: Map([]),
     hug_memo: Map([]),
@@ -418,6 +427,7 @@ priv struct LayoutChildItem {
   id : Int32
   list_host_id : Int32
   list_row_idx : Int32
+  list_row_board_id : Int32
   list_row_inst : NestedInstance?
 }
 
@@ -449,6 +459,7 @@ fn collect_layout_child_items(
         id: child,
         list_host_id: -1,
         list_row_idx: -1,
+        list_row_board_id: -1,
         list_row_inst: None,
       })
     } else if k == 559 && list_joins_layout(f, child, through_group) {
@@ -460,6 +471,7 @@ fn collect_layout_child_items(
               id: child,
               list_host_id: child,
               list_row_idx: row_idx,
+              list_row_board_id: row.board_id,
               list_row_inst: Some(row.inst),
             })
           }
@@ -666,9 +678,37 @@ fn read_child_spec(
   parent_is_ltr : Bool,
   nested : Array[NestedInstance],
   nested_by_id : Map[Int32, Int32],
+  collapsed~ : Array[Bool] = [],
+  lists~ : Array[ComponentListState] = [],
+  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> ChildSpec {
   if item.list_row_inst is Some(row_inst) {
     let base_style = row_inst.frame.read_layout_style(0)
+    let mut w_val = row_inst.frame.num(0, 7, 0.0).max(0.0)
+    let mut h_val = row_inst.frame.num(0, 8, 0.0).max(0.0)
+    let mut w_units = base_style.w_units
+    let mut h_units = base_style.h_units
+    let mut w_scale = base_style.w_scale
+    let mut h_scale = base_style.h_scale
+    if lists_by_id.get(item.list_host_id) is Some(lidx) {
+      let ov_id = find_matching_list_override(
+        f,
+        lists[lidx].spec,
+        item.list_row_board_id,
+        collapsed,
+      )
+      if ov_id >= 0 {
+        let (ow, oh, owu, ohu, ows, ohs) = resolve_list_row_override_sizing(
+          f, ov_id, row_inst, base_style,
+        )
+        w_val = ow
+        h_val = oh
+        w_units = owu
+        h_units = ohu
+        w_scale = ows
+        h_scale = ohs
+      }
+    }
     let mar_start = resolve_unit(
       base_style.mar_l,
       base_style.mar_l_units,
@@ -694,12 +734,12 @@ fn read_child_spec(
       style: base_style,
       is_nested_layout: true,
       is_participant: false,
-      w_val: row_inst.frame.num(0, 7, 0.0).max(0.0),
-      h_val: row_inst.frame.num(0, 8, 0.0).max(0.0),
-      w_units: base_style.w_units,
-      h_units: base_style.h_units,
-      w_scale: base_style.w_scale,
-      h_scale: base_style.h_scale,
+      w_val,
+      h_val,
+      w_units,
+      h_units,
+      w_scale,
+      h_scale,
       frac_w: row_inst.frame.num(0, 706, 1.0).max(0.0),
       frac_h: row_inst.frame.num(0, 707, 1.0).max(0.0),
       mar_l,
@@ -1049,8 +1089,13 @@ fn measure_container_hug(
   probing~ : Bool = false,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  force_hug_w~ : Bool = false,
+  force_hug_h~ : Bool = false,
 ) -> (Double, Double) {
-  if !probing && sol.hug_memo.get(id) is Some(cached) {
+  if !probing &&
+    !force_hug_w &&
+    !force_hug_h &&
+    sol.hug_memo.get(id) is Some(cached) {
     return cached
   }
   if depth > 48 {
@@ -1058,7 +1103,7 @@ fn measure_container_hug(
   }
   let style = f.read_layout_style(id)
   if style.display_none {
-    if !probing {
+    if !probing && !force_hug_w && !force_hug_h {
       sol.hug_memo[id] = (0.0, 0.0)
     }
     return (0.0, 0.0)
@@ -1086,8 +1131,12 @@ fn measure_container_hug(
     // Why: LayoutComponent::syncStyle only attaches a measure function to a
     // leaf when it hugs or is flagged intrinsicallySized; a plain fill leaf
     // with free child shapes keeps 0 content basis (padding/border only).
-    let measure_w = style.w_scale == 2 || style.intrinsically_sized
-    let measure_h = style.h_scale == 2 || style.intrinsically_sized
+    let measure_w = style.w_scale == 2 ||
+      style.intrinsically_sized ||
+      force_hug_w
+    let measure_h = style.h_scale == 2 ||
+      style.intrinsically_sized ||
+      force_hug_h
     let (lw, lh) = if measure_w || measure_h {
       measure_leaf_intrinsic(f, id)
     } else {
@@ -1108,7 +1157,7 @@ fn measure_container_hug(
       lh.min(inner_h)
     }
     let res = (clamped_w + pad_h, clamped_h + pad_v)
-    if !probing {
+    if !probing && !force_hug_w && !force_hug_h {
       sol.hug_memo[id] = res
     }
     return res
@@ -1125,7 +1174,16 @@ fn measure_container_hug(
   let mut count = 0
   for item in child_items {
     let spec = read_child_spec(
-      f, item, inner_w, inner_h, is_ltr, nested, nested_by_id,
+      f,
+      item,
+      inner_w,
+      inner_h,
+      is_ltr,
+      nested,
+      nested_by_id,
+      collapsed~,
+      lists~,
+      lists_by_id~,
     )
     if spec.style.display_none || spec.style.position_type == 2 {
       continue
@@ -1180,7 +1238,7 @@ fn measure_container_hug(
   } else {
     (max_cross + pad_h, sum_main + pad_v)
   }
-  if !probing {
+  if !probing && !force_hug_w && !force_hug_h {
     sol.hug_memo[id] = res
   }
   res
@@ -1291,8 +1349,8 @@ fn resolve_child_base_size(
     let (hw, hh) = measure_container_hug(
       row_inst.frame,
       0,
-      parent_inner_w,
-      parent_inner_h,
+      w_opt.unwrap_or(parent_inner_w),
+      h_opt.unwrap_or(parent_inner_h),
       spec.is_ltr,
       row_inst.nested,
       row_inst.nested_by_id,
@@ -1300,8 +1358,11 @@ fn resolve_child_base_size(
       row_inst.board.media,
       row_sol,
       depth + 1,
+      probing~,
       lists=row_inst.lists,
       lists_by_id=row_inst.lists_by_id,
+      force_hug_w=spec.w_scale == 2,
+      force_hug_h=spec.h_scale == 2,
     )
     if w_opt is None && spec.w_scale == 2 {
       w_opt = Some(hw)
@@ -1460,17 +1521,39 @@ fn solve_container_layout(
     is_row,
   )
 
+  // Why: Mirrors `LayoutComponent::layoutTranslation`: direct layout children
+  // of Artboard (0) step back by the artboard's origin (`-ox*w, -oy*h`) in
+  // artboard-origin space so nested artboards with non-zero origin center
+  // their layout box on the artboard anchor (and root artboards cancel
+  // `content_transform`'s `+ox*w, +oy*h`).
+  let (origin_dx, origin_dy) = if id == 0 {
+    (-f.num(0, 11, 0.0) * box_w, -f.num(0, 12, 0.0) * box_h)
+  } else {
+    (0.0, 0.0)
+  }
+
   let flow_items : Array[FlexItem] = []
   let grid_flow_specs : Array[ChildSpec] = []
   let abs_specs : Array[ChildSpec] = []
 
   for item in child_items {
     let spec = read_child_spec(
-      f, item, inner_w, inner_h, is_ltr, nested, nested_by_id,
+      f,
+      item,
+      inner_w,
+      inner_h,
+      is_ltr,
+      nested,
+      nested_by_id,
+      collapsed~,
+      lists~,
+      lists_by_id~,
     )
     if spec.style.display_none {
       if spec.list_row_idx < 0 {
         mark_subtree_hidden(f, item.id, sol.hidden)
+      } else {
+        sol.list_row_hidden.insert((spec.list_host_id, spec.list_row_idx))
       }
       continue
     }
@@ -1592,6 +1675,8 @@ fn solve_container_layout(
         depth + 1,
         lists~,
         lists_by_id~,
+        parent_origin_x=origin_dx,
+        parent_origin_y=origin_dy,
       )
       continue
     }
@@ -1747,6 +1832,8 @@ fn solve_container_layout(
       depth,
       lists~,
       lists_by_id~,
+      parent_origin_x=origin_dx,
+      parent_origin_y=origin_dy,
     )
   }
 
@@ -1947,6 +2034,8 @@ fn solve_container_layout(
         depth + 1,
         lists~,
         lists_by_id~,
+        parent_origin_x=origin_dx,
+        parent_origin_y=origin_dy,
       )
     }
     cross_cursor += line.cross_size
@@ -2035,6 +2124,8 @@ fn solve_container_layout(
       depth + 1,
       lists~,
       lists_by_id~,
+      parent_origin_x=origin_dx,
+      parent_origin_y=origin_dy,
     )
   }
 }
@@ -2056,9 +2147,16 @@ fn place_layout_child(
   depth : Int32,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_origin_x~ : Double = 0.0,
+  parent_origin_y~ : Double = 0.0,
 ) -> Unit {
   if spec.list_row_idx >= 0 {
-    sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = (x, y, w, h)
+    sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = (
+      x + parent_origin_x,
+      y + parent_origin_y,
+      w,
+      h,
+    )
     sol.list_row_ltr[(spec.list_host_id, spec.list_row_idx)] = parent_is_ltr
     if !sol.transforms.contains(spec.list_host_id) {
       sol.transforms[spec.list_host_id] = world_of(
@@ -2084,8 +2182,8 @@ fn place_layout_child(
     let local_m = f.transform(id)
     sol.transforms[id] = parent.concat({
       ..local_m,
-      x: local_m.x + x,
-      y: local_m.y + y,
+      x: local_m.x + x + parent_origin_x,
+      y: local_m.y + y + parent_origin_y,
     })
   } else {
     // LayoutComponent (409): position comes from the solved layout slot.
@@ -2100,8 +2198,8 @@ fn place_layout_child(
       b: sin_a * sx,
       c: -sin_a * sy,
       d: cos_a * sy,
-      x,
-      y,
+      x: x + parent_origin_x,
+      y: y + parent_origin_y,
     })
     solve_container_layout(
       f,
@@ -2118,6 +2216,86 @@ fn place_layout_child(
       lists~,
       lists_by_id~,
     )
+  }
+}
+
+///|
+/// Resolve the effective `(width, height)` of an artboard before solving its
+/// layout. A standalone nested/list-row artboard without an external layout
+/// size override hugs its own layout children when its root style requests hug.
+fn resolve_artboard_own_size(
+  f : Frame,
+  is_root : Bool,
+  size_override : (Double, Double)?,
+  nested : Array[NestedInstance],
+  nested_by_id : Map[Int32, Int32],
+  collapsed : Array[Bool],
+  media : Media,
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+  parent_is_ltr : Bool,
+) -> (Double, Double) {
+  match size_override {
+    Some(sz) => sz
+    None => {
+      let raw_w = f.num(0, 7, 0.0)
+      let raw_h = f.num(0, 8, 0.0)
+      if is_root || !has_layout_nodes(f.objects) {
+        return (raw_w, raw_h)
+      }
+      let st = f.read_layout_style(0)
+      let legacy_hug = st.w_scale == 0 &&
+        st.h_scale == 0 &&
+        st.intrinsically_sized
+      let hug_w = st.w_scale == 2 || (legacy_hug && st.w_units == 3)
+      let hug_h = st.h_scale == 2 || (legacy_hug && st.h_units == 3)
+      if !hug_w && !hug_h {
+        return (raw_w, raw_h)
+      }
+      let (hw, hh) = measure_container_hug(
+        f,
+        0,
+        raw_w,
+        raw_h,
+        parent_is_ltr,
+        nested,
+        nested_by_id,
+        collapsed,
+        media,
+        empty_layout_solution(),
+        0,
+        probing=true,
+        lists~,
+        lists_by_id~,
+        force_hug_w=hug_w,
+        force_hug_h=hug_h,
+      )
+      let eff_w = if hug_w {
+        clamp_min_max(
+          hw,
+          st.min_w,
+          st.min_w_units,
+          st.max_w,
+          st.max_w_units,
+          raw_w,
+        )
+      } else {
+        raw_w
+      }
+      let eff_h = if hug_h {
+        clamp_min_max(
+          hh,
+          st.min_h,
+          st.min_h_units,
+          st.max_h,
+          st.max_h_units,
+          raw_h,
+        )
+      } else {
+        raw_h
+      }
+      (eff_w, eff_h)
+    }
   }
 }
 

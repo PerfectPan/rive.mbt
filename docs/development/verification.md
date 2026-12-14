@@ -85,6 +85,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [行画板用例](../../test/upstream/rows.mjs)检查行布局、默认状态机、画板映射、重排、重绑及按下与抬起之间的行替换。要区分模型和行的身份，可以让两行指向同一个模型，只悬停其中一行再交换位置。另用[行输入测试](../../test/list-input.test.mjs)检查滚动、重排和替换后的焦点、手柄与文字路由。
 
+[行尺寸和路径用例](../../test/upstream/overrides.mjs)比较动画中的行尺寸、原点、方向和指针响应。[尺寸组合](../../test/list-size.test.mjs)和无文字的路径动画还比较像素。核对原生绘制时，用 `listTransform()` 乘以 `listItemTransforms()` 中对应行的矩阵。`worldTransformForArtboard()` 会省略行的切线旋转。带文字的行使用估算字宽，位置一致仍可能出现行宽和字形差异。
+
 [手柄用例](../../test/upstream/gamepad.mjs)向官方 Web 运行时和本实现提交同一批有效记录，比较设备状态与转换后的绑定值。错误批次只验证本实现的整批拒绝行为。上游解析器可能已经投递损坏记录之前的事件。测试使用合成的协议字节，无需连接实体手柄。
 
 [画板摇杆用例](../../test/upstream/joystick.mjs)检查反向轴、嵌套重映射和关键帧绑定。核对首帧时要让两边都先求值零秒。`select` 已经执行这一步，随后调用 `picture(0.016)` 会推进动画。跟踪错位的绑定时可先用[来源索引测试](../../animation_key_sources_test.mbt)核对排序，再用[播放器测试](../../test/keyframe-bind.test.mjs)观察端点和中间帧。

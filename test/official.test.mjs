@@ -28,6 +28,7 @@ import { verifyTabs, verifyVisibility, verifyLists } from "./upstream/semantic.m
 import { verifyFocus, verifyTraversal, verifyKeys, verifyFieldFocus } from "./upstream/focus.mjs";
 import * as scroll from "./upstream/scroll.mjs";
 import * as rows from "./upstream/rows.mjs";
+import * as overrides from "./upstream/overrides.mjs";
 import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
 import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
@@ -97,3 +98,7 @@ test("offline preview: committed Unicode text and focus changes", () => controls
 test("offline preview: unclaimed input still refreshes bindings", () => controls.verifyTextListeners(load));
 test("offline preview: paste data arriving with the input event", () => controls.verifyPasteFallback(load));
 test("offline preview: selection-scoped semantic controls", () => controls.verifySemanticControls(load));
+
+test("official fixtures: animated list row sizes on both axes", () => overrides.verifySizeOverrides(load));
+test("official fixtures: path tangents, pointer positions and row count", () => overrides.verifyPathRows(load));
+test("official fixtures: animated list path ranges, offsets and a single item", () => overrides.verifyPathDistance(load));

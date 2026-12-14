@@ -23,6 +23,9 @@ test "number-to-list clamps huge/invalid doubles and reclaims shrunk VM instance
       bind_converter_id: -1,
       bind_flags: 0,
       map_rules: Map([]),
+      overrides: [],
+      follow_constraints: [],
+      virtualized_scroll: false,
       has_valid_bind: false,
     },
     rows: [],
@@ -194,7 +197,7 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
   )
   assert_true(w_virt.contains("ArtboardComponentList"))
 
-  // 4. Child 606 override -> keeps ArtboardComponentList warning.
+  // 4. Valid 606 override parses cleanly; invalid scaleType / orphan 606 warn.
   let ov_objs = [
     make_obj(1, []),
     make_obj(409, [(5, @rive.Uint(0U))]),
@@ -203,6 +206,23 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
   ]
   let ov_children : Array[Array[Int32]] = [[1], [2], [3], []]
   let w_ov : Set[String] = Set([])
-  ignore(extract_component_lists(ov_objs, ov_children, ok_binds, catalog, w_ov))
-  assert_true(w_ov.contains("ArtboardComponentList"))
+  let specs_ov = extract_component_lists(
+    ov_objs, ov_children, ok_binds, catalog, w_ov,
+  )
+  assert_true(w_ov.is_empty())
+  assert_eq(specs_ov[0].overrides.length(), 1)
+  let bad_ov_objs = [
+    make_obj(1, []),
+    make_obj(409, [(5, @rive.Uint(0U))]),
+    make_obj(559, [(5, @rive.Uint(1U))]),
+    make_obj(606, [(5, @rive.Uint(2U)), (862, @rive.Uint(9U))]),
+    make_obj(606, [(5, @rive.Uint(0U))]),
+  ]
+  let bad_ov_children : Array[Array[Int32]] = [[1, 4], [2], [3], [], []]
+  let w_bad_ov : Set[String] = Set([])
+  let specs_bad_ov = extract_component_lists(
+    bad_ov_objs, bad_ov_children, ok_binds, catalog, w_bad_ov,
+  )
+  assert_true(w_bad_ov.contains("ArtboardComponentListOverride"))
+  assert_eq(specs_bad_ov[0].overrides.length(), 0)
 }

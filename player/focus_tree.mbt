@@ -625,10 +625,19 @@ fn sync_focus_artboard(
   parent_is_ltr~ : Bool = true,
 ) -> Unit {
   let board_alpha = parent_alpha * frame.num(0, 18, 1.0).clamp(min=0.0, max=1.0)
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (frame.num(0, 7, 0.0), frame.num(0, 8, 0.0))
-  }
+  let collapsed = frame.compute_collapsed()
+  let (w, h) = resolve_artboard_own_size(
+    frame,
+    is_root,
+    size_override,
+    nested,
+    nested_by_id,
+    collapsed,
+    empty_media(),
+    lists,
+    lists_by_id,
+    parent_is_ltr,
+  )
   let (ox, oy) = match origin_override {
     Some(pair) => pair
     None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
@@ -643,7 +652,6 @@ fn sync_focus_artboard(
   } else {
     parent_transform
   }
-  let collapsed = frame.compute_collapsed()
   let layout = frame.solve_layout(
     w,
     h,
@@ -658,6 +666,7 @@ fn sync_focus_artboard(
     parent_is_ltr~,
   )
   let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  frame.solve_list_constraints(layout, overrides, collapsed, lists)
   for tid, st in text_inputs {
     if tid >= 0 &&
       tid < frame.objects.length() &&
@@ -785,6 +794,8 @@ fn sync_focus_artboard(
     for row_idx, row_opt in list_state.rows {
       guard row_opt is Some(row) else { continue }
       let inst = row.inst
+      let row_eligible = child_eligible &&
+        !layout.list_row_hidden.contains((hid, row_idx))
       let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
         hid, row_idx, inst, list_world, layout,
       )
@@ -799,7 +810,7 @@ fn sync_focus_artboard(
         inst.nested_by_id,
         child_transform,
         combined_alpha,
-        child_eligible,
+        row_eligible,
         false,
         None,
         size_override?=child_size,

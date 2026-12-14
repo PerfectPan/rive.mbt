@@ -245,7 +245,93 @@ fn push_cubic_edge(
 }
 
 ///|
-fn measure_contour(src : Contour) -> MeasuredContour? {
+const WANG_MAX_CUBIC_SEGMENTS : Int32 = 100
+
+///|
+const WANG_CUBIC_LENGTH_TERM : Double = 1.5
+
+///|
+fn eval_cubic_point(
+  p0 : Point,
+  p1 : Point,
+  p2 : Point,
+  p3 : Point,
+  t : Double,
+) -> Point {
+  let mt = 1.0 - t
+  let mt2 = mt * mt
+  let t2 = t * t
+  let a = mt2 * mt
+  let b = 3.0 * mt2 * t
+  let c = 3.0 * mt * t2
+  let d = t2 * t
+  pt(
+    a * p0.x + b * p1.x + c * p2.x + d * p3.x,
+    a * p0.y + b * p1.y + c * p2.y + d * p3.y,
+  )
+}
+
+///|
+// Why: FollowPath/ListFollowPath match `ContourMeasureIter::addCubicSegs`
+// (Wang's formula at default tolerance 0.5 -> term 1.5, cap 100), while
+// TrimPath/DashPath keep adaptive subdivision via `measure_contour`.
+fn push_cubic_edge_wang(
+  edges : Array[TrimEdge],
+  acc : Double,
+  p0 : Point,
+  p1 : Point,
+  p2 : Point,
+  p3 : Point,
+) -> Double {
+  let poly = point_dist(p0, p1) + point_dist(p1, p2) + point_dist(p2, p3)
+  if poly <= TRIM_EPS {
+    return acc
+  }
+  let v0x = p0.x - 2.0 * p1.x + p2.x
+  let v0y = p0.y - 2.0 * p1.y + p2.y
+  let v1x = p1.x - 2.0 * p2.x + p3.x
+  let v1y = p1.y - 2.0 * p2.y + p3.y
+  let max_d2_sq = (v0x * v0x + v0y * v0y).max(v1x * v1x + v1y * v1y)
+  let raw_n = (max_d2_sq.sqrt() * WANG_CUBIC_LENGTH_TERM)
+    .sqrt()
+    .ceil()
+    .clamp(min=0.0, max=WANG_MAX_CUBIC_SEGMENTS.to_double())
+    .to_int()
+  let n = if raw_n <= 0 {
+    if point_dist(p0, p3) > TRIM_EPS {
+      1
+    } else {
+      0
+    }
+  } else {
+    raw_n
+  }
+  if n == 0 {
+    return acc
+  }
+  let samples : Array[ArcSample] = []
+  let dt = 1.0 / n.to_double()
+  let mut prev = p0
+  let mut len = 0.0
+  for i in 1..<n {
+    let t = i.to_double() * dt
+    let next = eval_cubic_point(p0, p1, p2, p3, t)
+    len += point_dist(prev, next)
+    samples.push({ t, dist: len, })
+    prev = next
+  }
+  len += point_dist(prev, p3)
+  samples.push({ t: 1.0, dist: len, })
+  if len <= TRIM_EPS {
+    return acc
+  }
+  let next_acc = acc + len
+  edges.push({ kind: Cubic(p0, p1, p2, p3, samples), len, cum_end: next_acc, })
+  next_acc
+}
+
+///|
+fn measure_contour_with(src : Contour, use_wang : Bool) -> MeasuredContour? {
   if src.segments.length() < 1 || src.segments[0].length() < 2 {
     return None
   }
@@ -277,7 +363,11 @@ fn measure_contour(src : Contour) -> MeasuredContour? {
         !next.y.is_finite() {
         return None
       }
-      acc = push_cubic_edge(edges, acc, cur, c1, c2, next)
+      acc = if use_wang {
+        push_cubic_edge_wang(edges, acc, cur, c1, c2, next)
+      } else {
+        push_cubic_edge(edges, acc, cur, c1, c2, next)
+      }
       cur = next
     }
   }
@@ -288,6 +378,16 @@ fn measure_contour(src : Contour) -> MeasuredContour? {
     return None
   }
   Some({ edges, length: acc, closed: src.closed, })
+}
+
+///|
+fn measure_contour(src : Contour) -> MeasuredContour? {
+  measure_contour_with(src, false)
+}
+
+///|
+fn measure_contour_wang(src : Contour) -> MeasuredContour? {
+  measure_contour_with(src, true)
 }
 
 ///|

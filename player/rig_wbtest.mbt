@@ -778,7 +778,7 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   let (w_mixed, _) = mixed.frame.world_with(1, identity(), ov_mixed)
   rig_near(w_mixed.decompose().rotation, 0.5, 1.0e-5)
 
-  // Missing required target on FollowPathConstraint warns; unsupported ListFollowPathConstraint (625) also warns.
+  // Both constraints lack a path target. The list constraint also has a non-list parent.
   let with_follow = board_from(
     [
       rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),

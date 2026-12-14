@@ -255,3 +255,25 @@ test "a caller can trace a sampled axis to the file and override its key values"
   assert_false(p.set_joystick(10, -1.0, 0.0, path="missing"))
   assert_eq(p.component_value("invert_x_rect", 13), original)
 }
+
+///|
+test "a row's transformed center follows the animated path on each backend" {
+  let movie = @player.load(@hex.decode(row_path))
+  let p = movie.play(machine=0)
+  let peer = movie.play(machine=0)
+  p.advance(0.1)
+  for _ in 0..<20 {
+    p.advance(0.016)
+  }
+  let rects = p.picture().draws.filter(d => d.id < 0)
+  assert_eq(rects.length(), 20)
+  let t = rects[0].transform
+  let x = t.x + t.a * 10.5 + t.c * 11.0
+  let y = t.y + t.b * 10.5 + t.d * 11.0
+  assert_true((x - 293.834).abs() < 0.05)
+  assert_true((y - 108.829).abs() < 0.05)
+  p.vm_set_number("ItemCount", 1.0)
+  p.advance(0.016)
+  assert_eq(p.picture().draws.filter(d => d.id < 0).length(), 1)
+  assert_eq(peer.picture().draws.filter(d => d.id < 0).length(), 20)
+}

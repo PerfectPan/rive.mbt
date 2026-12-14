@@ -110,6 +110,9 @@ fn measure_grid_item_min_content(
       spec.is_ltr,
       nested,
       nested_by_id,
+      collapsed~,
+      lists~,
+      lists_by_id~,
     )
     if cspec.style.display_none || cspec.style.position_type == 2 {
       continue
@@ -491,6 +494,8 @@ fn solve_grid_container(
   depth : Int32,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  parent_origin_x~ : Double = 0.0,
+  parent_origin_y~ : Double = 0.0,
 ) -> Unit {
   if flow_specs.is_empty() {
     return
@@ -765,6 +770,8 @@ fn solve_grid_container(
       depth + 1,
       lists~,
       lists_by_id~,
+      parent_origin_x~,
+      parent_origin_y~,
     )
   }
 }
