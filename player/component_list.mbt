@@ -62,7 +62,9 @@ fn is_supported_list_converter(
     }
     return true
   }
-  is_supported_converter_kind(conv.kind)
+  // An interpolator has no binding of its own on a list source and passes the
+  // value through, so the list keeps reporting it.
+  conv.kind != 534 && is_supported_converter_kind(conv.kind)
 }
 
 ///|

@@ -128,10 +128,21 @@ fn is_supported_converter_kind(kind : Int32) -> Bool {
   kind == 530 ||
   kind == 531 ||
   kind == 532 ||
+  kind == 534 ||
   kind == 535 ||
   kind == 536 ||
   kind == 591 ||
   kind == 617
+}
+
+///|
+/// Whether a converter's chain can be evaluated as authored. A chain that
+/// reaches a missing or unsupported converter, or an interpolator that only a
+/// script can ease with, keeps its warning.
+fn converter_supported(conv : VmConverterDef) -> Bool {
+  is_supported_converter_kind(conv.kind) &&
+  !conv.chain_unsupported &&
+  !conv.ease_unsupported
 }
 
 ///|
@@ -261,8 +272,7 @@ fn board_from(
               is_supported_list_converter(vm_catalog, converter_id, 0)
             } else {
               match vm_catalog.converters.get(converter_id) {
-                Some(c) if is_supported_converter_kind(c.kind) =>
-                  !c.chain_unsupported
+                Some(c) => converter_supported(c)
                 _ => false
               }
             }
@@ -511,8 +521,7 @@ fn board_from(
     }
     for conv_id in kb.converter_ids {
       match vm_catalog.converters.get(conv_id) {
-        Some(c) if is_supported_converter_kind(c.kind) && !c.chain_unsupported =>
-          ()
+        Some(c) if converter_supported(c) => ()
         _ => warnings.insert("DataConverter")
       }
     }
@@ -527,6 +536,7 @@ fn board_from(
     text_overrides: {},
     template_once: Map([]),
     styled_runs: {},
+    eases: Map([]),
     constraints,
     bone_ids,
     has_solo,

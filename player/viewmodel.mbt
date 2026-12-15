@@ -110,7 +110,8 @@ priv struct VmConverterDef {
   source_path : Array[Int32]
   template : StringTemplateDef?
   /// Binds on the converter's properties, or on its arguments and value
-  /// tokens.
+  /// tokens. A `DataConverterInterpolator` keeps the bind on its duration
+  /// (756) among them.
   binds : Array[ConverterBindSpec]
   /// `DataConverterFormula (536)`: its tokens reduced to a program.
   mut formula : FormulaDef?
@@ -122,6 +123,18 @@ priv struct VmConverterDef {
   /// The chain reaches a converter that is missing, unsupported or calls
   /// random. A bind that uses it still runs, and its board reports it.
   mut chain_unsupported : Bool
+  /// `DataConverterInterpolator (534)`: its seconds and its file interpolator
+  /// slot.
+  duration : Double
+  ease_interpolator : Int32
+  /// Whether evaluating this converter can reach an interpolator, through
+  /// group items or the converters its binds use, so only those chains keep
+  /// easing state.
+  mut reaches_ease : Bool
+  /// The chain reaches an interpolator whose slot only a script can ease
+  /// with. The value then passes through as before the converter was
+  /// supported.
+  mut ease_unsupported : Bool
 }
 
 ///|
@@ -213,6 +226,9 @@ priv struct VmStore {
   mut live_count : Int32
   mut seq : UInt64
   mut next_list_item_id : UInt64
+  /// The evaluation in progress. Each player has a store of its own, and every
+  /// artboard instance of it reaches the store.
+  ease_clock : EaseClock
 }
 
 ///|
@@ -413,6 +429,10 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     formula: None,
     needs_scope: false,
     chain_unsupported: false,
+    duration: number(obj.props.get(756), 1.0),
+    ease_interpolator: int_field(obj, 758, -1),
+    reaches_ease: false,
+    ease_unsupported: false,
   }
 }
 
@@ -510,13 +530,21 @@ fn references_missing_converter(conv : VmConverterDef, count : Int32) -> Bool {
 ///   converter, so a chain of groups fans out by its depth alone. Only those
 ///   chains pay for evaluation state;
 /// - `chain_unsupported` marks the chains that reach a missing or unsupported
-///   converter, so a group cannot hide one.
-fn resolve_converter_binds(converters : Array[VmConverterDef]) -> Unit {
+///   converter, so a group cannot hide one;
+/// - `reaches_ease` marks the chains that reach an interpolator, so only they
+///   keep easing state, and `ease_unsupported` those that reach one whose
+///   interpolator slot only a script can ease with.
+fn resolve_converter_binds(
+  converters : Array[VmConverterDef],
+  interpolators : Array[@rive.Interpolator?],
+) -> Unit {
   let count = converters.length()
   // Edges run from a converter to its group items and to the converters its
   // binds use; `predecessors` holds them backwards.
   let predecessors : Array[Array[Int32]] = Array::makei(count, fn(_) { [] })
   let scoped : Array[Int32] = []
+  let eases : Array[Int32] = []
+  let scripted : Array[Int32] = []
   let mut has_unsupported = false
   for i, conv in converters {
     for item in conv.group_items {
@@ -531,11 +559,19 @@ fn resolve_converter_binds(converters : Array[VmConverterDef]) -> Unit {
       !conv.binds.is_empty() {
       scoped.push(i)
     }
+    if conv.kind == 534 {
+      eases.push(i)
+      if conv.ease_interpolator >= 0 &&
+        interpolators.get(conv.ease_interpolator) is Some(None) {
+        conv.ease_unsupported = true
+        scripted.push(i)
+      }
+    }
     if conv.is_unsupported() || references_missing_converter(conv, count) {
       has_unsupported = true
     }
   }
-  if scoped.is_empty() && !has_unsupported {
+  if scoped.is_empty() && eases.is_empty() && !has_unsupported {
     return
   }
   let reaches : Array[Bool] = Array::makei(count, fn(_) { false })
@@ -547,6 +583,14 @@ fn resolve_converter_binds(converters : Array[VmConverterDef]) -> Unit {
     if conv.is_unsupported() || references_missing_converter(conv, count) {
       sweep_predecessors(predecessors, i, broken)
     }
+  }
+  let eased : Array[Bool] = Array::makei(count, fn(_) { false })
+  for id in eases {
+    sweep_predecessors(predecessors, id, eased)
+  }
+  let unsound : Array[Bool] = Array::makei(count, fn(_) { false })
+  for id in scripted {
+    sweep_predecessors(predecessors, id, unsound)
   }
   // Only a converter with binds can lead back to one.
   let mut work = MAX_CONVERTER_GRAPH_WORK
@@ -590,6 +634,8 @@ fn resolve_converter_binds(converters : Array[VmConverterDef]) -> Unit {
   for i, conv in converters {
     conv.needs_scope = reaches[i]
     conv.chain_unsupported = broken[i]
+    conv.reaches_ease = eased[i]
+    conv.ease_unsupported = conv.ease_unsupported || unsound[i]
   }
 }
 
@@ -843,7 +889,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
   if cur_conv is Some(conv) && conv.kind == 536 {
     conv.formula = Some(compile_formula(cur_tokens))
   }
-  resolve_converter_binds(converters)
+  resolve_converter_binds(converters, interpolators)
   { enums, converters, interpolators, models, }
 }
 
@@ -902,6 +948,13 @@ fn VmStore::new(
     live_count: 0,
     seq: 0UL,
     next_list_item_id: 1UL,
+    ease_clock: {
+      step: 0UL,
+      frame: 0L,
+      dt: 0.0,
+      settling: false,
+      reading: true,
+    },
   }
 }
 

@@ -83,11 +83,8 @@ function verifyBoundWidth(load) {
   }
 }
 
-// "F Calc Total Value Items" sums the six item values and each "C Calc
-// Percentage" divides an item by that sum through a bound range mapper. The
-// values the pinned runtime read at the first and the last frame are listed;
-// what is checked on every frame holds with or without the interpolator the
-// groups end with, whose clock is not reproduced here.
+// A change to an item updates the sum immediately. Each percentage eases
+// from its own value, even for items whose only change is the denominator.
 function verifyTotals(load) {
   const movie = new Movie(load("data_viz_demo.riv"));
   try {
@@ -95,31 +92,43 @@ function verifyTotals(load) {
     const number = (path) => movie.vmGet(path).number;
     const percentages = () => [1, 2, 3, 4, 5, 6].map((i) => number(`item${i}/percentage`));
     const shares = (values, total) => values.map((value) => (value / total) * 100);
+    const checkpoints = new Map([
+      // Pinned C++ frames, including a zero step (52) and a second interruption (55).
+      [40, [19.43463, 3.88693, 34.98233, 18.37456, 3.88693, 19.43463]],
+      [52, [20.62877, 3.82931, 34.46383, 18.10221, 3.82931, 19.14657]],
+      [55, [21.21922, 3.80584, 34.25254, 17.88736, 3.80584, 19.02919]],
+      [79, [34.96291, 4.16363, 37.47268, 7.65923, 4.16363, 11.57791]],
+    ]);
     let atRest = 0;
     let restFrames = 0;
     for (let frame = 0; frame < 126; frame++) {
       if (frame === 40) movie.vmSetNumber("item1/value", 100);
       if (frame === 52) movie.vmSetNumber("item4/value", 12.5);
       if (frame === 55) movie.vmSetNumber("item6/value", 10);
-      movie.picture(frame === 0 || frame === 52 ? 0 : 1 / 60);
+      const picture = movie.picture(frame === 0 || frame === 52 ? 0 : 1 / 60);
+      const actual = percentages();
+      if (checkpoints.has(frame)) {
+        assert.deepEqual(movie.picture(), picture);
+        checkpoints.get(frame).forEach((expected, i) =>
+          near(actual[i], expected, 2e-3, `frame ${frame}, item ${i + 1}`));
+      }
       const values = [1, 2, 3, 4, 5, 6].map((i) => number(`item${i}/value`));
       const total = number("totalValueItems");
       // The sum answers at once, without waiting for the item animation.
       near(total, values.reduce((sum, value) => sum + value, 0), 1e-3, "sum");
       near(
         number("totalPercentageItems"),
-        percentages().reduce((sum, share) => sum + share, 0),
+        actual.reduce((sum, share) => sum + share, 0),
         1e-3,
         "ratio",
       );
-      // The item animation is still outside the first and the last sixteen
-      // frames, where a share is exactly its value over the sum.
+      // Before any edit and after settling, every share is its value over the sum.
       if (frame < 40 || frame > 109) {
         restFrames++;
         if (frame === 0) assert.equal(total, 283);
         if (frame === 125) assert.equal(total, 243.5);
         const expected = shares(values, total);
-        percentages().forEach((share, i) => {
+        actual.forEach((share, i) => {
           if (Math.abs(share - expected[i]) < 2e-3) atRest++;
         });
       }

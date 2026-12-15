@@ -304,6 +304,7 @@ fn apply_single_joystick(
         key_binds?=board.clip_key_binds.get(spec.x_clip),
         store~,
         vm_context~,
+        eases=Some(frame.key_eases(joystick_ease_site(spec.id), spec.x_clip)),
       )
     }
   }
@@ -322,6 +323,7 @@ fn apply_single_joystick(
         key_binds?=board.clip_key_binds.get(spec.y_clip),
         store~,
         vm_context~,
+        eases=Some(frame.key_eases(joystick_ease_site(spec.id), spec.y_clip)),
       )
     }
   }

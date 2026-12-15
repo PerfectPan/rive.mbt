@@ -492,7 +492,7 @@ test "a formula reads its tokens and their binds from the records after it" {
 ///|
 test "a formula, a group and a converter with a bind keep evaluation state" {
   // 0: the formula. 1: a group over it and an interpolator. 2: the
-  // interpolator, which this player does not support.
+  // interpolator, which calls no other converter.
   let grouped = extract_vm_catalog(
     [
       rig_obj(536, []),
@@ -507,8 +507,11 @@ test "a formula, a group and a converter with a bind keep evaluation state" {
   assert_true(grouped.converters[0].needs_scope)
   assert_true(grouped.converters[1].needs_scope)
   assert_false(grouped.converters[0].chain_unsupported)
-  assert_true(grouped.converters[1].chain_unsupported)
+  assert_false(grouped.converters[1].chain_unsupported)
   assert_false(grouped.converters[2].needs_scope)
+  // The interpolator is supported now, so the group over it is a sound chain.
+  assert_true(grouped.converters[2].reaches_ease)
+  assert_true(grouped.converters[1].reaches_ease)
   // An operation on its own reaches nothing that calls another converter.
   let plain = extract_vm_catalog([rig_obj(500, []), ..fx_model()])
   assert_false(plain.converters[0].needs_scope)

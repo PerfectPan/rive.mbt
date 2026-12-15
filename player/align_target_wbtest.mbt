@@ -28,6 +28,7 @@ fn wb_frame(objects : Array[@rive.RivObject]) -> Frame {
     text_overrides: Map([]),
     template_once: Map([]),
     styled_runs: Map([]),
+    eases: Map([]),
     constraints: [],
     bone_ids: [],
     has_solo: false,

@@ -212,6 +212,7 @@ fn enter_state_pose(
           first.value,
           Some(store),
           vm_context,
+          eases=Some(cur.keys_for(previous=false, clip=src.clip)),
         )
       } else {
         cur.reset_pose[key] = frame.value(track.target, track.property)
@@ -306,6 +307,7 @@ fn paint_state_pose(
   store : VmStore,
   vm_context : Array[Int32],
   clock~ : Float? = None,
+  eases~ : KeyEases? = None,
 ) -> (Int32, Double) {
   let clips = board.clips
   if state.sources.is_empty() {
@@ -319,6 +321,7 @@ fn paint_state_pose(
         key_binds?=board.clip_key_binds.get(state.clip),
         store~,
         vm_context~,
+        eases~,
       )
     }
     return (state.clip, at)
@@ -336,6 +339,12 @@ fn paint_state_pose(
     let at = frame_time(time, clip, scrubbing, state.speed, reference=clock)
     let weight = weights[i] * mix
     if weight != 0.0 {
+      // Each source of a blend is an animation instance of its own only in its
+      // clip; the state's instance keeps one table.
+      let child_eases : KeyEases? = match eases {
+        Some(k) => Some(k.for_clip(child.clip))
+        None => None
+      }
       frame.apply_clip(
         clip,
         at,
@@ -343,6 +352,7 @@ fn paint_state_pose(
         key_binds?=board.clip_key_binds.get(child.clip),
         store~,
         vm_context~,
+        eases=child_eases,
       )
     }
     if contributions is Some(list) {
@@ -407,6 +417,7 @@ fn evaluate_layer_pose(
           store,
           vm_context,
           clock=Some(cur.previous_time32),
+          eases=Some(cur.keys_for(previous=true, clip=prev.clip)),
         ),
       )
     }
@@ -426,6 +437,9 @@ fn evaluate_layer_pose(
     store,
     vm_context,
     clock=Some(cur.elapsed32),
+    eases=Some(
+      cur.keys_for(previous=false, clip=layer.states[cur.selected].clip),
+    ),
   )
 }
 
@@ -449,6 +463,17 @@ fn evaluate_machine_pose(
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
 ) -> Unit {
+  if !m.ease_bindables.is_empty() {
+    // The layers of a state machine instance share one table of bindable
+    // sites, so each table is swept once, not once per layer.
+    let mut swept : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
+    for cur in cursors {
+      if !physical_equal(cur.eases, swept) {
+        ease_sweep(cur.eases, store, vm_context, m.ease_bindables)
+        swept = cur.eases
+      }
+    }
+  }
   for i, layer in m.layers {
     let cur = cursors[i]
     let before = match contributions {

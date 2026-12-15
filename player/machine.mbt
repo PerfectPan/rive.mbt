@@ -104,6 +104,11 @@ priv struct Machine {
   /// A listener with no target is registered; only a text style artboard runs it.
   mut targetless_listener : Bool
   mut has_fire_trigger : Bool
+  /// Counts the bindables read, to number them.
+  mut bindable_sites : Int32
+  /// The bindable of each condition that runs a converter, once each. A state
+  /// machine instance steps their interpolators every frame.
+  ease_bindables : Array[BindableSpec]
 }
 
 ///|
@@ -129,6 +134,8 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     unsupported_listener: false,
     targetless_listener: false,
     has_fire_trigger: false,
+    bindable_sites: 0,
+    ease_bindables: [],
   }
 }
 
@@ -210,7 +217,10 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     m.pending_bind_path = None
   }
   if is_bindable_property_kind(kind) {
-    m.cur_bindable = Some(parse_bindable_spec(obj))
+    let bindable = parse_bindable_spec(obj)
+    bindable.site = m.bindable_sites
+    m.bindable_sites += 1
+    m.cur_bindable = Some(bindable)
     m.cur_semantic_trigger = None
     return
   }
@@ -1162,6 +1172,7 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
   if !m.unsupported.is_empty() {
     return
   }
+  let seen : Set[Int32] = Set([])
   for layer in m.layers {
     if layer.entry < 0 {
       m.unsupported = "missing entry"
@@ -1179,6 +1190,20 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
         }
         if arc.to < 0 || arc.to >= layer.states.length() {
           fail("invalid transition target")
+        }
+        // A condition of any state eases through its own converter, whether or
+        // not that state is active; each state machine instance steps them all.
+        for vc in arc.vm_conditions {
+          for comp in [vc.left, vc.right] {
+            if comp is PropertyViewModel(b) &&
+              b.site >= 0 &&
+              !seen.contains(b.site) &&
+              b.to_target_conv >= 0 &&
+              !b.to_target_path.is_empty() {
+              seen.insert(b.site)
+              m.ease_bindables.push(b)
+            }
+          }
         }
         for cond in arc.conditions {
           guard m.inputs.get(cond.input) is Some(input) else {
@@ -1256,6 +1281,16 @@ priv struct Cursor {
   mut spilled : Double
   focus : FocusManager
   focus_scope : Int32
+  /// Interpolator sites of the bound keyframes the selected state's animation
+  /// instance samples. Entering a state makes a new instance, which starts
+  /// over, as `StateInstance::restart` does.
+  mut keys : Map[(Int32, Int32, Int32, Int32), EaseSite]
+  /// Those of the state being mixed from, which live until the mix ends.
+  mut prev_keys : Map[(Int32, Int32, Int32, Int32), EaseSite]
+  /// Interpolator sites of the bindables this state machine instance reads,
+  /// its view model conditions among them. Every layer of the instance shares
+  /// the table, as a state machine instance clones each bind once.
+  eases : Map[(Int32, Int32, Int32, Int32), EaseSite]
 }
 
 ///|
@@ -1263,6 +1298,7 @@ fn Cursor::new(
   layer : Layer,
   focus~ : FocusManager = FocusManager::new(),
   scope~ : Int32 = 0,
+  eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([]),
 ) -> Cursor {
   {
     selected: layer.entry,
@@ -1287,6 +1323,9 @@ fn Cursor::new(
     spilled: 0.0,
     focus,
     focus_scope: scope,
+    keys: Map([]),
+    prev_keys: Map([]),
+    eases,
   }
 }
 
@@ -1412,6 +1451,22 @@ fn Cursor::duration_ms(c : Cursor, arc : Arc) -> Double {
 }
 
 ///|
+/// Start every interpolator of this layer over, as a rebind does for each bind
+/// that reads a new instance.
+fn Cursor::restart_eases(self : Cursor) -> Unit {
+  self.keys = Map([])
+  self.prev_keys = Map([])
+  self.eases.clear()
+}
+
+///|
+/// The keyframe interpolator sites of the animation `clip` the layer plays,
+/// from its selected state or from the one it is mixed from.
+fn Cursor::keys_for(self : Cursor, previous~ : Bool, clip~ : Int32) -> KeyEases {
+  { site: 0, clip, states: if previous { self.prev_keys } else { self.keys }, }
+}
+
+///|
 /// Why: exit times use distance travelled in the clip, including its
 /// authored speed. A blend state has no single clip clock.
 fn State::playback_rate(self : State, clips : Array[@rive.Clip]) -> Double {
@@ -1516,6 +1571,7 @@ fn Cursor::next(
           store,
           vm_context,
           c.vm_consumed,
+          eases=Some(c.eases),
         )
         if !ok {
           vm_ok = false
@@ -1584,6 +1640,7 @@ fn Cursor::advance(
         c.previous = -1
         c.mix_from = 1.0
         c.transition_reset.clear()
+        c.prev_keys = Map([])
         c.transition_completed = true
         completed = c.active_transition
       }
@@ -1699,5 +1756,11 @@ fn Cursor::transition(
   c.clip_clock.reset()
   c.selected = arc.to
   c.spilled = cursor_spilled_time(0.0, spill, layer.states[arc.to], clips)
+  // Each entry makes a new animation instance. The state mixed from keeps its
+  // own until the mix ends.
+  if c.duration > 0.0 {
+    c.prev_keys = c.keys
+  }
+  c.keys = Map([])
   Some((old_selected, arc))
 }

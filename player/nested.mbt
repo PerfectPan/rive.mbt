@@ -515,6 +515,7 @@ fn make_nested_instance(
     text_overrides: {},
     template_once: Map([]),
     styled_runs: {},
+    eases: Map([]),
   }
   let (lists, lists_by_id) = build_component_list_states(target_board)
   let animations : Array[NestedAnimState] = []
@@ -522,16 +523,20 @@ fn make_nested_instance(
     let runtime = match anim_spec.kind {
       StateMachine =>
         match target_board.machines.get(anim_spec.animation_id) {
-          Some(m) if m.unsupported == "" =>
+          Some(m) if m.unsupported == "" => {
+            // Every layer of the state machine instance shares the interpolators
+            // of its bindables.
+            let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
             Machine({
               machine: m,
               cursors: m.layers.map(layer => {
-                Cursor::new(layer, focus~, scope=focus_scope_id)
+                Cursor::new(layer, focus~, scope=focus_scope_id, eases~)
               }),
               values: m.inputs.map(input => input.initial),
               vm_listener_consumed: Map([]),
               synced_inputs: Map([]),
             })
+          }
           _ => Inactive
         }
       Simple =>
@@ -1025,6 +1030,9 @@ fn apply_nested_simple(
         key_binds?=board.clip_key_binds.get(simple.clip_index),
         store?,
         vm_context~,
+        eases=Some(
+          frame.key_eases(nested_ease_site(spec.id), simple.clip_index),
+        ),
       )
     }
   }
@@ -1055,6 +1063,9 @@ fn apply_nested_remap(
         key_binds?=board.clip_key_binds.get(clip_index),
         store?,
         vm_context~,
+        eases=Some(
+          frame.key_eases(nested_ease_site(spec.id, remap=true), clip_index),
+        ),
       )
     }
   }
@@ -1519,6 +1530,8 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
     self.applied_once,
     self.bind_sync,
   )
+  // A restarted instance binds anew, which starts every interpolator over.
+  self.frame.eases.clear()
   restore_joystick_overrides(self.frame, self.joystick_overrides)
   self.pointer_state.clear()
   for scroll in self.scrolls {
@@ -1537,10 +1550,12 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
     match anim.runtime {
       Machine(sm) => {
         for i, layer in sm.machine.layers {
+          sm.cursors[i].restart_eases()
           sm.cursors[i] = Cursor::new(
             layer,
             focus=self.focus,
             scope=self.focus_scope_id,
+            eases=sm.cursors[i].eases,
           )
         }
         for i, inp in sm.machine.inputs {
@@ -1581,12 +1596,14 @@ fn NestedInstance::release_view_models(
   self.applied_once.clear()
   self.bind_sync.clear()
   self.frame.template_once.clear()
+  self.frame.eases.clear()
   for anim in self.animations {
     if anim.runtime is Machine(sm) {
       sm.vm_listener_consumed.clear()
       for c in sm.cursors {
         c.vm_consumed.clear()
         c.forget_durations()
+        c.restart_eases()
       }
     }
   }

@@ -65,6 +65,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [绑定时长用例](../../test/upstream/bound-transitions.mjs)以 0.016 秒为步长，对比嵌套画板和列表的 86 帧画面。还要检查每个图标开始显现的帧号，只看终点无法区分同时出现和逐项出现。[反向过渡用例](../../test/transition-reversal.test.mjs)让两个方向中只有一个允许提前退出，检查所选动画和画面是否同时切换。
 
+[插值用例](../../test/upstream/interpolator.mjs)分别检查位置、颜色、文字和过渡条件。列表换序安排在两项相向移动时，再删除并补回其中一项，才能区分进度跟随原项和复用旧索引两种行为。[重入用例](../../test/upstream/transitions.mjs)在 160 帧内同时比较四个图形的世界坐标和整幅画面。这段输入止于上游解除绑定之前。
+
 [全量扫描](../../tools/check-corpus.mjs)对每个有效画板分别运行默认选择、每条时间线和每个可用状态机。每次选择后读取初始画面，再推进 0 秒和 0.123 秒。默认选择和显式选择第一条时间线可能得到相同画面，报告中的 `frames` 统计取帧次数。脚本样本只验证载入与宿主取帧，文件内的脚本不会执行。
 
 `_build/reports/corpus.json` 按文件保留状态和警告。没有首帧绘制命令可能源于空白画板、非视觉测试或功能缺失。若元数据摘要有差异，可[生成原生明细](#重新生成基准)后对比同目录下的 `native-*.json` 与 `moonbit-*.json`。

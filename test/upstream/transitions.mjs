@@ -11,7 +11,8 @@
 // - virtualize_blendmode.riv (child direct data binding driven by blending)
 import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
-import { compare, official } from "../reference.mjs";
+import { compare } from "../reference.mjs";
+import { assertStrictPixels } from "../layout-fixtures.mjs";
 
 const approx = (a, b, eps = 1e-2) =>
   assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (±${eps})`);
@@ -191,48 +192,35 @@ export async function verifyStateReturn(load) {
     ["target", { 30: 200, 100: 60 }],
     ["level", { 40: 220 }],
   ];
-  const m = new Movie(bytes);
-  const index = boardIndex(m, "Main");
-  const R = await official();
-  const source = await R.load(bytes, undefined, false);
-  const art = source.artboardByIndex(index);
-  const state = new R.StateMachineInstance(art.stateMachineByIndex(0), art);
-  const vm = source.defaultArtboardViewModel(art).defaultInstance();
-  state.bindViewModelInstance(vm);
-  state.advanceAndApply(0);
-  // These layers cover a reversal, an uninterrupted clip and a three-state cycle.
-  const shapes = [["Box", 1], ["Pin", 9], ["Dot", 13]]
-    .map(([name, id]) => [name, id, art.transformComponent(name)]);
-  m.select(index, -1, 0);
-  try {
-    for (let frame = 0; frame < 160; frame++) {
+  const layers = [["Box", 1], ["Mark", 5], ["Pin", 9], ["Dot", 13]];
+  const steps = Array.from({ length: 160 }, (_, frame) => ({
+    dt: 1 / 60,
+    update(vm, movie) {
       for (const [name, changes] of inputs) {
         if (!(frame in changes)) continue;
         const value = changes[frame];
         if (typeof value === "boolean") {
           vm.boolean(name).value = value;
-          m.vmSetBoolean(name, value);
+          movie.vmSetBoolean(name, value);
         } else {
           vm.number(name).value = value;
-          m.vmSetNumber(name, value);
+          movie.vmSetNumber(name, value);
         }
       }
-      state.advanceAndApply(1 / 60);
-      const picture = m.picture(1 / 60);
-      for (const [name, id, shape] of shapes) {
-        const at = shape.worldTransform();
+    },
+    inspect({ movie, picture, art }) {
+      if (!frame) assert.equal(movie.board.name, "Main");
+      assert.deepEqual(movie.picture(), picture);
+      for (const [name, id] of layers) {
+        const at = art.transformComponent(name).worldTransform();
         const { tx, ty } = at;
         at.delete();
-        const { x, y } = picture.draws.find((d) => d.id === id).transform;
+        const { x, y } = picture.draws.find(d => d.id === id).transform;
         assert.ok(Math.abs(x - tx) < 0.01 && Math.abs(y - ty) < 0.01,
           `frame ${frame} ${name}: (${x}, ${y}) vs official (${tx}, ${ty})`);
       }
-    }
-  } finally {
-    m.dispose();
-    state.delete();
-    vm.delete();
-    art.delete();
-    source.delete();
-  }
+    },
+  }));
+  const frames = await compare(bytes, { machine: 0, bind: true, steps });
+  assertStrictPixels("state_return_reuse", frames);
 }

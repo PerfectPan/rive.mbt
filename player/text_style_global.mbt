@@ -142,14 +142,16 @@ fn StyleInstance::new(
 ) -> StyleInstance {
   let board = boards[board_idx]
   let machine = match board.machines.get(board.info.default_machine) {
-    Some(m) if m.unsupported == "" =>
+    Some(m) if m.unsupported == "" => {
+      let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
       Some({
         machine: m,
-        cursors: m.layers.map(layer => Cursor::new(layer)),
+        cursors: m.layers.map(layer => Cursor::new(layer, eases~)),
         values: m.inputs.map(input => input.initial),
         vm_listener_consumed: Map([]),
         synced_inputs: Map([]),
       })
+    }
     _ => None
   }
   let mut owns_vm = false
@@ -171,6 +173,7 @@ fn StyleInstance::new(
       text_overrides: {},
       template_once: {},
       styled_runs: {},
+      eases: Map([]),
     },
     vm_inst_id: own_vm,
     owns_vm,

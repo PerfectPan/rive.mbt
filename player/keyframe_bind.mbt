@@ -78,21 +78,74 @@ fn extract_clip_key_binds(
 }
 
 ///|
+/// The scope of bound keyframe `key` of `track`, with the interpolator site the
+/// animation instance `eases` keeps for it. A bound keyframe is read where the
+/// animation applies, ahead of that frame's advance, so it shows its value as of
+/// the last step.
+fn key_ease_scope(
+  store : VmStore,
+  eases : KeyEases,
+  conv_id : Int32,
+  track : Int32,
+  key : Int32,
+  source : (Int32, Int32),
+) -> ConverterScope? {
+  guard conv_id >= 0 &&
+    store.catalog.converters.get(conv_id) is Some(conv) &&
+    conv.reaches_ease else {
+    return None
+  }
+  let site = eases.site(track, key, source)
+  Some({
+    once: None,
+    site: -1,
+    budget: MAX_CONVERTER_WORK,
+    path: [],
+    inputs: None,
+    ease: Some({
+      node: site.root,
+      site: Some(site),
+      clock: store.ease_clock,
+      order: EASE_KEYFRAME,
+      to_source: false,
+    }),
+  })
+}
+
+///|
 fn eval_keyframe_bind(
   spec : KeyFrameBindSpec,
   fallback : @rive.RivValue,
   store : VmStore,
   vm_context : Array[Int32],
+  track~ : Int32,
+  key~ : Int32,
+  eases~ : KeyEases? = None,
 ) -> @rive.RivValue {
   if vm_context.is_empty() || spec.source_path.is_empty() {
     return fallback
   }
   guard store.resolve_bind_path(vm_context, spec.source_path, spec.flags)
     is Some((inst_id, prop_idx)) else {
+    if eases is Some(k) {
+      k.forget(track, key)
+    }
     return fallback
   }
   let cell = store.instances[inst_id].cells[prop_idx]
   let raw = read_cell_data_val(cell, inst_id, prop_idx)
+  let scope : ConverterScope? = match eases {
+    Some(k) =>
+      key_ease_scope(
+        store,
+        k,
+        spec.converter_id,
+        track,
+        key,
+        (inst_id, prop_idx),
+      )
+    None => None
+  }
   let converted = apply_converter(
     store,
     vm_context,
@@ -100,6 +153,7 @@ fn eval_keyframe_bind(
     raw,
     spec.flags,
     0,
+    scope~,
   )
   match (spec.kf_kind, converted) {
     (30, Number(v)) if v.is_finite() => @rive.Float32(v)
@@ -119,11 +173,21 @@ fn resolve_track_key_value(
   fallback : @rive.RivValue,
   store : VmStore?,
   vm_context : Array[Int32],
+  eases~ : KeyEases? = None,
 ) -> @rive.RivValue {
   match (key_binds, store) {
     (Some(kb), Some(st)) =>
       match kb.binds.get((track_idx, key_idx)) {
-        Some(spec) => eval_keyframe_bind(spec, fallback, st, vm_context)
+        Some(spec) =>
+          eval_keyframe_bind(
+            spec,
+            fallback,
+            st,
+            vm_context,
+            track=track_idx,
+            key=key_idx,
+            eases~,
+          )
         None => fallback
       }
     _ => fallback
@@ -141,13 +205,23 @@ fn sample_track_bound(
   key_binds : ClipKeyBinds?,
   store : VmStore?,
   vm_context : Array[Int32],
+  eases~ : KeyEases? = None,
 ) -> @rive.RivValue? {
   guard key_binds is Some(kb) && !kb.binds.is_empty() && store is Some(st) else {
     return @rive.sample(track, frame)
   }
   @rive.sample_with(track, frame, fn(key_idx, fallback) {
     match kb.binds.get((track_idx, key_idx)) {
-      Some(spec) => eval_keyframe_bind(spec, fallback, st, vm_context)
+      Some(spec) =>
+        eval_keyframe_bind(
+          spec,
+          fallback,
+          st,
+          vm_context,
+          track=track_idx,
+          key=key_idx,
+          eases~,
+        )
       None => fallback
     }
   })

@@ -44,12 +44,12 @@ priv struct TemplateSegment {
 }
 
 ///|
-/// State of one evaluation of a converter chain that reads binds. `once`
-/// holds the values its `Once` binds captured and belongs to the artboard
-/// instance; it is `None` when the caller keeps no instance state. `inputs`
-/// collects each cell the binds read with the change counter of the value it
-/// read, when the caller keeps them to tell whether a later frame must
-/// evaluate the chain again.
+/// State of one evaluation of a converter chain that reads binds or eases.
+/// `once` holds the values its `Once` binds captured and belongs to the
+/// artboard instance; it is `None` when the caller keeps no instance state.
+/// `inputs` collects each cell the binds read with the change counter of the
+/// value it read, when the caller keeps them to tell whether a later frame
+/// must evaluate the chain again.
 priv struct ConverterScope {
   once : Map[(Int32, Int32, Int32), DataVal]?
   site : Int32
@@ -57,6 +57,9 @@ priv struct ConverterScope {
   /// Converters being evaluated, to cut a path that returns to one.
   path : Array[Int32]
   inputs : Array[(Int32, Int32, UInt64)]?
+  /// Where the interpolators of this chain keep their state; `None` when the
+  /// caller has no binding instance, and then they pass the value through.
+  mut ease : EaseUse?
 }
 
 ///|
@@ -76,6 +79,7 @@ fn converter_scope(
       budget: MAX_CONVERTER_WORK,
       path: [],
       inputs: None,
+      ease: None,
     })
   }
 }
@@ -122,6 +126,42 @@ fn ConverterScope::spend(self : ConverterScope, cost : Int32) -> Bool {
   }
   self.budget -= cost
   true
+}
+
+///|
+/// Step down to the chain node under `key`, where the evaluation runs the
+/// converter `used`, an instance of its own. Returns the node to return to
+/// with `leave_node`, or `None` when nothing there keeps interpolator state.
+///
+/// Why: a node is kept only for a converter that is evaluated and whose chain
+/// reaches an interpolator. A missing one, a chain past the depth limit and
+/// one with no clock of its own leave nothing behind, so a group of broken
+/// items cannot allocate a node per item.
+fn ConverterScope::enter_node(
+  self : ConverterScope,
+  key : Int32,
+  used : VmConverterDef?,
+) -> EaseNode? {
+  match (self.ease, used) {
+    (Some(ease), Some(conv)) if conv.reaches_ease => {
+      let parent = ease.node
+      ease.node = ease.node.child(key)
+      Some(parent)
+    }
+    _ => None
+  }
+}
+
+///|
+/// Return to `parent`, the node before `enter_node`.
+fn ConverterScope::leave_node(
+  self : ConverterScope,
+  parent : EaseNode?,
+) -> Unit {
+  match (self.ease, parent) {
+    (Some(ease), Some(node)) => ease.node = node
+    _ => ()
+  }
 }
 
 ///|
@@ -374,7 +414,11 @@ fn eval_converter_bind(
   let value = if bind.converter_id < 0 {
     raw
   } else {
-    apply_converter(
+    let parent = scope.enter_node(
+      ease_bind_key(slot),
+      converter_at(store, bind.converter_id, depth),
+    )
+    let value = apply_converter(
       store,
       context,
       bind.converter_id,
@@ -383,6 +427,8 @@ fn eval_converter_bind(
       depth,
       scope=Some(scope),
     )
+    scope.leave_node(parent)
+    value
   }
   if captures is Some(once) {
     once[key] = value

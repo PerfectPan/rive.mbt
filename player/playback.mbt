@@ -99,7 +99,12 @@ pub fn Movie::play(
   }
   let focus = FocusManager::new()
   let cursors = match active {
-    Some(m) => m.layers.map(layer => Cursor::new(layer, focus~, scope=0))
+    Some(m) => {
+      // Every layer of the state machine instance shares the interpolators of
+      // its bindables.
+      let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
+      m.layers.map(layer => Cursor::new(layer, focus~, scope=0, eases~))
+    }
     None => []
   }
   let frame = {
@@ -108,6 +113,7 @@ pub fn Movie::play(
     text_overrides: {},
     template_once: Map([]),
     styled_runs: {},
+    eases: Map([]),
   }
   let budget : Ref[Int32] = Ref(0)
   let next_scope : Ref[Int32] = Ref(1)
@@ -592,12 +598,13 @@ fn Frame::apply_clip(
   key_binds? : ClipKeyBinds,
   store? : VmStore,
   vm_context~ : Array[Int32] = [],
+  eases~ : KeyEases? = None,
 ) -> Unit {
   if weight == 0.0 {
     return
   }
   for i, track in c.tracks {
-    if sample_track_bound(track, i, at, key_binds, store, vm_context)
+    if sample_track_bound(track, i, at, key_binds, store, vm_context, eases~)
       is Some(value) {
       let k = (track.target, track.property)
       f.pose[k] = if weight != 1.0 &&
@@ -619,6 +626,7 @@ fn Player::evaluate(
   tick : Double?,
   new_frame~ : Bool = false,
 ) -> Unit {
+  self.vm_store.ease_clock.begin(tick, new_frame~)
   if new_frame &&
     tick is Some(dt) &&
     self.board.has_layout_anim &&
@@ -745,6 +753,7 @@ fn Player::evaluate(
       key_binds?=self.board.clip_key_binds.get(self.clip),
       store=self.vm_store,
       vm_context=ctx,
+      eases=Some(self.frame.key_eases(EASE_TIMELINE, self.clip)),
     )
     self.active_clips.push(self.clip)
     self.active_frames.push(t)
@@ -1161,6 +1170,8 @@ fn Player::evaluate(
     animate=tick is Some(_) && self.layout_anim.initialized,
   )
   self.sync_focus_state()
+  // An evaluation that does not go through this function only reads.
+  self.vm_store.ease_clock.reading = true
 }
 
 ///|
@@ -1772,16 +1783,23 @@ pub fn Player::reset_view_model(
   let next_globals = store.instantiate_globals(
     skip_vm_id=self.board.view_model_id,
   )
+  // Why: every bind reads a new instance, so each interpolator starts over as
+  // on a first bind. The clock keeps counting, as no state of the old store
+  // survives to mistake a new step for one it already advanced in.
+  store.ease_clock.step = self.vm_store.ease_clock.step
+  store.ease_clock.frame = self.vm_store.ease_clock.frame
   self.vm_store = store
   self.vm_root = next
   self.vm_globals = next_globals
   self.applied_once.clear()
   self.bind_sync.clear()
   self.frame.template_once.clear()
+  self.frame.eases.clear()
   self.vm_listener_consumed.clear()
   for cur in self.cursors {
     cur.vm_consumed.clear()
     cur.forget_durations()
+    cur.restart_eases()
   }
   for inst in self.nested {
     inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))

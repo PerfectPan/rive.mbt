@@ -55,6 +55,7 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
     text_overrides: {},
     template_once: {},
     styled_runs: {},
+    eases: Map([]),
     constraints,
     bone_ids,
     has_solo,

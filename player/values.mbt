@@ -10,6 +10,10 @@ priv struct Frame {
   /// Runs of the Texts whose styles reach another artboard, by Text ID. Drawing,
   /// hit testing and measurement all read the same resolved runs.
   styled_runs : Map[Int32, Array[StyledRun]]
+  /// Interpolator sites of this artboard instance: its board bindings, keyed by
+  /// `bind_ease_key`, and the bound keyframes of the timeline, nested and
+  /// joystick animations it plays, keyed by animation site, clip, track and key.
+  eases : Map[(Int32, Int32, Int32, Int32), EaseSite]
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
   has_solo : Bool
