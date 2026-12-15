@@ -421,6 +421,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     c.transition_reset.clear()
     if self.machine is Some(m) {
       let state = m.layers[i].states[c.selected]
+      c.seek_travel(seconds, state, self.board.clips)
       if self.board.clips.get(state.clip) is Some(clip) {
         sync_clip_clock_silent(c.clip_clock, clip, seconds, state.speed)
       } else {
@@ -1801,6 +1802,12 @@ pub fn Player::reset_view_model(
     cur.forget_durations()
     cur.restart_eases()
   }
+  // Why: upstream keeps the local view models an artboard instance holds for
+  // its machines across a rebind of the host. Their bound durations keep
+  // their progress and take the new host's values a frame later, as any write
+  // of a host; `restore_durations` takes back what is kept here once those
+  // models exist again.
+  let kept = self.nested.map(fn(inst) { inst.keep_durations() })
   for inst in self.nested {
     inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))
   }
@@ -1822,6 +1829,9 @@ pub fn Player::reset_view_model(
     self.bind_sync,
   )
   ignore(self.sync_lists())
+  for i, inst in self.nested {
+    inst.restore_durations(self.vm_store, kept[i])
+  }
   self.rebuild_focus_tree()
   self.sync_focus_state()
 }

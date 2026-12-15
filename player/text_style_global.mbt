@@ -502,6 +502,7 @@ fn alloc_global_style_local_vm(
     inst_id,
     synced_vals: Array::make(spec.props.length(), None),
     synced_seqs: Array::make(spec.props.length(), 0UL),
+    synced_steps: Array::make(spec.props.length(), 0UL),
     wrote_parent: Array::make(spec.props.length(), false),
   }
   sync_nested_vm_from_parent(rt, host_frame, store)

@@ -210,7 +210,7 @@ test("converter parameters retain their own tween and once state", async () => {
   }
 });
 
-function thresholdBoard(converters) {
+function thresholdBoard(converters, flags) {
   const board = new Board("Gate", 240, 100, { 583: 0 });
   const { id } = board.rect(0, 40, 50, 24, 24, 0, "42b883");
   board.clip("Left", 60, [[id, 13, [[0, 40]]]]);
@@ -222,7 +222,7 @@ function thresholdBoard(converters) {
     board.add(65, { 151: 1 - i });
     board.add(482, { 650: i === 0 ? 3 : 4 });
     board.add(473);
-    board.add(447, { 586: 636, 588: [0, 0], 660: 0 });
+    board.add(447, { 586: 636, 587: flags, 588: [0, 0], 660: 0 });
     board.add(479);
     board.add(484, { 652: 50 });
   }
@@ -232,34 +232,56 @@ function thresholdBoard(converters) {
   board.add(65, { 151: 0 });
   return packBoards([board], [
     ...converters,
-    [435, { 557: "Root" }], [431, { 557: "n" }],
-    [437, { 4: "First", 566: 0 }], [442, { 554: 0, 575: 10 }],
+    [435, { 557: "Root" }], [431, { 557: "n" }], [431, { 557: "duration" }],
+    [437, { 4: "First", 566: 0 }], [442, { 554: 0, 575: 10 }], [442, { 554: 1, 575: 0.5 }],
   ]);
 }
 
 test("inactive conditions keep advancing each step of a converter group", async () => {
-  const edits = { 10: 90, 19: 0, 23: 80, 27: 10, 40: 90, 60: 10 };
+  const edits = {
+    10: 90, 19: 0, 23: 80, 27: 10, 40: 90, 60: 10, 83: 100, 87: 42,
+    93: 70, 103: 40, 125: 100, 142: 12, 160: 60, 177: 32, 192: 82,
+  };
   const tween = [534, { 756: 0.25 }];
   const item = [498, { 679: 1 }];
-  for (const [records, changes] of [
+  const duration = (flags, converter) =>
+    [447, { 586: 756, 587: flags, 588: [0, 1], 660: converter }];
+  const times = {
+    9: 0.25, 14: 0, 21: 0.5, 32: 0.125, 48: 0.5, 59: 0, 68: 1,
+    110: 0.125, 141: 0, 143: 0.25, 165: 0.5, 189: 0, 209: 0.125,
+  };
+  for (const [records, changes, flags, length = 80] of [
     [[[499, {}], item, tween], [17, 27, 47, 67]],
     [[[499, {}], item, item, tween], [55, 76]],
+    // Once drops a subscription to the primary input. A change to a
+    // separately bound duration can still cause a new evaluation.
+    [[tween], [], 4],
+    [[tween, duration(0)], [14, 32, 59, 110, 141, 151, 209], 4, 215],
+    [[[499, {}], item, item, tween, duration(0)], [14, 37, 59, 114, 141, 161, 210], 4, 215],
+    [[tween, duration(0)], [14, 19, 43, 60]],
+    [[[499, {}], item, tween, duration(4)], [53, 75]],
+    [[tween, duration(0, 1), tween], [18, 28, 45, 67, 78]],
   ]) {
     const seen = [];
     let previous = 0;
-    const steps = Array.from({ length: 80 }, (_, frame) => ({
+    const steps = Array.from({ length }, (_, frame) => ({
       dt: 1 / 60,
       update(vm, movie) {
-        if (!(frame in edits)) return;
-        vm.number("n").value = edits[frame];
-        movie.vmSetNumber("n", edits[frame]);
+        if (frame in edits) {
+          vm.number("n").value = edits[frame];
+          movie.vmSetNumber("n", edits[frame]);
+        }
+        if (frame in times) {
+          vm.number("duration").value = times[frame];
+          movie.vmSetNumber("duration", times[frame]);
+        }
       },
       inspect({ picture }) {
         if (picture.clips[0] !== previous) seen.push(frame);
         previous = picture.clips[0];
       },
     }));
-    const frames = await compare(thresholdBoard(records), { machine: 0, bind: true, steps });
+    const frames = await compare(thresholdBoard(records, flags), { machine: 0, bind: true, steps });
     assert.deepEqual(seen, changes);
     assertStrictPixels("gated transitions", frames);
   }

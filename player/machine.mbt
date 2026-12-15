@@ -42,7 +42,7 @@ priv struct DurationBind {
 /// read of the same step needs to tell whether to run again.
 priv struct DurationEase {
   /// The cell the chain reads. Another one starts it over, as a rebind does.
-  source : (Int32, Int32)
+  mut source : (Int32, Int32)
   /// Where the interpolators of the chain keep their state.
   root : EaseNode
   /// What the chain's `Once` binds captured in this clone of the converter.
@@ -53,6 +53,36 @@ priv struct DurationEase {
   mut seq : UInt64
   /// The clock step that last ran the chain.
   mut step : UInt64
+}
+
+///|
+/// The cell a bound duration reads, with the change counter and the value a
+/// read found there.
+priv struct DurationInput {
+  mut source : (Int32, Int32)
+  seq : UInt64
+  value : DataVal
+}
+
+///|
+/// What a layer cursor knows about its bound durations, set aside by
+/// `Cursor::park_durations` while the instances they read are replaced.
+priv struct DurationState {
+  durations : Array[Double]
+  sources : Array[(Int32, Int32)]
+  eases : Array[DurationEase?]
+  reads : Array[DurationRead?]
+}
+
+///|
+/// What the reads of one clock step made of a bound duration's source cell.
+priv struct DurationRead {
+  step : UInt64
+  /// The cell as the first of them found it, after the evaluation's binds.
+  cell : DurationInput
+  /// The same cell as the first read of the step before found it, when that
+  /// read was of this cell too.
+  before : DurationInput?
 }
 
 ///|
@@ -134,8 +164,9 @@ priv struct Machine {
   mut has_fire_trigger : Bool
   /// Counts the bindables read, to number them.
   mut bindable_sites : Int32
-  /// The bindable of each condition that runs a converter, once each. A state
-  /// machine instance steps their interpolators every frame.
+  /// The bindable of each condition and each blend driver or bound source
+  /// that runs a converter, once each. A state machine instance steps their
+  /// interpolators every frame.
   ease_bindables : Array[BindableSpec]
   /// The converters of the transition duration binds and of the bindables the
   /// conditions compare as values. One that is missing or cannot run still
@@ -1206,6 +1237,34 @@ fn Machine::resolve_interpolators(
 }
 
 ///|
+/// A bindable that a transition condition or a blend state reads as a value
+/// runs its converter once per state machine instance, whether or not the
+/// state is active, so the instance steps it every frame and the artboard
+/// reports a converter that is missing or cannot run.
+///
+/// Why: a trigger and a list bindable compare without running their converter,
+/// which serves another purpose there.
+fn Machine::register_bindable(
+  m : Machine,
+  b : BindableSpec,
+  seen : Set[Int32],
+) -> Unit {
+  if b.kind == 503 || b.kind == 590 {
+    return
+  }
+  if b.to_target_conv >= 0 {
+    m.converter_ids.insert(b.to_target_conv)
+  }
+  if b.site >= 0 &&
+    !seen.contains(b.site) &&
+    b.to_target_conv >= 0 &&
+    !b.to_target_path.is_empty() {
+    seen.insert(b.site)
+    m.ease_bindables.push(b)
+  }
+}
+
+///|
 fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
   if !m.unsupported.is_empty() {
     return
@@ -1222,6 +1281,10 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
         fail("animation state references a missing timeline")
       }
       state.validate_blend(m.inputs, nclips)
+      // A blend state reads its driver and its bound sources the same way.
+      for b in state.value_bindables() {
+        m.register_bindable(b, seen)
+      }
       for arc in state.edges {
         if arc.exit_source >= state.sources.length() {
           fail("invalid blend exit source")
@@ -1233,21 +1296,8 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
         // not that state is active; each state machine instance steps them all.
         for vc in arc.vm_conditions {
           for comp in [vc.left, vc.right] {
-            if comp is PropertyViewModel(b) &&
-              b.site >= 0 &&
-              !seen.contains(b.site) &&
-              b.to_target_conv >= 0 &&
-              !b.to_target_path.is_empty() {
-              seen.insert(b.site)
-              m.ease_bindables.push(b)
-            }
-            // Why: a trigger or a list bindable compares without running its
-            // converter, which serves another purpose there.
-            if comp is PropertyViewModel(b) &&
-              b.kind != 503 &&
-              b.kind != 590 &&
-              b.to_target_conv >= 0 {
-              m.converter_ids.insert(b.to_target_conv)
+            if comp is PropertyViewModel(b) {
+              m.register_bindable(b, seen)
             }
           }
         }
@@ -1300,6 +1350,12 @@ priv struct Cursor {
   /// runtime's animation instance adds it. It is too imprecise to sample from,
   /// but at a whole frame it says which side of a key the reference is on.
   mut elapsed32 : Float
+  /// How far the selected state's animation has played, in clip seconds and in
+  /// single precision as the reference's animation instance adds it: after and
+  /// before its last advance with time. An exit time is met in a frame only
+  /// when the former reaches the exit point of the loop the latter is in.
+  mut travel : Float
+  mut travel_before : Float
   /// Seconds the active transition takes to mix. A data-bound duration is
   /// read again at the start of every evaluation, so it can change mid-transition.
   mut duration : Double
@@ -1323,6 +1379,11 @@ priv struct Cursor {
   bound_sources : Array[(Int32, Int32)]
   /// The converter state of each bound duration, indexed by `DurationBind::slot`.
   bound_eases : Array[DurationEase?]
+  /// What the reads of the clock step found in each bound duration's source
+  /// cell, and what the step before found there.
+  bound_reads : Array[DurationRead?]
+  /// What `park_durations` set aside, until `unpark_durations` takes it back.
+  mut parked : DurationState?
   /// Time beyond the end of the selected state's clip left by its last
   /// `advance`, offered to the next state by `transition`. Cleared by every
   /// advance, as `StateMachineLayerInstance::advance` clears it per frame.
@@ -1352,6 +1413,8 @@ fn Cursor::new(
     selected: layer.entry,
     elapsed: 0,
     elapsed32: Float::from_double(0.0),
+    travel: Float::from_double(0.0),
+    travel_before: Float::from_double(0.0),
     duration: 0,
     mix: 1.0,
     previous: -1,
@@ -1369,6 +1432,8 @@ fn Cursor::new(
     bound_durations: Array::makei(layer.durations.length(), fn(_) { 0.0 }),
     bound_sources: Array::makei(layer.durations.length(), fn(_) { (-1, -1) }),
     bound_eases: Array::makei(layer.durations.length(), fn(_) { None }),
+    bound_reads: Array::makei(layer.durations.length(), fn(_) { None }),
+    parked: None,
     spilled: 0.0,
     focus,
     focus_scope: scope,
@@ -1405,11 +1470,17 @@ fn bound_duration_ms(value : Double) -> Double {
 /// that one value. A source or parameter that changes within the step, as an
 /// action of an earlier transition can change it, runs the chain again without
 /// advancing, as upstream converts a bind its own advance dirtied.
+///
+/// `deferred` lists the cells that a sync from the host wrote into the local
+/// view models in this evaluation, with their change counters. Such a cell is
+/// read with the value of the frame before, as `Cursor::duration_input`
+/// explains.
 fn Cursor::refresh_durations(
   c : Cursor,
   layer : Layer,
   store : VmStore,
   context : Array[Int32],
+  deferred~ : HostSyncs = [],
 ) -> Unit {
   for bind in layer.durations {
     let slot = bind.slot
@@ -1423,14 +1494,20 @@ fn Cursor::refresh_durations(
       // Why: upstream unbinds a bind whose source is gone, and its converter
       // starts over when a source resolves again.
       c.bound_eases[slot] = None
+      c.bound_reads[slot] = None
       continue
     }
     if bind.once && c.bound_sources[slot] == (inst_id, prop_idx) {
       continue
     }
     let cell = store.instances[inst_id].cells[prop_idx]
-    let seq = cell.changed_seq
-    let input = read_cell_data_val(cell, inst_id, prop_idx)
+    let source = (inst_id, prop_idx)
+    let found : DurationInput = {
+      source,
+      seq: cell.changed_seq,
+      value: read_cell_data_val(cell, inst_id, prop_idx),
+    }
+    let (input, seq) = c.duration_input(slot, found, store, deferred~)
     if bind.converter_id < 0 {
       // Only a number can be written to the duration property.
       if input is Number(v) {
@@ -1441,7 +1518,6 @@ fn Cursor::refresh_durations(
       }
       continue
     }
-    let source = (inst_id, prop_idx)
     let kept : DurationEase? = match c.bound_eases[slot] {
       Some(ease) if ease.source == source => Some(ease)
       _ => None
@@ -1513,6 +1589,53 @@ fn Cursor::refresh_durations(
 }
 
 ///|
+/// The value a bound duration takes from its source cell in this read, with
+/// the change counter that tells a converter chain whether it ran on it.
+///
+/// Why: a sync from the host wrote the cell earlier in the evaluation.
+/// Upstream the write comes after the machine's read, so the read takes the
+/// cell as the frame before left it and the next frame takes the new value. A
+/// cell changed in any other way, a bind that has not read its cell before and
+/// one that read another cell last are taken as they are. The reads of one
+/// clock step share an answer, and a cell written again within the step is
+/// read anew.
+fn Cursor::duration_input(
+  c : Cursor,
+  slot : Int32,
+  found : DurationInput,
+  store : VmStore,
+  deferred~ : HostSyncs,
+) -> (DataVal, UInt64) {
+  let step = store.ease_clock.step
+  // Why: another cell can carry the same counter, an instance that was just
+  // made among them, so the step alone does not tell that this is the read.
+  let read : DurationRead = match c.bound_reads[slot] {
+    Some(read) if read.step == step &&
+      read.cell.source == found.source &&
+      read.cell.seq == found.seq => read
+    _ => {
+      let before = match c.bound_reads[slot] {
+        Some(last) if last.cell.source == found.source => Some(last.cell)
+        _ => None
+      }
+      let fresh : DurationRead = { step, cell: found, before, }
+      c.bound_reads[slot] = Some(fresh)
+      fresh
+    }
+  }
+  if deferred.exists(fn(sync) {
+      sync.cell == found.source && sync.seq == found.seq
+    }) {
+    match read.before {
+      Some(before) => (before.value, before.seq)
+      None => (found.value, found.seq)
+    }
+  } else {
+    (found.value, found.seq)
+  }
+}
+
+///|
 /// A fresh store reuses instance IDs, so a `Once` bind would otherwise keep
 /// the value it took from another instance.
 fn Cursor::forget_durations(c : Cursor) -> Unit {
@@ -1520,6 +1643,86 @@ fn Cursor::forget_durations(c : Cursor) -> Unit {
     c.bound_durations[i] = 0.0
     c.bound_sources[i] = (-1, -1)
     c.bound_eases[i] = None
+    c.bound_reads[i] = None
+  }
+}
+
+///|
+/// Keep what this cursor knows about its bound durations for
+/// `unpark_durations`, and start over as on a first bind.
+fn Cursor::park_durations(c : Cursor) -> Unit {
+  if c.bound_durations.is_empty() {
+    return
+  }
+  let state : DurationState = {
+    durations: c.bound_durations.copy(),
+    sources: c.bound_sources.copy(),
+    eases: c.bound_eases.copy(),
+    reads: c.bound_reads.copy(),
+  }
+  c.forget_durations()
+  c.parked = Some(state)
+}
+
+///|
+/// Take back what `park_durations` kept, for the durations whose source cell
+/// is on an instance `remap` carries from its old number to its new one.
+///
+/// Why: a host that rebinds replaces its view model instances, but the local
+/// models an artboard instance keeps for its machines survive it upstream.
+/// Their binds keep their source and their converters their progress, and the
+/// values the new host supplies arrive a frame later, as any write of a host
+/// does, after the value the frame before had not read yet. A duration whose
+/// source was replaced outright, the host's own model or a list item's, is not
+/// in `remap` and starts over.
+fn Cursor::unpark_durations(
+  c : Cursor,
+  state : DurationState,
+  remap : Array[(Int32, Int32)],
+) -> Unit {
+  let moved = fn(inst : Int32) -> Int32 {
+    for pair in remap {
+      if pair.0 == inst {
+        return pair.1
+      }
+    }
+    -1
+  }
+  for i, ease in state.eases {
+    let inst = match state.reads[i] {
+      Some(read) => read.cell.source.0
+      None =>
+        match ease {
+          Some(kept) => kept.source.0
+          None => -1
+        }
+    }
+    let to = moved(inst)
+    if to < 0 {
+      continue
+    }
+    c.bound_durations[i] = state.durations[i]
+    c.bound_sources[i] = (to, state.sources[i].1)
+    match ease {
+      Some(kept) => {
+        kept.source = (to, kept.source.1)
+        // Change counters of the replaced store tell nothing here.
+        kept.inputs = []
+        c.bound_eases[i] = Some(kept)
+      }
+      None => ()
+    }
+    match state.reads[i] {
+      Some(read) => {
+        read.cell.source = (to, read.cell.source.1)
+        match read.before {
+          Some(before) => before.source = (to, before.source.1)
+          None => ()
+        }
+        c.bound_reads[i] = Some(read)
+      }
+      None => ()
+    }
   }
 }
 
@@ -1646,6 +1849,52 @@ fn arc_time(value : Double, relative : Bool, length : Double) -> Double {
 }
 
 ///|
+/// `LinearAnimationInstance::advance`: the distance a step of `dt` seconds
+/// adds to an animation instance's total time, in clip seconds and in the
+/// reference's single precision.
+fn state_travel_step(dt : Double, state : State, clip : @rive.Clip) -> Float {
+  (Float::from_double(dt) *
+  Float::from_double(state.speed) *
+  Float::from_double(clip.speed)).abs()
+}
+
+///|
+/// `StateTransition::allowed`, for the exit time of `arc`: whether the
+/// selected state's animation reached that point in its last advance.
+///
+/// Why: a looping animation has its exit point once per loop, in the loop its
+/// time before the advance was in. A transition held back at that moment, by
+/// a mix it cannot interrupt or by another of its conditions, waits for the
+/// next loop instead of leaving as soon as whatever held it gives way. A
+/// one-shot animation, or a point past the whole clip, is reached once and
+/// stays reached.
+fn Cursor::crossed_exit_time(
+  c : Cursor,
+  arc : Arc,
+  state : State,
+  clips : Array[@rive.Clip],
+) -> Bool {
+  let percentage = (arc.flags & 8) != 0
+  let span = state.animation_seconds(clips)
+  // A state without an animation of its own has no instance to time an exit.
+  if span == Float::from_double(0.0) {
+    return c.elapsed * state.playback_rate(clips) >=
+      arc_time(arc.exit_time, percentage, state.length(clips, arc.exit_source))
+  }
+  let point = if percentage {
+    Float::from_double(arc.exit_time) / Float::from_double(100.0) * span
+  } else {
+    Float::from_double(arc.exit_time) / Float::from_double(1000.0)
+  }
+  let boundary = if point <= span && clips[state.clip].loop_mode != 0 {
+    point + (c.travel_before / span).floor() * span
+  } else {
+    point
+  }
+  !(c.travel < boundary)
+}
+
+///|
 fn Cursor::next(
   c : Cursor,
   board : Board,
@@ -1666,13 +1915,7 @@ fn Cursor::next(
       if (arc.flags & 1) != 0 || arc.to == c.selected {
         continue
       }
-      if (arc.flags & 4) != 0 &&
-        c.elapsed * state.playback_rate(clips) <
-        arc_time(
-          arc.exit_time,
-          (arc.flags & 8) != 0,
-          state.length(clips, arc.exit_source),
-        ) {
+      if (arc.flags & 4) != 0 && !c.crossed_exit_time(arc, state, clips) {
         continue
       }
       if !arc.conditions.iter().all(cond => cond.matches(values, used_triggers)) {
@@ -1732,6 +1975,14 @@ fn Cursor::advance(
   c.spilled = cursor_spilled_time(c.elapsed, dt, state, clips)
   c.elapsed += dt
   c.elapsed32 = c.elapsed32 + Float::from_double(dt)
+  // Why: the reference leaves both totals alone on an advance without time,
+  // so a later search in the same frame still sees the exit it crossed.
+  if dt != 0.0 &&
+    state.sources.is_empty() &&
+    clips.get(state.clip) is Some(clip) {
+    c.travel_before = c.travel
+    c.travel = c.travel + state_travel_step(dt, state, clip)
+  }
   if !c.hold {
     c.previous_time += dt
     c.previous_time32 = c.previous_time32 + Float::from_double(dt)
@@ -1771,6 +2022,20 @@ fn Cursor::advance(
 }
 
 ///|
+/// A scrub places the selected state `seconds` into its animation. Until a
+/// frame with time follows, an exit time counts from the start of the clip,
+/// as it does for a state that has just been entered.
+fn Cursor::seek_travel(
+  c : Cursor,
+  seconds : Double,
+  state : State,
+  clips : Array[@rive.Clip],
+) -> Unit {
+  c.travel_before = Float::from_double(0.0)
+  c.travel = Float::from_double(seconds * state.playback_rate(clips))
+}
+
+///|
 /// Why: `updateState` blocks a search only while a mix that cannot exit
 /// early is in progress. The flag of the incoming transition says whether
 /// the mix it starts can later be cut short, not whether this one can.
@@ -1793,8 +2058,9 @@ fn Cursor::refresh_transition(
   clips : Array[@rive.Clip],
   store : VmStore,
   context : Array[Int32],
+  deferred~ : HostSyncs = [],
 ) -> Unit {
-  c.refresh_durations(layer, store, context)
+  c.refresh_durations(layer, store, context, deferred~)
   c.duration = match c.active_transition {
     Some(arc) if c.previous >= 0 =>
       mix_seconds(
@@ -1873,6 +2139,14 @@ fn Cursor::transition(
   c.clip_clock.reset()
   c.selected = arc.to
   c.spilled = cursor_spilled_time(0.0, spill, layer.states[arc.to], clips)
+  // The new state's instance starts with the time the last one left over.
+  c.travel_before = Float::from_double(0.0)
+  c.travel = if layer.states[arc.to].sources.is_empty() &&
+    clips.get(layer.states[arc.to].clip) is Some(clip) {
+    state_travel_step(spill, layer.states[arc.to], clip)
+  } else {
+    Float::from_double(0.0)
+  }
   // Each entry makes a new animation instance. The state mixed from keeps its
   // own until the mix ends.
   if c.duration > 0.0 {

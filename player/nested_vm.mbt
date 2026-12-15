@@ -35,7 +35,49 @@ priv struct NestedVmRuntime {
   inst_id : Int32
   synced_vals : Array[@rive.RivValue?]
   synced_seqs : Array[UInt64]
+  /// The clock step in which a sync from the parent last changed each cell,
+  /// zero until one does.
+  synced_steps : Array[UInt64]
   wrote_parent : Array[Bool]
+}
+
+///|
+/// A cell that a sync from the host wrote into an artboard's local view model
+/// in the running evaluation, with the change counter the sync left.
+///
+/// Why: upstream writes it in the host's update pass, after the state machines
+/// the artboard hosts read their sources for the frame. They read it with the
+/// value of the frame before and take the new one in the next.
+priv struct HostSync {
+  cell : (Int32, Int32)
+  seq : UInt64
+}
+
+///|
+type HostSyncs = Array[HostSync]
+
+///|
+/// `host_syncs` appends the cells that a sync from the host changed in clock
+/// step `step`, each with the change counter the sync left.
+fn NestedVmRuntime::host_syncs(
+  self : NestedVmRuntime,
+  step : UInt64,
+  out : HostSyncs,
+) -> Unit {
+  for i, p in self.spec.props {
+    if self.synced_steps[i] == step {
+      out.push({ cell: (self.inst_id, p.prop_id), seq: self.synced_seqs[i], })
+    }
+  }
+}
+
+///|
+/// A rebind of the host: the values the new host holds for this model's cells
+/// count as written by it in the first evaluation after clock step `step`.
+fn NestedVmRuntime::rebound(self : NestedVmRuntime, step : UInt64) -> Unit {
+  for i, _ in self.spec.props {
+    self.synced_steps[i] = step + 1UL
+  }
 }
 
 ///|
@@ -264,6 +306,7 @@ fn sync_nested_vm_from_parent(
     if changed {
       rt.synced_vals[i] = Some(cur)
       rt.wrote_parent[i] = false
+      let seq_before = cell.changed_seq
       apply_parent_vm_prop_to_cell(
         store,
         cell,
@@ -272,6 +315,9 @@ fn sync_nested_vm_from_parent(
         bump_seq=!is_initial,
       )
       rt.synced_seqs[i] = cell.changed_seq
+      if cell.changed_seq != seq_before {
+        rt.synced_steps[i] = store.ease_clock.step
+      }
     }
   }
 }
@@ -412,6 +458,7 @@ fn alloc_nested_vm_runtime(
     inst_id,
     synced_vals: Array::make(spec.props.length(), None),
     synced_seqs: Array::make(spec.props.length(), 0UL),
+    synced_steps: Array::make(spec.props.length(), 0UL),
     wrote_parent: Array::make(spec.props.length(), false),
   }
   sync_nested_vm_from_parent(rt, parent_frame, store)

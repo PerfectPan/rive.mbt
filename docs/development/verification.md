@@ -63,9 +63,13 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 验证[跨片段计时](../../test/transition-clock.test.mjs)时，同步比较当前片段、图形位置和回调顺序。保留一次推进跨过两个短片段的用例，拆成多个小步可能掩盖时间丢失。还要在上一段已经停住后再触发过渡，确认等待期间没有积累下一段的播放时间。
 
+[循环退出用例](../../test/transition-clock.test.mjs)让混合时长超过一轮动画。分别检查父模型的直接继承、两个局部模型各自改值和中途重绑，避免把时长更新统一延后一帧。
+
 [绑定时长用例](../../test/upstream/bound-transitions.mjs)以 0.016 秒为步长，对比嵌套画板和列表的 86 帧画面。还要检查每个图标开始显现的帧号，只看终点无法区分同时出现和逐项出现。[反向过渡用例](../../test/transition-reversal.test.mjs)让两个方向中只有一个允许提前退出，检查所选动画和画面是否同时切换。
 
 [动态时长](../../test/transition-duration.test.mjs)还要覆盖时长绑定本身使用转换器的情况。相同输入分别经过插值、先插值后乘倍数、先求和再插值。核对中间位置和反向切换后的画面，防止重复求值改变过渡速度。
+
+[混合动画用例](../../test/blend-bindings.test.mjs)让两个图形共用转换规则，分别改变一维混合的位置和直接混合的权重。逐帧比较两个图形的世界坐标和画面，再用[条件用例](../../test/converter-time.test.mjs)检查只绑定一次的值，区分固定输入和固定插值时长。
 
 [插值用例](../../test/upstream/interpolator.mjs)分别检查位置、颜色、文字和过渡条件。列表换序安排在两项相向移动时，再删除并补回其中一项，才能区分进度跟随原项和复用旧索引两种行为。[重入用例](../../test/upstream/transitions.mjs)在 160 帧内同时比较四个图形的世界坐标和整幅画面。这段输入止于上游解除绑定之前。
 

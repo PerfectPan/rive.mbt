@@ -68,6 +68,24 @@ fn State::validate_blend(
 }
 
 ///|
+/// The bindables a blend state reads as values: the driver of a view model 1D
+/// blend and the sources of a direct blend that are bound to one.
+fn State::value_bindables(self : State) -> Array[BindableSpec] {
+  let out : Array[BindableSpec] = []
+  match self.driver_bindable {
+    Some(b) => out.push(b)
+    None => ()
+  }
+  for source in self.sources {
+    match source.bindable {
+      Some(b) => out.push(b)
+      None => ()
+    }
+  }
+  out
+}
+
+///|
 fn State::length(
   self : State,
   clips : Array[@rive.Clip],
@@ -84,14 +102,7 @@ fn State::length(
 }
 
 ///|
-fn read_bindable_number(
-  bindable : BindableSpec?,
-  store : VmStore,
-  vm_context : Array[Int32],
-) -> Double {
-  guard bindable is Some(b) else { return 0.0 }
-  let empty : Map[(Int32, Int32), UInt64] = Map([])
-  let (dv, _) = eval_bindable_val(b, store, vm_context, empty)
+fn bindable_number(dv : DataVal) -> Double {
   match dv {
     Number(v) if v.is_finite() => v
     UintVal(u) => u.to_double()
@@ -102,19 +113,27 @@ fn read_bindable_number(
 ///|
 /// Animation order is observable. Equal thresholds select every child at that
 /// threshold, so never sort or deduplicate the authored source list here.
+///
+/// A bindable driver or source reads the clone its state machine instance
+/// keeps of it, in `sites`, rather than the cell it is bound to. `order` is
+/// the side of the frame's advance it shows, as in `read_stored_bindable`.
 fn State::weights(
   self : State,
   values : Array[Double],
   store : VmStore,
   vm_context : Array[Int32],
+  sites~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
+  order~ : Int32 = EASE_KEYFRAME,
 ) -> Array[Double] {
   if self.sources.is_empty() {
     return []
   }
   if self.kind == 73 {
     return self.sources.map(s => {
-      let value = if s.bindable is Some(_) {
-        read_bindable_number(s.bindable, store, vm_context)
+      let value = if s.bindable is Some(b) {
+        bindable_number(
+          read_stored_bindable(b, store, vm_context, sites, order~),
+        )
       } else if s.input >= 0 {
         match values.get(s.input) {
           Some(v) if v.is_finite() => v
@@ -131,7 +150,13 @@ fn State::weights(
     })
   }
   let v = if self.kind == 528 {
-    read_bindable_number(self.driver_bindable, store, vm_context)
+    match self.driver_bindable {
+      Some(b) =>
+        bindable_number(
+          read_stored_bindable(b, store, vm_context, sites, order~),
+        )
+      None => 0.0
+    }
   } else if self.driver < 0 {
     0.0
   } else {
@@ -308,6 +333,8 @@ fn paint_state_pose(
   vm_context : Array[Int32],
   clock~ : Float? = None,
   eases~ : KeyEases? = None,
+  sites~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
+  order~ : Int32 = EASE_KEYFRAME,
 ) -> (Int32, Double) {
   let clips = board.clips
   if state.sources.is_empty() {
@@ -326,7 +353,7 @@ fn paint_state_pose(
     }
     return (state.clip, at)
   }
-  let weights = state.weights(values, store, vm_context)
+  let weights = state.weights(values, store, vm_context, sites~, order~)
   if state.reset && mix != 0.0 {
     for k, v in base {
       frame.pose[k] = v
@@ -378,6 +405,7 @@ fn evaluate_layer_pose(
   contributions : Array[Contribution]?,
   store : VmStore,
   vm_context : Array[Int32],
+  order~ : Int32 = EASE_KEYFRAME,
 ) -> (Int32, Double) {
   let mut mix = 1.0
   // Why: the values captured when a mix starts are restored until its
@@ -418,6 +446,8 @@ fn evaluate_layer_pose(
           vm_context,
           clock=Some(cur.previous_time32),
           eases=Some(cur.keys_for(previous=true, clip=prev.clip)),
+          sites=Some(cur.eases),
+          order~,
         ),
       )
     }
@@ -440,6 +470,8 @@ fn evaluate_layer_pose(
     eases=Some(
       cur.keys_for(previous=false, clip=layer.states[cur.selected].clip),
     ),
+    sites=Some(cur.eases),
+    order~,
   )
 }
 
@@ -462,6 +494,7 @@ fn evaluate_machine_pose(
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  deferred~ : HostSyncs = [],
 ) -> Unit {
   if !m.ease_bindables.is_empty() {
     // The layers of a state machine instance share one table of bindable
@@ -474,6 +507,14 @@ fn evaluate_machine_pose(
       }
     }
   }
+  // Why: upstream's blend states read each bindable while its layers advance,
+  // before the frame advances their binds, and read them again only when the
+  // transition search after that advance changes a state.
+  let driver_order = if tick is Some(dt) && dt > 0.0 {
+    EASE_KEYFRAME
+  } else {
+    EASE_CONDITION
+  }
   for i, layer in m.layers {
     let cur = cursors[i]
     let before = match contributions {
@@ -481,7 +522,7 @@ fn evaluate_machine_pose(
       None => 0
     }
     if tick is Some(dt) {
-      cur.refresh_transition(layer, board.clips, store, vm_context)
+      cur.refresh_transition(layer, board.clips, store, vm_context, deferred~)
       if cur.advance(dt, state=layer.states[cur.selected], clips=board.clips)
         is Some(done_arc) &&
         !scrubbing {
@@ -528,7 +569,17 @@ fn evaluate_machine_pose(
     // The departing state applies once at its last frame. The new state
     // can depend on that pose even for a zero-duration transition.
     let mut result = evaluate_layer_pose(
-      board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
+      board,
+      frame,
+      values,
+      scrubbing,
+      layer,
+      cur,
+      i,
+      contributions,
+      store,
+      vm_context,
+      order=driver_order,
     )
     if tick is Some(_) {
       // The reference layer checks its zero-based iteration counter after
@@ -537,7 +588,7 @@ fn evaluate_machine_pose(
       for _ in 0..<101 {
         // Why: actions of a transition taken earlier in this frame can change
         // the bound duration of the next one.
-        cur.refresh_transition(layer, board.clips, store, vm_context)
+        cur.refresh_transition(layer, board.clips, store, vm_context, deferred~)
         guard cur.transition(
             board,
             frame,
@@ -652,7 +703,17 @@ fn evaluate_machine_pose(
         }
         enter_state_pose(board, frame, to_state, cur, store, vm_context)
         result = evaluate_layer_pose(
-          board, frame, values, scrubbing, layer, cur, i, contributions, store, vm_context,
+          board,
+          frame,
+          values,
+          scrubbing,
+          layer,
+          cur,
+          i,
+          contributions,
+          store,
+          vm_context,
+          order=driver_order,
         )
         // Why: `updateState` keeps searching within one frame only while the
         // mix just started allows an early exit.

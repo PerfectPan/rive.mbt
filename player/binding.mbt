@@ -1712,71 +1712,416 @@ fn apply_board_bindings(
 }
 
 ///|
-/// The scope of bindable `b` with its interpolator site in the state machine
-/// instance's `table`, stepping in `order`: `ease_sweep` runs the chain once
-/// as of the last step before it advances, and a condition then reads the
-/// stepped value.
-fn bindable_ease_scope(
-  store : VmStore,
+/// The site of bindable `b` in the state machine instance's `table`, when its
+/// bind keeps state between evaluations: that of an interpolator its chain
+/// reaches, the captures of `Once` binds, or the value it last wrote. A
+/// converterless bind that is not `Once` answers the same for the same cell
+/// and needs none. One that now reads another cell starts over, as on a
+/// rebind.
+fn bindable_site(
   table : Map[(Int32, Int32, Int32, Int32), EaseSite],
   b : BindableSpec,
   source : (Int32, Int32),
-  order~ : Int32 = EASE_CONDITION,
-) -> ConverterScope? {
-  guard converter_eases(store, b.to_target_conv) else { return None }
+) -> EaseSite? {
+  if b.to_target_conv < 0 && (b.to_target_flags & 4) == 0 {
+    return None
+  }
   let site = ease_site(table, bindable_ease_key(b.site), source)
-  Some({
-    once: None,
-    site: -1,
+  if site.bindable is None {
+    site.bindable = Some({
+      once: Map([]),
+      applied: false,
+      input: Empty,
+      seq: 0UL,
+      value: Empty,
+      inputs: [],
+      step: 0UL,
+      frame: Empty,
+      shown: None,
+    })
+  }
+  Some(site)
+}
+
+///|
+/// The scope the chain of bindable `b` runs in at its `site`, stepping in
+/// `order` and collecting the cells its binds read. The chain's `Once` binds
+/// keep their captures in the site. A read takes none, as it changes no state,
+/// and then those binds read their cells.
+fn bindable_scope(
+  store : VmStore,
+  site : EaseSite,
+  b : BindableSpec,
+  order~ : Int32,
+) -> ConverterScope {
+  let scope : ConverterScope = {
+    once: if store.ease_clock.reading {
+      None
+    } else {
+      Some(site.bindable.unwrap().once)
+    },
+    site: b.site,
     budget: MAX_CONVERTER_WORK,
     path: [],
-    inputs: None,
-    ease: Some({
+    inputs: Some([]),
+    ease: None,
+  }
+  if converter_eases(store, b.to_target_conv) {
+    scope.ease = Some({
       node: site.root,
       site: Some(site),
       clock: store.ease_clock,
       order,
       to_source: false,
-    }),
-  })
+    })
+  }
+  scope
 }
 
 ///|
-/// Run the converter chain of bindable `b` on the value of its source cell. A
-/// chain that reaches an interpolator keeps its state in the interpolator site
-/// of `b` in the state machine instance's `table`, which `ease_sweep` steps
-/// for every bindable each frame, so a condition reads a converter that has
-/// been stepping whether or not a transition asked for it. Any other chain
-/// runs with whatever temporary state it needs.
-fn run_bindable_chain(
+/// Run the converter chain of bindable `b` on `input`. At its `site` the chain
+/// runs in the scope that keeps its state there, and the cells its binds read
+/// come back with it. Without a site it runs with whatever temporary state it
+/// needs.
+fn apply_bindable_chain(
   b : BindableSpec,
   store : VmStore,
   context : Array[Int32],
-  table : Map[(Int32, Int32, Int32, Int32), EaseSite]?,
-  inst_id : Int32,
-  prop_idx : Int32,
-  order~ : Int32 = EASE_CONDITION,
-) -> DataVal {
-  let scope = match table {
-    Some(sites) =>
-      bindable_ease_scope(store, sites, b, (inst_id, prop_idx), order~)
+  site : EaseSite?,
+  input : DataVal,
+  order~ : Int32,
+) -> (DataVal, BindInputs) {
+  let scope : ConverterScope? = match site {
+    Some(s) => Some(bindable_scope(store, s, b, order~))
     None => None
   }
-  let cell = store.instances[inst_id].cells[prop_idx]
-  apply_converter(
+  let value = apply_converter(
     store,
     context,
     b.to_target_conv,
-    read_cell_data_val(cell, inst_id, prop_idx),
+    input,
     b.to_target_flags,
     0,
     scope~,
   )
+  match scope {
+    Some(sc) => (value, sc.read_cells())
+    None => (value, [])
+  }
 }
 
 ///|
-/// Value of a comparator's bindable. `eases` is the table of interpolator sites
-/// of the state machine instance that reads it.
+/// Run the converter chain of bindable `b` on the value of its source cell,
+/// with whatever temporary state it needs. A caller that keeps no state
+/// machine instance reads a bindable this way; one that does reads what its
+/// bind last wrote, in `stored_bindable`.
+fn run_bindable_chain(
+  b : BindableSpec,
+  store : VmStore,
+  context : Array[Int32],
+  inst_id : Int32,
+  prop_idx : Int32,
+) -> DataVal {
+  let raw = read_cell_data_val(
+    store.instances[inst_id].cells[prop_idx],
+    inst_id,
+    prop_idx,
+  )
+  apply_bindable_chain(b, store, context, None, raw, order=EASE_CONDITION).0
+}
+
+///|
+/// Claim the clock's step for every interpolator of the node tree without
+/// converting, as upstream's advance of a landed tween does: it counts the
+/// frame, so a new value still animates once two with time have passed, and
+/// moves nothing.
+fn EaseNode::rest(self : EaseNode, clock : EaseClock) -> Unit {
+  match self.leaf {
+    Some(st) => {
+      st.count_frames(clock)
+      ignore(st.step_on(clock))
+    }
+    None => ()
+  }
+  for _, node in self.items {
+    node.rest(clock)
+  }
+}
+
+///|
+/// Whether the cells a chain read differ from those of an earlier evaluation:
+/// one it read with another value, or one only the later evaluation read.
+fn bind_inputs_differ(earlier : BindInputs, later : BindInputs) -> Bool {
+  for (inst_id, prop_idx, seq) in later {
+    let mut differs = true
+    for (read_inst, read_prop, read_seq) in earlier {
+      if read_inst == inst_id && read_prop == prop_idx {
+        differs = read_seq != seq
+        break
+      }
+    }
+    if differs {
+      return true
+    }
+  }
+  false
+}
+
+///|
+/// Let every interpolator of the node tree read its duration bind again in
+/// the clock step in progress.
+fn EaseNode::reread(self : EaseNode) -> Unit {
+  match self.leaf {
+    Some(st) => st.read_step = 0UL
+    None => ()
+  }
+  for _, node in self.items {
+    node.reread()
+  }
+}
+
+///|
+/// The value of bindable `b` and its site, as the state machine instance that
+/// keeps `table` holds them: read from the cell `(inst_id, prop_idx)` its path
+/// resolves to and brought up to `order` of the clock step in progress. The
+/// site is `None` for a bind that keeps no state, whose chain then runs as it
+/// reads.
+///
+/// Upstream clones a bind for each state machine instance, and the bind writes
+/// the bindable only while it is dirty. It is dirty when it is bound, when its
+/// source changes (a `Once` bind hears none) or when a converter of its chain
+/// reads a new bound value, and then it applies at the start of the frame.
+/// It is dirty again while an interpolator of the chain advances with time
+/// still to cover, and then it applies after that advance, in the search that
+/// ends the frame. Its layers read the value between the two, and the
+/// transition conditions read it after the second.
+///
+/// So the first evaluation of a step, `ease_sweep`, converts and advances the
+/// chain and keeps both values: `frame`, from before the advance, which a
+/// blend state reads in a frame with time, and the stepped one, which a
+/// condition reads. A tween that lands because its duration shrank below the
+/// time it covered marks nothing, so its landed value waits for the next
+/// change. A read repeats the last evaluation and changes nothing.
+fn stored_bindable(
+  b : BindableSpec,
+  store : VmStore,
+  context : Array[Int32],
+  table : Map[(Int32, Int32, Int32, Int32), EaseSite],
+  inst_id : Int32,
+  prop_idx : Int32,
+  order~ : Int32,
+) -> (DataVal, EaseSite?) {
+  let cell = store.instances[inst_id].cells[prop_idx]
+  let raw = read_cell_data_val(cell, inst_id, prop_idx)
+  let site = bindable_site(table, b, (inst_id, prop_idx))
+  guard site is Some(s) else {
+    return (apply_bindable_chain(b, store, context, None, raw, order~).0, None)
+  }
+  let state = s.bindable.unwrap()
+  let clock = store.ease_clock
+  if clock.reading {
+    match state.shown {
+      Some(value) => return (value, Some(s))
+      None => if state.applied { return (state.value, Some(s)) }
+    }
+    return (
+      apply_bindable_chain(b, store, context, Some(s), raw, order~).0,
+      Some(s),
+    )
+  }
+  let seq = cell.changed_seq
+  // Why: upstream subscribes a `Once` bind to its source only while binding.
+  let source_dirty = (b.to_target_flags & 4) == 0 &&
+    state.applied &&
+    seq != state.seq
+  if state.applied && state.step == clock.step {
+    // A later evaluation of the step.
+    if order == EASE_KEYFRAME {
+      return (state.frame, Some(s))
+    }
+    let marked = s.dirtied
+    s.dirtied = false
+    if !marked && !source_dirty && bind_inputs_current(store, state.inputs) {
+      return (state.value, Some(s))
+    }
+    let (value, read) = apply_bindable_chain(
+      b,
+      store,
+      context,
+      Some(s),
+      raw,
+      order~,
+    )
+    state.value = value
+    state.input = raw
+    state.seq = seq
+    // Why: an interpolator's duration bind is read once per step, so this
+    // evaluation may read fewer cells than the step's first one. Dropping
+    // those would make the next step take them for new and apply again.
+    state.inputs = bind_inputs_union(state.inputs, read)
+    return (value, Some(s))
+  }
+  // The first evaluation of the step.
+  s.dirtied = false
+  let apply = !state.applied ||
+    source_dirty ||
+    !bind_inputs_current(store, state.inputs)
+  if !apply && s.active_tweens == 0 {
+    // Why: a landed tween advances nothing and upstream then runs no converter
+    // for a clean bind. One of zero duration would otherwise take the value
+    // the bind kept and move away from the one its last advance reached.
+    s.root.rest(clock)
+    state.step = clock.step
+    state.frame = state.value
+    return (state.value, Some(s))
+  }
+  // A clean bind converts the value it last read, so the chain keeps its target.
+  let input = if apply { raw } else { state.input }
+  let captured = state.once.length()
+  let (shown, read) = apply_bindable_chain(
+    b,
+    store,
+    context,
+    Some(s),
+    input,
+    order~,
+  )
+  // Why: a `Once` bind reads its cell at the evaluation that captures it and
+  // never again, so a later change of that cell is no new bound value of the
+  // chain and must not apply this bind. Once one captured, the chain reads
+  // once more without advancing: the binds left reading are those that read
+  // their cells every time.
+  let read = if state.once.length() == captured {
+    read
+  } else {
+    s.root.reread()
+    apply_bindable_chain(
+      b,
+      store,
+      context,
+      Some(s),
+      input,
+      order=EASE_CONDITION,
+    ).1
+  }
+  // Why: a converter that begins reading another cell dirties its bind, as a
+  // rebind of that converter's own bind does upstream.
+  if !apply && bind_inputs_differ(state.inputs, read) {
+    s.dirtied = true
+  }
+  if apply {
+    state.value = shown
+    state.input = raw
+    state.seq = seq
+  }
+  // Why: only a frame with time reads an interpolator's duration bind again.
+  // An evaluation without it must keep what the last one read, or the bind
+  // would take that cell for a new one and apply again at once.
+  state.inputs = if clock.live() {
+    read
+  } else {
+    bind_inputs_union(state.inputs, read)
+  }
+  state.applied = true
+  state.step = clock.step
+  state.frame = state.value
+  if s.dirtied {
+    // The step's advance had time to cover. Upstream's search after it applies
+    // the bind again, with the source as it is now, and reads the stepped
+    // value. So a `Once` bind hears a source that changed between its frames
+    // only here, after one more step toward the target it kept.
+    s.dirtied = false
+    let (stepped, read_again) = apply_bindable_chain(
+      b,
+      store,
+      context,
+      Some(s),
+      raw,
+      order=EASE_CONDITION,
+    )
+    state.value = stepped
+    state.input = raw
+    state.seq = seq
+    state.inputs = bind_inputs_union(state.inputs, read_again)
+  }
+  (state.value, Some(s))
+}
+
+///|
+/// The authored value of bindable `b`, which it has while its path is empty
+/// or resolves to nothing.
+fn bindable_literal(b : BindableSpec) -> DataVal {
+  match b.kind {
+    473 => Number(b.number)
+    471 => Text(b.text)
+    472 => Boolean(b.boolean)
+    475 => Color(b.color)
+    474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
+    567 | 596 => UintVal(b.uint_val)
+    503 => Trigger(0U)
+    _ => Empty
+  }
+}
+
+///|
+/// The value a blend state reads from bindable `b`: what its bind last wrote
+/// to the state machine instance's clone of it, as upstream's
+/// `BlendState1DInstance::advance` and `BlendStateDirectInstance::advance`
+/// read `propertyValue`. A frame with time shows the value from before the
+/// frame's advance of the binds, which `ease_sweep` runs first; a zero-time
+/// pass, as upstream's search after the advance, the stepped value. A read
+/// changes nothing and repeats what the layers last read.
+fn read_stored_bindable(
+  b : BindableSpec,
+  store : VmStore,
+  context : Array[Int32],
+  sites : Map[(Int32, Int32, Int32, Int32), EaseSite]?,
+  order~ : Int32 = EASE_KEYFRAME,
+) -> DataVal {
+  if !b.to_target_path.is_empty() {
+    match
+      store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
+      None =>
+        match sites {
+          Some(table) => ease_forget(table, bindable_ease_key(b.site))
+          None => ()
+        }
+      Some((inst_id, prop_idx)) => {
+        if b.kind == 590 {
+          return Empty
+        }
+        match sites {
+          None =>
+            return run_bindable_chain(b, store, context, inst_id, prop_idx)
+          Some(table) => {
+            let (value, site) = stored_bindable(
+              b,
+              store,
+              context,
+              table,
+              inst_id,
+              prop_idx,
+              order~,
+            )
+            if !store.ease_clock.reading {
+              match site {
+                Some(s) => s.bindable.unwrap().shown = Some(value)
+                None => ()
+              }
+            }
+            return value
+          }
+        }
+      }
+    }
+  }
+  bindable_literal(b)
+}
+
+///|
+/// Value of a comparator's bindable. `eases` is the table of sites of the
+/// state machine instance that reads it: a condition reads what the bind last
+/// wrote after the frame's `ease_sweep` advanced the chain.
 fn eval_bindable_val(
   b : BindableSpec,
   store : VmStore,
@@ -1814,21 +2159,23 @@ fn eval_bindable_val(
       if b.kind == 590 {
         return (Empty, None)
       }
-      let conv = run_bindable_chain(b, store, context, eases, inst_id, prop_idx)
+      let conv = match eases {
+        Some(table) =>
+          stored_bindable(
+            b,
+            store,
+            context,
+            table,
+            inst_id,
+            prop_idx,
+            order=EASE_CONDITION,
+          ).0
+        None => run_bindable_chain(b, store, context, inst_id, prop_idx)
+      }
       return (conv, trigger_info)
     }
   }
-  let literal : DataVal = match b.kind {
-    473 => Number(b.number)
-    471 => Text(b.text)
-    472 => Boolean(b.boolean)
-    475 => Color(b.color)
-    474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
-    567 | 596 => UintVal(b.uint_val)
-    503 => Trigger(0U)
-    _ => Empty
-  }
-  (literal, None)
+  (bindable_literal(b), None)
 }
 
 ///|

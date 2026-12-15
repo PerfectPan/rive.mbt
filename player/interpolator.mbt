@@ -134,6 +134,36 @@ priv struct EaseSite {
   /// Upstream re-asserts that direction each frame until the tween lands, so
   /// the bind keeps writing although its target no longer changes.
   mut writing : Bool
+  /// The bindable of a state machine condition or blend driver this site
+  /// belongs to, when it is one. The sites of bound keyframes and of board
+  /// bindings keep none.
+  mut bindable : BindableState?
+}
+
+///|
+/// What a state machine instance keeps for one bindable beyond the
+/// interpolators of its chain. Each instance has a clone of the bind, so none
+/// of this is shared with another player, nested artboard or list row. The
+/// bind writes `value` only while it is dirty; see `stored_bindable`.
+priv struct BindableState {
+  /// What the chain's `Once` binds captured at this site.
+  once : Map[(Int32, Int32, Int32), DataVal]
+  /// Whether the bind has written a value. One that reads a new cell has not.
+  mut applied : Bool
+  /// The source value and the change counter of its cell at the last write.
+  mut input : DataVal
+  mut seq : UInt64
+  /// The value the layers and the transition conditions read.
+  mut value : DataVal
+  /// The cells the chain's binds read at the last write, with their counters.
+  mut inputs : BindInputs
+  /// The clock step of the last evaluation that stepped the chain.
+  mut step : UInt64
+  /// The value as of the first evaluation of that step, which is before the
+  /// step's advance and what a frame with time shows.
+  mut frame : DataVal
+  /// What a blend state last read, which a read of the frame repeats.
+  mut shown : DataVal?
 }
 
 ///|
@@ -379,6 +409,7 @@ fn EaseState::snap(self : EaseState, input : DataVal) -> Unit {
 /// `InterpolatorAdvancer::resetToStart`.
 fn EaseState::reset_to_start(self : EaseState, input : DataVal) -> Unit {
   self.snap(input)
+  self.smoothing = false
   self.a_elapsed = 0.0
   self.b_elapsed = 0.0
 }
@@ -421,6 +452,7 @@ fn ease_site(
       active_tweens: 0,
       dirtied: false,
       writing: false,
+      bindable: None,
     }
     table[key] = fresh
     return fresh
@@ -455,7 +487,9 @@ fn ease_forget(
 /// again after it, and the transition search reads the second. The sweep is
 /// the first one: every converter takes what the one before it showed at the
 /// last step, and only then advances, so an interpolator fed by another one
-/// steps toward that one's value as of the last step.
+/// steps toward that one's value as of the last step. Which evaluations write
+/// the value a blend state or a condition reads is decided in
+/// `stored_bindable`.
 fn ease_sweep(
   table : Map[(Int32, Int32, Int32, Int32), EaseSite],
   store : VmStore,
@@ -482,11 +516,11 @@ fn ease_sweep(
       None => ease_forget(table, key)
       Some((inst_id, prop_idx)) =>
         ignore(
-          run_bindable_chain(
+          stored_bindable(
             b,
             store,
             context,
-            Some(table),
+            table,
             inst_id,
             prop_idx,
             order=EASE_KEYFRAME,

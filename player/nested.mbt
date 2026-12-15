@@ -890,6 +890,7 @@ fn evaluate_nested_machine(
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  deferred~ : HostSyncs = [],
 ) -> Unit {
   if tick is Some(_) && !scrubbing {
     if queue is Some(q) {
@@ -929,6 +930,7 @@ fn evaluate_nested_machine(
     queue,
     local_pending,
     bubble_out,
+    deferred~,
   )
   if tick is Some(_) {
     if queue is Some(q) && !scrubbing {
@@ -1273,13 +1275,28 @@ fn NestedInstance::advance(
   store : VmStore,
   parent_ctx : Array[Int32],
   queue : EventQueue?,
+  deferred~ : HostSyncs = [],
 ) -> Array[EventRecord] {
   let bubble_out : Array[EventRecord] = []
   let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
   if is_paused {
     return bubble_out
   }
+  // Why: upstream takes the host's values into an artboard's local view
+  // models in the host's update pass, after the machines the artboard hosts
+  // have read their durations. The cells a sync wrote in this evaluation
+  // join those the hosts passed down, for this artboard's machine and for
+  // all it hosts.
+  let syncs : HostSyncs = deferred.copy()
   self.sync_local_vms(parent_frame, store)
+  let step = store.ease_clock.step
+  match self.local_active_vm {
+    Some(runtime) => runtime.host_syncs(step, syncs)
+    None => ()
+  }
+  for runtime in self.local_global_vms {
+    runtime.host_syncs(step, syncs)
+  }
   let child_ctx = self.effective_vm_context(store, parent_ctx)
   apply_board_bindings(
     self.board,
@@ -1332,6 +1349,7 @@ fn NestedInstance::advance(
             queue,
             local_pending,
             bubble_out,
+            deferred=syncs,
           )
         }
         Simple(simple) =>
@@ -1394,6 +1412,7 @@ fn NestedInstance::advance(
         store,
         child_ctx,
         queue,
+        deferred=syncs,
       )
       if !child_bubble.is_empty() {
         if active_sm is Some(sm) && queue is Some(q) {
@@ -1519,6 +1538,87 @@ fn NestedInstance::advance(
     }
   }
   bubble_out
+}
+
+///|
+/// The local view model instances that an artboard instance, and those it
+/// hosts, named before a rebind of the host: its active instance, or -1 when
+/// it has none, and its overrides of global models in the order the file
+/// lists them. `children` follows `NestedInstance::nested`.
+priv struct KeptDurations {
+  active : Int32
+  globals : Array[Int32]
+  children : Array[KeptDurations]
+}
+
+///|
+/// A host's rebind: keep what the machines of this artboard and of those it
+/// hosts know about their bound durations, and name the local view model
+/// instances their sources live in for `restore_durations`.
+fn NestedInstance::keep_durations(self : NestedInstance) -> KeptDurations {
+  let active = match self.local_active_vm {
+    Some(runtime) => runtime.inst_id
+    None => -1
+  }
+  let globals = self.local_global_vms.map(fn(runtime) { runtime.inst_id })
+  for anim in self.animations {
+    if anim.runtime is Machine(sm) {
+      for c in sm.cursors {
+        c.park_durations()
+      }
+    }
+  }
+  let children : Array[KeptDurations] = []
+  for child in self.nested {
+    children.push(child.keep_durations())
+  }
+  { active, globals, children, }
+}
+
+///|
+/// Take back what `keep_durations` kept once the local view models exist
+/// again.
+fn NestedInstance::restore_durations(
+  self : NestedInstance,
+  store : VmStore,
+  kept : KeptDurations,
+) -> Unit {
+  let remap : Array[(Int32, Int32)] = []
+  let step = store.ease_clock.step
+  // Why: each model is paired with what it was by its role. By position, an
+  // active instance that could not be made again, as when the store is full,
+  // would pass the first global one off as its successor.
+  if kept.active >= 0 {
+    match self.local_active_vm {
+      Some(runtime) => {
+        remap.push((kept.active, runtime.inst_id))
+        runtime.rebound(step)
+      }
+      None => ()
+    }
+  }
+  for i, runtime in self.local_global_vms {
+    if i < kept.globals.length() {
+      remap.push((kept.globals[i], runtime.inst_id))
+      runtime.rebound(step)
+    }
+  }
+  for anim in self.animations {
+    if anim.runtime is Machine(sm) {
+      for c in sm.cursors {
+        match c.parked {
+          Some(state) => {
+            c.unpark_durations(state, remap)
+            c.parked = None
+          }
+          None => ()
+        }
+      }
+    }
+  }
+  for i, child in self.nested {
+    child.restore_durations(store, kept.children[i])
+  }
 }
 
 ///|
