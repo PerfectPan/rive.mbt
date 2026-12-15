@@ -264,3 +264,23 @@ test("inactive conditions keep advancing each step of a converter group", async 
     assertStrictPixels("gated transitions", frames);
   }
 });
+
+test("nested conversion failures stay visible on properties and conditions", () => {
+  const tween = [534, { 756: 0.25 }];
+  const seconds = [447, { 586: 756, 588: [0, 1], 660: 1 }];
+  for (const bytes of [
+    boundPosition([tween, seconds]),
+    boundPosition([tween, seconds, [629, {}]]),
+    thresholdBoard([]),
+    thresholdBoard([[499, {}], [498, { 679: 1 }], [629, {}]]),
+  ]) {
+    const movie = new Movie(bytes);
+    try {
+      movie.select(0, -1, movie.info.boards[0].machines.length ? 0 : -1);
+      assert.ok(movie.board.warnings.includes("DataConverter"));
+      assert.ok(Number.isFinite(movie.picture(0.1).draws[0].transform.x));
+    } finally {
+      movie.dispose();
+    }
+  }
+});

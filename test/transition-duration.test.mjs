@@ -10,6 +10,7 @@ import { assertStrictPixels } from "./layout-fixtures.mjs";
 // 800 ms, which applies when no duration bind is present.
 function toggled({
   initial = 500, percentage = false, flags, record = 447, property = 158, path = [0, 0],
+  converters = [], converter,
 } = {}) {
   const b = new Board("Animated", 240, 100, { 583: 0 });
   const { id } = b.rect(0, 40, 50, 24, 24, 0, "42b883");
@@ -21,7 +22,7 @@ function toggled({
   for (const i of [0, 1]) {
     b.add(61, { 149: i });
     b.add(65, { 151: 1 - i, 152: percentage ? 2 : 0, 158: percentage ? 80 : 800 });
-    b.add(record, { 586: property, 587: flags, 588: path });
+    b.add(record, { 586: property, 587: flags, 588: path, 660: converter });
     b.add(71, { 155: 0, 156: i });
   }
   b.add(62);
@@ -29,6 +30,7 @@ function toggled({
   b.add(65, { 151: 0 });
   b.add(64);
   return packBoards([b], [
+    ...converters,
     [435, { 557: "Root" }],
     [431, { 557: "duration" }],
     [437, { 4: "First", 566: 0 }],
@@ -163,4 +165,54 @@ test("a duration changed mid-transition matches official pixels", async () => {
     bind: true,
     steps: [{ dt: 0 }, { dt: 0.125, input: [0, 1] }, { dt: 0.125, update: change }, { dt: 0 }, { dt: 0.125 }, { dt: 0.125 }],
   }));
+});
+
+test("the duration binding advances its converter once per frame on each edge", async () => {
+  const tween = [534, { 756: 0.5 }];
+  const both = [[499, {}], [498, { 679: 1 }], [498, { 679: 2 }]];
+  const add = [[536, {}], [545, {}], [541, {}], [543, { 777: 100 }]];
+  const edits = { 4: 1000, 8: 200, 18: 600 };
+  for (const [name, converters, expected] of [
+    ["tween", [tween], [100, 117.3913, 181.81818, 57.691193]],
+    ["tween then double", [...both, tween, [500, { 681: 2, 682: 2 }]], [70, 78.695648, 151.22519, 200]],
+    ["add then tween", [...both, ...add, tween], [88, 102.28572, 185.18518, 96.545174]],
+  ]) {
+    const bytes = toggled({ initial: 400, converters, converter: 0 });
+    const observed = [];
+    const steps = Array.from({ length: 28 }, (_, i) => ({
+      dt: i < 2 ? 0.016 : 0.05,
+      input: i === 2 ? [0, 1] : i === 15 ? [0, 0] : undefined,
+      update(vm, movie) {
+        if (!(i in edits)) return;
+        vm.number("duration").value = edits[i];
+        movie.vmSetNumber("duration", edits[i]);
+      },
+      inspect({ movie, picture }) {
+        if (!i) assert.deepEqual(movie.board.warnings, []);
+        assert.deepEqual(movie.picture(), picture);
+        if ([4, 5, 15, 19].includes(i)) observed.push(picture.draws[0].transform.x);
+      },
+    }));
+    const metrics = await compare(bytes, { bind: true, machine: 0, steps });
+    checkPositions(observed, expected);
+    assertStrictPixels(name, metrics);
+  }
+});
+
+test("duration bindings report converters that are missing or disabled", () => {
+  for (const converters of [
+    [],
+    [[629, {}]],
+    [[499, {}], [498, { 679: 1 }], [629, {}]],
+  ]) {
+    const movie = new Movie(toggled({ converters, converter: 0 }));
+    try {
+      movie.select(0, -1, 0);
+      assert.ok(movie.board.warnings.includes("DataConverter"));
+      movie.input(0, 1);
+      assert.equal(movie.picture(0.125).draws[0].transform.x, 80);
+    } finally {
+      movie.dispose();
+    }
+  }
 });

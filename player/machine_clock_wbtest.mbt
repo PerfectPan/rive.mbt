@@ -97,7 +97,7 @@ test "the mix accumulates in single precision and ends on the reference's frame"
     fire_actions: [],
     actions: [],
   }
-  let layer : Layer = { states: [state], entry: 0, any: -1, duration_binds: 0, }
+  let layer : Layer = { states: [state], entry: 0, any: -1, durations: [], }
   let clips = [clip]
   let started = fn(milliseconds : Double) {
     let c = Cursor::new(layer)
@@ -162,7 +162,7 @@ test "only the mix in progress decides whether it can be cut short" {
     fire_actions: [],
     actions: [],
   }
-  let layer : Layer = { states: [state], entry: 0, any: -1, duration_binds: 0, }
+  let layer : Layer = { states: [state], entry: 0, any: -1, durations: [], }
   let arc : Arc = {
     to: 1,
     flags: 0,
@@ -189,4 +189,131 @@ test "only the mix in progress decides whether it can be cut short" {
   assert_true(c.can_interrupt())
   c.duration = 0.0
   assert_true(c.can_interrupt())
+}
+
+///|
+/// A store whose view model has the numbers `duration` and `t`, and three
+/// interpolators: 0 eases over half a second, 1 over a quarter, and 2 over
+/// the value of `t`.
+fn duration_store() -> VmStore {
+  let objects : Array[@rive.RivObject] = [
+    { kind: 534, props: Map([(756, @rive.Float32(0.5))]), },
+    { kind: 534, props: Map([(756, @rive.Float32(0.25))]), },
+    { kind: 534, props: Map([(756, @rive.Float32(0.5))]), },
+    {
+      kind: 447,
+      props: Map([(586, @rive.Uint(756U)), (588, @rive.Blob(b"\x00\x01"))]),
+    },
+    { kind: 435, props: Map([(557, @rive.Text("Root"))]), },
+    { kind: 431, props: Map([(557, @rive.Text("duration"))]), },
+    { kind: 431, props: Map([(557, @rive.Text("t"))]), },
+    {
+      kind: 437,
+      props: Map([(4, @rive.Text("First")), (566, @rive.Uint(0U))]),
+    },
+    {
+      kind: 442,
+      props: Map([(554, @rive.Uint(0U)), (575, @rive.Float32(400.0))]),
+    },
+    {
+      kind: 442,
+      props: Map([(554, @rive.Uint(1U)), (575, @rive.Float32(0.5))]),
+    },
+  ]
+  VmStore::new(extract_vm_catalog(objects))
+}
+
+///|
+/// A layer with one transition whose duration is bound to `duration` through
+/// converter `conv`.
+fn duration_layer(conv : Int32) -> Layer {
+  let states : Array[State] = []
+  {
+    states,
+    entry: 0,
+    any: -1,
+    durations: [
+      {
+        slot: 0,
+        once: false,
+        flags: 0,
+        converter_id: conv,
+        source_path: [0, 0],
+      },
+    ],
+  }
+}
+
+///|
+test "a bound duration steps its converter once per clock step and sees a source changed in that step" {
+  let store = duration_store()
+  let inst = store.instantiate_default(0)
+  let context = [inst]
+  let states : Array[State] = []
+  let layer : Layer = {
+    states,
+    entry: 0,
+    any: -1,
+    durations: [
+      { slot: 0, once: false, flags: 0, converter_id: 0, source_path: [0, 0], },
+      { slot: 1, once: false, flags: 0, converter_id: 1, source_path: [0, 0], },
+    ],
+  }
+  let c = Cursor::new(layer)
+  let frame = fn(dt : Double) -> Unit {
+    store.ease_clock.begin(Some(dt), new_frame=true)
+    c.refresh_durations(layer, store, context)
+  }
+  // The first frames with time take the value as it is.
+  frame(0.05)
+  assert_eq(c.bound_durations, [400.0, 400.0])
+  frame(0.05)
+  assert_eq(c.bound_durations, [400.0, 400.0])
+  // A new target shows from the next frame. Each chain advances once, by a
+  // tenth and a fifth of the way.
+  store.set_number(inst, "duration", 1000.0)
+  frame(0.05)
+  assert_eq(c.bound_durations, [400.0, 400.0])
+  // Read again in the same step, both answer that value...
+  c.refresh_durations(layer, store, context)
+  assert_eq(c.bound_durations, [400.0, 400.0])
+  // ...until the source changes in the step, as an action of an earlier
+  // transition can change it. Each chain takes the new target and answers the
+  // value of its one advance, and the next frames step from there: a second
+  // advance in the step would answer 434 and 456 at once.
+  store.set_number(inst, "duration", 200.0)
+  c.refresh_durations(layer, store, context)
+  assert_eq(c.bound_durations, [460.0, 520.0])
+  frame(0.05)
+  assert_eq(c.bound_durations, [460.0, 520.0])
+  frame(0.05)
+  assert_eq(c.bound_durations, [434.0, 456.0])
+}
+
+///|
+test "a bound duration takes a parameter changed in a step from its next read" {
+  let store = duration_store()
+  let inst = store.instantiate_default(0)
+  let context = [inst]
+  let layer = duration_layer(2)
+  let c = Cursor::new(layer)
+  let frame = fn(dt : Double) -> Unit {
+    store.ease_clock.begin(Some(dt), new_frame=true)
+    c.refresh_durations(layer, store, context)
+  }
+  frame(0.05)
+  frame(0.05)
+  store.set_number(inst, "duration", 1000.0)
+  frame(0.05)
+  assert_eq(c.bound_durations[0], 400.0)
+  // The parameter changes within the step. The chain runs again without
+  // advancing and answers the value of the advance it made, 460.
+  store.set_number(inst, "t", 0.1)
+  c.refresh_durations(layer, store, context)
+  assert_eq(c.bound_durations[0], 460.0)
+  // The next frame reads the new duration, and one more step ends the tween.
+  frame(0.05)
+  assert_eq(c.bound_durations[0], 460.0)
+  frame(0.05)
+  assert_eq(c.bound_durations[0], 1000.0)
 }

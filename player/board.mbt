@@ -578,6 +578,12 @@ fn board_from(
     }
     m.resolve_interpolators(objects, artboard_interpolators)
     m.validate(clips.length())
+    for conv_id in m.converter_ids {
+      match vm_catalog.converters.get(conv_id) {
+        Some(c) if converter_supported(c) => ()
+        _ => warnings.insert("DataConverter")
+      }
+    }
     if m.unsupported_listener {
       warnings.insert("Listener")
     }

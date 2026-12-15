@@ -31,6 +31,31 @@ priv struct DurationBind {
 }
 
 ///|
+/// The converter of one bound transition duration, as each state machine
+/// instance has a clone of its machine's binds: state of its own in the layer
+/// cursor, so the two directions of a toggle keep separate clocks and each
+/// group item or bound parameter keeps its own node. The frame's first read
+/// takes the value of the last step and then advances the chain, as upstream
+/// writes the property before its layers run and advances the binds after
+/// them. No bind writes a duration back to its source, so the chain keeps no
+/// site of a board binding: only its source, its root node and what a later
+/// read of the same step needs to tell whether to run again.
+priv struct DurationEase {
+  /// The cell the chain reads. Another one starts it over, as a rebind does.
+  source : (Int32, Int32)
+  /// Where the interpolators of the chain keep their state.
+  root : EaseNode
+  /// What the chain's `Once` binds captured in this clone of the converter.
+  once : Map[(Int32, Int32, Int32), DataVal]
+  /// The cells the chain's binds read last and the counters of their values.
+  mut inputs : BindInputs
+  /// The change counter of the source cell when the chain last ran.
+  mut seq : UInt64
+  /// The clock step that last ran the chain.
+  mut step : UInt64
+}
+
+///|
 priv struct Arc {
   to : Int32
   flags : Int32
@@ -66,7 +91,10 @@ priv struct Layer {
   states : Array[State]
   mut entry : Int32
   mut any : Int32
-  mut duration_binds : Int32
+  /// The duration binds of its transitions, in the order the file writes
+  /// them. A bind's `slot` is its index here, so a frame reads the bound
+  /// durations without walking every state and transition.
+  durations : Array[DurationBind]
 }
 
 ///|
@@ -109,6 +137,10 @@ priv struct Machine {
   /// The bindable of each condition that runs a converter, once each. A state
   /// machine instance steps their interpolators every frame.
   ease_bindables : Array[BindableSpec]
+  /// The converters of the transition duration binds and of the bindables the
+  /// conditions compare as values. One that is missing or cannot run still
+  /// passes its input through, and the artboard reports it.
+  converter_ids : Set[Int32]
 }
 
 ///|
@@ -136,6 +168,7 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
     has_fire_trigger: false,
     bindable_sites: 0,
     ease_bindables: [],
+    converter_ids: Set([]),
   }
 }
 
@@ -239,7 +272,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.inputs.push({ name: text(obj, 138), kind: tag, initial, range: [], })
     }
     57 => {
-      m.layers.push({ states: [], entry: -1, any: -1, duration_binds: 0, })
+      m.layers.push({ states: [], entry: -1, any: -1, durations: [], })
       m.last_component = 0
       m.cur_listener = None
       m.cur_bindable = None
@@ -492,18 +525,23 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         // Why: a plain DataBind carries no source path, so a transition's
         // bound duration stays at the property's default of zero.
         let flags = int_field(obj, 587, 0)
-        edge.duration_bind = Some({
-          slot: layer.duration_binds,
+        let converter_id = int_field(obj, 660, -1)
+        let bind : DurationBind = {
+          slot: layer.durations.length(),
           once: (flags & 4) != 0,
           flags,
-          converter_id: int_field(obj, 660, -1),
+          converter_id,
           source_path: if kind == 447 {
             prop_path_bytes(obj, 588)
           } else {
             []
           },
-        })
-        layer.duration_binds += 1
+        }
+        edge.duration_bind = Some(bind)
+        layer.durations.push(bind)
+        if converter_id >= 0 {
+          m.converter_ids.insert(converter_id)
+        }
       }
     643 => {
       let p = prop_path_bytes(obj, 920)
@@ -1203,6 +1241,14 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
               seen.insert(b.site)
               m.ease_bindables.push(b)
             }
+            // Why: a trigger or a list bindable compares without running its
+            // converter, which serves another purpose there.
+            if comp is PropertyViewModel(b) &&
+              b.kind != 503 &&
+              b.kind != 590 &&
+              b.to_target_conv >= 0 {
+              m.converter_ids.insert(b.to_target_conv)
+            }
           }
         }
         for cond in arc.conditions {
@@ -1275,6 +1321,8 @@ priv struct Cursor {
   /// and the source cell each was last read from, indexed by `DurationBind::slot`.
   bound_durations : Array[Double]
   bound_sources : Array[(Int32, Int32)]
+  /// The converter state of each bound duration, indexed by `DurationBind::slot`.
+  bound_eases : Array[DurationEase?]
   /// Time beyond the end of the selected state's clip left by its last
   /// `advance`, offered to the next state by `transition`. Cleared by every
   /// advance, as `StateMachineLayerInstance::advance` clears it per frame.
@@ -1318,8 +1366,9 @@ fn Cursor::new(
     reset_pose: Map([]),
     last_reset: Map([]),
     transition_reset: Map([]),
-    bound_durations: Array::makei(layer.duration_binds, fn(_) { 0.0 }),
-    bound_sources: Array::makei(layer.duration_binds, fn(_) { (-1, -1) }),
+    bound_durations: Array::makei(layer.durations.length(), fn(_) { 0.0 }),
+    bound_sources: Array::makei(layer.durations.length(), fn(_) { (-1, -1) }),
+    bound_eases: Array::makei(layer.durations.length(), fn(_) { None }),
     spilled: 0.0,
     focus,
     focus_scope: scope,
@@ -1349,49 +1398,116 @@ fn bound_duration_ms(value : Double) -> Double {
 /// context. A `Once` bind keeps the value it took when its source first
 /// resolved. A bind whose source does not resolve writes nothing, which leaves
 /// the previous value, or the default of zero before any write.
+///
+/// A converter chain runs once per clock step: the read comes first and shows
+/// the value of the last step, then the chain advances by the step's time. The
+/// transition searches, a settling pass and a re-read of the frame all answer
+/// that one value. A source or parameter that changes within the step, as an
+/// action of an earlier transition can change it, runs the chain again without
+/// advancing, as upstream converts a bind its own advance dirtied.
 fn Cursor::refresh_durations(
   c : Cursor,
   layer : Layer,
   store : VmStore,
   context : Array[Int32],
 ) -> Unit {
-  if layer.duration_binds == 0 {
-    return
-  }
-  for state in layer.states {
-    for arc in state.edges {
-      guard arc.duration_bind is Some(bind) &&
-        bind.slot < c.bound_durations.length() else {
-        continue
-      }
-      // Why: a bind toward the source only never writes its target property.
-      if (bind.flags & 1) == 1 && (bind.flags & 2) == 0 {
-        continue
-      }
-      guard store.resolve_bind_path(context, bind.source_path, bind.flags)
-        is Some((inst_id, prop_idx)) else {
-        continue
-      }
-      let once = bind.once && c.bound_sources[bind.slot] == (inst_id, prop_idx)
-      if once {
-        continue
-      }
-      let cell = store.instances[inst_id].cells[prop_idx]
-      let converted = convert_bind_val(
-        store,
-        context,
-        bind.converter_id,
-        read_cell_data_val(cell, inst_id, prop_idx),
-        bind.flags,
-        is_main=(bind.flags & 1) == 0,
-      )
+  for bind in layer.durations {
+    let slot = bind.slot
+    guard slot < c.bound_durations.length() else { continue }
+    // Why: a bind toward the source only never writes its target property.
+    if (bind.flags & 1) == 1 && (bind.flags & 2) == 0 {
+      continue
+    }
+    guard store.resolve_bind_path(context, bind.source_path, bind.flags)
+      is Some((inst_id, prop_idx)) else {
+      // Why: upstream unbinds a bind whose source is gone, and its converter
+      // starts over when a source resolves again.
+      c.bound_eases[slot] = None
+      continue
+    }
+    if bind.once && c.bound_sources[slot] == (inst_id, prop_idx) {
+      continue
+    }
+    let cell = store.instances[inst_id].cells[prop_idx]
+    let seq = cell.changed_seq
+    let input = read_cell_data_val(cell, inst_id, prop_idx)
+    if bind.converter_id < 0 {
       // Only a number can be written to the duration property.
-      if converted is Number(v) {
+      if input is Number(v) {
         if bind.once {
-          c.bound_sources[bind.slot] = (inst_id, prop_idx)
+          c.bound_sources[slot] = (inst_id, prop_idx)
         }
-        c.bound_durations[bind.slot] = bound_duration_ms(v)
+        c.bound_durations[slot] = bound_duration_ms(v)
       }
+      continue
+    }
+    let source = (inst_id, prop_idx)
+    let kept : DurationEase? = match c.bound_eases[slot] {
+      Some(ease) if ease.source == source => Some(ease)
+      _ => None
+    }
+    let ease = match kept {
+      Some(ease) => ease
+      // Why: a bind that now reads another cell starts over, as on a rebind.
+      None => {
+        let fresh : DurationEase = {
+          source,
+          root: { leaf: None, items: Map([]), },
+          once: Map([]),
+          inputs: [],
+          seq: 0UL,
+          step: 0UL,
+        }
+        c.bound_eases[slot] = Some(fresh)
+        fresh
+      }
+    }
+    let clock = store.ease_clock
+    let first = kept is None || ease.step != clock.step
+    if !first && ease.seq == seq && bind_inputs_current(store, ease.inputs) {
+      continue
+    }
+    let scope : ConverterScope = {
+      once: Some(ease.once),
+      site: slot,
+      budget: MAX_CONVERTER_WORK,
+      path: [],
+      inputs: Some([]),
+      ease: Some({
+        node: ease.root,
+        site: None,
+        clock,
+        // Why: the first read of a step shows the value before its advance,
+        // as a bound keyframe does. A later one must not advance or read a
+        // bound duration again; it shows the stepped value, as a condition does.
+        order: if first {
+          EASE_KEYFRAME
+        } else {
+          EASE_CONDITION
+        },
+        to_source: false,
+      }),
+    }
+    let converted = convert_bind_val(
+      store,
+      context,
+      bind.converter_id,
+      input,
+      bind.flags,
+      is_main=(bind.flags & 1) == 0,
+      scope=Some(scope),
+    )
+    ease.inputs = scope.read_cells()
+    ease.seq = seq
+    if first {
+      ease.step = clock.step
+    }
+    // Only a number can be written to the duration property.
+    if converted is Number(v) {
+      if bind.once {
+        c.bound_sources[slot] = source
+      }
+      c.bound_durations[slot] = bound_duration_ms(v)
     }
   }
 }
@@ -1403,6 +1519,7 @@ fn Cursor::forget_durations(c : Cursor) -> Unit {
   for i, _ in c.bound_durations {
     c.bound_durations[i] = 0.0
     c.bound_sources[i] = (-1, -1)
+    c.bound_eases[i] = None
   }
 }
 
