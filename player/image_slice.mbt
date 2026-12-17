@@ -9,7 +9,7 @@ const MAX_SLICE_PATCHES : Int32 = 2048
 const MAX_SLICE_TILES : Int32 = 10_000
 
 ///|
-/// Why: divide a fixed vertex budget among images before playback so
+/// Why: divide a fixed vertex budget among slice hosts before playback so
 /// animated repeats cannot multiply the frame size without bound.
 const MAX_SLICE_VERTICES : Int32 = 65_535
 
@@ -44,6 +44,7 @@ priv struct SliceSpec {
   modes : Map[UInt32, SliceTile]
   /// Vertices this slice may add to a frame: its share of `MAX_SLICE_VERTICES`.
   budget : Int32
+  nested : Bool
 }
 
 ///|
@@ -78,7 +79,9 @@ fn Frame::slice_spec(f : Frame, slicer : Int32, budget : Int32) -> SliceSpec? {
       modes[uint_field(mode, 672, 0U)] = slice_tile(uint_field(mode, 673, 0U))
     }
   }
-  let spec : SliceSpec = { xs, ys, modes, budget, }
+  let parent = int_field(f.objects[slicer], 5, 0)
+  let nested = f.objects.get(parent) is Some({ kind: 92, .. })
+  let spec : SliceSpec = { xs, ys, modes, budget, nested, }
   if spec.patches() > MAX_SLICE_PATCHES || spec.patches() * 4 > budget {
     None
   } else {
@@ -202,36 +205,55 @@ fn SliceMesh::repeat(
   rect : (Double, Double, Double, Double),
   size : (Double, Double),
   scale : (Double, Double),
+  nested : Bool,
 ) -> Unit {
   let (u0, v0, u1, v1) = uv
   let (x0, y0, x1, y1) = rect
   if x1 <= x0 || y1 <= y0 {
     return
   }
-  let step_x = size.0 * (u1 - u0) / scale.0
-  let step_y = size.1 * (v1 - v0) / scale.1
+  // Why: nested listeners see the single-precision vertices produced by
+  // each tile step. Rounding only at the end can move a press to the next
+  // target when two child shapes share a boundary.
+  fn coord(x : Double) -> Double {
+    if nested {
+      Float::from_double(x).to_double()
+    } else {
+      x
+    }
+  }
+  let step_x = coord(size.0 * (u1 - u0) / scale.0)
+  let step_y = coord(size.1 * (v1 - v0) / scale.1)
   if step_x < 1.0 || step_y < 1.0 || !step_x.is_finite() || !step_y.is_finite() {
     return
   }
   // Why: ignore rounding residue at the end of an exact number of tiles.
   let (slack_x, slack_y) = (step_x * 1.0e-6, step_y * 1.0e-6)
-  let mut row_y = y0
+  let mut row_y = coord(y0)
   let mut remaining = MAX_SLICE_TILES
   while row_y + slack_y < y1 && remaining > 0 && m.tiles_left > 0 {
     remaining -= 1
     let frac_y = ((y1 - row_y) / step_y).min(1.0)
-    let mut tile_x = x0
+    let next_y = coord(row_y + step_y * frac_y)
+    if next_y <= row_y {
+      break
+    }
+    let mut tile_x = coord(x0)
     while tile_x + slack_x < x1 && remaining > 0 && m.tiles_left > 0 {
       remaining -= 1
       let frac_x = ((x1 - tile_x) / step_x).min(1.0)
       m.tiles_left -= 1
+      let next_x = coord(tile_x + step_x * frac_x)
+      if next_x <= tile_x {
+        break
+      }
       m.quad(
         (u0, v0, u0 + (u1 - u0) * frac_x, v0 + (v1 - v0) * frac_y),
-        (tile_x, row_y, tile_x + step_x * frac_x, row_y + step_y * frac_y),
+        (tile_x, row_y, next_x, next_y),
       )
-      tile_x += step_x
+      tile_x = next_x
     }
-    row_y += step_y
+    row_y = next_y
   }
 }
 
@@ -262,7 +284,7 @@ fn slice_mesh(
       let rect = (x0, y0, x1, y1)
       match spec.modes.get(patch).unwrap_or(Stretch) {
         Stretch => out.quad(uv, rect)
-        Repeat => out.repeat(uv, rect, size, scale)
+        Repeat => out.repeat(uv, rect, size, scale, spec.nested)
         Hidden => ()
       }
     }

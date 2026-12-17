@@ -2004,6 +2004,7 @@ fn display_nested_host(
   out : Array[Draw],
   bones_out : Array[Bone],
   layouts_out : Array[LayoutBox],
+  media : Media,
 ) -> Unit {
   guard nested_by_id.get(id) is Some(idx) else { return }
   let inst = nested[idx]
@@ -2020,29 +2021,100 @@ fn display_nested_host(
   let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
     f, id, inst, nested_world, layout,
   )
-  display_artboard(
-    inst.frame,
-    inst.nested,
-    inst.nested_by_id,
-    child_transform,
-    combined_alpha,
-    child_masks,
-    false,
-    child_origin,
-    out,
-    bones_out,
-    media=inst.board.media,
-    order=inst.board.order,
-    size_override?=child_size,
-    scroll=inst.scrolls,
-    scroll_bars=inst.scroll_bars,
-    text_inputs=inst.text_inputs,
-    lists=inst.lists,
-    lists_by_id=inst.lists_by_id,
-    vm_store?,
-    layouts_out~,
-    layout_anim=inst.active_layout_anim(),
+  fn emit(
+    transform : Matrix,
+    opacity : Double,
+    masks : Array[ClipPath],
+    draws : Array[Draw],
+    bones : Array[Bone],
+    boxes : Array[LayoutBox],
+  ) -> Unit {
+    display_artboard(
+      inst.frame,
+      inst.nested,
+      inst.nested_by_id,
+      transform,
+      opacity,
+      masks,
+      false,
+      child_origin,
+      draws,
+      bones,
+      media=inst.board.media,
+      order=inst.board.order,
+      size_override?=child_size,
+      scroll=inst.scrolls,
+      scroll_bars=inst.scroll_bars,
+      text_inputs=inst.text_inputs,
+      lists=inst.lists,
+      lists_by_id=inst.lists_by_id,
+      vm_store?,
+      layouts_out=boxes,
+      layout_anim=inst.active_layout_anim(),
+    )
+  }
+  guard media.meshes.get(id) is Some(plan) else {
+    emit(
+      child_transform, combined_alpha, child_masks, out, bones_out, layouts_out,
+    )
+    return
+  }
+  guard f.hosted_mesh(
+      id, inst, plan, media, content_transform, overrides, child_size, child_origin,
+    )
+    is Some(placement) &&
+    !placement.mesh.triangles.is_empty() else {
+    return
+  }
+  let (w, h) = placement.size
+  let (ox, oy) = placement.origin
+  let offset = pt(ox * w, oy * h)
+  let draws : Array[Draw] = []
+  let bones : Array[Bone] = []
+  let boxes : Array[LayoutBox] = []
+  emit(
+    { ..identity(), x: offset.x, y: offset.y, },
+    1.0,
+    [],
+    draws,
+    bones,
+    boxes,
   )
+  // Why: repeated tiles have no unique projected joint or layout position.
+  // Keep debug overlays in the same root space as the undeformed board.
+  let to_parent = child_transform.concat({
+    ..identity(),
+    x: -offset.x,
+    y: -offset.y,
+  })
+  for bone in bones {
+    let at = to_parent.apply(pt(bone.x, bone.y))
+    let tip = to_parent.apply(pt(bone.tip_x, bone.tip_y))
+    bones_out.push({ x: at.x, y: at.y, tip_x: tip.x, tip_y: tip.y, })
+  }
+  for box in boxes {
+    let at = to_parent.apply(pt(box.x, box.y))
+    layouts_out.push({ ..box, x: at.x, y: at.y, })
+  }
+  if !draws.is_empty() {
+    out.push({
+      masks: child_masks,
+      id: -1,
+      transform: placement.transform,
+      opacity: combined_alpha,
+      paths: [],
+      paints: [],
+      text: None,
+      image: None,
+      surface: Some({
+        width: w,
+        height: h,
+        mesh: placement.mesh,
+        blend: f.num(id, 23, 3).to_int(),
+        draws,
+      }),
+    })
+  }
 }
 
 ///|
@@ -2330,7 +2402,7 @@ fn display_artboard(
       92 | 451 | 452 => {
         display_nested_host(
           f, id, nested, nested_by_id, content_transform, board_alpha, masks, overrides,
-          layout, vm_store, out, bones_out, layouts_out,
+          layout, vm_store, out, bones_out, layouts_out, media,
         )
         None
       }

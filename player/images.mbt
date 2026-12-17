@@ -17,8 +17,7 @@ priv struct MeshSpec {
 }
 
 ///|
-/// How an Image samples its texture in place of its rectangle. One Image hosts
-/// one plan, the last written below it.
+/// The last supported mesh attached to an image or a nested artboard.
 priv enum MeshPlan {
   /// A Mesh (109) with explicit vertices, which a Skin may deform.
   Vertices(MeshSpec)
@@ -30,7 +29,7 @@ priv enum MeshPlan {
 /// File assets and mesh plans shared by every instance of an artboard.
 priv struct Media {
   assets : Array[FileAsset]
-  /// Usable plans keyed by their host Image.
+  /// Usable plans keyed by their host component.
   meshes : Map[Int32, MeshPlan]
 }
 
@@ -44,7 +43,7 @@ fn empty_media() -> Media {
 /// position and texture-coordinate arrays.
 #derive(ToJson)
 pub struct MeshDraw {
-  /// Deformed positions in the Image's space, or in artboard space when skinned.
+  /// Deformed positions in the host's space, or in artboard space when skinned.
   positions : Array[Array[Double]]
   /// Normalized texture coordinates, one per position.
   uvs : Array[Array[Double]]
@@ -123,11 +122,17 @@ fn image_asset_size(asset : FileAsset) -> (Double, Double)? {
 }
 
 ///|
+/// The component an NSlicer deforms: a node-mode NestedArtboard, or an Image
+/// whose asset has a size to slice.
 fn slicer_host(f : Frame, assets : Array[FileAsset], slicer : Int32) -> Int32? {
   let host = int_field(f.objects[slicer], 5, 0)
-  guard f.objects.get(host) is Some(image) &&
-    image.kind == 100 &&
-    assets.get(int_field(image, 206, -1)) is Some(asset) &&
+  guard f.objects.get(host) is Some(obj) else { return None }
+  // Why: Leaf (451) and Layout (452) nested artboards cannot host a mesh.
+  if obj.kind == 92 {
+    return Some(host)
+  }
+  guard obj.kind == 100 &&
+    assets.get(int_field(obj, 206, -1)) is Some(asset) &&
     asset.info.image &&
     image_asset_size(asset) is Some(_) else {
     return None
@@ -147,9 +152,9 @@ fn slice_hosts(f : Frame, assets : Array[FileAsset]) -> Set[Int32] {
 }
 
 ///|
-/// rive-runtime discards a Mesh with no Image host or with an index outside
-/// its vertex list; the Image then draws as a plain rectangle. Keep only the
-/// usable ones. Sampling outside the texture needs tiling, which is missing.
+/// rive-runtime discards a Mesh with no Image or node-mode NestedArtboard
+/// host, or with an index outside its vertex list; the host then draws as it
+/// would without one. Keep only the usable ones.
 fn mesh_plans(
   f : Frame,
   assets : Array[FileAsset],
@@ -181,7 +186,7 @@ fn mesh_plans(
     let mut plan : MeshSpec? = None
     if host > 0 &&
       host < f.objects.length() &&
-      f.objects[host].kind == 100 &&
+      f.objects[host].kind is (100 | 92) &&
       mesh.props.get(223) is Some(@rive.Blob(data)) {
       let vertices : Array[Int32] = []
       let weights : Array[Int32] = []
@@ -213,26 +218,35 @@ fn mesh_plans(
     }
     if plan is Some(spec) {
       plans[host] = Vertices(spec)
-      let image = f.objects[host]
-      let asset = assets.get(int_field(image, 206, -1))
-      let wrap = fn(own, key) {
-        sampler(
-          int_field(image, own, 0),
-          match asset {
-            Some(a) => key(a)
-            None => 0
-          },
-        )
-      }
-      if (wrap(1077, a => a.wrap_x) != 0 || wrap(1078, a => a.wrap_y) != 0) &&
-        spec.vertices
+      // Why: Canvas clips samples beyond the texture instead of extending
+      // an artboard's edge or repeating an image.
+      let outside_uv = spec.vertices
         .iter()
-        .any(v => {
-          let u = f.num(v, 215, 0)
-          let w = f.num(v, 216, 0)
-          u < 0.0 || u > 1.0 || w < 0.0 || w > 1.0
-        }) {
-        warnings.insert("ImageWrap")
+        .any(vertex => {
+          let u = f.num(vertex, 215, 0)
+          let v = f.num(vertex, 216, 0)
+          u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0
+        })
+      if !outside_uv {
+        continue
+      }
+      if f.objects[host].kind == 92 {
+        warnings.insert("MeshUV")
+      } else {
+        let image = f.objects[host]
+        let asset = assets.get(int_field(image, 206, -1))
+        let wrap = fn(own, key) {
+          sampler(
+            int_field(image, own, 0),
+            match asset {
+              Some(a) => key(a)
+              None => 0
+            },
+          )
+        }
+        if wrap(1077, a => a.wrap_x) != 0 || wrap(1078, a => a.wrap_y) != 0 {
+          warnings.insert("ImageWrap")
+        }
       }
     } else {
       warnings.insert("Mesh")
@@ -356,7 +370,29 @@ fn Frame::slice_draw(
     Some(solved) => solved
     None => f.authored_image_scale(id)
   }
-  let scale = (scale_x.abs(), scale_y.abs())
+  f.sliced_mesh(
+    spec,
+    size,
+    (f.num(id, 380, 0.5), f.num(id, 381, 0.5)),
+    local_world,
+    content_transform,
+    (scale_x.abs(), scale_y.abs()),
+  )
+}
+
+///|
+/// The patches of `spec` over a source of `size` whose local origin sits
+/// `origin` of that size in from its corner: an Image's texture, or the
+/// artboard a nested host draws. Mesh space starts at that corner.
+fn Frame::sliced_mesh(
+  f : Frame,
+  spec : SliceSpec,
+  size : (Double, Double),
+  origin : (Double, Double),
+  local_world : Matrix,
+  content_transform : Matrix,
+  scale : (Double, Double),
+) -> (MeshDraw, Matrix)? {
   match
     (
       f.slice_stops(spec.xs, size.0, scale.0),
@@ -365,11 +401,7 @@ fn Frame::slice_draw(
     (Some(x_stops), Some(y_stops)) => {
       let to_content = content_transform
         .concat(local_world)
-        .concat({
-          ..identity(),
-          x: -size.0 * f.num(id, 380, 0.5),
-          y: -size.1 * f.num(id, 381, 0.5),
-        })
+        .concat({ ..identity(), x: -size.0 * origin.0, y: -size.1 * origin.1, })
       Some((slice_mesh(spec, x_stops, y_stops, size, scale), to_content))
     }
     _ => None
@@ -443,5 +475,6 @@ fn Frame::image_draw(
       wrap_y: sampler(int_field(image, 1078, 0), asset.wrap_y),
       mesh,
     }),
+    surface: None,
   })
 }

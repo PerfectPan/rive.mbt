@@ -5,6 +5,7 @@ import { verify as graph, verifyUnassigned } from "./upstream/graph.mjs";
 import { verify as events } from "./upstream/events.mjs";
 import { verifyAlignment } from "./upstream/alignment.mjs";
 import * as drag from "./upstream/drag.mjs";
+import * as nestedMesh from "./upstream/nested-mesh.mjs";
 import * as joystick from "./upstream/joystick.mjs";
 import * as remap from "./upstream/remap.mjs";
 import * as globals from "./upstream/global-bindings.mjs";
@@ -156,6 +157,11 @@ test("official fixtures: dragging moves a host and cancels the nested click", ()
 test("official fixtures: click and drag listener order", () => drag.verifyOrder(load));
 test("official fixtures: drag button filtering and nested release", () => drag.verifyButtons(load));
 test("official fixtures: host drag listeners beside nested controls", () => drag.verifyHosts(load));
+test("official fixtures: nested mesh pixels follow visible patches and the host background", () => nestedMesh.verifyDrawing(load));
+test("official fixtures: presses follow a nested artboard's mesh and miss what it hides", () => nestedMesh.verifyPresses(load));
+test("official fixtures: drags follow a nested mesh past its edge, through holes and repeated tiles", () => nestedMesh.verifyDrags(load));
+test("official fixtures: the wheel maps through the repeated N-slice tile under the pointer", () => nestedMesh.verifyWheel(load));
+test("official fixtures: a capture listener off a nested mesh sees the pointer leave", () => nestedMesh.verifyCapture(load));
 
 test("official fixtures: list row layout, moves and instance reuse", () => rows.verifyRows(load));
 test("official fixtures: overlapping rows and replacement during a click", () => rows.verifyRowHits(load));

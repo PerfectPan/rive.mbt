@@ -36,6 +36,27 @@ test "a bound Solo keeps its selected page inside the parent layout" {
 }
 
 ///|
+test "an external renderer can read a nested surface and address its child" {
+  let movie = @player.load(@hex.decode(nested_mesh))
+  let player = movie.play(machine=0)
+  player.advance(0.0)
+  let surfaces = player.picture().draws.filter_map(draw => draw.surface)
+  guard surfaces.filter(s => s.mesh.triangles.length() == 6) is [card] else {
+    fail("missing skewed card")
+  }
+  assert_eq((card.width, card.height), (100.0, 100.0))
+  assert_eq(card.mesh.positions[2], [200.0, 100.0])
+  assert_eq(card.mesh.uvs[2], [1.0, 1.0])
+  assert_eq(card.draws.length(), 3)
+  assert_true(card.draws.all(draw => draw.id == -1))
+  ignore(player.pointer_down(130.0, 100.0))
+  ignore(player.pointer_up(130.0, 100.0))
+  player.advance(0.0)
+  assert_eq(player.nested_input("Card", "Left"), Some(1.0))
+  assert_eq(player.nested_input("Card", "Right"), Some(0.0))
+}
+
+///|
 test "grid placement follows the signed column and span of each player" {
   let movie = @player.load(@hex.decode(grid_placement))
   let first = movie.play()

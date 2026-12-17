@@ -564,6 +564,7 @@ fn Frame::text_draw_with(
     masks,
     image: None,
     text: Some(text_draw),
+    surface: None,
   })
 }
 

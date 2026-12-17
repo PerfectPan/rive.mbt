@@ -935,6 +935,7 @@ fn point_in_contours(
   p : Point,
   contours : Array[Contour],
   evenodd : Bool,
+  primary~ : Bool = false,
 ) -> Bool {
   let mut crossings = 0
   let mut winding = 0
@@ -959,7 +960,19 @@ fn point_in_contours(
       let a = pts[i]
       let b = pts[(i + 1) % n]
       if point_segment_dist_sq(p, a, b) <= 1.0e-9 {
-        return true
+        if !primary {
+          return true
+        }
+        // Why: edge tolerance cannot extend a primary shape outside its
+        // bounds. The native renderer checks the bounds before the path.
+        let box = LocalAabb::new()
+        for path in contours {
+          expand_contour_precise_bounds(path, box)
+        }
+        return p.x >= box.min_x &&
+          p.x <= box.max_x &&
+          p.y >= box.min_y &&
+          p.y <= box.max_y
       }
       if evenodd {
         if (a.y > p.y) != (b.y > p.y) {
@@ -1129,7 +1142,12 @@ fn Frame::hit_shape(
           if point_in_stroke_contours(local_p, target_paths, paint.width) {
             return true
           }
-        } else if point_in_contours(local_p, target_paths, paint.evenodd) {
+        } else if point_in_contours(
+            local_p,
+            target_paths,
+            paint.evenodd,
+            primary=true,
+          ) {
           return true
         }
       }
@@ -1137,7 +1155,7 @@ fn Frame::hit_shape(
   }
   // Invisible / paintless hitbox shapes still test their outline geometry.
   if !has_paint {
-    return point_in_contours(local_p, paths, false)
+    return point_in_contours(local_p, paths, false, primary=true)
   }
   false
 }
@@ -1576,6 +1594,8 @@ fn dispatch_pointer_artboard(
   layout_anim~ : LayoutAnimState? = None,
   /// False inside the dragStart/dragEnd passes, which raise no further pass.
   synthetic~ : Bool = true,
+  /// A mesh miss ends hover and blocks new contacts, but keeps an existing drag alive.
+  missing~ : Bool = false,
   /// Global text styles of this artboard instance, whose machines may listen
   /// to the runs drawn with them.
   text_styles~ : TextStyles? = None,
@@ -1661,6 +1681,7 @@ fn dispatch_pointer_artboard(
     scroll_clock,
     lists~,
     lists_by_id~,
+    missing~,
   )
   let capture_targets = if action_kind == 2 {
     capture_press_targets(machine)
@@ -1679,7 +1700,10 @@ fn dispatch_pointer_artboard(
   // Capture-phase pointer down runs ancestor-first on this board (outermost
   // scope before inner targets, respecting top-most opaque occlusion) before
   // descending into nested artboards or list rows.
+  // Why: a capture listener off a nested mesh only sees the pointer leave,
+  // as under an opaque hit drawn above it.
   if action_kind == 2 &&
+    !missing &&
     !capture_targets.is_empty() &&
     !contents_collapsed &&
     machine is Some(m) {
@@ -1821,7 +1845,7 @@ fn dispatch_pointer_artboard(
           board, frame, id, content_transform, masks, overrides, layout, collapsed,
           world_pt,
         )
-      if hit {
+      if hit && !missing {
         any_hit = true
         if (frame.int_prop(id, 129, 0) & 8) != 0 {
           any_opaque = true
@@ -1829,6 +1853,7 @@ fn dispatch_pointer_artboard(
       }
       record_hit(id, hit)
       if hit &&
+        !missing &&
         action_kind != 1 &&
         kind == 134 &&
         text_styles is Some(ts) &&
@@ -1840,7 +1865,7 @@ fn dispatch_pointer_artboard(
     } else if kind == 569 {
       let mut ti_hit = false
       if !contents_collapsed {
-        if action_kind == 2 && button == 0 {
+        if action_kind == 2 && button == 0 && !missing {
           if frame.hit_text_input(
               id, content_transform, effective_masks, overrides, layout, world_pt,
             )
@@ -1909,6 +1934,28 @@ fn dispatch_pointer_artboard(
       let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
         frame, id, inst, nested_world, layout,
       )
+      // Why: a mesh moves what the artboard draws, not what clips it. The
+      // host's clips are tested where the pointer is, before going in; the
+      // artboard's own stay around its undeformed content.
+      let (pointer, miss, nested_masks) = match
+        frame.nested_pointer(
+          id,
+          inst,
+          board.media,
+          content_transform,
+          overrides,
+          child_size,
+          child_origin,
+          world_pt,
+        ) {
+        Direct => (world_pt, false, child_masks)
+        ThroughMesh(position~, inside~, ..) => {
+          let outside = !inside || !point_in_masks(world_pt, child_masks)
+          (child_transform.apply(position), outside, [])
+        }
+        // The undeformed position keeps a drag moving.
+        Undrawn => (world_pt, true, [])
+      }
       let child_path = join_source_path(source_path, nested_path_label(inst))
       let mut child_sm : Machine? = None
       let mut child_vals : Array[Double] = []
@@ -1931,11 +1978,11 @@ fn dispatch_pointer_artboard(
         inst.nested,
         inst.nested_by_id,
         child_transform,
-        child_masks,
+        nested_masks,
         false,
         child_origin,
         child_path,
-        world_pt,
+        pointer,
         // Why: children must still receive an exit to clear their hover.
         if contents_collapsed && action_kind != 1 {
           1
@@ -1960,6 +2007,7 @@ fn dispatch_pointer_artboard(
         lists_by_id=inst.lists_by_id,
         layout_anim=inst.active_layout_anim(),
         text_styles=Some(inst.text_styles),
+        missing=missing || miss,
       )
       queue.focus.active_scope = prev_scope
       if c_hit {
@@ -2081,6 +2129,7 @@ fn dispatch_pointer_artboard(
           parent_is_ltr=row_ltr,
           layout_anim=inst.active_layout_anim(),
           text_styles=Some(inst.text_styles),
+          missing~,
         )
         queue.focus.active_scope = prev_scope
         if running_can_hit && c_hit {
@@ -2123,8 +2172,10 @@ fn dispatch_pointer_artboard(
       bg_p.x <= w &&
       bg_p.y >= 0.0 &&
       bg_p.y <= h {
-      any_hit = true
       inside = true
+      if !missing {
+        any_hit = true
+      }
     }
   }
 
@@ -2201,6 +2252,7 @@ fn dispatch_pointer_artboard(
           [],
           bubble_out,
           fn(_, _) { () },
+          missing~,
         ) {
         any_fired = true
       }
@@ -2237,6 +2289,7 @@ fn dispatch_pointer_artboard(
           layout_anim~,
           synthetic=false,
           text_styles~,
+          missing~,
         )
         any_hit = any_hit || pass_hit
         any_fired = any_fired || pass_fired
@@ -2247,7 +2300,7 @@ fn dispatch_pointer_artboard(
     // and up, and another button's release never ends a held press.
     let pressed : Set[Int32]? = match action_kind {
       2 => {
-        if !pointer_state.disabled {
+        if !pointer_state.disabled && !missing {
           let held = match pointer_state.pressed.get(button) {
             Some(existing) => existing
             None => Set([])
@@ -2296,6 +2349,7 @@ fn dispatch_pointer_artboard(
         local_pending,
         bubble_out,
         expand_pass,
+        missing~,
       ) {
       any_fired = true
     }

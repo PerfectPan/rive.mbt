@@ -281,6 +281,7 @@ fn Frame::text_input_draws(
             masks,
             image: None,
             text: None,
+            surface: None,
           })
         }
       }
@@ -355,6 +356,7 @@ fn Frame::text_input_draws(
           masks,
           image: None,
           text: Some(text_draw),
+          surface: None,
         })
       }
     }
@@ -387,6 +389,7 @@ fn Frame::text_input_draws(
           masks,
           image: None,
           text: None,
+          surface: None,
         })
       }
     }

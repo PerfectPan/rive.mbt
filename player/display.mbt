@@ -50,6 +50,22 @@ pub struct Draw {
   paints : Array[Paint]
   text : TextDraw?
   image : ImageDraw?
+  /// A local display list sampled through a nested artboard's mesh.
+  surface : ArtboardSurface?
+}
+
+///|
+/// Render the child draws in a transparent rectangle with its top left at
+/// (0, 0). The mesh samples that rectangle with normalized UVs. Apply the
+/// outer draw's masks, transform and opacity when compositing the result.
+#derive(ToJson)
+pub struct ArtboardSurface {
+  width : Double
+  height : Double
+  mesh : MeshDraw
+  /// The nested artboard's blend mode, in `ImageDraw` numbering.
+  blend : Int32
+  draws : Array[Draw]
 }
 
 ///|
@@ -508,5 +524,6 @@ fn Frame::draw_with(
     masks,
     text: None,
     image: None,
+    surface: None,
   })
 }

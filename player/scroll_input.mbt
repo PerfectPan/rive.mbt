@@ -559,6 +559,61 @@ fn dispatch_scroll_artboard(
     }
   }
 
+  fn scroll_child(inst : NestedInstance, latched : Bool) -> Bool {
+    let id = inst.spec.id
+    let masks = frame.layout_masks(
+      id, content_transform, effective_masks, overrides, layout,
+    )
+    let child_masks = frame.ancestor_masks(
+      id, content_transform, masks, overrides,
+    )
+    // Why: a latched wheel gesture keeps its destination beyond the mesh
+    // and parent clip. Only a new gesture needs a visible patch.
+    if !latched && !point_in_masks(world_pt, child_masks) {
+      return false
+    }
+    let (world, _) = frame.world_with(id, content_transform, overrides)
+    let (transform, origin, size) = resolve_nested_host_transform(
+      frame, id, inst, world, layout,
+    )
+    let (pointer, delta, inner_masks) = match
+      frame.nested_pointer(
+        id,
+        inst,
+        board.media,
+        content_transform,
+        overrides,
+        size,
+        origin,
+        world_pt,
+        delta=world_delta,
+      ) {
+      Direct => (world_pt, world_delta, child_masks)
+      ThroughMesh(position~, delta~, inside~) if inside || latched =>
+        (transform.apply(position), transform.apply_dir(delta), [])
+      ThroughMesh(..) | Undrawn => return false
+    }
+    dispatch_scroll_artboard(
+      inst.board,
+      inst.frame,
+      inst.scrolls,
+      inst.scroll_bars,
+      inst.nested,
+      inst.nested_by_id,
+      transform,
+      inner_masks,
+      false,
+      origin,
+      pointer,
+      delta,
+      now,
+      size_override?=size,
+      lists=inst.lists,
+      lists_by_id=inst.lists_by_id,
+      layout_anim=inst.active_layout_anim(),
+    )
+  }
+
   // 2. If a nested artboard or list row holds an active latched gesture, route directly.
   for inst in nested {
     let id = inst.spec.id
@@ -571,38 +626,9 @@ fn dispatch_scroll_artboard(
         inst.scrolls,
         inst.nested,
         lists=inst.lists,
-      ) {
-      let masks = frame.layout_masks(
-        id, content_transform, effective_masks, overrides, layout,
-      )
-      let (nested_world, _) = frame.world_with(id, content_transform, overrides)
-      let child_masks = frame.ancestor_masks(
-        id, content_transform, masks, overrides,
-      )
-      let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
-        frame, id, inst, nested_world, layout,
-      )
-      if dispatch_scroll_artboard(
-          inst.board,
-          inst.frame,
-          inst.scrolls,
-          inst.scroll_bars,
-          inst.nested,
-          inst.nested_by_id,
-          child_transform,
-          child_masks,
-          false,
-          child_origin,
-          world_pt,
-          world_delta,
-          now,
-          size_override?=child_size,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
-          layout_anim=inst.active_layout_anim(),
-        ) {
-        return true
-      }
+      ) &&
+      scroll_child(inst, true) {
+      return true
     }
   }
   for list_state in lists {
@@ -670,41 +696,8 @@ fn dispatch_scroll_artboard(
       continue
     }
     let kind = frame.objects[id].kind
-    if kind == 92 || kind == 451 || kind == 452 {
-      guard nested_by_id.get(id) is Some(idx) else { continue }
-      let inst = nested[idx]
-      let masks = frame.layout_masks(
-        id, content_transform, effective_masks, overrides, layout,
-      )
-      let child_masks = frame.ancestor_masks(
-        id, content_transform, masks, overrides,
-      )
-      if !point_in_masks(world_pt, child_masks) {
-        continue
-      }
-      let (nested_world, _) = frame.world_with(id, content_transform, overrides)
-      let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
-        frame, id, inst, nested_world, layout,
-      )
-      if dispatch_scroll_artboard(
-          inst.board,
-          inst.frame,
-          inst.scrolls,
-          inst.scroll_bars,
-          inst.nested,
-          inst.nested_by_id,
-          child_transform,
-          child_masks,
-          false,
-          child_origin,
-          world_pt,
-          world_delta,
-          now,
-          size_override?=child_size,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
-          layout_anim=inst.active_layout_anim(),
-        ) {
+    if is_nested_host_kind(kind) {
+      if nested_by_id.get(id) is Some(idx) && scroll_child(nested[idx], false) {
         return true
       }
     } else if kind == 559 {
@@ -1097,6 +1090,7 @@ fn handle_scroll_bar_pointer(
   button : Int32,
   now : Double,
   lists~ : Array[ComponentListState] = [],
+  missing~ : Bool = false,
 ) -> (Bool, Bool, Bool) {
   if bars.is_empty() {
     return (false, false, false)
@@ -1109,6 +1103,9 @@ fn handle_scroll_bar_pointer(
       if button == 0 {
         for bar in bars {
           bar.dragging_thumb = false
+          if missing {
+            continue
+          }
           guard scrolls.get(bar.spec.scroll_index) is Some(target) else {
             continue
           }
@@ -1328,6 +1325,7 @@ fn handle_scroll_pointer(
   now : Double,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
+  missing~ : Bool = false,
 ) -> (Bool, Bool) {
   let (bar_handled, bar_changed, bar_suppressed) = handle_scroll_bar_pointer(
     frame,
@@ -1348,6 +1346,7 @@ fn handle_scroll_pointer(
     button,
     now,
     lists~,
+    missing~,
   )
   if bar_handled {
     return (bar_changed, bar_suppressed)
@@ -1364,7 +1363,8 @@ fn handle_scroll_pointer(
         for s in scrolls {
           s.dragging = false
           s.drag_started = false
-          if !s.is_active_in_frame(frame, layout, collapsed) ||
+          if missing ||
+            !s.is_active_in_frame(frame, layout, collapsed) ||
             !s.interactive(frame) {
             continue
           }

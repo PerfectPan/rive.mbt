@@ -6,6 +6,7 @@ const MAX_IMAGE_DIM = 8192;
 const MAX_IMAGE_PIXELS = 16_777_216;
 const MAX_CACHE_PIXELS = 64_000_000;
 const MAX_SCRATCH_DIM = 2048;
+const MAX_SURFACE_DEPTH = 16;
 
 const pictureStores = new WeakMap();
 
@@ -522,15 +523,43 @@ function getBitmap(store, id) {
   return store[id] ?? null;
 }
 
-function createScratchCanvas(w, h) {
-  if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(w, h);
-  if (typeof document !== "undefined" && typeof document.createElement === "function") {
-    const c = document.createElement("canvas");
-    c.width = w;
-    c.height = h;
-    return c;
+function createScratchCanvas(ctx, width, height) {
+  try {
+    if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(width, height);
+    if (typeof document !== "undefined" && document.createElement) {
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      return canvas;
+    }
+    // Why: a server-side Canvas can create a compatible target without a DOM.
+    return new ctx.canvas.constructor(width, height);
+  } catch {
+    return null;
   }
-  return null;
+}
+
+// Why: siblings can share a canvas, but a nested draw must leave its
+// parent's partially rendered pixels intact. Bound the stack like the player.
+export function drawArtboardSurface(ctx, shape, blendModes, layers, depth, render) {
+  const { width, height, mesh, draws } = shape.surface;
+  if (depth >= MAX_SURFACE_DEPTH || !draws.length || !mesh.triangles.length ||
+      !(width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height))) return;
+  const scale = Math.min(1, MAX_SCRATCH_DIM / Math.max(width, height));
+  const w = Math.min(MAX_SCRATCH_DIM, Math.max(1, Math.ceil(width * scale)));
+  const h = Math.min(MAX_SCRATCH_DIM, Math.max(1, Math.ceil(height * scale)));
+  const target = layers[depth] ??= createScratchCanvas(ctx, w, h);
+  if (!target) return;
+  if (target.width !== w) target.width = w;
+  if (target.height !== h) target.height = h;
+  const child = target.getContext?.("2d");
+  if (!child) return;
+  child.save();
+  child.clearRect(0, 0, w, h);
+  child.setTransform(w / width, 0, 0, h / height, 0, 0);
+  render(child, draws, depth + 1);
+  child.restore();
+  drawBitmap(ctx, target, shape.surface, shape.opacity, blendModes);
 }
 
 // Why: coincident slice stops can give a visible patch a single texture
@@ -562,6 +591,37 @@ function drawMeshRect(ctx, bitmap, width, height, mesh, i) {
   const [sx, sw] = sampleSpan(u, endU, width, ctx.imageSmoothingEnabled);
   const [sy, sh] = sampleSpan(v, endV, height, ctx.imageSmoothingEnabled);
   ctx.drawImage(bitmap, sx, sy, sw, sh, x, y, right - x, bottom - y);
+  return true;
+}
+
+// Why: two clips along a shared diagonal can leave a translucent seam.
+// Draw a full texture mapped to a parallelogram in a single operation.
+function drawAffineQuad(ctx, bitmap, width, height, { positions, uvs, triangles }) {
+  if (triangles.length !== 6 || uvs?.length !== 4 || positions?.length !== 4) return false;
+  const corners = [];
+  const faces = [0, 0];
+  for (let i = 0; i < 6; ++i) {
+    const index = triangles[i];
+    const uv = uvs[index], p = positions[index];
+    if (!uv || !p || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) return false;
+    const [u, v] = uv;
+    if ((u !== 0 && u !== 1) || (v !== 0 && v !== 1)) return false;
+    const corner = u + 2 * v;
+    corners[corner] = p;
+    faces[i < 3 ? 0 : 1] |= 1 << corner;
+  }
+  // The faces cover all four corners and share one of the two diagonals.
+  const shared = faces[0] & faces[1];
+  if ((faces[0] | faces[1]) !== 0b1111 || (shared !== 0b1001 && shared !== 0b0110)) return false;
+  const [[x, y], [x1, y1], [x2, y2], [x3, y3]] = corners;
+  if (x + x3 !== x1 + x2 || y + y3 !== y1 + y2) return false;
+  const a = x1 - x, b = y1 - y, c = x2 - x, d = y2 - y;
+  const area = a * d - b * c;
+  if (!Number.isFinite(area) || Math.abs(area) < 1e-6) return false;
+  ctx.save();
+  ctx.transform(a / width, b / width, c / height, d / height, x, y);
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  ctx.restore();
   return true;
 }
 
@@ -651,14 +711,17 @@ export function drawImageNode(ctx, shape, store, blendModes) {
   const info = shape.image;
   if (!info) return;
   const bitmap = getBitmap(store, info.asset);
-  if (!bitmap) return;
+  if (bitmap) drawBitmap(ctx, bitmap, info, shape.opacity, blendModes);
+}
+
+function drawBitmap(ctx, bitmap, info, opacity, blendModes) {
   const { w: imgW, h: imgH } = sourceSize(bitmap);
   if (imgW <= 0 || imgH <= 0) return;
 
   const prevSmoothing = ctx.imageSmoothingEnabled;
   ctx.imageSmoothingEnabled = info.filter !== 1;
   ctx.globalCompositeOperation = blendModes[info.blend] ?? "source-over";
-  ctx.globalAlpha = shape.opacity;
+  ctx.globalAlpha = opacity;
 
   try {
     if (!info.mesh) {
@@ -668,17 +731,17 @@ export function drawImageNode(ctx, shape, store, blendModes) {
     }
 
     const mesh = info.mesh;
-    if (!mesh.triangles?.length) return;
+    if (!mesh.triangles?.length || drawAffineQuad(ctx, bitmap, imgW, imgH, mesh)) return;
 
     // For translucent or special-blend multi-triangle meshes, composite via an
     // offscreen canvas at full alpha so anti-aliased seams never double-blend.
-    const needsLayer = (shape.opacity < 1 || info.blend !== 3) && mesh.triangles.length > 3;
+    const needsLayer = (opacity < 1 || info.blend !== 3) && mesh.triangles.length > 3;
     if (needsLayer && ctx.canvas) {
       const cw = Math.min(ctx.canvas.width, MAX_SCRATCH_DIM);
       const ch = Math.min(ctx.canvas.height, MAX_SCRATCH_DIM);
-      const scratch = cw > 0 && ch > 0 ? createScratchCanvas(cw, ch) : null;
-      if (scratch) {
-        const sctx = scratch.getContext("2d");
+      const scratch = cw > 0 && ch > 0 ? createScratchCanvas(ctx, cw, ch) : null;
+      const sctx = scratch?.getContext?.("2d");
+      if (sctx) {
         const m = ctx.getTransform();
         const sx = cw / ctx.canvas.width;
         const sy = ch / ctx.canvas.height;

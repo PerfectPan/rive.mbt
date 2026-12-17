@@ -1,5 +1,5 @@
 import { drawText } from "./text.mjs";
-import { drawImageNode, hitImageNode, resolveStore } from "./images.mjs";
+import { drawArtboardSurface, drawImageNode, hitImageNode, resolveStore } from "./images.mjs";
 
 function fitBoard(ctx, board) {
   const { width, height } = ctx.canvas;
@@ -28,36 +28,42 @@ export function drawFrame(ctx, board, picture, fonts) {
     ctx.restore();
     return;
   }
-  for (const shape of picture.draws) {
-    const { a, b, c, d, x, y } = shape.transform;
-    ctx.save();
-    for (const mask of shape.masks) {
-      trace(ctx, mask.paths);
-      ctx.clip(mask.evenodd ? "evenodd" : "nonzero");
-    }
-    ctx.transform(a, b, c, d, x, y);
-    if (shape.text) {
-      drawText(ctx, shape, textHelpers, fontMap);
-    } else if (shape.image) {
-      drawImageNode(ctx, shape, store, blendModes);
-    } else {
-      for (const p of shape.paints) {
-        trace(ctx, p.paths ?? shape.paths);
-        ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
-        ctx.globalAlpha = shape.opacity * p.opacity;
-        const style = brush(ctx, p);
-        if (p.width > 0) {
-          ctx.strokeStyle = style;
-          strokeOptions(ctx, p);
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = style;
-          ctx.fill(p.evenodd ? "evenodd" : "nonzero");
+  const layers = [];
+  function render(ctx, draws, depth) {
+    for (const shape of draws) {
+      const { a, b, c, d, x, y } = shape.transform;
+      ctx.save();
+      for (const mask of shape.masks) {
+        trace(ctx, mask.paths);
+        ctx.clip(mask.evenodd ? "evenodd" : "nonzero");
+      }
+      ctx.transform(a, b, c, d, x, y);
+      if (shape.surface) {
+        drawArtboardSurface(ctx, shape, blendModes, layers, depth, render);
+      } else if (shape.text) {
+        drawText(ctx, shape, textHelpers, fontMap);
+      } else if (shape.image) {
+        drawImageNode(ctx, shape, store, blendModes);
+      } else {
+        for (const p of shape.paints) {
+          trace(ctx, p.paths ?? shape.paths);
+          ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
+          ctx.globalAlpha = shape.opacity * p.opacity;
+          const style = brush(ctx, p);
+          if (p.width > 0) {
+            ctx.strokeStyle = style;
+            strokeOptions(ctx, p);
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = style;
+            ctx.fill(p.evenodd ? "evenodd" : "nonzero");
+          }
         }
       }
+      ctx.restore();
     }
-    ctx.restore();
   }
+  render(ctx, picture.draws, 0);
   ctx.restore();
 }
 

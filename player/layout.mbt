@@ -3145,6 +3145,7 @@ fn Frame::layout_draw_with(
     masks,
     text: None,
     image: None,
+    surface: None,
   })
 }
 

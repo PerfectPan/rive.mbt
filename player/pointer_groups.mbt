@@ -514,6 +514,7 @@ fn dispatch_pointer_groups(
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
   synthetic_pass : (Int32, Int32) -> Unit,
+  missing~ : Bool = false,
 ) -> Bool {
   let mut any_fired = false
   // A drag on the artboard hosting this one turned its pointers off: the
@@ -542,6 +543,11 @@ fn dispatch_pointer_groups(
     for idx in pass.order {
       let listener = machine.listener_defs[idx]
       let st = pointer_state.group_state(idx)
+      // Why: dragStart can re-enter before a later group gets its turn.
+      // Keep that group's geometric hover until then so it can emit its exit.
+      if missing {
+        st.is_hovered = false
+      }
       let allow_click = !suppress_click &&
         (match pressed {
           Some(held) => held.contains(listener.target)

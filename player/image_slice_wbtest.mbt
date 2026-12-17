@@ -281,17 +281,19 @@ test "slice parts keep their warnings under a parent that cannot host them" {
   let warnings = m.info.boards[0].warnings.copy()
   warnings.sort()
   assert_eq(warnings, ["AxisX", "NSlicer", "NSlicerTileMode"])
-  // An NSlicer under a nested artboard reports itself, not its axes.
-  let nested = load(
-      invalid_encode([
-        rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-        rig_obj(92, [(5, @rive.Uint(0U)), (197, @rive.Uint(1U))]),
-        rig_obj(493, [(5, @rive.Uint(1U))]),
-        rig_obj(494, [(5, @rive.Uint(2U))]),
-      ]),
-    ).info.boards[0].warnings
-  assert_true(nested.contains("NSlicer"))
-  assert_false(nested.contains("AxisY"))
+  for host in [92, 451, 452] {
+    let nested = load(
+        invalid_encode([
+          rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
+          rig_obj(host, [(5, @rive.Uint(0U)), (197, @rive.Uint(1U))]),
+          rig_obj(493, [(5, @rive.Uint(1U))]),
+          rig_obj(494, [(5, @rive.Uint(2U))]),
+          rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+        ]),
+      ).info.boards[0].warnings
+    assert_eq(nested.contains("NSlicer"), host != 92)
+    assert_false(nested.contains("AxisY"))
+  }
 }
 
 ///|

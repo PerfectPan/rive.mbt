@@ -13,6 +13,15 @@ pub fn load(Bytes) -> Movie raise
 
 // Types and methods
 #derive(@json.ToJson)
+pub struct ArtboardSurface {
+  width : Double
+  height : Double
+  mesh : MeshDraw
+  blend : Int32
+  draws : Array[Draw]
+}
+
+#derive(@json.ToJson)
 pub struct AssetInfo {
   asset_id : UInt32
   name : String
@@ -79,6 +88,7 @@ pub struct Draw {
   paints : Array[Paint]
   text : TextDraw?
   image : ImageDraw?
+  surface : ArtboardSurface?
 }
 
 #derive(@json.ToJson)

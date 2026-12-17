@@ -109,6 +109,10 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [图片切片用例](../../test/upstream/image-slice.mjs)在 `image_listener_targets.riv` 的第一个状态机上，每隔 5 像素按下、抬起并推进零秒，复位输入后再检查下一点。7.5 格式中，第四张图的 (305, 5) 能命中，(350, 50) 只显示背景且不响应。把同一文件副本的次版本改为 4，六列都应没有命中。
 
+[嵌套网格用例](../../test/upstream/nested-mesh.mjs)按 `nested_mesh_pointer_test.cpp` 核对 `nested_mesh_pointers.riv` 的首个状态机。先额外推进零秒。在 (130, 100) 按下应命中 `Card` 的左侧，(110, 140) 落在网格外，(300, 100) 落在切片空洞内。在 (137.5, 450) 传入水平位移 −40，`TiledStrip` 的滚动偏移也应为 −40。固定版本的 Rive Web Canvas 在缺少离屏支持时会绘制未变形的子画板。此时用原生坐标、监听器和可见区域的像素核验网格。
+
+重复图块的交界要在同一次手势内验证。按下 (89, 300)，依次移到横坐标 100、119、148，保持纵坐标 300。`Tiled` 中的 `Follower.x` 应接近 50、69、48。还要检查 `Exited`，只观察近似位置会漏掉共享边界上的悬停变化。[构造用例](../../test/nested-mesh.test.mjs)另外覆盖定位、父级遮罩、相邻画板复用和嵌套深度。
+
 Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试直接对照内嵌图片和[四象限 PNG](../../test/images.test.mjs)的颜色，另用[核心测试](../../player/image_slice_wbtest.mbt)检查动画、翻转和语义边界。手动比较参考渲染时，在支持 WebGL 2 的浏览器中用相同画板尺寸与时间步检查像素，区分纹理错位和斜边的抗锯齿差异。
 
 [布局矩阵](../../test/upstream/participants.mjs)从同一 Git 修订读取 `layout/matrix/*.expect`，只取上游标为 `C` 的断言。先检查目标是否参与布局，再比较有直接依据的尺寸和文字变换。旋转后的图形外接框不能用来反推布局尺寸。`matrix_image.riv` 没有内嵌图片数据，图片适配的像素对照使用[测试构造的 PNG](../../test/participant.test.mjs)。

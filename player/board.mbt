@@ -482,7 +482,7 @@ fn board_from(
     } else if is_slice_part_kind(objects[i].kind) {
       let pk = objects[parent].kind
       let hosted = match objects[i].kind {
-        493 => pk == 100
+        493 => pk is (100 | 92)
         _ => pk is (493 | 508)
       }
       if !hosted {
