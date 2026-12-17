@@ -64,7 +64,7 @@ test "extract_joysticks diagnoses invalid handleSourceId and handle update survi
     ]),
   ]
   let warnings : Set[String] = Set([])
-  let (specs, before_update) = extract_joysticks(objects, [], warnings)
+  let (specs, before_update, _) = extract_joysticks(objects, [], warnings)
   assert_eq(specs.length(), 3)
   assert_false(before_update)
   assert_true(warnings.contains("JoystickHandleSource"))

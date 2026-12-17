@@ -79,6 +79,7 @@ priv struct Board {
   scrolls : Array[ScrollSpec]
   scroll_bars : Array[ScrollBarSpec]
   joysticks : Array[JoystickSpec]
+  joystick_remaps : Set[Int32]
   joysticks_before_update : Bool
   artboard_interpolators : Map[Int32, @rive.Interpolator]
   has_layout_anim : Bool
@@ -548,7 +549,7 @@ fn board_from(
       }
     }
   }
-  let (joysticks, joysticks_before_update) = extract_joysticks(
+  let (joysticks, joysticks_before_update, joystick_remaps) = extract_joysticks(
     objects, clips, warnings,
   )
   let frame : Frame = {
@@ -720,6 +721,7 @@ fn board_from(
     scrolls,
     scroll_bars,
     joysticks,
+    joystick_remaps,
     joysticks_before_update,
     artboard_interpolators,
     has_layout_anim,

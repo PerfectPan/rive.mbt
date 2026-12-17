@@ -630,6 +630,7 @@ fn Frame::apply_clip(
   store? : VmStore,
   vm_context~ : Array[Int32] = [],
   eases~ : KeyEases? = None,
+  remap? : NestedRemapState,
 ) -> Unit {
   if weight == 0.0 {
     return
@@ -650,7 +651,11 @@ fn Frame::apply_clip(
       f.pose[k] = if weight != 1.0 &&
         !((track.property == 7 || track.property == 8) &&
         f.layout_overrides_keyed_interp(track.target)) {
-        crossfade(f.value(track.target, track.property), value, weight)
+        let before = f.value(track.target, track.property)
+        match remap {
+          Some(state) => state.mix_value(track.property, before, value, weight)
+          None => crossfade(before, value, weight)
+        }
       } else {
         value
       }
@@ -696,6 +701,7 @@ fn Player::evaluate(
   )
   sync_text_inputs(self.frame, self.text_inputs)
   ignore(self.sync_lists())
+  stage_nested_remaps(self.nested, self.frame)
   let emit_queue : EventQueue? = if tick is Some(_) && !self.scrubbing {
     Some(self.events)
   } else {
@@ -824,6 +830,7 @@ fn Player::evaluate(
     self.bind_sync,
     refresh_remaps=false,
   )
+  stage_nested_remaps(self.nested, self.frame, ids=self.board.joystick_remaps)
   let axes_after_first = if self.board.joysticks.is_empty() {
     []
   } else {
@@ -1201,7 +1208,7 @@ fn Player::evaluate(
       ctx,
       self.applied_once,
       self.bind_sync,
-      refresh_remaps=tick is Some(_),
+      refresh_remaps=false,
     )
     apply_board_bindings(
       self.board,
@@ -1210,6 +1217,16 @@ fn Player::evaluate(
       ctx,
       self.applied_once,
       self.bind_sync,
+    )
+  }
+  if tick is Some(_) && !self.board.joysticks.is_empty() {
+    settle_joystick_remaps(
+      self.frame,
+      self.nested,
+      self.board.joystick_remaps,
+      self.vm_store,
+      ctx,
+      settle=self.machine is Some(_),
     )
   }
   sync_text_inputs(self.frame, self.text_inputs)

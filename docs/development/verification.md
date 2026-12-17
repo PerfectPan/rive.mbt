@@ -139,6 +139,8 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 
 [画板摇杆用例](../../test/upstream/joystick.mjs)检查反向轴、嵌套重映射和关键帧绑定。核对首帧时要让两边都先求值零秒。`select` 已经执行这一步，随后调用 `picture(0.016)` 会推进动画。跟踪错位的绑定时可先用[来源索引测试](../../animation_key_sources_test.mbt)核对排序，再用[播放器测试](../../test/keyframe-bind.test.mjs)观察端点和中间帧。
 
+[重映射用例](../../test/upstream/remap.mjs)按上游 `nested_remap_time_lag_test.cpp` 的顺序核对 `nested_remap_time_lag.riv`。选中 `half_mix_remap` 的第一个状态机，把 `t` 设为 1，只写一次。连续推进三次，每步 1/60 秒，`leaf` 中的 `dot.x` 应依次为 0、50、75。不要在写入后额外推进零秒，那会消耗一个求值步骤。
+
 [固定像素对照](../../tools/check-upstream.mjs)检查每帧 RGBA 通道的平均绝对误差，以及任一通道差值超过 8 的像素比例。[参考画面](../../test/reference.mjs)必须有可见像素。输出里的 `files` 包含只比较元数据的文件，`comparedFiles` 只统计实际比较过像素的文件。[行为用例](../../test/official.test.mjs)另有几何、事件、文本和局部像素断言，单独报告。
 
 比较[填充和描边文字](../../test/upstream/text.mjs)时，给 `compare` 传入 `embeddedFonts: true`。Node 没有浏览器的字体注册表，漏掉这一步会用系统字体绘制。用例要求内嵌字体全部注册成功，并在对照结束后释放本次注册的字体。即使字体相同，Canvas 绘制的字形边缘也可能和官方轮廓不同。

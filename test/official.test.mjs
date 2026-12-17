@@ -6,6 +6,7 @@ import { verify as events } from "./upstream/events.mjs";
 import { verifyAlignment } from "./upstream/alignment.mjs";
 import * as drag from "./upstream/drag.mjs";
 import * as joystick from "./upstream/joystick.mjs";
+import * as remap from "./upstream/remap.mjs";
 import * as globals from "./upstream/global-bindings.mjs";
 import { verify as motion } from "./upstream/motion.mjs";
 import * as layoutAnimation from "./upstream/layout-animation.mjs";
@@ -166,6 +167,12 @@ test("official fixtures: list pixels and row machine transitions", () => rows.ve
 test("official fixtures: joystick axes, inversion and nested timeline remapping", () => joystick.verifyAxes(load));
 test("official fixtures: bound joystick values and rendered positions", () => joystick.verifyBoundAxes(load));
 test("official fixtures: keyframe bindings in timelines and state machines", () => joystick.verifyBoundFrames(load));
+
+test("official fixtures: a bound nested remap time shows in the frame that wrote it", () => remap.verifySameFrame(load));
+test("official fixtures: a remap at a partial mix blends once per advance", () => remap.verifyHalfMix(load));
+test("official fixtures: a host without a state machine takes remap times for its next advance", () => remap.verifyStaticHost(load));
+test("official fixtures: a joystick remap chain applies its first link and settles its second", () => remap.verifyJoystickChain(load));
+test("official fixtures: remap frames stay read-only, seekable and per player", () => remap.verifyReadsAndSeek(load));
 
 test("offline preview: scene navigation and physical key phases", () => controls.verifyNavigation(load));
 test("offline preview: committed Unicode text and focus changes", () => controls.verifyCommittedText(load));

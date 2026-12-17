@@ -5,7 +5,6 @@ priv struct JoystickSpec {
   y_clip : Int32
   flags : UInt32
   handle_source : Int32
-  nested_remaps : Array[Int32]
 }
 
 ///|
@@ -29,13 +28,11 @@ fn is_valid_joystick_axis(v : Double) -> Bool {
 fn collect_clip_nested_remaps(
   objects : Array[@rive.RivObject],
   clip : @rive.Clip,
-  out : Array[Int32],
+  out : Set[Int32],
 ) -> Unit {
   for track in clip.tracks {
-    if objects.get(track.target) is Some(target) &&
-      target.kind == 98 &&
-      !out.contains(track.target) {
-      out.push(track.target)
+    if objects.get(track.target) is Some(target) && target.kind == 98 {
+      out.insert(track.target)
     }
   }
 }
@@ -48,7 +45,8 @@ fn extract_joysticks(
   objects : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
   warnings : Set[String],
-) -> (Array[JoystickSpec], Bool) {
+) -> (Array[JoystickSpec], Bool, Set[Int32]) {
+  let nested_remaps : Set[Int32] = Set([])
   let specs : Array[JoystickSpec] = []
   let mut apply_before_update = true
   for id in 1..<objects.length() {
@@ -94,16 +92,15 @@ fn extract_joysticks(
     if handle_source >= 0 {
       apply_before_update = false
     }
-    let nested_remaps : Array[Int32] = []
     if y_clip >= 0 {
       collect_clip_nested_remaps(objects, clips[y_clip], nested_remaps)
     }
     if x_clip >= 0 {
       collect_clip_nested_remaps(objects, clips[x_clip], nested_remaps)
     }
-    specs.push({ id, x_clip, y_clip, flags, handle_source, nested_remaps, })
+    specs.push({ id, x_clip, y_clip, flags, handle_source, })
   }
-  (specs, apply_before_update)
+  (specs, apply_before_update, nested_remaps)
 }
 
 ///|
@@ -210,84 +207,12 @@ fn update_joystick_from_handle(
 }
 
 ///|
-fn refresh_nested_remaps_by_ids(
-  parent_frame : Frame,
-  remap_ids : Array[Int32],
-  nested : Array[NestedInstance],
-  store : VmStore,
-  vm_context : Array[Int32],
-  depth : Int32,
-) -> Unit {
-  if remap_ids.is_empty() || depth >= MAX_NESTED_DEPTH {
-    return
-  }
-  let collapsed = parent_frame.compute_collapsed()
-  for remap_id in remap_ids {
-    for inst in nested {
-      if is_collapsed(collapsed, inst.spec.id) {
-        continue
-      }
-      for anim in inst.animations {
-        if anim.spec.id == remap_id && anim.runtime is Remap(clip_index) {
-          let child_ctx = inst.effective_vm_context(store, vm_context)
-          apply_nested_remap(
-            inst.board,
-            inst.frame,
-            parent_frame,
-            anim.spec,
-            clip_index,
-            store~,
-            vm_context=child_ctx,
-          )
-          // Propagate chained remaps or nested joysticks driven by this remap
-          // within the same frame, bounded by MAX_NESTED_DEPTH.
-          let sub_remaps : Array[Int32] = []
-          if inst.board.clips.get(clip_index) is Some(sub_clip) {
-            collect_clip_nested_remaps(inst.frame.objects, sub_clip, sub_remaps)
-          }
-          if !sub_remaps.is_empty() {
-            refresh_nested_remaps_by_ids(
-              inst.frame,
-              sub_remaps,
-              inst.nested,
-              store,
-              child_ctx,
-              depth + 1,
-            )
-          }
-          if !inst.board.joysticks.is_empty() {
-            apply_board_joysticks(
-              inst.board,
-              inst.frame,
-              inst.nested,
-              inst.nested_by_id,
-              inst.scrolls,
-              inst.scroll_bars,
-              inst.lists,
-              inst.lists_by_id,
-              store,
-              child_ctx,
-              inst.applied_once,
-              inst.bind_sync,
-              depth=depth + 1,
-            )
-          }
-        }
-      }
-    }
-  }
-}
-
-///|
 fn apply_single_joystick(
   board : Board,
   frame : Frame,
   spec : JoystickSpec,
-  nested : Array[NestedInstance],
   store : VmStore,
   vm_context : Array[Int32],
-  refresh_remaps : Bool,
-  depth : Int32,
 ) -> Unit {
   if board.clips.get(spec.x_clip) is Some(x_clip) {
     let raw_x = frame.num(spec.id, 299, 0.0)
@@ -326,16 +251,6 @@ fn apply_single_joystick(
         eases=Some(frame.key_eases(joystick_ease_site(spec.id), spec.y_clip)),
       )
     }
-  }
-  if refresh_remaps {
-    refresh_nested_remaps_by_ids(
-      frame,
-      spec.nested_remaps,
-      nested,
-      store,
-      vm_context,
-      depth,
-    )
   }
 }
 
@@ -390,16 +305,13 @@ fn apply_board_joysticks(
   applied_once : Set[Int32],
   bind_sync : Map[Int32, BindSync],
   refresh_remaps~ : Bool = true,
-  depth~ : Int32 = 0,
 ) -> Unit {
-  if board.joysticks.is_empty() || depth >= MAX_NESTED_DEPTH {
+  if board.joysticks.is_empty() {
     return
   }
   if board.joysticks_before_update {
     for spec in board.joysticks {
-      apply_single_joystick(
-        board, frame, spec, nested, store, vm_context, refresh_remaps, depth,
-      )
+      apply_single_joystick(board, frame, spec, store, vm_context)
     }
   } else {
     for spec in board.joysticks {
@@ -419,10 +331,17 @@ fn apply_board_joysticks(
           scroll_bars,
         )
       }
-      apply_single_joystick(
-        board, frame, spec, nested, store, vm_context, refresh_remaps, depth,
-      )
+      apply_single_joystick(board, frame, spec, store, vm_context)
     }
+  }
+  if refresh_remaps {
+    settle_joystick_remaps(
+      frame,
+      nested,
+      board.joystick_remaps,
+      store,
+      vm_context,
+    )
   }
 }
 

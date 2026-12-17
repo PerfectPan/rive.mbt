@@ -19,7 +19,7 @@ const MAX_NESTED_EXPANSION_RATIO : Int32 = 32
 priv enum NestedAnimKind {
   StateMachine
   Simple
-  Remap
+  Remap(initial_time~ : Double)
 }
 
 ///|
@@ -66,7 +66,7 @@ priv struct NestedSimpleState {
 priv enum NestedAnimRuntime {
   Machine(NestedMachineState)
   Simple(NestedSimpleState)
-  Remap(Int32)
+  Remap(NestedRemapState)
   Inactive
 }
 
@@ -215,7 +215,7 @@ fn extract_nested(
         98 =>
           animations.push({
             id: child_id,
-            kind: Remap,
+            kind: Remap(initial_time=number(child.props.get(202), 0.0)),
             animation_id: int_field(child, 198, -1),
             inputs: [],
           })
@@ -462,7 +462,7 @@ fn validate_nesting(
               Some(m) => extra_warnings[i].push(m.unsupported)
               None => extra_warnings[i].push("NestedStateMachine")
             }
-          Simple | Remap =>
+          Simple | Remap(_) =>
             if target_board.clips.get(anim.animation_id) is None {
               extra_warnings[i].push("NestedAnimation")
             }
@@ -491,7 +491,7 @@ fn validate_nesting(
               number(board.frame.objects[anim.id].props.get(201), 0) != 0 {
               has_anim = true
             }
-          Remap => ()
+          Remap(_) => ()
         }
       }
       if check_animated(spec.artboard_id) {
@@ -560,9 +560,14 @@ fn make_nested_instance(
         } else {
           Inactive
         }
-      Remap =>
+      Remap(initial_time~) =>
         if target_board.clips.get(anim_spec.animation_id) is Some(_) {
-          Remap(anim_spec.animation_id)
+          Remap({
+            before_keys: initial_time,
+            time: initial_time,
+            pending: Unapplied,
+            moved: true,
+          })
         } else {
           Inactive
         }
@@ -970,7 +975,6 @@ fn apply_nested_simple(
   if board.clips.get(simple.clip_index) is Some(clip) {
     let is_playing = parent_frame.num(spec.id, 201, 0.0) != 0.0
     let anim_speed = parent_frame.num(spec.id, 199, 1.0)
-    let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
     let dt = if is_playing { local_dt } else { 0.0 }
     advance_clip_clock_callbacks(
       simple.clock,
@@ -986,59 +990,48 @@ fn apply_nested_simple(
       bubble_out,
       nested_simple=true,
     )
-    let position = simple.clock.position(clip)
-    let at = match position {
-      Some(p) => p.frame()
-      None => frame_time(dt, clip, false, anim_speed)
-    }
-    if mix > 0.0 {
-      frame.apply_clip(
-        clip,
-        at,
-        mix,
-        position?,
-        key_binds?=board.clip_key_binds.get(simple.clip_index),
-        store?,
-        vm_context~,
-        eases=Some(
-          frame.key_eases(nested_ease_site(spec.id), simple.clip_index),
-        ),
-      )
-    }
+    apply_nested_simple_pose(
+      board,
+      frame,
+      parent_frame,
+      spec,
+      simple,
+      clip,
+      store?,
+      vm_context~,
+    )
   }
 }
 
 ///|
-fn apply_nested_remap(
+/// Why: replaying the pose must not advance the clock or emit a callback.
+fn apply_nested_simple_pose(
   board : Board,
   frame : Frame,
   parent_frame : Frame,
   spec : NestedAnimSpec,
-  clip_index : Int32,
+  simple : NestedSimpleState,
+  clip : @rive.Clip,
   store? : VmStore,
   vm_context~ : Array[Int32] = [],
 ) -> Unit {
-  if board.clips.get(clip_index) is Some(clip) {
-    let remap_time = parent_frame.num(spec.id, 202, 0.0)
-    let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
-    if mix > 0.0 {
-      let duration_sec = clip.duration_seconds()
-      let local_sec = global_to_local_seconds(clip, duration_sec * remap_time)
-      let raw_frame = local_sec * clip.fps.to_double()
-      let at = if clip.quantize { raw_frame.floor() } else { raw_frame }
-      frame.apply_clip(
-        clip,
-        at,
-        mix,
-        key_binds?=board.clip_key_binds.get(clip_index),
-        store?,
-        vm_context~,
-        eases=Some(
-          frame.key_eases(nested_ease_site(spec.id, remap=true), clip_index),
-        ),
-      )
-    }
+  let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
+  guard mix > 0.0 else { return }
+  let position = simple.clock.position(clip)
+  let at = match position {
+    Some(p) => p.frame()
+    None => frame_time(0.0, clip, false, parent_frame.num(spec.id, 199, 1.0))
   }
+  frame.apply_clip(
+    clip,
+    at,
+    mix,
+    position?,
+    key_binds?=board.clip_key_binds.get(simple.clip_index),
+    store?,
+    vm_context~,
+    eases=Some(frame.key_eases(nested_ease_site(spec.id), simple.clip_index)),
+  )
 }
 
 ///|
@@ -1083,6 +1076,8 @@ fn NestedInstance::settle(
   }
   let local_pending : Array[EventRecord] = []
   let mut active_sm : NestedMachineState? = None
+  self.adopt_remap_time(parent_frame)
+  let reapply_from = self.reapply_start(parent_frame)
   for anim in self.animations {
     if anim.runtime is Machine(sm) {
       active_sm = Some(sm)
@@ -1113,6 +1108,9 @@ fn NestedInstance::settle(
         )
       }
     }
+  }
+  if reapply_from is Some(first) {
+    self.replay_from(parent_frame, first, store, child_ctx)
   }
   let own_collapsed = self.frame.compute_collapsed()
   for child in self.nested {
@@ -1275,6 +1273,7 @@ fn NestedInstance::advance(
     self.bind_sync,
   )
   sync_text_inputs(self.frame, self.text_inputs)
+  stage_nested_remaps(self.nested, self.frame)
   let prev_scope = match queue {
     Some(q) => {
       let prev = q.focus.active_scope
@@ -1336,16 +1335,14 @@ fn NestedInstance::advance(
             store~,
             vm_context=child_ctx,
           )
-        Remap(clip_index) =>
-          apply_nested_remap(
-            self.board,
-            self.frame,
-            parent_frame,
-            anim.spec,
-            clip_index,
-            store~,
-            vm_context=child_ctx,
-          )
+        Remap(state) =>
+          if store.ease_clock.live() || state.pending is Unapplied {
+            let keyed = parent_frame.num(anim.spec.id, 202, 0.0)
+            if keyed != state.before_keys {
+              state.time = keyed
+            }
+            self.apply_remap(parent_frame, anim.spec, state, store, child_ctx)
+          }
         Inactive => ()
       }
     }
@@ -1364,6 +1361,7 @@ fn NestedInstance::advance(
       self.bind_sync,
       refresh_remaps=false,
     )
+    stage_nested_remaps(self.nested, self.frame, ids=self.board.joystick_remaps)
     if !self.board.joysticks.is_empty() {
       axes_after_first = snapshot_joystick_axes(self.board, self.frame)
     }
@@ -1485,7 +1483,7 @@ fn NestedInstance::advance(
       child_ctx,
       self.applied_once,
       self.bind_sync,
-      refresh_remaps=true,
+      refresh_remaps=false,
     )
     apply_board_bindings(
       self.board,
@@ -1496,6 +1494,16 @@ fn NestedInstance::advance(
       self.bind_sync,
     )
   }
+  if !self.board.joysticks.is_empty() {
+    settle_joystick_remaps(
+      self.frame,
+      self.nested,
+      self.board.joystick_remaps,
+      store,
+      child_ctx,
+      settle~,
+    )
+  }
   sync_text_inputs(self.frame, self.text_inputs)
   if settle {
     let settled = self.settle(
@@ -1504,6 +1512,8 @@ fn NestedInstance::advance(
     for ev in settled {
       bubble_out.push(ev)
     }
+  } else {
+    self.adopt_remap_time(parent_frame)
   }
   bubble_out
 }
@@ -1786,16 +1796,10 @@ fn NestedInstance::seek(
             store~,
             vm_context=child_ctx,
           )
-        Remap(clip_index) =>
-          apply_nested_remap(
-            self.board,
-            self.frame,
-            parent_frame,
-            anim.spec,
-            clip_index,
-            store~,
-            vm_context=child_ctx,
-          )
+        Remap(state) => {
+          state.time = parent_frame.num(anim.spec.id, 202, 0.0)
+          self.apply_remap(parent_frame, anim.spec, state, store, child_ctx)
+        }
         Inactive => ()
       }
     }

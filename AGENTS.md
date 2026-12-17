@@ -11,7 +11,7 @@ ownership, step order and failure boundaries.
 | Symptom | Start here | Guard against |
 | --- | --- | --- |
 | A file fails to decode or a track samples incorrectly | [decoder](decoder.mbt), [animation](animation.mbt) | Mixing record offsets, component slots and file-level IDs |
-| An animated value uses the wrong model or lags by one frame | [keyframe bindings](player/keyframe_bind.mbt), [joystick sampling](player/joystick.mbt), [nested remaps](player/nested.mbt) | Reconstructing the key order after parsing or writing resolved values into a shared track |
+| An animated value uses the wrong model or lags by one frame | [keyframe bindings](player/keyframe_bind.mbt), [joystick sampling](player/joystick.mbt), [nested remaps](player/nested_remap.mbt) | Reconstructing key order after parsing, mutating a shared track or advancing a clock when replaying a pose |
 | A board loads but selection, timing, events or binding are wrong | [import](player/board.mbt), [playback](player/playback.mbt), [nested instances](player/nested.mbt) | Shared clocks or mutable state leaking between players |
 | A formula ignores parameter edits or a bound value jumps to its target | [converter evaluation](player/binding.mbt), [numeric formulas](player/formula.mbt), [interpolation](player/interpolator.mbt) | Losing a parameter dependency, advancing twice in one frame or sharing progress across instances |
 | A component value has the wrong type or a color changes late | [defaults](player/values.mbt), [conditions](player/binding.mbt), [playback](player/playback.mbt) | Treating an absent enum as option zero or checking a writeback only on the next frame |

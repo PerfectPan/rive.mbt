@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { Movie } from "../web/runtime.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 
@@ -62,4 +63,38 @@ test("a nested timeline reverses without wrapping its picture before its callbac
   }));
   assertStrictPixels("nested reverse", await compare(bytes, { steps }));
   assert.deepEqual(counts, [5, 7]);
+});
+
+test("a late remap replays the following pose without moving its clock or firing twice", () => {
+  const models = [
+    [435, { 557: "Input" }], [431, { 557: "t" }],
+    [437, { 4: "Default", 566: 0 }], [442, { 5: 0, 554: 0 }],
+  ];
+  const host = new Board("Parent", 320, 90, { 583: 0 });
+  const slot = host.add(92, { 4: "Child", 5: 0, 197: 1 });
+  host.add(98, { 5: slot, 198: 0 });
+  host.add(447, { 586: 202, 588: [0, 0] });
+  host.add(96, { 5: slot, 198: 0, 201: 1 });
+  host.add(53, { 55: "Machine" });
+  host.add(57);
+  host.add(63);
+  const m = new Movie(packBoards([host, loopingScene()], models));
+  try {
+    m.select(0, -1, 0);
+    const fires = () => m.componentProp("Fire", 870, "Child");
+    for (let step = 1; step <= 61; step++) {
+      m.vmSetNumber("t", step % 2 * 0.5);
+      const frame = m.picture(1 / 60);
+      if (step === 60) {
+        assert.ok(Math.abs(frame.draws[0].transform.x - 296) < 0.001);
+        assert.equal(fires(), 5);
+      }
+    }
+    assert.equal(fires(), 7);
+    m.picture(0.8, true);
+    assert.equal(fires(), 7);
+    assert.deepEqual(m.events(), []);
+  } finally {
+    m.dispose();
+  }
 });
