@@ -3111,7 +3111,8 @@ fn Frame::layout_draw_with(
   for child in f.children[source] {
     match f.objects[child].kind {
       20 | 24 =>
-        if f.paint(child, id, paths) is Some(paint) {
+        if f.paint(child, id, paths, stroke_space=(local_world, offset))
+          is Some(paint) {
           if no_area && paint.width == 0.0 {
             continue
           }

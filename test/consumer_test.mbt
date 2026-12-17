@@ -553,3 +553,16 @@ test "choosing and clearing images changes just one player's model" {
   p.advance(0.0)
   assert_eq(assets(p), original)
 }
+
+///|
+test "a nested stroke exposes its own paths and placement to the host" {
+  let player = @player.load(@hex.decode(nested_stroke)).play(machine=0)
+  let frame = player.picture()
+  let pen = frame.draws[0].paints[0]
+  guard pen.stroke_transform is Some(matrix) && pen.paths is Some(paths) else {
+    fail("missing artboard-space stroke")
+  }
+  assert_eq(pen.width, 8.0)
+  assert_eq([matrix.a, matrix.d, matrix.x, matrix.y], [1.0, 1.0, 80.0, 110.0])
+  assert_true((paths[0].segments[0][1] + 30.6).abs() < 0.001)
+}

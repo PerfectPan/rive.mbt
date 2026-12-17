@@ -1132,14 +1132,25 @@ fn Frame::hit_shape(
           ),
         )
       }
-      if f.paint(child, id, paths, cw_paths?) is Some(paint) {
+      if f.paint(
+          child,
+          id,
+          paths,
+          cw_paths?,
+          stroke_space=(local_world, content_transform),
+        )
+        is Some(paint) {
         has_paint = true
         let target_paths = match paint.paths {
           Some(trimmed) => trimmed
           None => paths
         }
         if paint.width > 0.0 {
-          if point_in_stroke_contours(local_p, target_paths, paint.width) {
+          let query = match paint.stroke_transform {
+            Some(_) => local_world.apply(local_p)
+            None => local_p
+          }
+          if point_in_stroke_contours(query, target_paths, paint.width) {
             return true
           }
         } else if point_in_contours(

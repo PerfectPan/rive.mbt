@@ -23,7 +23,7 @@ import { verify as imageSlice } from "./upstream/image-slice.mjs";
 import { verifySlicedNode } from "./upstream/node-slice.mjs";
 import { verifyFitFrames, verifyImageFit } from "./upstream/image-fit.mjs";
 import * as images from "./upstream/image-binding.mjs";
-import { verify as paint } from "./upstream/paint.mjs";
+import { verify as paint, verifyWorldStroke } from "./upstream/paint.mjs";
 import { verify as layout, verifyGrid, verifyStack } from "./upstream/layout.mjs";
 import { verifyParticipants, verifyMatrix } from "./upstream/participants.mjs";
 import { verify as path } from "./upstream/path.mjs";
@@ -103,6 +103,7 @@ test("official fixtures: asset conditions and asset literals move a state machin
 test("official fixtures: layout images refit to the selected image asset", () => images.verifyFitSelection(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));
+test("official fixtures: a nested ellipse keeps its stroke width", () => verifyWorldStroke(load));
 test("official fixtures: flex rows, columns, wrapping and nested layouts", () => layout(load));
 test("official fixtures: Stack overlap and nested sizing in Stack and Grid", () => verifyStack(load));
 test("official fixtures: Grid placement, intrinsic sizing and live bindings", () => verifyGrid(load));

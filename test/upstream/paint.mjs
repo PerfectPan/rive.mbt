@@ -135,3 +135,11 @@ export async function verify(load) {
     );
   }
 }
+
+// "Nested artboard needs advance" in nested_artboard_test.cpp. The child
+// scales its ellipse along two axes while the stroke stays eight units wide.
+export async function verifyWorldStroke(load) {
+  const bytes = load("nested_needs_advance.riv");
+  const steps = [{ dt: 0.1 }, ...Array(120).fill({ dt: 0.016 })];
+  validPixels(await compare(bytes, { machine: 0, steps }), "nested world stroke");
+}

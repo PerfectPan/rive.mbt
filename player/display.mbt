@@ -26,6 +26,9 @@ pub struct Paint {
   /// None shares the original outline. A trimmed stroke can be empty while
   /// a fill on the very same shape still uses the entire outline.
   paths : Array[Contour]?
+  /// When present, use this matrix in place of the draw transform for
+  /// this stroke and its paths. Their units are those of the owning artboard.
+  stroke_transform : Matrix?
 }
 
 ///|
@@ -120,6 +123,7 @@ fn Frame::paint(
   owner : Int32,
   paths : Array[Contour],
   cw_paths? : Array[Contour],
+  stroke_space? : (Matrix, Matrix),
 ) -> Paint? {
   if f.num(id, 41, 1) == 0 {
     return None
@@ -131,9 +135,17 @@ fn Frame::paint(
   }
   let fill_rule = if stroke { 0 } else { f.num(id, 40, 0).to_int() }
   let is_clockwise = !stroke && fill_rule == 2
-  let base_paths = match (is_clockwise, cw_paths) {
-    (true, Some(cw)) => cw
-    _ => paths
+  // Why: Stroke::pickPath measures a non-scaling stroke on the artboard
+  // path. Mapping after a dash or trim would stretch each interval.
+  let world_stroke = if stroke && f.num(id, 50, 1) == 0 {
+    stroke_space
+  } else {
+    None
+  }
+  let base_paths = match world_stroke {
+    Some((world, _)) => paths.map(c => transform_contour(c, world))
+    None if is_clockwise => cw_paths.unwrap_or(paths)
+    None => paths
   }
   for source in f.children[id] {
     let stops : Array[Stop] = []
@@ -146,10 +158,15 @@ fn Frame::paint(
           argb: f.num(source, 37, 4285822068.0).to_uint(),
         })
       17 | 22 => {
-        axis.push(f.num(source, 42, 0))
-        axis.push(f.num(source, 33, 0))
-        axis.push(f.num(source, 34, 0))
-        axis.push(f.num(source, 35, 0))
+        for (x, y) in [(42, 33), (34, 35)] {
+          let point = pt(f.num(source, x, 0), f.num(source, y, 0))
+          let endpoint = match world_stroke {
+            Some((world, _)) => world.apply(point)
+            None => point
+          }
+          axis.push(endpoint.x)
+          axis.push(endpoint.y)
+        }
         for stop in f.children[source] {
           if f.objects[stop].kind == 19 {
             stops.push({
@@ -215,10 +232,12 @@ fn Frame::paint(
       }
       let final_paths = match trimmed {
         Some(t) => Some(t)
+        None if world_stroke is Some(_) => Some(base_paths)
         None => if is_clockwise { cw_paths } else { None }
       }
       return Some({
         paths: final_paths,
+        stroke_transform: world_stroke.map(space => space.1),
         width,
         blend,
         cap: f.num(id, 48, 0).to_int(),
@@ -504,7 +523,14 @@ fn Frame::draw_with(
             ),
           )
         }
-        if f.paint(child, id, paths, cw_paths?) is Some(paint) {
+        if f.paint(
+            child,
+            id,
+            paths,
+            cw_paths?,
+            stroke_space=(local_world, offset),
+          )
+          is Some(paint) {
           paints.push(paint)
         }
       }

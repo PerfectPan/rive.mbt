@@ -60,6 +60,7 @@ import {
     light_switch: load("light_switch.riv"),
     solo_nested_layout_switch: load("solo_nested_layout_switch.riv"),
     nested_mesh: load("nested_mesh_pointers.riv"),
+    nested_stroke: load("nested_needs_advance.riv"),
     grid_placement: load("layout/grid_placement_bound.riv"),
     semantic_tabs: load("semantic/tabtest.riv"),
     key_events: load("text_input_event.riv"),

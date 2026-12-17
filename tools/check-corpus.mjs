@@ -26,8 +26,16 @@ function checkPaths(paths) {
   }
 }
 
+function checkTransform({ a, b, c, d, x, y }) {
+  assert.ok([a, b, c, d, x, y].every(Number.isFinite), "Invalid transform");
+}
+
 function checkPaints(paints) {
   for (const paint of paints) {
+    if (paint.stroke_transform !== undefined) {
+      assert.ok(paint.width > 0 && Array.isArray(paint.paths), "Missing artboard-space stroke geometry");
+      checkTransform(paint.stroke_transform);
+    }
     if (paint.paths) checkPaths(paint.paths);
     assert.ok([paint.width, paint.opacity, ...paint.axis].every(Number.isFinite), "Invalid paint");
     assert.ok(paint.stops.every(s => Number.isFinite(s.offset)), "Invalid color stop");
@@ -69,8 +77,8 @@ function checkFrame(picture, board, machine) {
     assert.ok(validClip(c.clip) && Number.isFinite(c.weight) && Number.isFinite(c.frame), "Invalid blend source");
   }
   for (const draw of picture.draws) {
-    const { a, b, c, d, x, y } = draw.transform;
-    assert.ok([a, b, c, d, x, y, draw.opacity].every(Number.isFinite), "Invalid transform or opacity");
+    checkTransform(draw.transform);
+    assert.ok(Number.isFinite(draw.opacity), "Invalid opacity");
     checkPaths(draw.paths);
     for (const mask of draw.masks) checkPaths(mask.paths);
     checkPaints(draw.paints);

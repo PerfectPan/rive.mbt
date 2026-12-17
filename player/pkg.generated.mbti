@@ -217,6 +217,7 @@ pub struct Paint {
   radial : Bool
   stops : Array[Stop]
   paths : Array[Contour]?
+  stroke_transform : Matrix?
 }
 
 #derive(@json.ToJson)

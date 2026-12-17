@@ -31,13 +31,12 @@ export function drawFrame(ctx, board, picture, fonts) {
   const layers = [];
   function render(ctx, draws, depth) {
     for (const shape of draws) {
-      const { a, b, c, d, x, y } = shape.transform;
       ctx.save();
       for (const mask of shape.masks) {
         trace(ctx, mask.paths);
         ctx.clip(mask.evenodd ? "evenodd" : "nonzero");
       }
-      ctx.transform(a, b, c, d, x, y);
+      if (shape.surface || shape.text || shape.image) applyMatrix(ctx, shape.transform);
       if (shape.surface) {
         drawArtboardSurface(ctx, shape, blendModes, layers, depth, render);
       } else if (shape.text) {
@@ -45,7 +44,10 @@ export function drawFrame(ctx, board, picture, fonts) {
       } else if (shape.image) {
         drawImageNode(ctx, shape, store, blendModes);
       } else {
+        const multiple = shape.paints.length > 1;
         for (const p of shape.paints) {
+          if (multiple) ctx.save();
+          applyMatrix(ctx, p.stroke_transform ?? shape.transform);
           trace(ctx, p.paths ?? shape.paths);
           ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
           ctx.globalAlpha = shape.opacity * p.opacity;
@@ -58,6 +60,7 @@ export function drawFrame(ctx, board, picture, fonts) {
             ctx.fillStyle = style;
             ctx.fill(p.evenodd ? "evenodd" : "nonzero");
           }
+          if (multiple) ctx.restore();
         }
       }
       ctx.restore();
@@ -136,6 +139,10 @@ function brush(ctx, paint) {
   return gradient;
 }
 
+function applyMatrix(ctx, { a, b, c, d, x, y }) {
+  ctx.transform(a, b, c, d, x, y);
+}
+
 function trace(ctx, paths) {
   ctx.beginPath();
   for (const { segments, closed } of paths) {
@@ -188,10 +195,10 @@ export function hit(ctx, picture, targets, x, y, images) {
       continue;
     }
     ctx.save();
-    const { a, b, c, d, x: tx, y: ty } = shape.transform;
-    ctx.setTransform(a, b, c, d, tx, ty);
     let found = false;
     for (const paint of shape.paints) {
+      const { a, b, c, d, x: tx, y: ty } = paint.stroke_transform ?? shape.transform;
+      ctx.setTransform(a, b, c, d, tx, ty);
       trace(ctx, paint.paths ?? shape.paths);
       if (paint.width > 0) {
         strokeOptions(ctx, paint);
