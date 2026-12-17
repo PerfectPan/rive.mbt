@@ -441,47 +441,17 @@ fn pad_string(
 }
 
 ///|
-fn parse_double_simple(raw : String) -> Double {
-  let s = trim_string(raw, 3)
-  let len = s.length()
-  if len == 0 {
-    return 0.0
+/// Why: Rive accepts a decimal prefix, while the core parser expects the
+/// entire input to be a number. Keep the longest complete exponent.
+fn leading_number(text : String) -> Double {
+  lexmatch text[:] with longest {
+    (
+      re"^[ \t\n\u{b}\f\r]*" +
+      (re"[+\-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+\-]?[0-9]+)?" as digits),
+      after=_,
+    ) => @string.parse_double(digits) catch { _ => 0.0 }
+    _ => 0.0
   }
-  let mut i = 0
-  let mut sign = 1.0
-  if s[0] == '-' {
-    sign = -1.0
-    i = 1
-  } else if s[0] == '+' {
-    i = 1
-  }
-  let mut int_part = 0.0
-  let mut frac_part = 0.0
-  let mut frac_scale = 1.0
-  let mut seen_dot = false
-  let mut seen_digit = false
-  while i < len {
-    let ch = s[i]
-    if ch >= '0' && ch <= '9' {
-      let d = (ch.to_int() - 48).to_double()
-      seen_digit = true
-      if seen_dot {
-        frac_scale *= 10.0
-        frac_part = frac_part * 10.0 + d
-      } else {
-        int_part = int_part * 10.0 + d
-      }
-    } else if ch == '.' && !seen_dot {
-      seen_dot = true
-    } else {
-      return 0.0
-    }
-    i += 1
-  }
-  if !seen_digit {
-    return 0.0
-  }
-  sign * (int_part + frac_part / frac_scale)
 }
 
 ///|
@@ -705,14 +675,20 @@ fn apply_converter(
           Number(store.list_items_at(iid, pid).length().to_double())
         _ => Number(0.0)
       }
-    617 =>
-      match input {
-        Text(s) => Number(parse_double_simple(s))
-        Boolean(b) => Number(if b { 1.0 } else { 0.0 })
-        Number(v) => Number(v)
-        UintVal(u) => Number(u.to_double())
-        _ => Number(0.0)
+    617 => {
+      let value = match input {
+        Number(v) => v
+        Text(s) => leading_number(s)
+        Boolean(b) => if b { 1.0 } else { 0.0 }
+        // Why: Rive reads ARGB as signed only for this conversion.
+        Color(c) => c.reinterpret_as_int().to_double()
+        EnumVal(index, _) => index.reinterpret_as_uint().to_double()
+        UintVal(u) => u.to_double()
+        Trigger(_) | VmRef(_) | ListVal(_, _) | Empty => 0.0
       }
+      let single = Float::from_double(value).to_double()
+      Number(if single.is_finite() { single } else { 0.0 })
+    }
     _ => input
   }
 }
