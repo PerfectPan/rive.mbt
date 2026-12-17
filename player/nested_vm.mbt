@@ -118,7 +118,7 @@ fn extract_nested_vms(
 ) -> (Map[Int32, NestedHostVmSpec], Set[(Int32, Int32)]) {
   let to_source_targets : Set[(Int32, Int32)] = Set([])
   for bind in bindings {
-    if (bind.flags & 1) == 1 || (bind.flags & 2) != 0 {
+    if bind.writes_source() {
       to_source_targets.insert((bind.target, bind.property))
     }
   }

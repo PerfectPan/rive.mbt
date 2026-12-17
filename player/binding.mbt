@@ -25,6 +25,16 @@ priv struct ComponentBindSpec {
 }
 
 ///|
+fn ComponentBindSpec::writes_target(self : ComponentBindSpec) -> Bool {
+  (self.flags & 1) == 0 || (self.flags & 2) != 0
+}
+
+///|
+fn ComponentBindSpec::writes_source(self : ComponentBindSpec) -> Bool {
+  (self.flags & 3) != 0
+}
+
+///|
 priv struct BindableSpec {
   kind : Int32
   number : Double
@@ -1328,7 +1338,16 @@ fn apply_bind_to_target(
     cell.kind == "artboard" {
     return []
   }
-  if data_val_to_riv_value(converted) is Some(rv) {
+  // Why: DataBindContextValueArtboard uses the source index directly. A
+  // number converted to an index could replace or clear an unrelated child.
+  let written = if bind.property == 197 &&
+    is_nested_host_kind(frame.objects[bind.target].kind) {
+    guard cell.kind == "artboard" else { return [] }
+    data_val_to_riv_value(raw)
+  } else {
+    data_val_to_riv_value(converted)
+  }
+  if written is Some(rv) {
     frame.pose[(bind.target, bind.property)] = rv
   }
   if scope is Some(sc) {
@@ -1394,6 +1413,11 @@ fn apply_bind_to_source(
       return []
     }
     write_cell_data_val(store, inst_id, prop_idx, rev)
+    return []
+  }
+  if bind.property == 197 &&
+    is_nested_host_kind(frame.objects[bind.target].kind) &&
+    cell.kind != "artboard" {
     return []
   }
   let scope = bind_converter_scope(
@@ -1520,8 +1544,8 @@ fn apply_board_bindings(
       if defer_triggers && cell.kind == "trigger" {
         continue
       }
-      let to_target = (bind.flags & 1) == 0 || (bind.flags & 2) != 0
-      let to_source = (bind.flags & 1) == 1 || (bind.flags & 2) != 0
+      let to_target = bind.writes_target()
+      let to_source = bind.writes_source()
       // Read first: an evaluation below resets it.
       let (moving, writing) = bind_ease_in_flight(frame, idx)
       // A chain with an interpolator is stepped by a frame alone. A read or a

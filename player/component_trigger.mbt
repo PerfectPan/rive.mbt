@@ -77,9 +77,8 @@ fn apply_trigger_relay(
   guard synced is Some(s) else {
     return trigger_relay_sync(cell.changed_seq, target_count, step)
   }
-  let to_target = ((bind.flags & 1) == 0 || (bind.flags & 2) != 0) &&
-    (bind.flags & 4) == 0
-  let to_source = (bind.flags & 1) == 1 || (bind.flags & 2) != 0
+  let to_target = bind.writes_target() && (bind.flags & 4) == 0
+  let to_source = bind.writes_source()
   let source_fired = cell.changed_seq != s.source_seq
   let target_fired = @rive.Uint(target_count) != s.target_value
   // Why: when both sides fire, bit 3 gives the model priority. Relaying

@@ -183,7 +183,7 @@ fn extract_component_lists(
     let mut has_valid_bind = false
     for bind in bindings {
       if bind.target == id && bind.property == 800 {
-        let to_target = (bind.flags & 1) == 0 || (bind.flags & 2) != 0
+        let to_target = bind.writes_target()
         if to_target && !bind.source_path.is_empty() {
           bind_source_path = bind.source_path
           bind_converter_id = bind.converter_id
@@ -575,6 +575,7 @@ fn collect_list_vm_roots(
         if row.inst.vm_inst_id >= 0 {
           roots.push(row.inst.vm_inst_id)
         }
+        collect_held_vm_roots(row.inst.held_vms, roots)
         collect_nested_vm_roots(row.inst.nested, roots)
         collect_list_vm_roots(row.inst.lists, roots)
       }

@@ -34,6 +34,8 @@ pub struct SemanticNode {
 ///|
 priv enum SemanticPathSeg {
   NestedHost(Int32)
+  /// Include the focus scope to invalidate old keys on replacement.
+  SwappedHost(Int32, Int32)
   ListRow(Int32, Int32)
 }
 
@@ -278,10 +280,10 @@ fn format_semantic_key(
   for seg in host_path {
     match seg {
       NestedHost(hid) => buf.write_string(hid.to_string())
-      ListRow(hid, rkey) => {
+      SwappedHost(hid, scope) | ListRow(hid, scope) => {
         buf.write_string(hid.to_string())
         buf.write_char(':')
-        buf.write_string(rkey.to_string())
+        buf.write_string(scope.to_string())
       }
     }
     buf.write_char('/')
@@ -501,7 +503,13 @@ fn collect_semantic_artboard(
         child_machines.push(sm.machine)
       }
     }
-    host_path.push(NestedHost(host_id))
+    host_path.push(
+      if inst.bound {
+        SwappedHost(host_id, inst.focus_scope_id)
+      } else {
+        NestedHost(host_id)
+      },
+    )
     collect_semantic_artboard(
       inst.board,
       inst.frame,

@@ -99,8 +99,12 @@ priv struct NestedInstance {
   data_bind_path_relative : Bool
   mut local_active_vm : NestedVmRuntime?
   local_global_vms : Array[NestedVmRuntime]
+  held_vms : Map[Int32, HeldVms]
   mut vm_inst_id : Int32
   list_row_key : Int32
+  /// A bound instance runs the selected board's first machine even if the
+  /// same board was already present as a static child.
+  bound : Bool
   applied_once : Set[Int32]
   bind_sync : Map[Int32, BindSync]
   mut cumulated_seconds : Double
@@ -123,11 +127,18 @@ fn extract_nested(
   nested_vms : Map[Int32, NestedHostVmSpec],
   bindings : Array[ComponentBindSpec],
   warnings : Set[String],
-) -> Array[NestedSpec] {
+) -> (Array[NestedSpec], Array[NestedSpec]) {
   let specs : Array[NestedSpec] = []
+  let swaps : Array[NestedSpec] = []
+  let artboard_bound : Set[Int32] = Set([])
+  for bind in bindings {
+    if bind.property == 197 && bind.writes_target() {
+      artboard_bound.insert(bind.target)
+    }
+  }
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if obj.kind != 92 && obj.kind != 451 && obj.kind != 452 {
+    if !is_nested_host_kind(obj.kind) {
       continue
     }
     let data_bind_path = match nested_paths.get(id) {
@@ -137,19 +148,14 @@ fn extract_nested(
     if nested_vms.get(id) is Some(hs) && hs.extra_standard {
       warnings.insert("ViewModelInstance")
     }
+    let bound = artboard_bound.contains(id)
     if number(obj.props.get(1014), 0) != 0 {
-      let has_local_active = match nested_vms.get(id) {
-        Some(hs) => hs.active is Some(_) && !hs.extra_standard
-        None => false
+      let (has_local_active, extra_standard) = match nested_vms.get(id) {
+        Some(hs) => (hs.active is Some(_), hs.extra_standard)
+        None => (false, false)
       }
-      let mut has_artboard_bind = false
-      for b in bindings {
-        if b.target == id && b.property == 197 {
-          has_artboard_bind = true
-          break
-        }
-      }
-      if !has_local_active || has_artboard_bind {
+      // Why: a bound host can create the target's default model on demand.
+      if extra_standard || !(bound || has_local_active) {
         warnings.insert("StatefulNestedArtboard")
       }
     }
@@ -157,12 +163,8 @@ fn extract_nested(
     if blend != 3 {
       warnings.insert("NestedBlendMode")
     }
-    // An omitted artboardId (197) is an unassigned nested slot in Rive.
-    // Skip it rather than rejecting the file as an out-of-range reference.
-    if !obj.props.contains(197) ||
-      obj.props.get(197) is Some(@rive.Uint(0xffff_ffffU)) {
-      continue
-    }
+    let unassigned = !obj.props.contains(197) ||
+      obj.props.get(197) is Some(@rive.Uint(EMPTY_ARTBOARD))
     let artboard_id = int_field(obj, 197, -1)
     let mut origin_override = -1
     let animations : Array[NestedAnimSpec] = []
@@ -223,9 +225,21 @@ fn extract_nested(
         _ => ()
       }
     }
-    specs.push({ id, artboard_id, origin_override, data_bind_path, animations, })
+    let spec : NestedSpec = {
+      id,
+      artboard_id,
+      origin_override,
+      data_bind_path,
+      animations,
+    }
+    if bound {
+      swaps.push(spec)
+    }
+    if !unassigned {
+      specs.push(spec)
+    }
   }
-  specs
+  (specs, swaps)
 }
 
 ///|
@@ -464,7 +478,8 @@ fn validate_nesting(
       return v
     }
     let board = boards[board_idx]
-    let mut has_anim = false
+    // Why: an unassigned slot can start a child machine after selection.
+    let mut has_anim = !board.swaps.is_empty()
     for spec in board.nested {
       let target_board = boards[spec.artboard_id]
       for anim in spec.animations {
@@ -493,8 +508,6 @@ fn validate_nesting(
 }
 
 ///|
-/// Shared constructor for both static `NestedArtboard` instances and mounted
-/// `ArtboardComponentList (559)` row instances.
 fn make_nested_instance(
   spec : NestedSpec,
   name : String,
@@ -507,6 +520,7 @@ fn make_nested_instance(
   data_bind_path_relative~ : Bool = false,
   vm_inst_id~ : Int32 = -1,
   list_row_key~ : Int32 = -1,
+  bound~ : Bool = false,
   text_styles~ : TextStyles = empty_text_styles(),
 ) -> NestedInstance {
   let frame : Frame = {
@@ -580,8 +594,10 @@ fn make_nested_instance(
     data_bind_path_relative,
     local_active_vm: None,
     local_global_vms: [],
+    held_vms: Map([]),
     vm_inst_id,
     list_row_key,
+    bound,
     applied_once: Set([]),
     bind_sync: Map([]),
     cumulated_seconds: 0.0,
@@ -591,6 +607,44 @@ fn make_nested_instance(
     layout_anim: LayoutAnimState::new(),
     text_styles,
   }
+}
+
+///|
+/// Why: list rows and bound artboards can exhaust the budget partway
+/// through a subtree. Neither the reservation nor any scope can leak on failure.
+fn mount_subtree(
+  boards : Array[Board],
+  target_board : Board,
+  depth : Int32,
+  budget : Ref[Int32],
+  focus : FocusManager,
+  next_scope : Ref[Int32],
+  ancestors~ : Array[Int32] = [],
+) -> (Int32, Array[NestedInstance], Map[Int32, Int32])? {
+  if depth >= MAX_NESTED_DEPTH || budget.val >= MAX_NESTED_INSTANCES_HARD {
+    return None
+  }
+  let saved_budget = budget.val
+  let saved_scope = next_scope.val
+  budget.val += 1
+  let focus_scope_id = next_scope.val
+  next_scope.val += 1
+  let (children, children_by_id) = build_nested_instances(
+    boards,
+    target_board,
+    depth + 1,
+    budget,
+    focus,
+    next_scope,
+    ancestors~,
+  ) catch {
+    _ => {
+      budget.val = saved_budget
+      next_scope.val = saved_scope
+      return None
+    }
+  }
+  Some((focus_scope_id, children, children_by_id))
 }
 
 ///|
@@ -830,11 +884,7 @@ fn NestedInstance::effective_vm_context(
     }
     return ctx
   }
-  let has_active_spec = match self.host_vm_spec {
-    Some(hs) => hs.active is Some(_)
-    None => false
-  }
-  if has_active_spec {
+  if self.borrows_child() {
     if self.local_active_vm is Some(active) && active.inst_id >= 0 {
       ctx.push(active.inst_id)
     }
@@ -1542,21 +1592,16 @@ fn NestedInstance::advance(
 }
 
 ///|
-/// The local view model instances that an artboard instance, and those it
-/// hosts, named before a rebind of the host: its active instance, or -1 when
-/// it has none, and its overrides of global models in the order the file
-/// lists them. `children` follows `NestedInstance::nested`.
 priv struct KeptDurations {
   active : Int32
   globals : Array[Int32]
-  children : Array[KeptDurations]
 }
 
 ///|
-/// A host's rebind: keep what the machines of this artboard and of those it
-/// hosts know about their bound durations, and name the local view model
-/// instances their sources live in for `restore_durations`.
-fn NestedInstance::keep_durations(self : NestedInstance) -> KeptDurations {
+fn NestedInstance::keep_durations(
+  self : NestedInstance,
+  by_scope : Map[Int32, KeptDurations],
+) -> Unit {
   let active = match self.local_active_vm {
     Some(runtime) => runtime.inst_id
     None => -1
@@ -1569,21 +1614,21 @@ fn NestedInstance::keep_durations(self : NestedInstance) -> KeptDurations {
       }
     }
   }
-  let children : Array[KeptDurations] = []
+  by_scope[self.focus_scope_id] = { active, globals, }
   for child in self.nested {
-    children.push(child.keep_durations())
+    child.keep_durations(by_scope)
   }
-  { active, globals, children, }
 }
 
 ///|
-/// Take back what `keep_durations` kept once the local view models exist
-/// again.
 fn NestedInstance::restore_durations(
   self : NestedInstance,
   store : VmStore,
-  kept : KeptDurations,
+  by_scope : Map[Int32, KeptDurations],
 ) -> Unit {
+  // Why: rebinding may replace, add or remove a sibling. Only a surviving
+  // instance keeps its focus scope and its in-progress transitions.
+  guard by_scope.get(self.focus_scope_id) is Some(kept) else { return }
   let remap : Array[(Int32, Int32)] = []
   let step = store.ease_clock.step
   // Why: each model is paired with what it was by its role. By position, an
@@ -1617,8 +1662,8 @@ fn NestedInstance::restore_durations(
       }
     }
   }
-  for i, child in self.nested {
-    child.restore_durations(store, kept.children[i])
+  for child in self.nested {
+    child.restore_durations(store, by_scope)
   }
 }
 
@@ -1695,6 +1740,7 @@ fn NestedInstance::release_view_models(
   self.vm_inst_id = -1
   self.local_active_vm = None
   self.local_global_vms.clear()
+  self.held_vms.clear()
   self.applied_once.clear()
   self.bind_sync.clear()
   self.frame.template_once.clear()

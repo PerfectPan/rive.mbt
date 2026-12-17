@@ -54,28 +54,10 @@ fn build_list_row_instance(
   focus : FocusManager,
   next_scope : Ref[Int32],
 ) -> NestedInstance? {
-  if depth >= MAX_NESTED_DEPTH || budget.val >= MAX_NESTED_INSTANCES_HARD {
-    return None
-  }
   guard boards.get(board_id) is Some(target_board) else { return None }
-  let saved_budget = budget.val
-  let saved_scope = next_scope.val
-  budget.val += 1
-  let focus_scope_id = next_scope.val
-  next_scope.val += 1
-  let (children, children_by_id) = build_nested_instances(
-    boards,
-    target_board,
-    depth + 1,
-    budget,
-    focus,
-    next_scope,
-  ) catch {
-    _ => {
-      budget.val = saved_budget
-      next_scope.val = saved_scope
-      return None
-    }
+  guard mount_subtree(boards, target_board, depth, budget, focus, next_scope)
+    is Some((focus_scope_id, children, children_by_id)) else {
+    return None
   }
   let anim_specs : Array[NestedAnimSpec] = []
   let default_idx = if target_board.info.default_machine >= 0 {
@@ -119,10 +101,9 @@ fn build_list_row_instance(
 }
 
 ///|
-/// Initialize a freshly mounted row: apply its initial bindings and enter its
-/// default state machine's initial state so first-frame layout/text/semantics
-/// observe the active state immediately (matching `updateList`).
-fn init_new_list_row(
+/// Why: first-frame layout, text and semantics already observe the initial
+/// state of a newly mounted row or bound artboard.
+fn init_new_instance(
   inst : NestedInstance,
   store : VmStore,
   parent_ctx : Array[Int32],
@@ -873,7 +854,7 @@ fn sync_component_list_host(
             next_scope,
           )
           is Some(inst) {
-          init_new_list_row(inst, store, parent_ctx)
+          init_new_instance(inst, store, parent_ctx)
           new_rows[i] = Some({
             row_key,
             item_id: item.item_id,

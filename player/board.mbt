@@ -67,6 +67,8 @@ priv struct Board {
   callbacks : Array[Array[@rive.CallbackTrack]]
   machines : Array[Machine]
   nested : Array[NestedSpec]
+  /// Includes unassigned hosts, which have no static edge in `nested`.
+  swaps : Array[NestedSpec]
   lists : Array[ComponentListSpec]
   events : Map[Int32, EventSpec]
   media : Media
@@ -645,7 +647,7 @@ fn board_from(
   let (nested_vms, nested_vm_writeback_targets) = extract_nested_vms(
     objects, children, global_vm_ids, bindings,
   )
-  let nested = extract_nested(
+  let (nested, swaps) = extract_nested(
     objects, children, nested_paths, nested_vms, bindings, warnings,
   )
   let lists = extract_component_lists(
@@ -691,10 +693,11 @@ fn board_from(
     callbacks,
     machines,
     nested,
+    swaps,
     lists,
     events,
     bindings,
-    binds_to_source: bindings.exists(b => (b.flags & 3) != 0),
+    binds_to_source: bindings.exists(b => b.writes_source()),
     view_model_id,
     global_vm_ids,
     manifest,
@@ -848,7 +851,10 @@ pub fn load(data : Bytes) -> Movie raise {
       ..b,
       has_nested_vm_writeback: any_nested_vm_writeback,
       has_layout_anim: b.has_layout_anim ||
-      (any_layout_anim && (!b.nested.is_empty() || !b.lists.is_empty())),
+      (
+        any_layout_anim &&
+        (!b.nested.is_empty() || !b.lists.is_empty() || !b.swaps.is_empty())
+      ),
       info: {
         ..b.info,
         nested_playing: nested_flags[i],

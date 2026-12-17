@@ -1213,7 +1213,7 @@ fn sync_virtual_scrolls_artboard(
                   }
                 _ => inst.layout_ready = false
               }
-              init_new_list_row(inst, store, parent_ctx)
+              init_new_instance(inst, store, parent_ctx)
               let row_ctx = inst.effective_vm_context(store, parent_ctx)
               let row_path = list_row_source_path(parent_path, ls, r_idx)
               ancestors.push((bid, list_source))

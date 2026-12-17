@@ -48,9 +48,13 @@ import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
 import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
 import { verifyComponentWindow, verifyBoundTrigger } from "./upstream/component-triggers.mjs";
+import * as artboardSwap from "./upstream/artboard-swap.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
+test("official fixtures: a bound nested artboard host mounts, clears and mounts again", () => artboardSwap.verifySwap(load));
+test("official fixtures: a stateful nested artboard uses its local model only for matching sources", () => artboardSwap.verifySourceSwitch(load));
+test("official fixtures: clearing and rebinding bound nested artboards keeps players independent", () => artboardSwap.verifyLifetime(load));
 test("official fixtures: pointer events, keyed callbacks and nested inputs", () => events(load));
 test("official fixtures: transform, distance, rotation and IK constraints", () => motion(load));
 test("official fixtures: text opacity through a complete loop", () => textModifier.verifyOpacity(load));

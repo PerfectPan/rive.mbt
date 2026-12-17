@@ -141,7 +141,7 @@ fn can_dispatch_semantic(
 ) -> Bool {
   if step < host_path.length() {
     match host_path[step] {
-      NestedHost(host_id) => {
+      NestedHost(host_id) | SwappedHost(host_id, _) => {
         guard nested_by_id.get(host_id) is Some(idx) else { return false }
         let inst = nested[idx]
         return can_dispatch_semantic(
@@ -219,7 +219,7 @@ fn dispatch_semantic_along_path(
   let bubble_out : Array[EventRecord] = []
   if step < host_path.length() {
     let (host_id, inst, child_path) = match host_path[step] {
-      NestedHost(hid) => {
+      NestedHost(hid) | SwappedHost(hid, _) => {
         guard nested_by_id.get(hid) is Some(idx) else { return bubble_out }
         let n = nested[idx]
         (hid, n, join_source_path(source_path, nested_path_label(n)))

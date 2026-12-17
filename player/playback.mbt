@@ -21,6 +21,7 @@ pub struct Picture {
 pub struct Player {
   priv boards : Array[Board]
   priv board : Board
+  priv board_index : Int32
   priv frame : Frame
   priv machine : Machine?
   priv cursors : Array[Cursor]
@@ -36,6 +37,8 @@ pub struct Player {
   priv nested_by_id : Map[Int32, Int32]
   priv lists : Array[ComponentListState]
   priv lists_by_id : Map[Int32, Int32]
+  priv has_swaps : Bool
+  priv held_vms : Map[Int32, HeldVms]
   priv nested_budget : Ref[Int32]
   priv next_scope : Ref[Int32]
   priv next_row_key : Ref[Int32]
@@ -142,12 +145,16 @@ pub fn Movie::play(
     skip_vm_id=if vm_root >= 0 { b.view_model_id } else { -1 },
   )
   let text_styles = TextStyles::new(self.boards, ancestors=[board], board=b)
-  let uses_text_styles = !text_styles.boards.is_empty() ||
+  let has_swaps = self.boards.any(fn(artboard) { !artboard.swaps.is_empty() })
+  // Why: a newly bound artboard or list row can introduce the first style.
+  let uses_text_styles = has_swaps ||
+    !text_styles.boards.is_empty() ||
     tree_uses_text_styles(nested, lists) ||
     !lists.is_empty()
   let player : Player = {
     boards: self.boards,
     board: b,
+    board_index: board,
     frame,
     machine: active,
     cursors,
@@ -163,6 +170,8 @@ pub fn Movie::play(
     nested_by_id,
     lists,
     lists_by_id,
+    has_swaps,
+    held_vms: Map([]),
     nested_budget: budget,
     next_scope,
     next_row_key: Ref(1),
@@ -195,6 +204,7 @@ pub fn Movie::play(
 
 ///|
 fn Player::sync_lists(self : Player) -> Bool {
+  let swapped = self.sync_swaps()
   sync_nested_local_vms_tree(self.frame, self.nested, self.lists, self.vm_store)
   let ancestors : Array[(Int32, (Int32, Int32)?)] = []
   let reclaim_vm : Ref[Bool] = Ref(false)
@@ -251,7 +261,7 @@ fn Player::sync_lists(self : Player) -> Bool {
   if reclaim_vm.val {
     self.vm_store.reclaim_unreachable(self.vm_gc_roots())
   }
-  let changed = lists_changed || virt_changed
+  let changed = swapped || lists_changed || virt_changed
   if changed {
     self.rebuild_focus_tree()
   }
@@ -488,6 +498,22 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
     self.vm_store,
     ctx,
   )
+  // Why: the first seek may resolve a binding inside a nested board.
+  // Newly mounted children need the same absolute time as their parent.
+  if self.has_swaps && self.sync_lists() {
+    for inst in self.nested {
+      inst.seek(self.frame, seconds, settle, collapsed, self.vm_store, ctx)
+    }
+    seek_component_lists(
+      self.frame,
+      self.lists,
+      seconds,
+      settle,
+      collapsed,
+      self.vm_store,
+      ctx,
+    )
+  }
   self.apply_nested_vm_writebacks(ctx)
   self.sync_layout_animations(animate=false)
   self.sync_focus_state()
@@ -1720,6 +1746,7 @@ fn collect_nested_vm_roots(
         roots.push(rt.inst_id)
       }
     }
+    collect_held_vm_roots(inst.held_vms, roots)
     collect_nested_vm_roots(inst.nested, roots)
     collect_list_vm_roots(inst.lists, roots)
   }
@@ -1736,6 +1763,7 @@ fn Player::vm_gc_roots(self : Player) -> Array[Int32] {
       roots.push(gid)
     }
   }
+  collect_held_vm_roots(self.held_vms, roots)
   collect_nested_vm_roots(self.nested, roots)
   collect_list_vm_roots(self.lists, roots)
   self.text_styles.collect_vm_roots(roots)
@@ -1853,18 +1881,16 @@ pub fn Player::reset_view_model(
     cur.forget_durations()
     cur.restart_eases()
   }
-  // Why: upstream keeps the local view models an artboard instance holds for
-  // its machines across a rebind of the host. Their bound durations keep
-  // their progress and take the new host's values a frame later, as any write
-  // of a host; `restore_durations` takes back what is kept here once those
-  // models exist again.
-  let kept = self.nested.map(fn(inst) { inst.keep_durations() })
+  // Why: local duration bindings keep their progress across a host rebind.
+  let kept : Map[Int32, KeptDurations] = Map([])
   for inst in self.nested {
+    inst.keep_durations(kept)
     inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))
   }
   self.text_styles.release()
   self.frame.styled_runs.clear()
   release_component_lists_view_models(self.lists, self.nested_budget)
+  self.held_vms.clear()
   self.focus.reveal_target = None
   self.focus.reveal_frames = 0
   for s in self.scrolls {
@@ -1880,8 +1906,8 @@ pub fn Player::reset_view_model(
     self.bind_sync,
   )
   ignore(self.sync_lists())
-  for i, inst in self.nested {
-    inst.restore_durations(self.vm_store, kept[i])
+  for inst in self.nested {
+    inst.restore_durations(self.vm_store, kept)
   }
   self.rebuild_focus_tree()
   self.sync_focus_state()
