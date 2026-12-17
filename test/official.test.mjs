@@ -17,6 +17,7 @@ import { verifyHug, verifyHugVersions } from "./upstream/text-hug.mjs";
 import { verifyTrim } from "./upstream/text-trim.mjs";
 import * as globalText from "./upstream/global-text.mjs";
 import * as textPaint from "./upstream/text-adornment.mjs";
+import * as feather from "./upstream/feather.mjs";
 import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as imageSlice } from "./upstream/image-slice.mjs";
@@ -90,6 +91,9 @@ test("official fixtures: refit text after changing content, height and overflow"
 test("official fixtures: text backgrounds follow the edited lines", () => textPaint.verifyBackground(load));
 test("official fixtures: underline and strike paints follow each baseline", () => textPaint.verifyDecoration(load));
 test("official fixtures: text adornments preserve independent diagnostics", () => textPaint.verifyWarnings(load));
+test("official fixtures: feathered button uses the live outline and stroke", () => feather.verifyButton(load));
+test("official fixtures: feathered text backgrounds keep separate edges", () => feather.verifyBackgrounds(load));
+test("official fixtures: feathered glyphs follow the opacity range", () => feather.verifyFalloff(load));
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
 test("official fixtures: image slices, their holes and the 7.5 pointer rule", () => imageSlice(load));
 test("official fixtures: a sliced triangle keeps its apex in the fixed strip", () => verifySlicedNode(load));

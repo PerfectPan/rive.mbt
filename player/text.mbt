@@ -487,7 +487,7 @@ fn Frame::text_draw_with(
     if drawn_style_ids.contains(sid) && text_style_draws(resolved) {
       has_any_paint = true
     }
-    styles.push(resolved)
+    styles.push(resolved.project_feathers(offset))
   }
 
   if !has_any_paint || styles.is_empty() {

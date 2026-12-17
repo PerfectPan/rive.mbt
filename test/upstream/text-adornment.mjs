@@ -74,7 +74,6 @@ export async function verifyDecoration(load) {
 
 export function verifyWarnings(load) {
   for (const [file, board, effect] of [
-    ["text_background_feather_test.riv", 0, "Feather"],
     ["text_adornment_modifiers.riv", 0, "PaintImage"],
     ["text_style_global_decoration.riv", 1, "DashPath"],
   ]) {
@@ -84,11 +83,6 @@ export function verifyWarnings(load) {
       assert.ok(m.board.warnings.includes(effect), file);
       assert.ok(!m.board.warnings.includes("TextStyleBackground"), file);
       if (!board) assert.ok(!m.board.warnings.includes("TextStyleDecoration"), file);
-      if (effect === "Feather") {
-        const texts = m.picture().draws.filter(d => d.text);
-        assert.equal(texts.length, 3);
-        assert.ok(texts.every(d => d.text.styles[0].background));
-      }
     } finally {
       m.dispose();
     }

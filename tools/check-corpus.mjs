@@ -32,6 +32,13 @@ function checkTransform({ a, b, c, d, x, y }) {
 
 function checkPaints(paints) {
   for (const paint of paints) {
+    if (paint.feather !== undefined) {
+      const { strength, offset_x, offset_y, inner, local_offset } = paint.feather;
+      assert.ok([strength, offset_x, offset_y].every(Number.isFinite) && strength >= 0, "Invalid feather");
+      assert.equal(typeof local_offset, "boolean");
+      assert.equal(typeof inner, "boolean");
+      if (inner) assert.equal(paint.width, 0, "A stroke has no interior");
+    }
     if (paint.stroke_transform !== undefined) {
       assert.ok(paint.width > 0 && Array.isArray(paint.paths), "Missing artboard-space stroke geometry");
       checkTransform(paint.stroke_transform);
@@ -50,6 +57,8 @@ function checkText(text) {
       .every(Number.isFinite), "Invalid text metrics");
     assert.ok(style.axes.every(axis => Number.isFinite(axis.value)), "Invalid font axis");
     checkPaints(style.paints);
+    if (style.background) checkPaints(style.background.paints);
+    for (const decoration of style.decorations) checkPaints(decoration.paints);
   }
   for (const paragraph of text.paragraphs) {
     for (const line of paragraph.lines) {
@@ -57,6 +66,26 @@ function checkText(text) {
         assert.ok(Number.isInteger(style) && style >= 0 && style < text.styles.length,
           `Invalid text style index ${style} for ${text.styles.length} styles`);
       }
+    }
+  }
+}
+
+function checkDraws(draws) {
+  for (const draw of draws) {
+    checkTransform(draw.transform);
+    assert.ok(Number.isFinite(draw.opacity), "Invalid opacity");
+    checkPaths(draw.paths);
+    for (const mask of draw.masks) checkPaths(mask.paths);
+    checkPaints(draw.paints);
+    if (draw.text) checkText(draw.text);
+    if (draw.surface) checkDraws(draw.surface.draws);
+    const mesh = draw.image?.mesh;
+    if (mesh) {
+      assert.equal(mesh.positions.length, mesh.uvs.length);
+      assert.equal(mesh.triangles.length % 3, 0);
+      for (const point of mesh.positions) assert.ok(point.every(Number.isFinite), "Invalid mesh vertex");
+      for (const uv of mesh.uvs) assert.ok(uv.every(Number.isFinite), "Invalid texture coordinate");
+      assert.ok(mesh.triangles.every((v) => Number.isInteger(v) && v >= 0 && v < mesh.positions.length));
     }
   }
 }
@@ -76,22 +105,7 @@ function checkFrame(picture, board, machine) {
   for (const c of picture.contributions) {
     assert.ok(validClip(c.clip) && Number.isFinite(c.weight) && Number.isFinite(c.frame), "Invalid blend source");
   }
-  for (const draw of picture.draws) {
-    checkTransform(draw.transform);
-    assert.ok(Number.isFinite(draw.opacity), "Invalid opacity");
-    checkPaths(draw.paths);
-    for (const mask of draw.masks) checkPaths(mask.paths);
-    checkPaints(draw.paints);
-    if (draw.text) checkText(draw.text);
-    const mesh = draw.image?.mesh;
-    if (mesh) {
-      assert.equal(mesh.positions.length, mesh.uvs.length);
-      assert.equal(mesh.triangles.length % 3, 0);
-      for (const point of mesh.positions) assert.ok(point.every(Number.isFinite), "Invalid mesh vertex");
-      for (const uv of mesh.uvs) assert.ok(uv.every(Number.isFinite), "Invalid texture coordinate");
-      assert.ok(mesh.triangles.every((v) => Number.isInteger(v) && v >= 0 && v < mesh.positions.length));
-    }
-  }
+  checkDraws(picture.draws);
   for (const bone of picture.bones) {
     assert.ok([bone.x, bone.y, bone.tip_x, bone.tip_y].every(Number.isFinite), "Invalid bone");
   }

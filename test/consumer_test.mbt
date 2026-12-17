@@ -566,3 +566,16 @@ test "a nested stroke exposes its own paths and placement to the host" {
   assert_eq([matrix.a, matrix.d, matrix.x, matrix.y], [1.0, 1.0, 80.0, 110.0])
   assert_true((paths[0].segments[0][1] + 30.6).abs() < 0.001)
 }
+
+///|
+test "a paint exposes its optional feather independently of an adjacent stroke" {
+  let p = @player.load(@hex.decode(soft_strokes)).play(board=1)
+  let draw = p.picture().draws[0]
+  assert_eq(draw.id, 10)
+  assert_eq(draw.paints.length(), 2)
+  assert_true(draw.paints[0].feather is None)
+  guard draw.paints[1].feather is Some(fx) else { fail("missing feather") }
+  assert_eq([fx.strength, fx.offset_x, fx.offset_y], [12.0, 0.0, 0.0])
+  assert_false(fx.inner)
+  assert_false(fx.local_offset)
+}

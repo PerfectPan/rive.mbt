@@ -1,11 +1,12 @@
 // Embedded/external image asset store and Canvas 2D rasterizer (plain + mesh).
 // Browser-standard APIs only; never performs network fetches.
 
+import { createScratchCanvas, MAX_SCRATCH_DIM } from "./scratch.mjs";
+
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_IMAGE_DIM = 8192;
 const MAX_IMAGE_PIXELS = 16_777_216;
 const MAX_CACHE_PIXELS = 64_000_000;
-const MAX_SCRATCH_DIM = 2048;
 const MAX_SURFACE_DEPTH = 16;
 
 const pictureStores = new WeakMap();
@@ -521,22 +522,6 @@ function getBitmap(store, id) {
   if (!store) return null;
   if (typeof store.get === "function") return store.get(id);
   return store[id] ?? null;
-}
-
-function createScratchCanvas(ctx, width, height) {
-  try {
-    if (typeof OffscreenCanvas === "function") return new OffscreenCanvas(width, height);
-    if (typeof document !== "undefined" && document.createElement) {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      return canvas;
-    }
-    // Why: a server-side Canvas can create a compatible target without a DOM.
-    return new ctx.canvas.constructor(width, height);
-  } catch {
-    return null;
-  }
 }
 
 // Why: siblings can share a canvas, but a nested draw must leave its

@@ -1,3 +1,4 @@
+import { supportsFeather, traceFeather } from "./feather.mjs";
 import { drawText } from "./text.mjs";
 import { drawArtboardSurface, drawImageNode, hitImageNode, resolveStore } from "./images.mjs";
 
@@ -19,7 +20,7 @@ function fitBoard(ctx, board) {
 // Paths, draw order, colors and transforms come from the MoonBit display list.
 export function drawFrame(ctx, board, picture, fonts) {
   const fontMap = fonts instanceof Map ? fonts : fonts?.families;
-  const textHelpers = { brush, strokeOptions, blendModes };
+  const scratch = [];
   const { width, height } = ctx.canvas;
   const store = resolveStore(picture);
   ctx.clearRect(0, 0, width, height);
@@ -30,6 +31,8 @@ export function drawFrame(ctx, board, picture, fonts) {
   }
   const layers = [];
   function render(ctx, draws, depth) {
+    const view = supportsFeather(ctx) ? ctx.getTransform() : null;
+    const textHelpers = { selectPaint, paintPath, blendModes, view, scratch };
     for (const shape of draws) {
       ctx.save();
       for (const mask of shape.masks) {
@@ -48,18 +51,13 @@ export function drawFrame(ctx, board, picture, fonts) {
         for (const p of shape.paints) {
           if (multiple) ctx.save();
           applyMatrix(ctx, p.stroke_transform ?? shape.transform);
-          trace(ctx, p.paths ?? shape.paths);
-          ctx.globalCompositeOperation = blendModes[p.blend] ?? "source-over";
-          ctx.globalAlpha = shape.opacity * p.opacity;
-          const style = brush(ctx, p);
-          if (p.width > 0) {
-            ctx.strokeStyle = style;
-            strokeOptions(ctx, p);
-            ctx.stroke();
+          const paths = p.paths ?? shape.paths;
+          if (p.feather) {
+            traceFeather(ctx, p, view, paths, append => trace(ctx, paths, append));
           } else {
-            ctx.fillStyle = style;
-            ctx.fill(p.evenodd ? "evenodd" : "nonzero");
+            trace(ctx, paths);
           }
+          paintPath(ctx, p, shape.opacity * p.opacity);
           if (multiple) ctx.restore();
         }
       }
@@ -143,8 +141,26 @@ function applyMatrix(ctx, { a, b, c, d, x, y }) {
   ctx.transform(a, b, c, d, x, y);
 }
 
-function trace(ctx, paths) {
-  ctx.beginPath();
+function selectPaint(ctx, paint, alpha, mode = blendModes[paint.blend] ?? "source-over", coverage = false) {
+  ctx.globalCompositeOperation = mode;
+  ctx.globalAlpha = alpha;
+  const style = coverage ? "#000" : brush(ctx, paint);
+  if (paint.width > 0) {
+    ctx.strokeStyle = style;
+    strokeOptions(ctx, paint);
+  } else {
+    ctx.fillStyle = style;
+  }
+}
+
+function paintPath(ctx, paint, alpha) {
+  selectPaint(ctx, paint, alpha);
+  if (paint.width > 0) ctx.stroke();
+  else ctx.fill(paint.evenodd ? "evenodd" : "nonzero");
+}
+
+function trace(ctx, paths, append = false) {
+  if (!append) ctx.beginPath();
   for (const { segments, closed } of paths) {
     if (!segments.length) continue;
     ctx.moveTo(...segments[0]);

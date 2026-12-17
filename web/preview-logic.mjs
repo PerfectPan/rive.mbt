@@ -599,3 +599,30 @@ export class EventLog {
     return this.#items.map((item) => ({ ...item }));
   }
 }
+
+function hasFeather(paint) {
+  return !!paint.feather;
+}
+
+export function usesFeather(draws) {
+  return draws.some(draw => draw.paints.some(hasFeather) ||
+    draw.text?.styles.some(style => style.paints.some(hasFeather) ||
+      style.background?.paints.some(hasFeather) ||
+      style.decorations.some(line => line.paints.some(hasFeather))) ||
+    (draw.surface && usesFeather(draw.surface.draws)));
+}
+
+// Why: a running machine may hold the same expensive vector drawing for
+// many steps. Images, text and surfaces can change after asynchronous
+// resource loading. Only compare self-contained commands from the bridge.
+export function sameFeatheredVectors(previous, current) {
+  const draws = current.draws;
+  if (!previous || previous.draws.length !== draws.length) return false;
+  let feathered = false;
+  for (const draw of draws) {
+    if (draw.text || draw.image || draw.surface) return false;
+    if (!feathered && draw.paints.some(hasFeather)) feathered = true;
+  }
+  return feathered && draws.every((draw, i) =>
+    JSON.stringify(draw) === JSON.stringify(previous.draws[i]));
+}

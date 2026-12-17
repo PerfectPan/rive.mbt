@@ -1,4 +1,5 @@
 // Canvas text uses embedded or locally available fonts. Never fetch font data.
+import { softenText } from "./feather.mjs";
 import {
   drawTextBackgrounds,
   drawTextDecorations,
@@ -880,6 +881,45 @@ function drawModifiedString(ctx, chunk, parts, baseline, letterSpacing, isStroke
   ctx.globalAlpha = alpha;
 }
 
+function drawGlyph(target, chunk, sm, x, baseline, parts, stroke, once) {
+  if (parts) {
+    drawModifiedString(target, chunk, parts, baseline, sm.letterSpacing, stroke, once);
+  } else if (once !== undefined && once !== 1) {
+    target.save();
+    target.globalAlpha *= once;
+    drawTextString(target, chunk.text, x, baseline, sm.letterSpacing, stroke);
+    target.restore();
+  } else {
+    drawTextString(target, chunk.text, x, baseline, sm.letterSpacing, stroke);
+  }
+}
+
+// Include ink outside a character's advance. Modifiers can put the whole
+// run on a curve far from the original line box.
+function glyphBounds(glyphs, size) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  function include(x, width, baseline, state) {
+    const cx = x + width / 2 + (state?.e ?? 0);
+    const cy = baseline + (state?.f ?? 0);
+    const horizontal = Math.abs(width) / 2 + size;
+    const vertical = 2 * size;
+    const rx = state ? Math.abs(state.a) * horizontal + Math.abs(state.c) * vertical : horizontal;
+    const ry = state ? Math.abs(state.b) * horizontal + Math.abs(state.d) * vertical : vertical;
+    left = Math.min(left, cx - rx);
+    top = Math.min(top, cy - ry);
+    right = Math.max(right, cx + rx);
+    bottom = Math.max(bottom, cy + ry);
+  }
+  for (const { chunk, x, baseline, parts } of glyphs) {
+    if (parts) {
+      for (const part of parts) include(part.x, part.width, baseline, part.state);
+    } else {
+      include(x, chunk.width, baseline, null);
+    }
+  }
+  return [left, top, right, bottom];
+}
+
 /**
  * Draw a `Draw` command whose `text` field is present.
  * Caller has already applied masks and `shape.transform`.
@@ -1045,6 +1085,11 @@ export function drawText(ctx, shape, helpers, fontMap) {
     drawTextDecorations(ctx, shape, helpers, adornments, fontMetricsMap, false);
   }
 
+  // Why: a glyph outline effect uses the peak opacity of its style once.
+  const glyphOnce = (paint, index) =>
+    Array.isArray(paint.paths) && modifiers ? peakOpacity(modifiers, index, renderLines) : undefined;
+  const groupPaints = helpers.view && td.styles.some(style => style?.paints?.some(p => p.feather));
+  const groups = groupPaints ? [] : null;
   for (const line of renderLines) {
     const isRtl = line.direction === "rtl";
     ctx.direction = isRtl ? "rtl" : "ltr";
@@ -1062,42 +1107,46 @@ export function drawText(ctx, shape, helpers, fontMap) {
         continue;
       }
       const parts = modifiers
-        ? modifierParts(modifiers, chunk, cursorX, isRtl, (text) => measure(chunk.style, text), sm.letterSpacing, line)
+        ? modifierParts(modifiers, chunk, cursorX, isRtl, text => measure(chunk.style, text), sm.letterSpacing, line)
         : null;
-      applyStyleFont(ctx, sm.fontStr, sm.variation);
-      const baseline = line.baseline;
-      for (const paint of style.paints) {
-        ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
-        ctx.globalAlpha = shape.opacity * paint.opacity;
-        const fillOrStroke = helpers.brush(ctx, paint);
-        const isStroke = paint.width > 0;
-        if (isStroke) {
-          ctx.strokeStyle = fillOrStroke;
-          helpers.strokeOptions(ctx, paint);
-        } else {
-          ctx.fillStyle = fillOrStroke;
-        }
-        // Why: a glyph paint carries `paths` only when an outline effect replaced
-        // the glyph outline. The host cannot rebuild that from shaped text, and
-        // upstream draws such an effect once, at the highest opacity of a glyph.
-        const once = Array.isArray(paint.paths) && modifiers
-          ? peakOpacity(modifiers, chunk.style, renderLines)
-          : undefined;
-        if (once === 0) continue;
-        if (parts) {
-          drawModifiedString(ctx, chunk, parts, baseline, sm.letterSpacing, isStroke, once);
-        } else if (once !== undefined && once !== 1) {
-          ctx.save();
-          ctx.globalAlpha *= once;
-          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, isStroke);
-          ctx.restore();
-        } else {
-          drawTextString(ctx, chunk.text, cursorX, baseline, sm.letterSpacing, isStroke);
+      if (groups) {
+        const run = groups[chunk.style] ??= [];
+        run.push({ chunk, x: cursorX, baseline: line.baseline, parts, isRtl });
+      } else {
+        applyStyleFont(ctx, sm.fontStr, sm.variation);
+        for (const paint of style.paints) {
+          const once = glyphOnce(paint, chunk.style);
+          if (once === 0) continue;
+          helpers.selectPaint(ctx, paint, shape.opacity * paint.opacity);
+          drawGlyph(ctx, chunk, sm, cursorX, line.baseline, parts, paint.width > 0, once);
         }
       }
       cursorX += chunk.width;
     }
   }
+
+  groups?.forEach((glyphs, index) => {
+    const sm = stylesMetrics[index];
+    let bounds;
+    for (const paint of td.styles[index].paints) {
+      const once = glyphOnce(paint, index);
+      if (once === 0) continue;
+      const opacity = shape.opacity * paint.opacity;
+      const draw = (target, alpha, mode, coverage) => {
+        applyStyleFont(target, sm.fontStr, sm.variation);
+        helpers.selectPaint(target, paint, alpha, mode, coverage);
+        for (const { chunk, x, baseline, parts, isRtl } of glyphs) {
+          target.direction = isRtl ? "rtl" : "ltr";
+          drawGlyph(target, chunk, sm, x, baseline, parts, paint.width > 0, once);
+        }
+      };
+      if (paint.feather) {
+        bounds ??= glyphBounds(glyphs, sm.fontSize);
+        if (softenText(ctx, helpers, paint, bounds, opacity, draw)) continue;
+      }
+      draw(ctx, opacity);
+    }
+  });
 
   if (adornments) {
     drawTextDecorations(ctx, shape, helpers, adornments, fontMetricsMap, true);

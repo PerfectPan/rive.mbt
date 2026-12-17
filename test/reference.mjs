@@ -7,6 +7,17 @@ import { official, flushOfficialImages } from "./official-runtime.mjs";
 
 export { official };
 
+export function prepareTestFonts(movie, fontKeys) {
+  return prepareFonts(movie, {
+    registerFont(family, raw) {
+      const key = GlobalFonts.register(Buffer.from(raw), family);
+      if (!key) return false;
+      fontKeys.push(key);
+      return true;
+    },
+  });
+}
+
 export async function compare(bytes, {
   board = 0, clip = -1, machine = -1, bind = false, embeddedFonts = false, steps = [{ dt: 0 }],
 } = {}) {
@@ -36,14 +47,7 @@ export async function compare(bytes, {
   let vm, fonts;
   try {
     if (embeddedFonts) {
-      fonts = prepareFonts(actual, {
-        registerFont(family, raw) {
-          const key = GlobalFonts.register(Buffer.from(raw), family);
-          if (!key) return false;
-          fontKeys.push(key);
-          return true;
-        },
-      });
+      fonts = prepareTestFonts(actual, fontKeys);
       await fonts.ready;
       assert.ok(fonts.families.size, "Missing embedded fonts");
       assert.equal(fonts.failed.size, 0, fonts.warnings.join(", "));

@@ -1,6 +1,7 @@
 // Text style backgrounds (TextStyleBackground, 1069) and decorations
 // (TextStyleDecoration, 207) for Canvas2D rendering in web/text.mjs.
 
+import { traceFeather } from "./feather.mjs";
 import { adornmentPlacement, modifierParts, pivotTransform } from "./text-modifier.mjs";
 
 const FALLBACK_FRAC = 1 / 18;
@@ -343,8 +344,8 @@ export function mergeRectsToContours(rawRects) {
  * Trace orthogonal contours into a Canvas2D path with optional corner rounding
  * clamped to half the shorter incident edge, matching TextSelectionPath.
  */
-export function traceRoundedContours(ctx, contours, radius) {
-  ctx.beginPath();
+export function traceRoundedContours(ctx, contours, radius, append = false) {
+  if (!append) ctx.beginPath();
   const r = Number.isFinite(radius) && radius > 0 ? radius : 0;
   for (const contour of contours) {
     const n = contour.length;
@@ -420,29 +421,16 @@ function appendMergedSpan(list, x0, x1, baseline) {
   list.push({ x0, x1, baseline });
 }
 
-function paintCurrentPath(ctx, shape, helpers, paints) {
-  for (const paint of paints) {
-    selectPaint(ctx, shape, helpers, paint, 1);
-    paintPath(ctx, paint);
-  }
-}
-
-// Make `paint` current at `opacity` times its own, over the traced path.
-function selectPaint(ctx, shape, helpers, paint, opacity) {
-  ctx.globalCompositeOperation = helpers.blendModes[paint.blend] ?? "source-over";
-  ctx.globalAlpha = shape.opacity * paint.opacity * opacity;
-  const fillOrStroke = helpers.brush(ctx, paint);
-  if (paint.width > 0) {
-    ctx.strokeStyle = fillOrStroke;
-    helpers.strokeOptions(ctx, paint);
+function paintContours(ctx, shape, helpers, paint, opacity, contours, radius) {
+  if (paint.feather) {
+    ctx.save();
+    traceFeather(ctx, paint, helpers.view, contours,
+      append => traceRoundedContours(ctx, contours, radius, append));
   } else {
-    ctx.fillStyle = fillOrStroke;
+    traceRoundedContours(ctx, contours, radius);
   }
-}
-
-function paintPath(ctx, paint) {
-  if (paint.width > 0) ctx.stroke();
-  else ctx.fill(paint.evenodd ? "evenodd" : "nonzero");
+  helpers.paintPath(ctx, paint, shape.opacity * paint.opacity * opacity);
+  if (paint.feather) ctx.restore();
 }
 
 const corners = ([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -472,16 +460,11 @@ function opacityPasses(joined, faded, apart) {
 function drawAdornmentPass(ctx, shape, helpers, paints, pass, radius) {
   const contours = pass.items.length ? mergeRectsToContours(pass.items) : [];
   for (const paint of paints) {
-    selectPaint(ctx, shape, helpers, paint, pass.opacity);
-    if (contours.length) {
-      traceRoundedContours(ctx, contours, radius);
-      paintPath(ctx, paint);
-    }
+    if (contours.length) paintContours(ctx, shape, helpers, paint, pass.opacity, contours, radius);
     for (const entry of pass.apart) {
       ctx.save();
       ctx.transform(...pivotTransform(entry.state, entry.pivot[0], entry.pivot[1]));
-      traceRoundedContours(ctx, [corners(entry.item)], radius);
-      paintPath(ctx, paint);
+      paintContours(ctx, shape, helpers, paint, pass.opacity, [corners(entry.item)], radius);
       ctx.restore();
     }
   }
@@ -609,8 +592,9 @@ export function drawTextBackgrounds(ctx, shape, helpers, state) {
       if (!rects?.length) continue;
       const contours = mergeRectsToContours(rects);
       if (contours.length === 0) continue;
-      traceRoundedContours(ctx, contours, bg.corner_radius);
-      paintCurrentPath(ctx, shape, helpers, bg.paints);
+      for (const paint of bg.paints) {
+        paintContours(ctx, shape, helpers, paint, 1, contours, bg.corner_radius);
+      }
       continue;
     }
     const apart = state.split.bg[i];
@@ -675,8 +659,7 @@ export function drawTextDecorations(ctx, shape, helpers, state, fontMetricsMap, 
       if (!apart) {
         const contours = mergeRectsToContours(spans.map(barRect));
         if (contours.length === 0) continue;
-        traceRoundedContours(ctx, contours, 0);
-        paintCurrentPath(ctx, shape, helpers, dec.paints);
+        for (const paint of dec.paints) paintContours(ctx, shape, helpers, paint, 1, contours, 0);
         continue;
       }
       const joined = (spans ?? []).map(barRect);

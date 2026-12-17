@@ -107,6 +107,10 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [描边用例](../../test/upstream/paint.mjs)按 `nested_artboard_test.cpp` 的步骤播放 `nested_needs_advance.riv`，在 node 画板的第一个状态机上推进 0.1 秒，再逐步推进 120 次 0.016 秒。椭圆按两个方向缩放，线宽保持 8 个画板单位。[构造用例](../../test/stroke-space.test.mjs)检查虚线、修剪、渐变和多层变换。参考运行时的图形监听器按轮廓判断，项目的描边测试按画笔的可见宽度分别核对核心和 Canvas 的命中。
 
+[羽化样本](../../test/upstream/feather.mjs)检查 `feather_render_test.riv` 的 button 2 画板在变形过程中的描边与内侧填充。在 `text_background_feather_test.riv` 上推进 0.032 秒，比较外侧填充、内侧填充和描边的蓝色通道。在 `text_feather_falloff.riv` 上分别检查两个对照行和逐渐消失的第三行。官方 Canvas 渲染器缺少 WebGL 2 时会跳过部分羽化画笔，空白参考帧不能用于像素验收。
+
+[构造用例](../../test/feather.test.mjs)按直边两侧的透明度检查高斯衰减，另检查遮罩、偏移、嵌套、字形、命中和无滤镜时的回退。[核心用例](../../player/feather_wbtest.mbt)区分错误父级与未知坐标空间，并检查共享样式和输入框。需要核对原生行为时，先比较画笔参数、路径和裁切顺序。把原生绘制指令交给 Canvas 回放只能检查同一栅格器下的差异，GPU 输出仍需单独比较。
+
 [矢量切片样本](../../test/upstream/node-slice.mjs)对照 `serialized_rendering_test.cpp` 的 `n_slice_triangle.riv`。三角形的右下角应从横坐标 173 移至 500，顶点仍在 (86.5, 16)。[构造用例](../../test/node-slice.test.mjs)同时检查路径与图形两种跟随目标、旋转曲线、布局控制的遮罩、零宽和反射。检查输入时区分可见区域与事件派发。固定版 C++ 的 `Shape::hitTestPoint` 在包围框内用半径 2 的区域检测，本库按单点和遮罩判断。
 
 [图片绑定用例](../../test/upstream/image-binding.mjs)按上游 `data_binding_images_test.cpp` 的顺序检查文件内资源、清空、监听器复制、条件和子画板局部覆盖。上游动态加载外部 JPEG 的步骤改选文件中已有的图片，按该图的实际宽高核对变换。对照原生绘制命令时，应将图片原点换算到左上角。[混合资源测试](../../test/image-selection.test.mjs)用一项字体隔开两张不同尺寸的图片，检查绑定方向、像素、语义边界和点击。[核心用例](../../player/image_binding_wbtest.mbt)检查子画板写回与重复赋值。验证相同索引时使用原生的 `propertyValue(index)`。Web 端传入解码后的图片还会替换像素对象，可能触发额外的更新。遮罩外的点击按[图片命中规则](../reference/runtime.md#图片适配与切片)判断。
@@ -182,6 +186,7 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 1. 播放示例，暂停后拖动进度条，编辑绑定并核对画面。拖入损坏的 `solar-system.riv`，确认提示出现且原画面仍能继续播放。
 2. 用 `text_input_tray.riv` 检查进入和离开画布、粘贴、组合文字和退格。暂停时通过 Tab 进入输入框，确认空格只插入文字。切到普通表单后，输入不能传回画板。
 3. 用 `semantic/tabtest.riv` 在侧栏选择 Parent 和 Child。检查选中项、按钮焦点和 `enumProperty`，然后切换画板或文件，确认旧操作消失。
+4. 用 `feather_render_test.riv` 检查按钮从收缩到展开时的边缘，切换到另一个画板再切回。用 `text_background_feather_test.riv` 检查三行背景。缺少 Canvas 滤镜支持时核对提示，换到不含羽化的示例后提示应消失。
 
 ## 处理回归
 

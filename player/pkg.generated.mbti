@@ -111,6 +111,15 @@ pub struct EventProperty {
 }
 
 #derive(@json.ToJson)
+pub struct FeatherDraw {
+  strength : Double
+  offset_x : Double
+  offset_y : Double
+  inner : Bool
+  local_offset : Bool
+}
+
+#derive(@json.ToJson)
 pub struct FontAssetInfo {
   index : Int32
   asset_id : UInt32
@@ -218,6 +227,7 @@ pub struct Paint {
   stops : Array[Stop]
   paths : Array[Contour]?
   stroke_transform : Matrix?
+  feather : FeatherDraw?
 }
 
 #derive(@json.ToJson)

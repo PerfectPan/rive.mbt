@@ -29,6 +29,8 @@ pub struct Paint {
   /// When present, use this matrix in place of the draw transform for
   /// this stroke and its paths. Their units are those of the owning artboard.
   stroke_transform : Matrix?
+  /// Absent for a paint without feathering.
+  feather : FeatherDraw?
 }
 
 ///|
@@ -186,6 +188,7 @@ fn Frame::paint(
         _ => 3
       }
       let mut trimmed = None
+      let mut feather : FeatherDraw? = None
       for child in f.children[id] {
         let child_kind = f.objects[child].kind
         if child_kind == 47 {
@@ -228,6 +231,9 @@ fn Frame::paint(
               dashes,
             ),
           )
+        } else if child_kind == 533 {
+          // Why: ShapePaint keeps the last feather under the paint.
+          feather = f.feather_draw(child, stroke)
         }
       }
       let final_paths = match trimmed {
@@ -247,6 +253,7 @@ fn Frame::paint(
         radial: kind == 17,
         axis,
         stops,
+        feather,
       })
     }
   }
@@ -531,7 +538,7 @@ fn Frame::draw_with(
             stroke_space=(local_world, offset),
           )
           is Some(paint) {
-          paints.push(paint)
+          paints.push(paint.project_feather(offset))
         }
       }
       _ => ()

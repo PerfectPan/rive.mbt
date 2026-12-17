@@ -351,6 +351,8 @@ fn board_from(
         47 => validate_trim_mode(obj)
         // Checked with their paints once the child lists are complete.
         1069 | 207 => ()
+        // Checked with its parent once the child lists are complete.
+        533 => ()
         // Validate slice ownership and axis counts after building the tree.
         491 | 493 | 494 | 495 | 508 => ()
         1
@@ -496,6 +498,9 @@ fn board_from(
       warnings.insert("DashPath")
     } else if objects[i].kind == 507 && objects[parent].kind != 506 {
       warnings.insert("Dash")
+    } else if objects[i].kind == 533 &&
+      !feather_supported(objects[i], objects[parent].kind) {
+      warnings.insert("Feather")
     } else if objects[i].kind == 513 && objects[parent].kind != 409 {
       warnings.insert("ForegroundLayoutDrawable")
     } else if (

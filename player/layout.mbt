@@ -3116,7 +3116,7 @@ fn Frame::layout_draw_with(
           if no_area && paint.width == 0.0 {
             continue
           }
-          paints.push(paint)
+          paints.push(paint.project_feather(offset))
         }
       _ => ()
     }

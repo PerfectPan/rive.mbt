@@ -142,6 +142,7 @@ fn Frame::collect_child_paints(
   owner_id : Int32,
   paths : Array[Contour],
   collapsed : Array[Bool],
+  to_display? : Matrix,
 ) -> Array[Paint] {
   let paints : Array[Paint] = []
   for child in f.children[owner_id] {
@@ -151,7 +152,12 @@ fn Frame::collect_child_paints(
     let k = f.objects[child].kind
     if k == 20 || k == 24 {
       if f.paint(child, owner_id, paths) is Some(p) {
-        paints.push(p)
+        paints.push(
+          match to_display {
+            Some(m) => p.project_feather(m)
+            None => p
+          },
+        )
       }
     }
   }
@@ -269,7 +275,10 @@ fn Frame::text_input_draws(
       }
       if !rects.is_empty() {
         let paints = f.collect_child_paints(
-          selection_drawable, rects, collapsed,
+          selection_drawable,
+          rects,
+          collapsed,
+          to_display=offset,
         )
         if !paints.is_empty() {
           out.push({
@@ -314,7 +323,9 @@ fn Frame::text_input_draws(
             decorations: [],
           }
         }
-        let style_draw : TextStyleDraw = { ..base_style, paints, }
+        let style_draw : TextStyleDraw = { ..base_style, paints, }.project_feathers(
+          offset,
+        )
         let display_str = if obscured {
           obscured_bullet_string(chars.length())
         } else {
@@ -377,7 +388,10 @@ fn Frame::text_input_draws(
         measure_line_prefix(chars, ln.start, caret_idx, metrics, obscured)
       let caret_paths = [rect_contour(cx, ln.y, cx + 1.0, ln.y + ln.height)]
       let paints = f.collect_child_paints(
-        cursor_drawable, caret_paths, collapsed,
+        cursor_drawable,
+        caret_paths,
+        collapsed,
+        to_display=offset,
       )
       if !paints.is_empty() {
         out.push({

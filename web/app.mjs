@@ -1,5 +1,6 @@
 import { MAX_FILE_BYTES, Movie, seekSeconds } from "./runtime.mjs";
 import { drawBones, drawFrame, hit } from "./canvas.mjs";
+import { supportsFeather } from "./feather.mjs";
 import { prepareFonts } from "./text.mjs";
 import {
   EventLog,
@@ -12,8 +13,10 @@ import {
   dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  sameFeatheredVectors,
   syncDropdownControl,
   syncTextRunControls,
+  usesFeather,
   wheelToBoardScroll,
 } from "./preview-logic.mjs";
 import {
@@ -49,10 +52,16 @@ let enteringCanvasByPointer = false;
 let lastTabNav = { reverse: false, at: 0 };
 let inAnimationFrame = false;
 const eventLog = new EventLog({ limit: 12 });
+let featherUnavailable = false;
 
 function renderCanvas() {
   if (!board || !activePicture) return;
   drawFrame(ctx, board, activePicture, activeFonts);
+  const unavailable = !supportsFeather(ctx) && usesFeather(activePicture.draws);
+  if (featherUnavailable !== unavailable) {
+    featherUnavailable = unavailable;
+    refreshNote();
+  }
   if (showBones && activePicture.bones?.length) {
     drawBones(ctx, board, activePicture.bones);
   }
@@ -73,6 +82,7 @@ function refreshNote() {
       "预览已跳过部分功能 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : ""),
     );
   }
+  if (featherUnavailable) parts.push("当前浏览器不支持画布滤镜，羽化部分按普通画笔显示。");
   if (missing || broken) {
     const detail = [];
     if (missing) detail.push("缺少 " + missing + " 张外置图片（离线不联网）");
@@ -812,12 +822,13 @@ function updateTimeline(index, rate) {
   }
 }
 function show(picture) {
+  const reuse = inAnimationFrame && !showBones && sameFeatheredVectors(activePicture, picture);
   activePicture = picture;
   if (!hasBones && picture.bones?.length) {
     hasBones = true;
     syncBonesButton();
   }
-  renderCanvas();
+  if (!reuse) renderCanvas();
   const lane = picture.clips.findIndex((i) => i >= 0);
   const at = picture.frames[lane] || 0;
   updateTimeline(picture.clips[lane] ?? -1, picture.rates[lane] ?? 0);
@@ -918,6 +929,7 @@ function toggle() {
   if (!playing && ended()) seek(track.speed < 0 ? track.end_frame : track.start_frame);
   setPlaying(!playing);
 }
+ui.canvas.addEventListener("contextrestored", guard(renderCanvas));
 ui.toggle.onclick = guard(toggle);
 ui.time.oninput = guard(() => seek(Number(ui.time.value)));
 ui.prev.onclick = guard(() => step(-1));

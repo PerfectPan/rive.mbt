@@ -16,8 +16,10 @@ import {
   dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  sameFeatheredVectors,
   syncDropdownControl,
   syncTextRunControls,
+  usesFeather,
   wheelToBoardScroll,
 } from "../web/preview-logic.mjs";
 
@@ -488,4 +490,32 @@ test("syncTextRunControls leaves the focused (or IME-composing) input alone and 
   assert.equal(editing.value, "bound text");
   assert.equal(bound.value, "");
   assert.equal(bound.writes, 2);
+});
+
+test("only identical self-contained feathered vectors can reuse a preview frame", () => {
+  const draw = { paints: [{ feather: { strength: 12 } }], paths: [], masks: [], opacity: 1 };
+  const first = { draws: [draw], frames: [0] };
+  const next = { draws: [structuredClone(draw)], frames: [1] };
+  assert.ok(sameFeatheredVectors(first, next));
+  assert.equal(sameFeatheredVectors(null, next), false);
+  for (const layer of [{ image: {} }, { text: {} }, { surface: {} }, { paints: [{}] }]) {
+    const scene = { draws: [{ ...draw, ...layer }] };
+    assert.equal(sameFeatheredVectors(scene, scene), false);
+  }
+  for (const change of [
+    { paints: [{ feather: { strength: 13 } }] }, { masks: [{ paths: [] }] }, { opacity: 0.5 },
+  ]) {
+    assert.equal(sameFeatheredVectors(first, { draws: [{ ...draw, ...change }] }), false);
+  }
+});
+
+test("the filter fallback notice includes text paints inside nested surfaces", () => {
+  const ink = { feather: { strength: 10 } };
+  const style = { paints: [], decorations: [], background: { paints: [ink] } };
+  const scene = [{ paints: [], surface: { draws: [{ paints: [], text: { styles: [style] } }] } }];
+  assert.ok(usesFeather(scene));
+  style.background = undefined;
+  assert.equal(usesFeather(scene), false);
+  style.decorations.push({ paints: [ink] });
+  assert.ok(usesFeather(scene));
 });
