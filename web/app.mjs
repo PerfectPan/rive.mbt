@@ -8,6 +8,7 @@ import {
   collectViewModelFields,
   createPointerBridge,
   dropdownChoices,
+  dropdownEditValue,
   dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
@@ -345,7 +346,7 @@ function buildBindings() {
       wrap.append(picker, alphaSlider, readout);
       row.append(label, wrap);
       vmControls.push({ field, control: picker, alphaInput: alphaSlider, alphaReadout: readout });
-    } else if (field.kind === "enum" || field.kind === "artboard") {
+    } else if (field.kind === "enum" || field.kind === "artboard" || field.kind === "image") {
       const box = document.createElement("div");
       box.className = "dropdown";
       const sel = document.createElement("select");
@@ -355,8 +356,10 @@ function buildBindings() {
       }
       sel.value = dropdownValue(field.kind, field.value);
       sel.addEventListener("change", guard(() => {
+        // Ignore a queued change after a scene switch replaced this control.
+        if (!ui.bindings.contains(sel)) return;
         // A rejected choice goes back to the value in effect.
-        if (!applyBindingChange(field.kind, field.path, Number(sel.value))) {
+        if (!applyBindingChange(field.kind, field.path, dropdownEditValue(field.kind, sel.value))) {
           syncBindings(true);
         }
       }));
@@ -414,7 +417,7 @@ function syncBindings(force = false) {
       if (alphaReadout) {
         alphaReadout.textContent = Math.round((alpha / 255) * 100) + "%";
       }
-    } else if (field.kind === "enum" || field.kind === "artboard") {
+    } else if (field.kind === "enum" || field.kind === "artboard" || field.kind === "image") {
       syncDropdownControl(control, field, val, option);
     }
   }

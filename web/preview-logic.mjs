@@ -6,13 +6,25 @@ const EDITABLE_VM_KINDS = new Set([
   "enum",
   "trigger",
   "artboard",
+  "image",
 ]);
 
-// A file can hold hundreds of artboards and as many artboard properties. A
-// dropdown lists at most this many of them, and every one shares a single list.
+// Only file references need a bounded menu. Keep the current selection
+// visible even when it falls outside the regular choices.
 export const MAX_ARTBOARD_CHOICES = 64;
-
+const MAX_IMAGE_CHOICES = MAX_ARTBOARD_CHOICES;
 const CLEAR_ARTBOARD = { value: -1, label: "清空" };
+const CLEAR_IMAGE = { value: -1, label: "无图片" };
+
+function imageChoice(assets, index) {
+  return { value: index, label: `${assets[index].name || "图片"} #${index}` };
+}
+
+function unlistedImage(assets, choices, index) {
+  // The first 64 images need not occupy the first 64 asset slots.
+  return Number.isInteger(index) && choices.length > MAX_IMAGE_CHOICES &&
+    index > choices[MAX_IMAGE_CHOICES].value && assets[index]?.image === true;
+}
 
 function artboardChoice(boards, index) {
   return { value: index, label: boards[index]?.name || "画板 " + (index + 1) };
@@ -88,23 +100,34 @@ export function collectViewModelFields(
   const rootSchema = rootVmId >= 0 ? schemas[rootVmId] ?? null : null;
   const fields = [];
   const boards = Array.isArray(movie.info?.boards) ? movie.info.boards : [];
+  const assets = Array.isArray(movie.info?.assets) ? movie.info.assets : [];
   let artboardList = null;
+  let imageList = null;
 
-  // The listed artboards, plus the one already chosen when the file has more
-  // of them than a dropdown shows.
   function artboardChoices(current) {
-    if (!boards.length) return [CLEAR_ARTBOARD];
-    const listed = Number.isInteger(current) &&
-      current >= MAX_ARTBOARD_CHOICES && current < boards.length;
-    if (!listed && artboardList) return artboardList;
-    const choices = [CLEAR_ARTBOARD];
-    for (let i = 0; i < Math.min(boards.length, MAX_ARTBOARD_CHOICES); i++) {
-      choices.push(artboardChoice(boards, i));
+    if (!artboardList) {
+      artboardList = [CLEAR_ARTBOARD];
+      for (let i = 0; i < Math.min(boards.length, MAX_ARTBOARD_CHOICES); i++) {
+        artboardList.push(artboardChoice(boards, i));
+      }
     }
-    if (listed) choices.push(artboardChoice(boards, current));
-    else artboardList = choices;
-    return choices;
+    return Number.isInteger(current) && current >= MAX_ARTBOARD_CHOICES && current < boards.length
+      ? [...artboardList, artboardChoice(boards, current)]
+      : artboardList;
   }
+
+  function imageChoices(current) {
+    if (!imageList) {
+      imageList = [CLEAR_IMAGE];
+      for (let i = 0; i < assets.length && imageList.length <= MAX_IMAGE_CHOICES; i++) {
+        if (assets[i]?.image === true) imageList.push(imageChoice(assets, i));
+      }
+    }
+    return unlistedImage(assets, imageList, current)
+      ? [...imageList, imageChoice(assets, current)]
+      : imageList;
+  }
+
   // Shared or cyclic models can have many paths and no editable leaves at all.
   // A limit on field count alone would fail to bound these expansions.
   let modelsLeft = 64;
@@ -165,6 +188,9 @@ export function collectViewModelFields(
       if (item.kind === "artboard") {
         field.boards = boards;
         field.choices = artboardChoices(item.value?.number);
+      } else if (item.kind === "image") {
+        field.assets = assets;
+        field.choices = imageChoices(item.value?.image);
       }
       fields.push(field);
     }
@@ -175,11 +201,11 @@ export function collectViewModelFields(
 }
 
 /**
- * What a dropdown field offers: an enum's members, or the file's artboards
- * after a choice that clears the property.
+ * What a dropdown field offers: an enum's members, or a choice that clears the
+ * property followed by the file's artboards or image assets.
  */
 export function dropdownChoices(field) {
-  if (field?.kind === "artboard") {
+  if (field?.kind === "artboard" || field?.kind === "image") {
     return Array.isArray(field.choices) ? field.choices : [];
   }
   return (Array.isArray(field?.enumValues) ? field.enumValues : [])
@@ -188,14 +214,29 @@ export function dropdownChoices(field) {
 
 /**
  * The choice a dropdown field's current value selects, or "" when the value
- * names none of them.
+ * names none of them. An image property without a selection takes the choice
+ * that clears it; index 0 is an image like any other.
  */
 export function dropdownValue(kind, value) {
   if (kind === "artboard") {
     const index = value?.number;
     return Number.isInteger(index) && index >= -1 ? String(index) : "";
   }
+  if (kind === "image") {
+    const index = value?.image;
+    if (index === undefined) return value ? String(CLEAR_IMAGE.value) : "";
+    return Number.isInteger(index) && index >= 0 ? String(index) : "";
+  }
   return String(value?.enum_index ?? 0);
+}
+
+// A select with no matching option reports "". Coercing it to zero
+// would select the first asset without an explicit choice.
+export function dropdownEditValue(kind, option) {
+  const index = Number(option);
+  if (!Number.isInteger(index) || String(index) !== option) return undefined;
+  if (kind === "image" && index === CLEAR_IMAGE.value) return null;
+  return index;
 }
 
 /**
@@ -206,34 +247,32 @@ export function artboardChoiceLabel(field, index) {
   return field?.boards?.[index]?.name || "画板 " + (index + 1);
 }
 
-/**
- * Select the choice a dropdown field's value names. The control keeps the
- * choices it is built with, and one more while the value is an artboard beyond
- * them: that extra choice replaces the one an earlier value named, the one
- * the control was built with too. A value that names no artboard of the file,
- * or no member of an enum, adds none. `makeOption(label, value)` builds the
- * option element. Returns true when the control changed.
- */
+/** Synchronize a select and at most one extra file reference. */
 export function syncDropdownControl(control, field, value, makeOption) {
-  const next = dropdownValue(field.kind, value);
-  const boards = Array.isArray(field.boards) ? field.boards : [];
-  const regular = field.kind === "artboard"
-    ? Math.min(boards.length, MAX_ARTBOARD_CHOICES) + 1
-    : Array.isArray(field.enumValues)
-      ? field.enumValues.length
-      : 0;
+  let next = dropdownValue(field.kind, value);
   const index = Number(next);
-  const extra = field.kind === "artboard" &&
-    index >= MAX_ARTBOARD_CHOICES && index < boards.length;
-  // Only this function adds a choice past the regular ones, so the control is
-  // up to date when it shows the value with no more options than that takes.
-  if (control.value === next && control.options.length === regular + (extra ? 1 : 0)) {
-    return false;
+  let regular = field.enumValues?.length ?? 0;
+  let beyond = false;
+  if (field.kind === "artboard") {
+    const size = field.boards?.length ?? 0;
+    regular = Math.min(size, MAX_ARTBOARD_CHOICES) + 1;
+    beyond = index >= MAX_ARTBOARD_CHOICES && index < size;
+  } else if (field.kind === "image") {
+    const choices = field.choices ?? [];
+    regular = Math.min(choices.length, MAX_IMAGE_CHOICES + 1);
+    if (next && index >= 0 && field.assets?.[index]?.image !== true) next = "";
+    beyond = next !== "" && unlistedImage(field.assets, choices, index);
   }
+  if (control.value === next && control.options.length === regular + Number(beyond)) return false;
   while (control.options.length > regular) {
     control.options[control.options.length - 1].remove();
   }
-  if (extra) control.append(makeOption(artboardChoiceLabel(field, index), next));
+  if (beyond) {
+    const label = field.kind === "image"
+      ? imageChoice(field.assets, index).label
+      : artboardChoiceLabel(field, index);
+    control.append(makeOption(label, next));
+  }
   control.value = next;
   return true;
 }
@@ -279,6 +318,16 @@ export function applyViewModelEdit(movie, kind, path, rawValue) {
       }
       try {
         movie.vmSetArtboard(path, rawValue);
+      } catch {
+        return false;
+      }
+      return true;
+    }
+    case "image": {
+      if (rawValue !== null &&
+          (!Number.isInteger(rawValue) || rawValue < 0 || rawValue > 0x7fffffff)) return false;
+      try {
+        movie.vmSetImage(path, rawValue);
       } catch {
         return false;
       }

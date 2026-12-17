@@ -29,7 +29,8 @@ pub struct ViewModelInfo {
 
 ///|
 /// A snapshot tagged by `kind`. For enums, read the index and resolved name. For
-/// triggers, compare counts to observe new pulses.
+/// triggers, compare counts to observe new pulses. An image property holds
+/// a file asset index. If cleared, `image` is None and omitted from JSON.
 #derive(ToJson)
 pub struct VmValue {
   kind : String
@@ -40,6 +41,7 @@ pub struct VmValue {
   enum_index : Int32
   enum_value : String
   trigger_count : UInt32
+  image : Int32?
 }
 
 ///|
@@ -204,6 +206,7 @@ priv struct VmCell {
   mut enum_index : Int32
   mut trigger_count : UInt32
   mut symbol_index : UInt32
+  mut image : Int32?
   mut ref_inst : Int32
   list_items : Array[VmListItem]
   mut changed_seq : UInt64
@@ -222,6 +225,7 @@ priv struct VmStore {
   catalog : VmCatalog
   global_vm_ids : Array[Int32]
   manifest : Manifest
+  assets : Array[FileAsset]
   instances : Array[VmInstanceRuntime]
   free_slots : Array[Int32]
   mut live_count : Int32
@@ -309,7 +313,8 @@ fn vm_prop_kind_label(kind : Int32) -> String {
     436 => "viewModel"
     434 => "list"
     563 | 564 => "symbol"
-    584 | 585 | 1034 | 1043 => "asset"
+    585 => "image"
+    584 | 1034 | 1043 => "asset"
     598 => "artboard"
     _ => "unknown"
   }
@@ -878,6 +883,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             444 => int_field(obj, 577, 0).reinterpret_as_uint()
             501 => int_field(obj, 687, 0).reinterpret_as_uint()
             566 => int_field(obj, 814, 0).reinterpret_as_uint()
+            587 => uint_field(obj, 824, EMPTY_ASSET_ID)
             _ => 0U
           }
           let tv : VmTemplateVal = {
@@ -952,11 +958,13 @@ fn VmStore::new(
   catalog : VmCatalog,
   global_vm_ids~ : Array[Int32] = [],
   manifest~ : Manifest = empty_manifest(),
+  assets~ : Array[FileAsset] = [],
 ) -> VmStore {
   {
     catalog,
     global_vm_ids,
     manifest,
+    assets,
     instances: [],
     free_slots: [],
     live_count: 0,
@@ -1057,6 +1065,7 @@ fn VmStore::cell_to_value(self : VmStore, cell : VmCell) -> VmValue {
       ""
     },
     trigger_count: cell.trigger_count,
+    image: cell.image,
   }
 }
 
@@ -1085,6 +1094,7 @@ fn VmStore::make_blank_cells(
       enum_index: 0,
       trigger_count: 0U,
       symbol_index: 0U,
+      image: None,
       ref_inst: -1,
       list_items: [],
       changed_seq: 0UL,
@@ -1222,6 +1232,7 @@ fn VmStore::instantiate_template_inner(
         432 => cell.enum_index = tv.uint_val.reinterpret_as_int()
         501 => cell.trigger_count = tv.uint_val
         566 => cell.symbol_index = tv.uint_val
+        587 => self.assign_image(cell, self.image_slot(tv.uint_val), Initialize)
         444 =>
           if cell.ref_vm >= 0 {
             explicit_vm_props.insert(tv.prop_id)
@@ -1939,6 +1950,65 @@ fn VmStore::set_artboard(
     cell.number = next
     cell.changed_seq = self.next_seq()
   }
+}
+
+///|
+fn VmStore::image_slot(self : VmStore, id : UInt32) -> Int32? {
+  let slot = id.reinterpret_as_int()
+  if is_image_asset(self.assets, slot) {
+    Some(slot)
+  } else {
+    None
+  }
+}
+
+///|
+/// Why: applying a nonempty asset through a listener or a reverse bind
+/// first releases the current image. Even the same ID notifies the model.
+/// A direct file-slot edit and passive synchronization only notify on change.
+priv enum ImageWrite {
+  Initialize
+  SetSlot
+  ApplyAsset
+}
+
+///|
+fn VmStore::assign_image(
+  self : VmStore,
+  cell : VmCell,
+  slot : Int32?,
+  write : ImageWrite,
+) -> Unit {
+  guard cell.kind == "image" else { return }
+  match write {
+    Initialize => cell.image = slot
+    SetSlot if cell.image == slot => ()
+    ApplyAsset if cell.image is None && slot is None => ()
+    SetSlot | ApplyAsset => {
+      cell.image = slot
+      cell.changed_seq = self.next_seq()
+    }
+  }
+}
+
+///|
+fn VmStore::set_image(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  index : Int32?,
+) -> Unit raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == "image" else {
+    fail("view model property is not an image: " + path)
+  }
+  if index is Some(slot) && !is_image_asset(self.assets, slot) {
+    fail("image asset index out of range: " + slot.to_string())
+  }
+  self.assign_image(cell, index, SetSlot)
 }
 
 ///|

@@ -10,6 +10,7 @@ priv enum DataVal {
   EnumVal(Int32, Int32)
   Trigger(UInt32)
   UintVal(UInt32)
+  Image(Int32?)
   VmRef(Int32)
   ListVal(Int32, Int32)
   Empty
@@ -62,6 +63,7 @@ priv enum VmComparatorSpec {
   ValueColor(UInt32)
   ValueEnum(UInt32)
   ValueTrigger(UInt32)
+  ValueAsset(UInt32)
   SelfChanged
   PropertyComponent(Int32, Int32)
   PropertyArtboard(Int32)
@@ -105,6 +107,7 @@ fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec {
     567 => int_field(obj, 686, 0).reinterpret_as_uint()
     590 => int_field(obj, 835, -1).reinterpret_as_uint()
     596 => int_field(obj, 823, 0).reinterpret_as_uint()
+    588 => uint_field(obj, 823, EMPTY_ASSET_ID)
     _ => 0U
   }
   {
@@ -158,6 +161,7 @@ fn read_cell_data_val(
     "trigger" => Trigger(cell.trigger_count)
     "symbol" => UintVal(cell.symbol_index)
     "artboard" => UintVal(cell.number.to_int().reinterpret_as_uint())
+    "image" => Image(cell.image)
     "viewModel" => VmRef(cell.ref_inst)
     "list" => ListVal(inst_id, prop_idx)
     _ => Empty
@@ -221,6 +225,8 @@ fn write_cell_data_val(
         cell.ref_inst = rid
         cell.changed_seq = store.next_seq()
       }
+    ("image", Image(selection)) =>
+      store.assign_image(cell, selection, ApplyAsset)
     _ => ()
   }
 }
@@ -694,7 +700,7 @@ fn apply_converter(
         Color(c) => c.reinterpret_as_int().to_double()
         EnumVal(index, _) => index.reinterpret_as_uint().to_double()
         UintVal(u) => u.to_double()
-        Trigger(_) | VmRef(_) | ListVal(_, _) | Empty => 0.0
+        Trigger(_) | Image(_) | VmRef(_) | ListVal(_, _) | Empty => 0.0
       }
       let single = Float::from_double(value).to_double()
       Number(if single.is_finite() { single } else { 0.0 })
@@ -1033,6 +1039,31 @@ fn riv_value_to_data_val(val : @rive.RivValue, target_kind : String) -> DataVal 
 }
 
 ///|
+fn ComponentBindSpec::targets_image(
+  self : ComponentBindSpec,
+  objects : Array[@rive.RivObject],
+) -> Bool {
+  match (self.property, objects.get(self.target)) {
+    (206, Some({ kind: 100, .. })) | (824, Some({ kind: 587, .. })) => true
+    _ => false
+  }
+}
+
+///|
+/// Why: the explicit empty ID clears a selection. A literal referring to
+/// another kind of asset cannot participate in an image operation.
+fn VmStore::asset_literal(self : VmStore, id : UInt32) -> DataVal {
+  if id == EMPTY_ASSET_ID {
+    Image(None)
+  } else {
+    match self.image_slot(id) {
+      Some(_) as found => Image(found)
+      None => Empty
+    }
+  }
+}
+
+///|
 /// Preserve the concrete source scalar type when a `ToSource` or `TwoWay` bind
 /// carries a converter (for example `DataConverterToString` writing a number
 /// into a string property), while keeping direct converterless writes strictly
@@ -1344,6 +1375,9 @@ fn apply_bind_to_target(
     is_nested_host_kind(frame.objects[bind.target].kind) {
     guard cell.kind == "artboard" else { return [] }
     data_val_to_riv_value(raw)
+  } else if bind.targets_image(frame.objects) {
+    guard converted is Image(selection) else { return [] }
+    Some(@rive.Uint(asset_id(selection)))
   } else {
     data_val_to_riv_value(converted)
   }
@@ -1437,11 +1471,14 @@ fn apply_bind_to_source(
     bind_idx,
     track_inputs=true,
   )
-  let cur_dv = riv_value_to_source_input(
-    cur_rv,
-    cell.kind,
-    bind.converter_id >= 0,
-  )
+  let cur_dv = if cell.kind == "image" {
+    guard bind.targets_image(frame.objects) && cur_rv is @rive.Uint(id) else {
+      return []
+    }
+    store.asset_literal(id)
+  } else {
+    riv_value_to_source_input(cur_rv, cell.kind, bind.converter_id >= 0)
+  }
   let rev = convert_bind_val(
     store,
     context,
@@ -1587,25 +1624,44 @@ fn apply_board_bindings(
       let eased = converter_eases(store, bind.converter_id)
       let live = !eased || store.ease_clock.live()
       if to_target && to_source {
-        let cur_val = board_target_value(frame, bind)
         let last = bind_sync.get(idx)
+        let image_target = bind.targets_image(frame.objects)
+        let node_image = image_target &&
+          bind.property == 206 &&
+          cell.kind == "image"
+        if node_image && last is None {
+          frame.pose.remove((bind.target, bind.property))
+        }
+        let cur_val = board_target_value(frame, bind)
         // Upstream marks a bind dirty again when the source of a converter
         // input changes or an interpolator of the chain is in flight, even if
         // neither side of the bind did.
         let ran : BindInputs? = match last {
           None => {
-            // Why: local 437 writeback targets match DataBind::sourceToTargetRunsFirst
-            // (bit 3 only), while non-437 binds keep legacy flags=2 source-first behavior.
-            let src_first = if is_nested_wb {
+            // Why: local overrides and image slots use bit 3 alone.
+            // Other components keep the legacy flags=2 source-first order.
+            let src_first = if is_nested_wb || image_target {
               (bind.flags & 8) != 0
             } else {
               (bind.flags & 8) != 0 || (bind.flags & 1) == 0
             }
             Some(
               if src_first {
-                apply_bind_to_target(
+                let read = apply_bind_to_target(
                   frame, store, context, bind, idx, inst_id, prop_idx, cell,
                 )
+                // Why: Image::setAsset replaces the rendered image but
+                // leaves assetId unchanged. The first reverse write still
+                // publishes the authored ID to other model consumers.
+                if node_image && cur_val is @rive.Uint(id) {
+                  write_cell_data_val(
+                    store,
+                    inst_id,
+                    prop_idx,
+                    store.asset_literal(id),
+                  )
+                }
+                read
               } else {
                 apply_bind_to_source(
                   frame, store, context, bind, idx, inst_id, prop_idx, cell, cur_val,
@@ -2128,7 +2184,7 @@ fn stored_bindable(
 ///|
 /// The authored value of bindable `b`, which it has while its path is empty
 /// or resolves to nothing.
-fn bindable_literal(b : BindableSpec) -> DataVal {
+fn bindable_literal(store : VmStore, b : BindableSpec) -> DataVal {
   match b.kind {
     473 => Number(b.number)
     471 => Text(b.text)
@@ -2136,6 +2192,7 @@ fn bindable_literal(b : BindableSpec) -> DataVal {
     475 => Color(b.color)
     474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
     567 | 596 => UintVal(b.uint_val)
+    588 => store.asset_literal(b.uint_val)
     503 => Trigger(0U)
     _ => Empty
   }
@@ -2193,7 +2250,7 @@ fn read_stored_bindable(
       }
     }
   }
-  bindable_literal(b)
+  bindable_literal(store, b)
 }
 
 ///|
@@ -2253,7 +2310,7 @@ fn eval_bindable_val(
       return (conv, trigger_info)
     }
   }
-  (bindable_literal(b), None)
+  (bindable_literal(store, b), None)
 }
 
 ///|
@@ -2304,6 +2361,7 @@ fn eval_comparator(
     ValueColor(c) => (Color(c), None)
     ValueEnum(u) => (EnumVal(u.reinterpret_as_int(), -1), None)
     ValueTrigger(u) => (Trigger(u), None)
+    ValueAsset(u) => (store.asset_literal(u), None)
     PropertyArtboard(prop_type) => {
       let v = if prop_type == 0 {
         frame.num(0, 7, board.info.width)
@@ -2452,6 +2510,8 @@ fn eval_vm_condition(
       compare_uint_op(cond.op, a.reinterpret_as_uint(), b.reinterpret_as_uint())
     (UintVal(a), UintVal(b)) => compare_uint_op(cond.op, a, b)
     (Trigger(a), Trigger(b)) => compare_uint_op(cond.op, a, b)
+    // An asset condition compares slots, and the format's empty ID while cleared.
+    (Image(a), Image(b)) => compare_uint_op(cond.op, asset_id(a), asset_id(b))
     (VmRef(a), VmRef(b)) =>
       match cond.op {
         0 => a == b
@@ -2622,15 +2682,7 @@ fn execute_vm_listener_change(
       return false
     }
   } else {
-    val = match b.kind {
-      473 => Number(b.number)
-      471 => Text(b.text)
-      472 => Boolean(b.boolean)
-      475 => Color(b.color)
-      474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
-      567 | 596 => UintVal(b.uint_val)
-      _ => Empty
-    }
+    val = bindable_literal(store, b)
   }
   // Why: `DataBind::updateSourceBinding` passes `isMainToSource()` = `(flags & 1) == 1`.
   // When writing in the bind's primary direction (`ToSource`), converters run forward.

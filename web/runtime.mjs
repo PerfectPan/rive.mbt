@@ -49,6 +49,7 @@ import {
   vmSetColorRive,
   vmSetEnumNameRive,
   vmSetEnumRive,
+  vmSetImageRive,
   vmSetNumberRive,
   vmSetStringRive,
   vmTriggerRive,
@@ -308,6 +309,14 @@ export class Movie {
       path,
       requireInt32(index, "index"),
     );
+    if (error) throw Error(error);
+  }
+  vmSetImage(path, index) {
+    if (typeof path !== "string") throw TypeError("path must be a string");
+    if (index !== null && requireInt32(index, "index") < 0) {
+      throw RangeError("index must be a non-negative integer or null");
+    }
+    const error = vmSetImageRive(this.#handle, path, index ?? -1);
     if (error) throw Error(error);
   }
   vmTrigger(path) {

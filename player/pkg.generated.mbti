@@ -281,6 +281,7 @@ pub fn Player::vm_set_boolean(Self, String, Bool) -> Unit raise
 pub fn Player::vm_set_color(Self, String, UInt32) -> Unit raise
 pub fn Player::vm_set_enum(Self, String, Int32) -> Unit raise
 pub fn Player::vm_set_enum_name(Self, String, String) -> Unit raise
+pub fn Player::vm_set_image(Self, String, Int32?) -> Unit raise
 pub fn Player::vm_set_number(Self, String, Double) -> Unit raise
 pub fn Player::vm_set_string(Self, String, String) -> Unit raise
 pub fn Player::vm_trigger(Self, String) -> Unit raise
@@ -516,6 +517,7 @@ pub struct VmValue {
   enum_index : Int32
   enum_value : String
   trigger_count : UInt32
+  image : Int32?
 }
 
 // Type aliases

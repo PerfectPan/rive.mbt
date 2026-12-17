@@ -358,6 +358,19 @@ pub fn vm_get(h : Handle, path : String) -> String {
 }
 
 ///|
+/// Set a file image index. The bridge uses -1 for an explicit clear.
+/// A nonempty error leaves the image property unchanged.
+#export_name("vmSetImageRive")
+pub fn vm_set_image(h : Handle, path : String, index : Int32) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  let selection : Int32? = if index == -1 { None } else { Some(index) }
+  p.vm_set_image(path, selection) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
 /// Write a finite number through a view-model path. Use a zero-second frame to
 /// evaluate pending changes.
 #export_name("vmSetNumberRive")

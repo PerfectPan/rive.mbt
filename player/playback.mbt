@@ -127,6 +127,7 @@ pub fn Movie::play(
     self.vm_catalog,
     global_vm_ids=b.global_vm_ids,
     manifest=b.manifest,
+    assets=b.media.assets,
   )
   let vm_root = if b.view_model_id >= 0 {
     vm_store.instantiate_default(b.view_model_id)
@@ -1737,6 +1738,20 @@ pub fn Player::vm_set_artboard(
 }
 
 ///|
+/// Select the image at file asset slot `index` for the image property at
+/// `path`, or clear it with `None`. The slot must be an image of this file;
+/// any other index, an unknown path or a property of another kind raises and
+/// leaves the value unchanged. Call `advance(0.0)` to apply pending bindings
+/// without advancing time.
+pub fn Player::vm_set_image(
+  self : Player,
+  path : String,
+  index : Int32?,
+) -> Unit raise {
+  self.vm_store.set_image(self.vm_root, path, index)
+}
+
+///|
 /// Fire a ViewModel trigger property by path. The underlying counter increments
 /// monotonically and is never reset by advance().
 pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
@@ -1863,6 +1878,7 @@ pub fn Player::reset_view_model(
     self.vm_store.catalog,
     global_vm_ids=self.vm_store.global_vm_ids,
     manifest=self.vm_store.manifest,
+    assets=self.vm_store.assets,
   )
   let next = if blank {
     store.instantiate_blank(self.board.view_model_id)

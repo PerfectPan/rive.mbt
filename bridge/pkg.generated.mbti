@@ -104,6 +104,8 @@ pub fn vm_set_enum(Handle, String, Int32) -> String
 
 pub fn vm_set_enum_name(Handle, String, String) -> String
 
+pub fn vm_set_image(Handle, String, Int32) -> String
+
 pub fn vm_set_number(Handle, String, Double) -> String
 
 pub fn vm_set_string(Handle, String, String) -> String

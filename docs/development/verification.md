@@ -107,6 +107,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [矢量切片样本](../../test/upstream/node-slice.mjs)对照 `serialized_rendering_test.cpp` 的 `n_slice_triangle.riv`。三角形的右下角应从横坐标 173 移至 500，顶点仍在 (86.5, 16)。[构造用例](../../test/node-slice.test.mjs)同时检查路径与图形两种跟随目标、旋转曲线、布局控制的遮罩、零宽和反射。检查输入时区分可见区域与事件派发。固定版 C++ 的 `Shape::hitTestPoint` 在包围框内用半径 2 的区域检测，本库按单点和遮罩判断。
 
+[图片绑定用例](../../test/upstream/image-binding.mjs)按上游 `data_binding_images_test.cpp` 的顺序检查文件内资源、清空、监听器复制、条件和子画板局部覆盖。上游动态加载外部 JPEG 的步骤改选文件中已有的图片，按该图的实际宽高核对变换。对照原生绘制命令时，应将图片原点换算到左上角。[混合资源测试](../../test/image-selection.test.mjs)用一项字体隔开两张不同尺寸的图片，检查绑定方向、像素、语义边界和点击。[核心用例](../../player/image_binding_wbtest.mbt)检查子画板写回与重复赋值。验证相同索引时使用原生的 `propertyValue(index)`。Web 端传入解码后的图片还会替换像素对象，可能触发额外的更新。遮罩外的点击按[图片命中规则](../reference/runtime.md#图片适配与切片)判断。
+
 [图片适配用例](../../test/upstream/image-fit.mjs)先在第一个状态机上求值零秒，再推进 0.1 秒和 60 次 0.016 秒。用 `image_fit_alignment.riv` 和 `image_fit_alignment_2.riv` 对照原文件与只改次版本为 2 的副本。比较同一张图片的缩放和位置，并检查切片固定段的画板宽度。用[构造的布局](../../test/participant.test.mjs)核对两种尺寸来源的原点、指针和语义范围。
 
 [图片切片用例](../../test/upstream/image-slice.mjs)在 `image_listener_targets.riv` 的第一个状态机上，每隔 5 像素按下、抬起并推进零秒，复位输入后再检查下一点。7.5 格式中，第四张图的 (305, 5) 能命中，(350, 50) 只显示背景且不响应。把同一文件副本的次版本改为 4，六列都应没有命中。

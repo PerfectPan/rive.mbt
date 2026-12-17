@@ -522,3 +522,34 @@ test "a renderer can sample a followed text without loading the Canvas host" {
   assert_true(count <= 256)
   assert_true((previous - path.length).abs() < 0.00001)
 }
+
+///|
+test "choosing and clearing images changes just one player's model" {
+  let movie = @player.load(@hex.decode(bound_images))
+  let p = movie.play(machine=0)
+  let peer = movie.play(machine=0)
+  fn assets(p : @player.Player) -> Array[Int32] {
+    p.picture().draws.filter_map(d => d.image).map(i => i.asset)
+  }
+  guard p.vm_get("main_im") is Some(initial) else { fail("missing image property") }
+  assert_eq(initial.kind, "image")
+  assert_eq(initial.image, Some(8))
+  let original = assets(p)
+  assert_eq(original, [5, 2, 1, 8])
+  p.vm_set_image("main_im", Some(2))
+  p.vm_set_image("sub_1/sub_1_im", Some(6))
+  assert_eq(assets(p), original)
+  p.advance(0.0)
+  assert_eq(assets(p), [6, 2, 1, 2])
+  p.vm_set_image("main_im", None)
+  guard p.vm_get("main_im") is Some(cleared) else {
+    fail("clearing an image must preserve its property")
+  }
+  assert_eq(cleared.image, None)
+  p.advance(0.0)
+  assert_eq(assets(p), [6, 2, 1])
+  assert_eq(assets(peer), original)
+  p.reset_view_model()
+  p.advance(0.0)
+  assert_eq(assets(p), original)
+}

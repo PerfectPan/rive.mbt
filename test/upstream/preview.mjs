@@ -1,6 +1,7 @@
 // Upstream data-flow verification for offline preview logic:
-// ViewModel binding edits/reset, nested shared ViewModel paths, pointer
-// coordinate dispatch, and real Event capture/dedup.
+// ViewModel binding edits/reset, nested shared ViewModel paths, image
+// properties through file asset slots, pointer coordinate dispatch, and real
+// Event capture/dedup.
 
 import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
@@ -10,6 +11,8 @@ import {
   argbToHexAndAlpha,
   collectViewModelFields,
   createPointerBridge,
+  dropdownChoices,
+  dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
 } from "../../web/preview-logic.mjs";
@@ -131,7 +134,7 @@ export async function verify(load) {
     movie.dispose();
   }
 
-  // 3. viewmodel_based_condition.riv: number/string/color fields present, unsupported asset filtered
+  // 3. viewmodel_based_condition.riv: number, string and color fields coexist with image fields
   {
     const movie = new Movie(load("viewmodel_based_condition.riv"));
     movie.select(0, -1, 0);
@@ -244,5 +247,36 @@ export async function verify(load) {
     assert.equal(log.entries()[0].name, "ev");
     assert.equal(log.entries()[0].count, 1);
     movie.dispose();
+  }
+
+  // Verify the same selection path as the preview, including a nested
+  // property and recovery after the runtime rejects an invalid slot.
+  const images = new Movie(load("data_binding_images_test.riv"));
+  try {
+    images.select(0, -1, 0);
+    const fields = collectViewModelFields(images).filter(field => field.kind === "image");
+    assert.deepEqual(fields.map(f => f.path).sort(), ["main_im", "sub_1/sub_1_im", "sub_2/sub_2_im"]);
+    const selected = () => fields.map(f => dropdownValue(f.kind, images.vmGet(f.path)));
+    assert.deepEqual(selected(), ["8", "2", "5"]);
+    assert.deepEqual(dropdownChoices(fields[0]).slice(1).map(c => c.value), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    assert.ok(applyViewModelEdit(images, "image", "main_im", null));
+    assert.ok(applyViewModelEdit(images, "image", "sub_1/sub_1_im", 6));
+    assert.equal(applyViewModelEdit(images, "image", "main_im", 9), false);
+    assert.equal(applyViewModelEdit(images, "image", "missing", 0), false);
+    assert.deepEqual(selected(), ["-1", "2", "6"]);
+    assert.deepEqual(images.picture(0).draws.filter(d => d.image).map(d => d.image.asset), [6, 2, 1]);
+    images.resetViewModel();
+    images.picture(0);
+    assert.deepEqual(selected(), ["8", "2", "5"]);
+  } finally {
+    images.dispose();
+  }
+
+  const host = new Movie(load("stateful_component_image_test.riv"));
+  try {
+    host.select(0, -1, 0);
+    assert.deepEqual(collectViewModelFields(host).map(f => [f.path, f.kind]), [["img", "image"]]);
+  } finally {
+    host.dispose();
   }
 }

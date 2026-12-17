@@ -450,7 +450,7 @@ fn board_from(
         559 | 606 | 625 | 648 => ()
         // Artboard-local ViewModelInstance (437) and scalar overrides are validated
         // against their NestedArtboard parent below.
-        426 | 432 | 433 | 437 | 442 | 449 | 501 | 566 => ()
+        426 | 432 | 433 | 437 | 442 | 449 | 501 | 566 | 587 => ()
         v => {
           let kind = @rive.type_name(v)
           warnings.insert(

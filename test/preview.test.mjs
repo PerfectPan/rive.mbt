@@ -12,6 +12,7 @@ import {
   collectViewModelFields,
   createPointerBridge,
   dropdownChoices,
+  dropdownEditValue,
   dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
@@ -22,6 +23,22 @@ import {
 
 function example(id) {
   return new Uint8Array(readFileSync(new URL("../examples/" + id + ".riv", import.meta.url)));
+}
+
+function makeOption(label, value) {
+  return { label, value: String(value), removed: false, remove() { this.removed = true; } };
+}
+// Mimics <select>: an option leaves through remove(), and a value no option
+// has shows as no selection.
+function makeSelect(field, value = "") {
+  const options = dropdownChoices(field).map((choice) => makeOption(choice.label, choice.value));
+  let shown = options.some((o) => o.value === value) ? value : "";
+  return {
+    get options() { return options.filter((o) => !o.removed); },
+    get value() { return shown; },
+    set value(next) { shown = options.some((o) => !o.removed && o.value === next) ? next : ""; },
+    append(o) { options.push(o); },
+  };
 }
 
 test("wheel coordinates and units follow the scaled canvas without intercepting zoom", () => {
@@ -225,21 +242,6 @@ test("artboard dropdowns share one bounded list, keep a later choice visible and
 });
 
 test("a dropdown follows its value with one extra artboard choice at most, and none for a value outside its list", () => {
-  function makeOption(label, value) {
-    return { label, value: String(value), removed: false, remove() { this.removed = true; } };
-  }
-  // Mimics <select>: an option leaves through remove(), and a value no option
-  // has shows as no selection.
-  function makeSelect(field, value = "") {
-    const options = dropdownChoices(field).map((choice) => makeOption(choice.label, choice.value));
-    let shown = options.some((o) => o.value === value) ? value : "";
-    return {
-      get options() { return options.filter((o) => !o.removed); },
-      get value() { return shown; },
-      set value(next) { shown = options.some((o) => !o.removed && o.value === next) ? next : ""; },
-      append(o) { options.push(o); },
-    };
-  }
   const labels = (control) => Array.from(control.options, (o) => o.label);
   const late = (control) =>
     Array.from(control.options, (o) => o.value).filter((v) => Number(v) >= MAX_ARTBOARD_CHOICES);
@@ -309,6 +311,75 @@ test("a dropdown follows its value with one extra artboard choice at most, and n
   syncDropdownControl(lateSelect, startingLate, { number: 0 }, makeOption);
   assert.equal(lateSelect.options.length, regular);
   assert.equal(lateSelect.value, "0");
+});
+
+function imageFields(assets, ...values) {
+  return collectViewModelFields({
+    info: { assets },
+    vmProperties: () => values.map((image, i) => ({
+      name: "img" + i, kind: "image", value: { kind: "image", image },
+    })),
+  });
+}
+
+test("image fields share file indices and distinguish clearing from slot zero", () => {
+  const hostile = "<img src=x onerror=alert(1)>";
+  const assets = [
+    { name: "first", image: true }, { name: "font", image: false },
+    { name: "", image: true }, { name: hostile, image: true }, { name: "first", image: true },
+  ];
+  const [zero, empty] = imageFields(assets, 0, undefined);
+  assert.deepEqual(dropdownChoices(zero), [
+    { value: -1, label: "无图片" },
+    { value: 0, label: "first #0" }, { value: 2, label: "图片 #2" },
+    { value: 3, label: hostile + " #3" }, { value: 4, label: "first #4" },
+  ]);
+  assert.equal(zero.choices, empty.choices);
+  assert.equal(dropdownValue("image", zero.value), "0");
+  assert.equal(dropdownValue("image", empty.value), "-1");
+  assert.equal(dropdownValue("image", null), "");
+  assert.deepEqual(imageFields([{ image: false }], 0)[0].choices, [{ value: -1, label: "无图片" }]);
+});
+
+test("image choices are lazy, bounded and keep only the current unlisted slot", () => {
+  let reads = 0;
+  const assets = Array.from({ length: 600 }, (_, i) => ({
+    name: "a" + i,
+    get image() { reads++; return i % 2 === 0; },
+  }));
+  const fields = imageFields(assets, 512, ...Array(70).fill(2));
+  assert.equal(fields.length, 64);
+  const [field, early] = fields;
+  assert.ok(reads < 150, "do not rescan the asset table for every field");
+  assert.equal(early.choices, fields.at(-1).choices);
+  assert.equal(early.choices.length, 65);
+  assert.deepEqual(early.choices.slice(1).map(c => c.value), Array.from({ length: 64 }, (_, i) => i * 2));
+  assert.equal(field.choices.at(-1).value, 512);
+  const select = makeSelect(field, "512");
+  for (const index of [130, 590, 598, 512, 126, 0, undefined, 3, 650, 1.5]) {
+    const value = { kind: "image", image: index };
+    syncDropdownControl(select, field, value, makeOption);
+    const valid = index < assets.length && index % 2 === 0;
+    assert.equal(select.value, index === undefined ? "-1" : valid ? String(index) : "");
+    assert.equal(select.options.length, valid && index >= 128 ? 66 : 65);
+    if (valid && index >= 128) assert.equal(select.options.at(-1).label, `a${index} #${index}`);
+    assert.equal(syncDropdownControl(select, field, value, makeOption), false);
+  }
+  reads = 0;
+  collectViewModelFields({ info: { assets }, vmProperties: () => [{ name: "str", kind: "string" }] });
+  assert.equal(reads, 0);
+});
+
+test("an empty or malformed selection cannot silently switch the image to zero", () => {
+  const writes = [];
+  const movie = { vmSetImage(path, index) { writes.push([path, index]); } };
+  const edit = value => applyViewModelEdit(movie, "image", "child/photo", value);
+  for (const option of ["0", "7", "-1"]) assert.ok(edit(dropdownEditValue("image", option)));
+  for (const option of ["", " ", "0xff", "2e2", "1.5", "-2", "2147483648"]) {
+    assert.equal(edit(dropdownEditValue("image", option)), false);
+  }
+  for (const value of [undefined, -1, "0", false, {}, NaN, Infinity]) assert.equal(edit(value), false);
+  assert.deepEqual(writes, [["child/photo", 0], ["child/photo", 7], ["child/photo", null]]);
 });
 
 test("EventLog deduplicates consecutive events, caps length, clears cleanly and formats OpenURL/audio safely as plain text", () => {

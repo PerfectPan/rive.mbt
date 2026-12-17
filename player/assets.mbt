@@ -35,6 +35,24 @@ fn uint_field(obj : @rive.RivObject, key : Int32, fallback : UInt32) -> UInt32 {
 }
 
 ///|
+/// Empty file asset ID used by image nodes and property overrides.
+const EMPTY_ASSET_ID : UInt32 = 0xFFFF_FFFFU
+
+///|
+fn asset_id(selection : Int32?) -> UInt32 {
+  match selection {
+    Some(slot) => slot.reinterpret_as_uint()
+    None => EMPTY_ASSET_ID
+  }
+}
+
+///|
+/// Fonts, audio and images share the file asset table.
+fn is_image_asset(assets : Array[FileAsset], slot : Int32) -> Bool {
+  assets.get(slot) is Some({ info: { image: true, .. }, .. })
+}
+
+///|
 /// These belong to the file, never to an artboard, and claim no component slot.
 fn is_file_asset_record(kind : Int32) -> Bool {
   match kind {

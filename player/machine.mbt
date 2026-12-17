@@ -539,7 +539,9 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         )
       }
     496 => attach_vm_comparator(m, PropertyArtboard(int_field(obj, 677, 0)))
-    601 | 602 | 630 => attach_vm_comparator(m, Unsupported)
+    602 =>
+      attach_vm_comparator(m, ValueAsset(uint_field(obj, 653, EMPTY_ASSET_ID)))
+    601 | 630 => attach_vm_comparator(m, Unsupported)
     446 | 447 =>
       if m.cur_bindable is Some(b) {
         if b.kind == 590 &&

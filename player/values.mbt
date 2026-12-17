@@ -138,6 +138,7 @@ fn custom_prop_initial(kind : Int32, prop : Int32) -> @rive.RivValue? {
     (613, 870) => Some(@rive.Uint(0U))
     // Why: an unset `Id` is `kEmptyId`, which is no option of the enum.
     (616, 872) => Some(@rive.Uint(0xFFFF_FFFFU))
+    (100, 206) | (587, 824) => Some(@rive.Uint(EMPTY_ASSET_ID))
     _ => None
   }
 }

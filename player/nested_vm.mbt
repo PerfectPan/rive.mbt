@@ -90,6 +90,7 @@ fn nested_vm_prop_key(kind : Int32) -> Int32 {
     432 => 560
     501 => 687
     566 => 814
+    587 => 824
     _ => -1
   }
 }
@@ -192,6 +193,7 @@ fn read_cell_vm_prop_value(cell : VmCell, kind : Int32) -> @rive.RivValue? {
     432 => Some(@rive.Uint(cell.enum_index.reinterpret_as_uint()))
     501 => Some(@rive.Uint(cell.trigger_count))
     566 => Some(@rive.Uint(cell.symbol_index))
+    587 if cell.kind == "image" => Some(@rive.Uint(asset_id(cell.image)))
     _ => None
   }
 }
@@ -220,6 +222,7 @@ fn read_parent_vm_prop_value(
     432 => @rive.Uint(parent_frame.uint(prop.comp_id, 560, 0U))
     501 => @rive.Uint(parent_frame.uint(prop.comp_id, 687, 0U))
     566 => @rive.Uint(parent_frame.uint(prop.comp_id, 814, 0U))
+    587 => @rive.Uint(parent_frame.uint(prop.comp_id, 824, EMPTY_ASSET_ID))
     _ => @rive.Uint(0U)
   }
 }
@@ -284,6 +287,16 @@ fn apply_parent_vm_prop_to_cell(
           cell.changed_seq = store.next_seq()
         }
       }
+    (587, @rive.Uint(u)) =>
+      store.assign_image(
+        cell,
+        store.image_slot(u),
+        if bump_seq {
+          SetSlot
+        } else {
+          Initialize
+        },
+      )
     _ => ()
   }
 }
