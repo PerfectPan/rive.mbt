@@ -122,6 +122,53 @@ export function verifyRelativePaths(load) {
   }
 }
 
+// data_binding_test.cpp, "Relative data binding". Several exported name
+// paths include additional IDs, even on bindings in a nested artboard.
+export async function verifyRelativeBinds(load) {
+  const bytes = load("relative_data_binding.riv");
+  function check(frame, label, x, color) {
+    assert.deepEqual(labels(frame), [label]);
+    const fills = frame.draws.filter(d => d.paints.length);
+    const square = fills.find(d => d.paints[0].stops[0].argb === 0xff747474);
+    assert.equal(square.transform.x, x);
+    assert.equal(fills.at(-1).paints[0].stops[0].argb, color);
+  }
+  let initial;
+  const steps = [
+    { dt: 0.1, inspect({ movie, picture }) {
+      initial = picture.draws;
+      check(picture, "replaced", 153.5, 0xff0000ff);
+      assert.deepEqual(movie.info.boards.flatMap(b => b.warnings), []);
+    } },
+    { update(vm, movie) {
+      vm.number("child2/xPos").value = 40;
+      vm.color("colorPath/col").value = 0xff279b7a;
+      vm.string("str").value = "edited";
+      movie.vmSetNumber("child2/xPos", 40);
+      movie.vmSetColor("colorPath/col", 0xff279b7a);
+      movie.vmSetString("str", "edited");
+    }, inspect({ movie, picture }) {
+      check(picture, "edited", 193.5, 0xff279b7a);
+      assert.deepEqual(movie.picture(), picture);
+    } },
+    // Isolate the changed shapes from host-specific glyph rasterization.
+    { update(vm, movie) {
+      vm.string("str").value = "";
+      movie.vmSetString("str", "");
+    }, inspect({ movie }) {
+      movie.resetViewModel();
+      assert.deepEqual(movie.picture(0).draws, initial);
+    } },
+  ];
+  const [start, edited, shapes] = await compare(bytes, {
+    machine: 0, bind: true, embeddedFonts: true, steps,
+  });
+  for (const sample of [start, edited]) {
+    assert.ok(sample.mean < 1.2 && sample.fraction < 0.02, JSON.stringify(sample));
+  }
+  assertStrictPixels("relative shape bindings", [shapes]);
+}
+
 export function verifyLocalValues(load) {
   const first = new Movie(load("component_stateful_vm_instance.riv"));
   try {

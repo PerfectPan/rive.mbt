@@ -41,6 +41,19 @@ test("a named binding can follow a UTF-8 name after an unknown manifest section"
   }
 });
 
+test("a named context uses only a valid first ID and never retries its numeric suffix", () => {
+  for (const [ids, expected] of [[[0, 0], 66], [[9, 0, 0], 9], [[0, 128], 9]]) {
+    const m = new Movie(boundSquare([...names, ...paths], ids));
+    try {
+      m.select(0);
+      assert.equal(m.picture(0).draws[0].transform.x, expected);
+      assert.deepEqual(m.board.warnings, expected === 9 ? ["DataBind"] : []);
+    } finally {
+      m.dispose();
+    }
+  }
+});
+
 test("an invalid name path cannot become a numeric model and property pair", () => {
   for (const bytes of [null, [], [...names, ...paths.slice(0, -1)],
     [...names, 1, 4, 1, 0, 1, 6], [0, 1, 1, ...names.slice(3), ...paths],

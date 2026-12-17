@@ -286,6 +286,18 @@ fn prop_path_bytes(obj : @rive.RivObject, key : Int32) -> Array[Int32] {
 }
 
 ///|
+/// Why: a name-based DataBindContext can carry extra IDs after its
+/// manifest path ID. Decode the entire blob before discarding the tail
+/// so a malformed varuint still rejects the whole reference.
+fn data_bind_source_path(obj : @rive.RivObject, flags : Int32) -> Array[Int32] {
+  let ids = prop_path_bytes(obj, 588)
+  match ids {
+    [path_id, ..] if obj.kind == 447 && (flags & 16) != 0 => [path_id]
+    _ => ids
+  }
+}
+
+///|
 fn vm_prop_kind_label(kind : Int32) -> String {
   match kind {
     431 => "number"
@@ -748,12 +760,13 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
       }
       // A bind right after the converter, or after anything but a value
       // token, can only write a property of the converter itself.
+      let flags = int_field(obj, 587, 0)
       conv.binds.push({
         target: cur_conv_target,
         property: int_field(obj, 586, -1),
-        flags: int_field(obj, 587, 0),
+        flags,
         converter_id: int_field(obj, 660, -1),
-        source_path: prop_path_bytes(obj, 588),
+        source_path: data_bind_source_path(obj, flags),
       })
       continue
     }

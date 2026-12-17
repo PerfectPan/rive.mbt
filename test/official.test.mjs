@@ -200,6 +200,7 @@ test("official fixtures: keyed callbacks trigger the nested model", () => global
 test("official fixtures: global trigger from a nested badge", () => globals.verifyGlobalSignal(load));
 test("official fixtures: global defaults and partial overrides", () => globals.verifyGlobalDefaults(load));
 test("official fixtures: relative paths for children, listeners and triggers", () => globals.verifyRelativePaths(load));
+test("official fixtures: name-based binds resolve their first path ID", () => globals.verifyRelativeBinds(load));
 test("official fixtures: global names across generated and model-backed rows", () => globals.verifyGlobalRows(load));
 
 test("official fixtures: virtualized carousel, grid and hidden rows", () => windows.verifyWindows(load));

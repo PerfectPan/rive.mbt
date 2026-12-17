@@ -210,6 +210,22 @@ test "name-based resolve_bind_path never falls back to numeric [vm, prop] and sp
 }
 
 ///|
+test "only named contexts select the first decoded ID" {
+  fn source(kind : Int32, flags : Int32, bytes : Bytes) -> Array[Int32] {
+    let record = wb_obj(kind, [(588, @rive.Blob(bytes))])
+    data_bind_source_path(record, flags)
+  }
+
+  assert_eq(source(447, 16, b"\xac\x02\x04\x03"), [300])
+  assert_eq(source(447, 19, b"\x00\x01"), [0])
+  assert_eq(source(447, 0, b"\x00\x01"), [0, 1])
+  assert_eq(source(446, 16, b"\x00\x01"), [0, 1])
+  assert_eq(source(447, 16, b""), [])
+  assert_eq(source(447, 16, b"\x00\x80"), [])
+  assert_eq(source(447, 16, b"\x00\x80\x80\x80\x80\x08"), [])
+}
+
+///|
 test "keyed 501 trigger callback (property 1016) increments target pose once without emitting events" {
   let objs = [
     wb_obj(1, [

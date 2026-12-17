@@ -54,7 +54,7 @@ fn extract_clip_key_binds(
         let prop = int_field(obj, 586, -1)
         let flags = int_field(obj, 587, 0)
         let converter_id = int_field(obj, 660, -1)
-        let source_path = prop_path_bytes(obj, 588)
+        let source_path = data_bind_source_path(obj, flags)
         let to_target = (flags & 1) == 0 || (flags & 2) != 0
         if expected_prop >= 0 &&
           prop == expected_prop &&

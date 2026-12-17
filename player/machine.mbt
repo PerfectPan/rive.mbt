@@ -563,7 +563,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
           flags,
           converter_id,
           source_path: if kind == 447 {
-            prop_path_bytes(obj, 588)
+            data_bind_source_path(obj, flags)
           } else {
             []
           },

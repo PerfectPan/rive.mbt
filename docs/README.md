@@ -14,7 +14,7 @@
 | 怎样检查文字的样式、字号、裁切和装饰？ | [文字尺寸与基线](reference/runtime.md#文字尺寸与基线)及[验证用例](development/verification.md#验收范围) |
 | 怎样验证绑定值的计算和过渡时机？ | [绑定转换器](reference/runtime.md#绑定转换器)、[选择和播放](reference/runtime.md#选择和播放)及[验证用例](development/verification.md#验收范围) |
 | 怎样观察组件属性和状态变化？ | [组件属性](reference/runtime.md#组件属性)及[验证用例](development/verification.md#验收范围) |
-| 怎样更换嵌套画板并保留局部状态？ | [视图模型](reference/runtime.md#视图模型)及[实例归属](architecture/overview.md#谁持有播放状态) |
+| 嵌套画板怎样按名称读取属性，换绑后保留哪些局部状态？ | [视图模型](reference/runtime.md#视图模型)及[实例归属](architecture/overview.md#谁持有播放状态) |
 | 如何用模型列表控制曲线和点击区域？ | [列表驱动的轮廓](reference/runtime.md#列表驱动的轮廓)及[列表用例](development/verification.md#验收范围) |
 | 如何检查矢量切片的路径和点击区域？ | [矢量切片](reference/runtime.md#矢量切片)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
 | 如何绘制变形的子画板并处理指针？ | [嵌套画板网格](reference/runtime.md#嵌套画板网格)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |

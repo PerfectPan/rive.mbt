@@ -131,7 +131,7 @@ fn attach_bind_to_bindable(b : BindableSpec, obj : @rive.RivObject) -> Unit {
   }
   let flags = int_field(obj, 587, 0)
   let conv = int_field(obj, 660, -1)
-  let path = prop_path_bytes(obj, 588)
+  let path = data_bind_source_path(obj, flags)
   if (flags & 1) == 1 {
     b.to_source_path = path
     b.to_source_conv = conv
