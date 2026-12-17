@@ -114,6 +114,7 @@ pub fn Movie::play(
     template_once: Map([]),
     styled_runs: {},
     eases: Map([]),
+    triggers: TriggerChanges::new(),
   }
   let budget : Ref[Int32] = Ref(0)
   let next_scope : Ref[Int32] = Ref(1)
@@ -952,6 +953,7 @@ fn Player::evaluate(
     if self.machine is Some(m) && emit_queue is Some(q) {
       let mut pass = 0
       while pass < MAX_SETTLE_PASSES {
+        let wrote_back = self.write_back_animated(ctx)
         let vm_fired = check_vm_listeners(
           self.board,
           self.frame,
@@ -966,7 +968,6 @@ fn Player::evaluate(
           local_pending,
           bubble_out,
         )
-        let wrote_back = self.write_back_animated(ctx)
         let can_step = (
             events_mutated || vm_fired || wrote_back || focus_changed
           ) &&
@@ -1569,6 +1570,35 @@ pub fn Player::fire_nested_trigger(
     }
   }
   fail("unknown nested trigger")
+}
+
+///|
+/// Increment a named component trigger on the root or a slash-separated
+/// nested path. Each layer observes the pulse on the next advance, including
+/// a zero-second step. A missing path or trigger raises before any change.
+pub fn Player::fire_component_trigger(
+  self : Player,
+  name : String,
+  path~ : String = "",
+) -> Unit raise {
+  let frame = if path == "" {
+    Some(self.frame)
+  } else {
+    resolve_nested_path(self.frame, self.nested, path).map(found => {
+      found.1.frame
+    })
+  }
+  guard frame is Some(f) else { fail("unknown nested artboard path") }
+  guard f.find_component_trigger(name) is Some(id) else {
+    fail(
+      if name != "" && f.objects.exists(obj => text(obj, 4) == name) {
+        "not a component trigger: " + name
+      } else {
+        "unknown component trigger: " + name
+      },
+    )
+  }
+  f.fire_component_trigger(id)
 }
 
 ///|

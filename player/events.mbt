@@ -738,6 +738,10 @@ fn report_callbacks_range(
         )
       } else if track.property == 401 {
         ignore(fire_nested_trigger_component(nested, track.target))
+      } else if track.property == 869 {
+        if frame.objects.get(track.target) is Some(obj) && obj.kind == 613 {
+          frame.fire_component_trigger(track.target)
+        }
       } else if track.property == 1016 {
         if frame.objects.get(track.target) is Some(obj) && obj.kind == 501 {
           let cur = frame.uint(track.target, 687, 0U)

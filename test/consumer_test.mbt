@@ -163,6 +163,31 @@ test "an animated component, its model and the listening layer agree at 60 Hz" {
 }
 
 ///|
+test "a component trigger changes only its player on the next advance" {
+  let movie = @player.load(@hex.decode(trigger_buttons))
+  let first = movie.play(machine=0)
+  let other = movie.play(machine=0)
+  first.fire_component_trigger("Press")
+  assert_eq(first.picture().clips, [0])
+  for (name, path) in [("Triggers", ""), ("Release", "missing")] {
+    try first.fire_component_trigger(name, path~) catch {
+      _ => ()
+    } noraise {
+      _ => fail("invalid component trigger accepted")
+    }
+  }
+  first.advance(0.0)
+  other.advance(0.0)
+  assert_eq(first.picture().clips, [1])
+  assert_eq(other.picture().clips, [0])
+  first.fire_component_trigger("Release")
+  first.advance(0.016)
+  assert_eq(first.picture().clips, [0])
+  assert_eq(first.component_value("Press", 870), Some(@rive.Uint(1U)))
+  assert_eq(other.component_value("Press", 870), Some(@rive.Uint(0U)))
+}
+
+///|
 test "gamepad updates use the connected device and reject a truncated batch" {
   let p = @player.load(@hex.decode(listener_values)).play(machine=0)
   p.advance(0.016)

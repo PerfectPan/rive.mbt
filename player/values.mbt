@@ -14,6 +14,7 @@ priv struct Frame {
   /// `bind_ease_key`, and the bound keyframes of the timeline, nested and
   /// joystick animations it plays, keyed by animation site, clip, track and key.
   eases : Map[(Int32, Int32, Int32, Int32), EaseSite]
+  triggers : TriggerChanges
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
   has_solo : Bool
@@ -60,6 +61,7 @@ fn custom_prop_initial(kind : Int32, prop : Int32) -> @rive.RivValue? {
     (129, 245) => Some(@rive.Flag(false))
     (130, 246) => Some(@rive.Text(""))
     (592, 836) => Some(@rive.Color(0xFF1D1D1DU))
+    (613, 870) => Some(@rive.Uint(0U))
     // Why: an unset `Id` is `kEmptyId`, which is no option of the enum.
     (616, 872) => Some(@rive.Uint(0xFFFF_FFFFU))
     _ => None

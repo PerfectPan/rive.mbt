@@ -404,6 +404,7 @@ fn board_from(
         | 573
         | 574
         | 592
+        | 613
         | 616
         | 653
         | 668
@@ -469,7 +470,7 @@ fn board_from(
       ) &&
       objects[parent].kind != 569 {
       warnings.insert(@rive.type_name(objects[i].kind))
-    } else if objects[i].kind is (592 | 616) &&
+    } else if objects[i].kind is (592 | 613 | 616) &&
       objects[parent].kind is (128 | 131 | 407) {
       // Why: event payloads expose only number, boolean and string fields.
       warnings.insert(@rive.type_name(objects[i].kind))
@@ -545,6 +546,7 @@ fn board_from(
     template_once: Map([]),
     styled_runs: {},
     eases: Map([]),
+    triggers: TriggerChanges::new(),
     constraints,
     bone_ids,
     has_solo,

@@ -229,6 +229,7 @@ pub fn Player::clear_focus(Self) -> Unit
 pub fn Player::component_prop_json(Self, String, Int32, path? : String) -> @json.Json
 pub fn Player::component_value(Self, String, Int32, path? : String) -> @rive.RivValue?
 pub fn Player::events(Self) -> Array[ReportedEvent]
+pub fn Player::fire_component_trigger(Self, String, path? : String) -> Unit raise
 pub fn Player::fire_nested_trigger(Self, String, String) -> Unit raise
 pub fn Player::focus_bounds(Self) -> Array[Double]
 pub fn Player::focus_next(Self) -> Bool

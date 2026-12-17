@@ -5,6 +5,7 @@ import {
   currentRive,
   describeRive,
   eventsRive,
+  fireComponentTriggerRive,
   fireNestedTriggerRive,
   focusBoundsRive,
   focusNextRive,
@@ -263,6 +264,13 @@ export class Movie {
   }
   fireNestedTrigger(path, name) {
     const error = fireNestedTriggerRive(this.#handle, path, name);
+    if (error) throw Error(error);
+  }
+  fireComponentTrigger(name, path = "") {
+    if (typeof name !== "string" || typeof path !== "string") {
+      throw TypeError("name and path must be strings");
+    }
+    const error = fireComponentTriggerRive(this.#handle, name, path);
     if (error) throw Error(error);
   }
   vmProperties(path = "") {

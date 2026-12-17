@@ -32,11 +32,13 @@ test "unsupported event fields keep their individual warnings" {
     wb_obj(130, [(4, @rive.Text("Note")), (5, @rive.Uint(1U))]),
     wb_obj(592, [(4, @rive.Text("Tint")), (5, @rive.Uint(1U))]),
     wb_obj(616, [(4, @rive.Text("Mode")), (5, @rive.Uint(1U))]),
+    wb_obj(613, [(4, @rive.Text("Pulse")), (5, @rive.Uint(1U))]),
   ]
   let warnings = board_from(event, []).info.warnings
-  assert_eq(warnings.length(), 2)
+  assert_eq(warnings.length(), 3)
   assert_true(warnings.contains("CustomPropertyColor"))
   assert_true(warnings.contains("CustomPropertyEnum"))
+  assert_true(warnings.contains("CustomPropertyTrigger"))
 }
 
 ///|
@@ -59,7 +61,15 @@ test "component enum and color comparisons preserve type and alpha" {
       has_left: true,
       has_right: true,
     }
-    eval_vm_condition(cond, board, frame, store, [], Map([])).0
+    eval_vm_condition(
+      cond,
+      board,
+      frame,
+      store,
+      [],
+      Map([]),
+      trigger_baseline=0UL,
+    ).0
   }
 
   let tint = PropertyComponent(1, 836)

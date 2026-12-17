@@ -30,6 +30,7 @@ fn txt_frame(objects : Array[@rive.RivObject]) -> Frame {
     template_once: {},
     styled_runs: {},
     eases: Map([]),
+    triggers: TriggerChanges::new(),
     constraints: [],
     bone_ids: [],
     has_solo: false,

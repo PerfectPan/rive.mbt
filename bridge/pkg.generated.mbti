@@ -14,6 +14,8 @@ pub fn describe(Handle) -> String
 
 pub fn events(Handle) -> String
 
+pub fn fire_component_trigger(Handle, String, String) -> String
+
 pub fn fire_nested_trigger(Handle, String, String) -> String
 
 pub fn focus_bounds(Handle) -> String

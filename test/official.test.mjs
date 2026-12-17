@@ -46,6 +46,7 @@ import * as overrides from "./upstream/overrides.mjs";
 import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
 import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
+import { verifyComponentWindow, verifyBoundTrigger } from "./upstream/component-triggers.mjs";
 
 test("official fixtures: nested opacity, IK endpoints and pointer toggling", () => runtime(load));
 test("official fixtures: isolate cyclic edges while keeping valid nested artboards", () => graph(load));
@@ -127,6 +128,8 @@ test("official fixtures: scroll pixels before input, after input and at rest", (
 test("official fixtures: list changes, shared model references and row indices", () => verifyModelLists(load));
 test("official fixtures: device snapshots, listener values and focus navigation", () => verifyGamepads(load));
 test("official fixtures: gamepad connection lifetime and failed batches", () => verifyBatches(load));
+test("official fixtures: a component trigger fires only in its input frame", () => verifyComponentWindow(load));
+test("official fixtures: a keyed component trigger synchronizes in both directions", () => verifyBoundTrigger(load));
 
 test("official fixtures: key and text sequences against the reference editor", () => editing.verifyEdits(load));
 test("official fixtures: caret, selection, masking and binding updates", () => editing.verifyTextDrawing(load));

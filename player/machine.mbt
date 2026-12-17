@@ -1370,6 +1370,11 @@ priv struct Cursor {
   mut transition_completed : Bool
   clip_clock : ClipClock
   vm_consumed : Map[(Int32, Int32), UInt64]
+  /// Why: a blocked layer can miss a pulse. Each layer tracks its own
+  /// last search, sharing a baseline across settle passes in one step.
+  mut trigger_baseline : UInt64
+  mut trigger_searched : UInt64
+  mut trigger_step : UInt64
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
   mut transition_reset : Map[(Int32, Int32), @rive.RivValue]
@@ -1408,6 +1413,7 @@ fn Cursor::new(
   focus~ : FocusManager = FocusManager::new(),
   scope~ : Int32 = 0,
   eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([]),
+  changes~ : UInt64 = 0UL,
 ) -> Cursor {
   {
     selected: layer.entry,
@@ -1426,6 +1432,9 @@ fn Cursor::new(
     transition_completed: true,
     clip_clock: ClipClock::new(),
     vm_consumed: Map([]),
+    trigger_baseline: changes,
+    trigger_searched: changes,
+    trigger_step: 0UL,
     reset_pose: Map([]),
     last_reset: Map([]),
     transition_reset: Map([]),
@@ -1907,6 +1916,11 @@ fn Cursor::next(
   vm_context : Array[Int32],
   used_triggers~ : Set[Int32] = Set([]),
 ) -> (Arc, Array[(Int32, Int32, UInt64)])? {
+  if c.trigger_step != store.ease_clock.step {
+    c.trigger_step = store.ease_clock.step
+    c.trigger_baseline = c.trigger_searched
+  }
+  c.trigger_searched = frame.triggers.clock
   for source in [layer.any, c.selected] {
     if source < 0 {
       continue
@@ -1932,6 +1946,7 @@ fn Cursor::next(
           vm_context,
           c.vm_consumed,
           eases=Some(c.eases),
+          trigger_baseline=c.trigger_baseline,
         )
         if !ok {
           vm_ok = false

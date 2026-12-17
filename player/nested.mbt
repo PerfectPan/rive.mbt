@@ -516,6 +516,7 @@ fn make_nested_instance(
     template_once: Map([]),
     styled_runs: {},
     eases: Map([]),
+    triggers: TriggerChanges::new(),
   }
   let (lists, lists_by_id) = build_component_list_states(target_board)
   let animations : Array[NestedAnimState] = []
@@ -1656,6 +1657,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
             focus=self.focus,
             scope=self.focus_scope_id,
             eases=sm.cursors[i].eases,
+            changes=self.frame.triggers.clock,
           )
         }
         for i, inp in sm.machine.inputs {

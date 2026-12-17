@@ -433,6 +433,11 @@ fn clear_pose_for_seek(
       }
     }
   }
+  // Why: the count of a component trigger belongs to the artboard instance,
+  // not to the pose a seek rebuilds.
+  for id, _ in frame.triggers.latest {
+    keep_key((id, 870))
+  }
   frame.pose.clear()
   for item in kept {
     frame.pose[item.0] = item.1

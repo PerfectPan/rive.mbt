@@ -226,6 +226,24 @@ pub fn fire_nested_trigger(h : Handle, path : String, name : String) -> String {
 }
 
 ///|
+/// Fire the component trigger `name` on the root artboard or, with a
+/// slash-separated component `path`, on a nested artboard. The next frame
+/// processes the fire. A missing path or trigger, or a component of another
+/// kind, returns an error string.
+#export_name("fireComponentTriggerRive")
+pub fn fire_component_trigger(
+  h : Handle,
+  name : String,
+  path : String,
+) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  p.fire_component_trigger(name, path~) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
 /// Fetch raw embedded font bytes once by global FileAsset index.
 /// Returns empty bytes when the index does not reference an embedded FontAsset.
 #export_name("fontBytesRive")

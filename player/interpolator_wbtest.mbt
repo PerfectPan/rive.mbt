@@ -25,6 +25,7 @@ fn ease_test_frame() -> Frame {
     layout_sizes_box: false,
     fit_resizes_box: false,
     eases: Map([]),
+    triggers: TriggerChanges::new(),
     constraints: [],
     bone_ids: [],
     has_solo: false,

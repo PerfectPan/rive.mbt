@@ -174,6 +174,7 @@ fn StyleInstance::new(
       template_once: {},
       styled_runs: {},
       eases: Map([]),
+      triggers: TriggerChanges::new(),
     },
     vm_inst_id: own_vm,
     owns_vm,

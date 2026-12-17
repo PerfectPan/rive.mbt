@@ -1491,7 +1491,8 @@ fn board_target_value(
 /// without an interpolator answers the same for the same inputs, so a binding
 /// to the target only still runs every frame and keeps no record; one with an
 /// interpolator is evaluated when something changed or a tween is in flight.
-/// `defer_triggers` leaves every bind that fires a trigger to a later pass.
+/// `defer_triggers` skips ordinary writes to triggers. A component trigger
+/// has its own change counter and can synchronize during the transition search.
 fn apply_board_bindings(
   board : Board,
   frame : Frame,
@@ -1510,7 +1511,11 @@ fn apply_board_bindings(
       let once = (bind.flags & 4) != 0
       let is_nested_wb = !board.nested_vm_writeback_targets.is_empty() &&
         board.nested_vm_writeback_targets.contains((bind.target, bind.property))
-      if once && applied_once.contains(idx) && !is_nested_wb {
+      let trigger_target = bind.targets_component_trigger(frame)
+      // Why: a `Once` bind between triggers keeps answering a fire of its
+      // target, so it is not skipped like another `Once` bind.
+      let once_applied = once && applied_once.contains(idx) && !is_nested_wb
+      if once_applied && !trigger_target {
         continue
       }
       guard store.resolve_bind_path(context, bind.source_path, bind.flags)
@@ -1519,6 +1524,23 @@ fn apply_board_bindings(
         continue
       }
       let cell = store.instances[inst_id].cells[prop_idx]
+      if trigger_target {
+        if cell.kind == "trigger" {
+          bind_sync[idx] = apply_trigger_relay(
+            frame,
+            store,
+            bind,
+            inst_id,
+            prop_idx,
+            cell,
+            bind_sync.get(idx),
+          )
+          continue
+        }
+        if once_applied {
+          continue
+        }
+      }
       if defer_triggers && cell.kind == "trigger" {
         continue
       }
@@ -2184,13 +2206,26 @@ fn eval_bindable_val(
 }
 
 ///|
-fn component_comparand(frame : Frame, id : Int32, prop : Int32) -> DataVal {
-  let obj = frame.objects[id]
+fn component_comparand(
+  frame : Frame,
+  id : Int32,
+  prop : Int32,
+  trigger_baseline : UInt64,
+) -> DataVal {
+  guard frame.objects.get(id) is Some(obj) else { return Empty }
   match frame.value(id, prop) {
     @rive.Float32(v) => Number(v)
     @rive.Flag(b) => Boolean(b)
     @rive.Text(s) => Text(s)
     @rive.Color(c) => Color(c)
+    @rive.Uint(_) if obj.kind == 613 && prop == 870 =>
+      Trigger(
+        if frame.component_trigger_fired(id, trigger_baseline) {
+          1U
+        } else {
+          0U
+        },
+      )
     @rive.Uint(u) if obj.kind == 616 && prop == 872 =>
       EnumVal(u.reinterpret_as_int(), int_field(obj, 873, -1))
     @rive.Uint(u) => UintVal(u)
@@ -2207,6 +2242,7 @@ fn eval_comparator(
   context : Array[Int32],
   layer_consumed : Map[(Int32, Int32), UInt64],
   eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
+  trigger_baseline~ : UInt64,
 ) -> (DataVal, (Int32, Int32, UInt64)?) {
   match comp {
     PropertyViewModel(b) =>
@@ -2226,11 +2262,7 @@ fn eval_comparator(
       (Number(v), None)
     }
     PropertyComponent(obj_id, prop_key) =>
-      if obj_id >= 0 && obj_id < frame.objects.length() {
-        (component_comparand(frame, obj_id, prop_key), None)
-      } else {
-        (Empty, None)
-      }
+      (component_comparand(frame, obj_id, prop_key, trigger_baseline), None)
     SelfChanged | Unsupported => (Empty, None)
   }
 }
@@ -2270,6 +2302,7 @@ fn eval_vm_condition(
   context : Array[Int32],
   layer_consumed : Map[(Int32, Int32), UInt64],
   eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
+  trigger_baseline~ : UInt64,
 ) -> (Bool, Array[(Int32, Int32, UInt64)]) {
   let touched : Array[(Int32, Int32, UInt64)] = []
   if !cond.has_left || !cond.has_right {
@@ -2321,6 +2354,7 @@ fn eval_vm_condition(
     context,
     layer_consumed,
     eases~,
+    trigger_baseline~,
   )
   let (rv, rt) = eval_comparator(
     cond.right,
@@ -2330,6 +2364,7 @@ fn eval_vm_condition(
     context,
     layer_consumed,
     eases~,
+    trigger_baseline~,
   )
   if lt is Some(t) {
     touched.push(t)
