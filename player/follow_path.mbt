@@ -1,7 +1,7 @@
 ///|
 fn is_path_kind(kind : Int32) -> Bool {
   match kind {
-    4 | 7 | 8 | 16 | 51 | 52 => true
+    4 | 7 | 8 | 16 | 51 | 52 | 619 => true
     _ => false
   }
 }
@@ -156,14 +156,14 @@ fn Frame::collect_path_contour(
 ) -> Unit {
   let kind = f.objects[path_id].kind
   guard is_path_kind(kind) else { return }
-  let closed = kind != 16 || f.num(path_id, 32, 0.0) != 0.0
+  let closed = !(kind is (16 | 619)) || f.num(path_id, 32, 0.0) != 0.0
   let (vertices, matrix) = if kind == 16 && f.path_skin(path_id) is Some(skin) {
     (f.skinned_vertices(path_id, skin, worlds), identity())
   } else {
     (f.vertices(path_id), world_of(f, path_id, worlds))
   }
   guard vertices.length() > 1 else { return }
-  let path = contour(vertices, closed, matrix)
+  let path = contour(vertices, closed, matrix, list_path=kind == 619)
   if f.node_slices.by_target.get(path_id) is Some(node) {
     f.slice_outline(node, [path], identity(), worlds)
   }

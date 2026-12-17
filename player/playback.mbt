@@ -110,15 +110,7 @@ pub fn Movie::play(
     }
     None => []
   }
-  let frame = {
-    ..b.frame,
-    pose: {},
-    text_overrides: {},
-    template_once: Map([]),
-    styled_runs: {},
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-  }
+  let frame = b.frame.instantiate()
   let budget : Ref[Int32] = Ref(0)
   let next_scope : Ref[Int32] = Ref(1)
   let (nested, nested_by_id) = build_nested_instances(
@@ -1895,6 +1887,7 @@ pub fn Player::reset_view_model(
   self.applied_once.clear()
   self.bind_sync.clear()
   self.frame.template_once.clear()
+  self.frame.list_paths.clear()
   self.frame.eases.clear()
   self.vm_listener_consumed.clear()
   for cur in self.cursors {

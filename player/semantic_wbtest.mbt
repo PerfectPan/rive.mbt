@@ -14,23 +14,12 @@ test "resolve_semantic_state_flags merges bit overrides and tri-state check fiel
       (988, @rive.Uint(2U | 16U)), // Selected | Toggled
     ]),
   }
-  let frame : Frame = {
-    objects: [{ kind: 1, props: Map([]), }, obj],
-    children: [[1], []],
+  let frame = {
+    ..Frame::new([{ kind: 1, props: Map([]), }, obj], [[1], []]),
     pose: Map([
       ((1, 998), @rive.Uint(2U)), // isChecked = Mixed (2 -> bits 2..3 = 8)
       ((1, 996), @rive.Flag(true)), // isExpanded = true (bit 0)
     ]),
-    text_overrides: Map([]),
-    template_once: Map([]),
-    styled_runs: Map([]),
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints: [],
-    bone_ids: [],
-    has_solo: false,
-    node_slices: NodeSlices::new(),
-    file_minor: 0,
   }
   let flags = resolve_semantic_state_flags(frame, 1)
   assert_eq(flags, 1U | 2U | 8U | 16U)
@@ -159,8 +148,8 @@ test "Unicode label remains valid at the bound" {
 
 ///|
 test "infer_text_semantic_label truncates at full code points across runs" {
-  let frame : Frame = {
-    objects: [
+  let frame = Frame::new(
+    [
       { kind: 1, props: Map([]), },
       { kind: 134, props: Map([(5, @rive.Uint(0U))]), },
       {
@@ -176,25 +165,14 @@ test "infer_text_semantic_label truncates at full code points across runs" {
         props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("tail"))]),
       },
     ],
-    children: [[1], [2, 3, 4], [], [], []],
-    pose: Map([]),
-    text_overrides: Map([]),
-    template_once: Map([]),
-    styled_runs: Map([]),
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints: [],
-    bone_ids: [],
-    has_solo: false,
-    node_slices: NodeSlices::new(),
-    file_minor: 0,
-  }
+    [[1], [2, 3, 4], [], [], []],
+  )
   let inferred = infer_text_semantic_label(frame, 1)
   assert_eq(inferred.length(), 4095)
   assert_eq(inferred, "x".repeat(4095))
   // Single overlong run stops before splitting the supplementary code point.
-  let single : Frame = {
-    objects: [
+  let single = Frame::new(
+    [
       { kind: 1, props: Map([]), },
       { kind: 134, props: Map([(5, @rive.Uint(0U))]), },
       {
@@ -205,19 +183,8 @@ test "infer_text_semantic_label truncates at full code points across runs" {
         ]),
       },
     ],
-    children: [[1], [2], []],
-    pose: Map([]),
-    text_overrides: Map([]),
-    template_once: Map([]),
-    styled_runs: Map([]),
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints: [],
-    bone_ids: [],
-    has_solo: false,
-    node_slices: NodeSlices::new(),
-    file_minor: 0,
-  }
+    [[1], [2], []],
+  )
   assert_eq(infer_text_semantic_label(single, 1), "x".repeat(4095))
 }
 

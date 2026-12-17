@@ -371,7 +371,7 @@ fn collect_shape_intrinsic_bounds(
         }
         acc.expand(path_box)
       }
-      16 => {
+      16 | 619 => {
         if (f.uint(child, 128, 0U) & 1U) != 0U {
           continue
         }
@@ -381,7 +381,7 @@ fn collect_shape_intrinsic_bounds(
         }
         let m = cur_local.concat(f.transform(child))
         let closed = f.num(child, 32, 0.0) != 0.0
-        let c = contour(vs, closed, m)
+        let c = contour(vs, closed, m, list_path=kind == 619)
         let path_box = LocalAabb::new()
         expand_contour_precise_bounds(c, path_box)
         acc.expand(path_box)

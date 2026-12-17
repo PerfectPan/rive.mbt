@@ -167,15 +167,7 @@ fn StyleInstance::new(
   }
   {
     board_idx,
-    frame: {
-      ..board.frame,
-      pose: {},
-      text_overrides: {},
-      template_once: {},
-      styled_runs: {},
-      eases: Map([]),
-      triggers: TriggerChanges::new(),
-    },
+    frame: board.frame.instantiate(),
     vm_inst_id: own_vm,
     owns_vm,
     item_inst_id,

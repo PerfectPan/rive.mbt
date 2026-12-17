@@ -202,7 +202,12 @@ fn VmStore::reclaim_unreachable(self : VmStore, roots : Array[Int32]) -> Unit {
     if self.instances[id].live && !reachable[id] {
       // Why: clear vm_id to -1 and cells to [] so even callers that inspect
       // instances by index without checking `live` cannot match a dead slot.
-      self.instances[id] = { vm_id: -1, cells: [], live: false, }
+      self.instances[id] = {
+        vm_id: -1,
+        cells: [],
+        live: false,
+        vertex_symbols: None,
+      }
       self.free_slots.push(id)
       self.live_count -= 1
     }

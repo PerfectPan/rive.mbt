@@ -262,7 +262,7 @@ fn Frame::collect_outline(
     }
     let kind = f.objects[child].kind
     match kind {
-      16 => {
+      16 | 619 => {
         if (f.uint(child, 128, 0U) & 1U) != 0U {
           continue
         }
@@ -295,7 +295,7 @@ fn Frame::collect_outline(
                 Some(w) => world_to_target.concat(w)
                 None => shape_to_target.concat(f.transform(child))
               }
-              let c = contour(vertices, closed, child_m)
+              let c = contour(vertices, closed, child_m, list_path=kind == 619)
               let oriented = match clockwise_turn {
                 Some(turn_around) => {
                   let local_m = match overrides.get(child) {

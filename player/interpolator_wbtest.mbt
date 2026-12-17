@@ -15,21 +15,7 @@ fn ease_test_store(duration : Double, items : Array[Int32]) -> VmStore {
 
 ///|
 fn ease_test_frame() -> Frame {
-  {
-    objects: [{ kind: 1, props: Map([]), }],
-    children: [[]],
-    pose: Map([]),
-    text_overrides: Map([]),
-    template_once: Map([]),
-    styled_runs: Map([]),
-    node_slices: NodeSlices::new(),
-    file_minor: 0,
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints: [],
-    bone_ids: [],
-    has_solo: false,
-  }
+  Frame::new([{ kind: 1, props: Map([]), }], [[]])
 }
 
 ///|

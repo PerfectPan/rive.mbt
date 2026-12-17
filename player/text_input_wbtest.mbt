@@ -63,21 +63,7 @@ fn make_text_input_frame(
   children[7].push(8)
   children[9].push(10)
   children[10].push(11)
-  {
-    objects,
-    children,
-    pose: {},
-    text_overrides: {},
-    template_once: {},
-    styled_runs: {},
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints: [],
-    bone_ids: [],
-    has_solo: false,
-    node_slices: NodeSlices::new(),
-    file_minor: 0,
-  }
+  Frame::new(objects, children)
 }
 
 ///|

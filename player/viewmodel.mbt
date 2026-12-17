@@ -214,6 +214,7 @@ priv struct VmInstanceRuntime {
   vm_id : Int32
   cells : Array[VmCell]
   live : Bool
+  mut vertex_symbols : Map[Int32, VmCell]?
 }
 
 ///|
@@ -982,16 +983,21 @@ fn VmStore::alloc_inst(
   if self.live_count >= MAX_VM_INSTANCES {
     return -1
   }
+  let inst : VmInstanceRuntime = {
+    vm_id,
+    cells,
+    live: true,
+    vertex_symbols: None,
+  }
+  self.live_count += 1
   match self.free_slots.pop() {
     Some(slot) => {
-      self.instances[slot] = { vm_id, cells, live: true, }
-      self.live_count += 1
+      self.instances[slot] = inst
       slot
     }
     None => {
       let slot = self.instances.length()
-      self.instances.push({ vm_id, cells, live: true, })
-      self.live_count += 1
+      self.instances.push(inst)
       slot
     }
   }

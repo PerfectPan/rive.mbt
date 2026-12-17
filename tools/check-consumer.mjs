@@ -64,6 +64,7 @@ import {
     text_tray: load("text_input_tray.riv"),
     scroll_view: load("layout/layout_scroll_vertical.riv"),
     list_changes: load("transition_self_comparator_test.riv"),
+    list_path: load("list_to_path.riv"),
     row_focus: load("focus_traversal_test.riv"),
     window_focus: load("virtualized_focus_rows.riv"),
     row_exit: load("virtualized_row_hover_exit.riv"),

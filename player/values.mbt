@@ -19,8 +19,59 @@ priv struct Frame {
   bone_ids : Array[Int32]
   has_solo : Bool
   node_slices : NodeSlices
+  /// The vertices of each `ListPath (619)` of this artboard instance, resolved
+  /// from its bound list. Drawing, hit testing, measurement and layout read
+  /// the same table.
+  list_paths : Map[Int32, ListPathState]
+  list_path_limit : Int32
   /// The decoder accepts major version 7 only.
   file_minor : Int32
+}
+
+///|
+fn Frame::new(
+  objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
+  constraints~ : Array[ConstraintStep] = [],
+  bone_ids~ : Array[Int32] = [],
+  has_solo~ : Bool = false,
+  node_slices~ : NodeSlices = NodeSlices::new(),
+  list_path_limit~ : Int32 = MAX_VM_LIST_ITEMS,
+  file_minor~ : Int32 = 0,
+) -> Frame {
+  {
+    objects,
+    children,
+    pose: {},
+    text_overrides: {},
+    template_once: {},
+    styled_runs: {},
+    eases: Map([]),
+    triggers: TriggerChanges::new(),
+    constraints,
+    bone_ids,
+    has_solo,
+    node_slices,
+    list_paths: Map([]),
+    list_path_limit,
+    file_minor,
+  }
+}
+
+///|
+/// Why: a nested instance or style can share the definition's geometry
+/// indices, but a list edit or trigger belongs to one player.
+fn Frame::instantiate(self : Frame) -> Frame {
+  Frame::new(
+    self.objects,
+    self.children,
+    constraints=self.constraints,
+    bone_ids=self.bone_ids,
+    has_solo=self.has_solo,
+    node_slices=self.node_slices,
+    list_path_limit=self.list_path_limit,
+    file_minor=self.file_minor,
+  )
 }
 
 ///|

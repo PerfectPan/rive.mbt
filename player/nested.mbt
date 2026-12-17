@@ -520,15 +520,7 @@ fn make_nested_instance(
   bound~ : Bool = false,
   text_styles~ : TextStyles = empty_text_styles(),
 ) -> NestedInstance {
-  let frame : Frame = {
-    ..target_board.frame,
-    pose: {},
-    text_overrides: {},
-    template_once: Map([]),
-    styled_runs: {},
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-  }
+  let frame = target_board.frame.instantiate()
   let (lists, lists_by_id) = build_component_list_states(target_board)
   let animations : Array[NestedAnimState] = []
   for anim_spec in spec.animations {
@@ -1666,6 +1658,7 @@ fn NestedInstance::release_view_models(
   self.applied_once.clear()
   self.bind_sync.clear()
   self.frame.template_once.clear()
+  self.frame.list_paths.clear()
   self.frame.eases.clear()
   for anim in self.animations {
     if anim.runtime is Machine(sm) {

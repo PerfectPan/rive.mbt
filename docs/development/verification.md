@@ -123,6 +123,8 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 
 [列表用例](../../test/upstream/lists.mjs)观察上游 `list_artboard` 的颜色，检查同一批插入只触发一次过渡，越界操作不触发。另用[白盒测试](../../player/viewmodel_list_wbtest.mbt)检查循环引用、不同深度的共享子树、达到容量上限时的回滚和释放后的槽位复用。
 
+[列表轮廓用例](../../test/upstream/list-path.mjs)在 `list_to_path.riv` 的首个状态机上复现 `data_binding_test.cpp` 的 `List to path`。插入和改写顶点后，依次推进 0 和 0.016 秒。旋转阶段每次增加 6 度，依次推进 0.01 和 0 秒，比较两侧控制点。[构造用例](../../test/list-path.test.mjs)还在移动顶点前后比较同一位置的像素和按下结果，检查共享实例、嵌套路径约束及容量限制。
+
 [跨画板绑定](../../test/upstream/global-bindings.mjs)检查全局触发器、同一属性在不同实例中的覆盖、重绑后的默认值和按名称定位的监听器。[构造的名称表](../../test/name-binding.test.mjs)把数字索引和名称路径指向不同属性，检测表损坏时的误绑定。混合文件只测试普通画板和脚本诊断。
 
 核对 `bidirectional_stateful_property.riv` 时，在原生参考程序的每次按下和抬起后分别推进零秒。先比较父模型的数值和画面上的文字，再推进 0.1 秒。合并这两步会漏掉动画起点。[多层写回用例](../../test/nested-writeback.test.mjs)还检查定位时间和父级改值后，再次按下同一子按钮会不会把旧值写回。

@@ -240,6 +240,7 @@ fn board_from(
   let artboard_interpolators : Map[Int32, @rive.Interpolator] = Map([])
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
+  let mut list_path_count = 0
   let mut has_solo = false
   let mut components = true
   let mut reading_machine = false
@@ -271,7 +272,21 @@ fn board_from(
           property == 800
         let path_ok = is_valid_bind_source_path(manifest, source_path, flags)
         if target >= 0 && property >= 0 && path_ok {
-          bindings.push({ target, property, flags, converter_id, source_path, })
+          let bind : ComponentBindSpec = {
+            target,
+            property,
+            flags,
+            converter_id,
+            source_path,
+          }
+          bindings.push(bind)
+          if bind.targets_list_path(objects) && bind.writes_target() {
+            if converter_id < 0 {
+              list_path_count += 1
+            } else {
+              warnings.insert("ListPath")
+            }
+          }
           if converter_id >= 0 {
             let conv_ok = if is_list_source_bind {
               is_supported_list_converter(vm_catalog, converter_id, 0)
@@ -411,6 +426,7 @@ fn board_from(
         | 592
         | 613
         | 616
+        | 619
         | 653
         | 668
         | 1039
@@ -552,21 +568,19 @@ fn board_from(
   let (joysticks, joysticks_before_update, joystick_remaps) = extract_joysticks(
     objects, clips, warnings,
   )
-  let frame : Frame = {
+  let list_path_limit = MAX_LIST_PATH_VERTICES / list_path_count.max(1)
+  if list_path_limit < MAX_VM_LIST_ITEMS {
+    warnings.insert("ListPathLimit")
+  }
+  let frame = Frame::new(
     objects,
     children,
-    pose: {},
-    text_overrides: {},
-    template_once: Map([]),
-    styled_runs: {},
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints,
-    bone_ids,
-    has_solo,
-    node_slices: NodeSlices::new(),
-    file_minor,
-  }
+    constraints~,
+    bone_ids~,
+    has_solo~,
+    list_path_limit~,
+    file_minor~,
+  )
   frame.index_node_slices(warnings)
   let raw_w = objects[0].props.get(7)
   let raw_h = objects[0].props.get(8)

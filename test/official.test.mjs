@@ -51,6 +51,7 @@ import * as windows from "./upstream/windows.mjs";
 import * as overrides from "./upstream/overrides.mjs";
 import { verifyReveal, verifyFocusVisibility } from "./upstream/reveal.mjs";
 import { verifyLists as verifyModelLists } from "./upstream/lists.mjs";
+import { verifyListPath } from "./upstream/list-path.mjs";
 import { verifyGamepads, verifyBatches } from "./upstream/gamepad.mjs";
 import { verifyComponentWindow, verifyBoundTrigger } from "./upstream/component-triggers.mjs";
 import * as artboardSwap from "./upstream/artboard-swap.mjs";
@@ -141,6 +142,7 @@ test("official fixtures: scrolled hit targets, drag thresholds and siblings", ()
 test("official fixtures: scroll velocity, thumb dragging, snap and rebound", () => scroll.verifyPhysics(load));
 test("official fixtures: scroll pixels before input, after input and at rest", () => scroll.verifyPixels(load));
 test("official fixtures: list changes, shared model references and row indices", () => verifyModelLists(load));
+test("official fixtures: a bound list drives the vertices of a path", () => verifyListPath(load));
 test("official fixtures: device snapshots, listener values and focus navigation", () => verifyGamepads(load));
 test("official fixtures: gamepad connection lifetime and failed batches", () => verifyBatches(load));
 test("official fixtures: a component trigger fires only in its input frame", () => verifyComponentWindow(load));

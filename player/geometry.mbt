@@ -129,6 +129,12 @@ fn Frame::vertices(
   path_sizes? : Map[Int32, (Double, Double)],
 ) -> Array[Vertex] {
   let kind = f.objects[id].kind
+  if kind == 619 {
+    return match f.list_paths.get(id) {
+      Some(state) => state.vertices
+      None => []
+    }
+  }
   if kind == 16 {
     let nodes = []
     for child in f.children[id] {
@@ -348,9 +354,14 @@ pub struct Contour {
 }
 
 ///|
-fn contour(vs : Array[Vertex], closed : Bool, matrix : Matrix) -> Contour {
+fn contour(
+  vs : Array[Vertex],
+  closed : Bool,
+  matrix : Matrix,
+  list_path~ : Bool = false,
+) -> Contour {
   let segments : Array[Array[Double]] = []
-  if vs.length() > 0 {
+  if vs.length() > 0 && (!list_path || vs.length() > 1) {
     let start = matrix.apply(vs[0].p)
     segments.push([start.x, start.y])
     let n = vs.length()
@@ -359,14 +370,18 @@ fn contour(vs : Array[Vertex], closed : Bool, matrix : Matrix) -> Contour {
       let prev = vs[i - 1]
       let next = vs[i % n]
       let p = matrix.apply(next.p)
-      if prev.outgoing.x != prev.p.x ||
+      // Why: even a straight segment of a ListPath is a cubic. The
+      // reference drops a segment only when all four points coincide.
+      let handles = prev.outgoing.x != prev.p.x ||
         prev.outgoing.y != prev.p.y ||
         next.incoming.x != next.p.x ||
-        next.incoming.y != next.p.y {
+        next.incoming.y != next.p.y
+      if handles ||
+        (list_path && (prev.p.x != next.p.x || prev.p.y != next.p.y)) {
         let l = matrix.apply(prev.outgoing)
         let r = matrix.apply(next.incoming)
         segments.push([l.x, l.y, r.x, r.y, p.x, p.y])
-      } else if i < n {
+      } else if !list_path && i < n {
         segments.push([p.x, p.y])
       }
     }

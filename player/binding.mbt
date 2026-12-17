@@ -1512,18 +1512,38 @@ fn apply_board_bindings(
       let is_nested_wb = !board.nested_vm_writeback_targets.is_empty() &&
         board.nested_vm_writeback_targets.contains((bind.target, bind.property))
       let trigger_target = bind.targets_component_trigger(frame)
+      let list_path_target = bind.targets_list_path(frame.objects)
       // Why: a `Once` bind between triggers keeps answering a fire of its
       // target, so it is not skipped like another `Once` bind.
       let once_applied = once && applied_once.contains(idx) && !is_nested_wb
       if once_applied && !trigger_target {
+        // Why: Once freezes the order of the list. Each vertex still
+        // listens to the numeric properties of its original item.
+        if list_path_target && frame.list_paths.get(bind.target) is Some(path) {
+          path.refresh(store.seq)
+        }
         continue
       }
       guard store.resolve_bind_path(context, bind.source_path, bind.flags)
         is Some((inst_id, prop_idx)) else {
         ease_forget(frame.eases, bind_ease_key(idx))
+        if list_path_target && bind.writes_target() {
+          frame.list_paths.remove(bind.target)
+        }
         continue
       }
       let cell = store.instances[inst_id].cells[prop_idx]
+      // Why: a list path has no scalar target to write back. Even a two-way
+      // bind follows edits to the items without a change to the list itself.
+      if list_path_target {
+        if bind.writes_target() && bind.converter_id < 0 {
+          frame.sync_list_path(store, bind.target, cell)
+          if once {
+            applied_once.insert(idx)
+          }
+        }
+        continue
+      }
       if trigger_target {
         if cell.kind == "trigger" {
           bind_sync[idx] = apply_trigger_relay(

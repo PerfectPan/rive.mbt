@@ -13,21 +13,7 @@ fn part_frame(objects : Array[@rive.RivObject]) -> Frame {
       children[parent].push(i)
     }
   }
-  {
-    objects,
-    children,
-    pose: {},
-    text_overrides: {},
-    template_once: {},
-    styled_runs: {},
-    eases: Map([]),
-    triggers: TriggerChanges::new(),
-    constraints: [],
-    bone_ids: [],
-    has_solo,
-    node_slices: NodeSlices::new(),
-    file_minor: 0,
-  }
+  Frame::new(objects, children, has_solo~)
 }
 
 ///|

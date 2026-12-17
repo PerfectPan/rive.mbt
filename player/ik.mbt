@@ -11,25 +11,8 @@ fn is_bone(kind : Int32) -> Bool {
 /// and targets, excluding Artboard (1) and non-transform components.
 fn is_transform_target(kind : Int32) -> Bool {
   match kind {
-    2
-    | 3
-    | 4
-    | 7
-    | 8
-    | 16
-    | 40
-    | 41
-    | 51
-    | 52
-    | 92
-    | 100
-    | 134
-    | 147
-    | 409
-    | 451
-    | 452
-    | 508 => true
-    _ => false
+    2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 | 508 => true
+    _ => is_path_kind(kind)
   }
 }
 

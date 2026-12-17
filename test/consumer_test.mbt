@@ -466,3 +466,26 @@ test "a renderer gets the same scale as the title's measured slot" {
   let slot = frame.layouts.filter(b => b.id == 5)
   assert_true((slot[0].height - 292.81).abs() < 0.5)
 }
+
+///|
+test "list item edits update an external consumer's path on the next advance" {
+  let movie = @player.load(@hex.decode(list_path))
+  let p = movie.play(machine=0)
+  for i in 0..<4 {
+    assert_true(p.vm_list_insert("lis", i, "vertex-x-y"))
+  }
+  p.vm_set_number("lis/1/x", 100.0)
+  p.vm_set_number("lis/2/x", 100.0)
+  p.vm_set_number("lis/2/y", 100.0)
+  p.vm_set_number("lis/3/y", 100.0)
+  for x in [0.0, 50.0] {
+    p.vm_set_number("lis/0/x", x)
+    p.advance(0.0)
+    guard p.picture().draws.filter(d => d.id == 1) is [shape] else {
+      fail("missing list path")
+    }
+    let outline = shape.paths[0]
+    assert_true(outline.closed)
+    assert_eq(outline.segments[0], [x, 0.0])
+  }
+}
