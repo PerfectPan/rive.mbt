@@ -1346,9 +1346,8 @@ fn Condition::matches(
 priv struct Cursor {
   mut selected : Int32
   mut elapsed : Double
-  /// The same clock, added step by step in single precision as the reference
-  /// runtime's animation instance adds it. It is too imprecise to sample from,
-  /// but at a whole frame it says which side of a key the reference is on.
+  /// Timing reference for blend sources and the outgoing state. Single
+  /// animations use the position of their clip clock while active.
   mut elapsed32 : Float
   /// How far the selected state's animation has played, in clip seconds and in
   /// single precision as the reference's animation instance adds it: after and

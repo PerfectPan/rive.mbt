@@ -335,6 +335,7 @@ fn paint_state_pose(
   store : VmStore,
   vm_context : Array[Int32],
   clock~ : Float? = None,
+  clip_clock? : ClipClock,
   eases~ : KeyEases? = None,
   sites~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
   order~ : Int32 = EASE_KEYFRAME,
@@ -342,12 +343,21 @@ fn paint_state_pose(
   let clips = board.clips
   if state.sources.is_empty() {
     guard clips.get(state.clip) is Some(c) else { return (-1, 0) }
-    let at = frame_time(time, c, scrubbing, state.speed, reference=clock)
+    let position = match clip_clock {
+      Some(active) if !scrubbing => active.position(c)
+      _ => None
+    }
+    let precise = frame_time(time, c, scrubbing, state.speed, reference=clock)
+    let at = match position {
+      Some(p) => p.frame(precise~)
+      None => precise
+    }
     if mix != 0.0 {
       frame.apply_clip(
         c,
         at,
         mix,
+        position?,
         key_binds?=board.clip_key_binds.get(state.clip),
         store~,
         vm_context~,
@@ -470,6 +480,7 @@ fn evaluate_layer_pose(
     store,
     vm_context,
     clock=Some(cur.elapsed32),
+    clip_clock=cur.clip_clock,
     eases=Some(
       cur.keys_for(previous=false, clip=layer.states[cur.selected].clip),
     ),
@@ -548,24 +559,26 @@ fn evaluate_machine_pose(
           )
         }
       }
-      if dt > 0.0 && !scrubbing {
-        if queue is Some(q) {
-          let active_state = layer.states[cur.selected]
-          if active_state.sources.is_empty() && active_state.clip >= 0 {
-            advance_clip_clock_callbacks(
-              cur.clip_clock,
-              board,
-              frame,
-              nested,
-              source_path,
-              active_state.clip,
-              dt,
-              active_state.speed,
-              q,
-              local_pending,
-              bubble_out,
-            )
-          }
+      let active = layer.states[cur.selected]
+      if dt > 0.0 &&
+        active.sources.is_empty() &&
+        board.clips.get(active.clip) is Some(clip) {
+        if scrubbing {
+          cur.clip_clock.seek(clip, cur.elapsed, active.speed)
+        } else {
+          advance_clip_clock_callbacks(
+            cur.clip_clock,
+            board,
+            frame,
+            nested,
+            source_path,
+            active.clip,
+            dt,
+            active.speed,
+            queue,
+            local_pending,
+            bubble_out,
+          )
         }
       }
     }
@@ -694,7 +707,7 @@ fn evaluate_machine_pose(
                 to_state.clip,
                 cur.elapsed,
                 to_state.speed,
-                q,
+                Some(q),
                 local_pending,
                 bubble_out,
               )

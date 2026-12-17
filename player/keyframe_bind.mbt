@@ -195,9 +195,57 @@ fn resolve_track_key_value(
 }
 
 ///|
-/// Sample a track while resolving data-bound keyframe values through
-/// `@rive.sample_with` without copying the track. Unbound tracks take the
-/// direct `@rive.sample` fast path.
+/// Why: a linear numeric track rounds the key times, fraction, product
+/// and sum separately. Frame-based sampling remains available for seeks
+/// and for the interpolation modes with their own curve math.
+fn ClipPosition::linear_sample(
+  self : ClipPosition,
+  track : @rive.Track,
+  resolve : (Int32, @rive.RivValue) -> @rive.RivValue,
+) -> @rive.RivValue? {
+  let keys = track.keys
+  guard keys.length() > 1 && keys[0].value is @rive.Float32(_) else {
+    return None
+  }
+  let index = match
+    keys.binary_search_by(key => {
+      (Float::from_int(key.frame) / self.fps).compare(self.seconds)
+    }) {
+    Ok(i) => return Some(resolve(i, keys[i].value))
+    Err(i) => i
+  }
+  if index == 0 || index == keys.length() {
+    return None
+  }
+  let from = keys[index - 1]
+  let to = keys[index]
+  guard from.interpolation is @rive.Linear &&
+    from.interpolator is None &&
+    from.value is @rive.Float32(_) &&
+    to.value is @rive.Float32(_) else {
+    return None
+  }
+  let start = Float::from_int(from.frame) / self.fps
+  let end = Float::from_int(to.frame) / self.fps
+  guard end > start &&
+    resolve(index - 1, from.value) is @rive.Float32(x) &&
+    resolve(index, to.value) is @rive.Float32(y) else {
+    return None
+  }
+  let t = (self.seconds - start) / (end - start)
+  let a = Float::from_double(x)
+  let value = a + (Float::from_double(y) - a) * t
+  if value.is_finite() {
+    Some(@rive.Float32(value.to_double()))
+  } else {
+    // Why: opposite finite endpoints can overflow their Float difference.
+    // Preserve the resolved values without stepping their bindings again.
+    let fraction = t.to_double()
+    Some(@rive.Float32(x * (1.0 - fraction) + y * fraction))
+  }
+}
+
+///|
 fn sample_track_bound(
   track : @rive.Track,
   track_idx : Int32,
@@ -206,23 +254,25 @@ fn sample_track_bound(
   store : VmStore?,
   vm_context : Array[Int32],
   eases~ : KeyEases? = None,
+  position? : ClipPosition,
 ) -> @rive.RivValue? {
-  guard key_binds is Some(kb) && !kb.binds.is_empty() && store is Some(st) else {
-    return @rive.sample(track, frame)
+  fn resolve(index : Int32, fallback : @rive.RivValue) -> @rive.RivValue {
+    resolve_track_key_value(
+      key_binds,
+      track_idx,
+      index,
+      fallback,
+      store,
+      vm_context,
+      eases~,
+    )
   }
-  @rive.sample_with(track, frame, fn(key_idx, fallback) {
-    match kb.binds.get((track_idx, key_idx)) {
-      Some(spec) =>
-        eval_keyframe_bind(
-          spec,
-          fallback,
-          st,
-          vm_context,
-          track=track_idx,
-          key=key_idx,
-          eases~,
-        )
-      None => fallback
-    }
-  })
+  if position is Some(p) && p.linear_sample(track, resolve) is Some(value) {
+    return Some(value)
+  }
+  if key_binds is Some(kb) && !kb.binds.is_empty() && store is Some(_) {
+    @rive.sample_with(track, frame, resolve)
+  } else {
+    @rive.sample(track, frame)
+  }
 }

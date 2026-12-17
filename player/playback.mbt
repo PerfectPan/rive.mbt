@@ -409,23 +409,6 @@ pub fn Player::advance(self : Player, dt : Double) -> Unit raise {
 }
 
 ///|
-fn sync_clip_clock_silent(
-  clock : ClipClock,
-  clip : @rive.Clip,
-  seconds : Double,
-  speed_mult : Double,
-) -> Unit {
-  if clip.fps <= 0 {
-    clock.reset()
-    return
-  }
-  let at = frame_time(seconds, clip, true, speed_mult)
-  clock.time = at / clip.fps.to_double()
-  clock.direction = 1
-  clock.initialized = true
-}
-
-///|
 /// Scrub the selected timeline or the current states at a time in seconds.
 /// This preserves the inputs and does not replay earlier external events.
 pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
@@ -436,7 +419,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   self.clock = seconds
   self.events.clear()
   if self.board.clips.get(self.clip) is Some(c) {
-    sync_clip_clock_silent(self.clip_clock, c, seconds, 1.0)
+    self.clip_clock.seek(c, seconds, 1.0)
   } else {
     self.clip_clock.reset()
   }
@@ -452,7 +435,7 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
       let state = m.layers[i].states[c.selected]
       c.seek_travel(seconds, state, self.board.clips)
       if self.board.clips.get(state.clip) is Some(clip) {
-        sync_clip_clock_silent(c.clip_clock, clip, seconds, state.speed)
+        c.clip_clock.seek(clip, seconds, state.speed)
       } else {
         c.clip_clock.reset()
       }
@@ -562,6 +545,7 @@ fn frame_time(
   scrubbing : Bool,
   multiplier : Double,
   reference~ : Float? = None,
+  quantize~ : Bool = true,
 ) -> Double {
   let start = clip.start_frame.to_double()
   let end = clip.end_frame.to_double()
@@ -606,7 +590,7 @@ fn frame_time(
   // the intended integer. Never round ordinary playback across a keyframe.
   if scrubbing && (result - result.round()).abs() < 1.0e-7 {
     result.round()
-  } else if clip.quantize {
+  } else if quantize && clip.quantize {
     result.floor()
   } else {
     result
@@ -641,6 +625,7 @@ fn Frame::apply_clip(
   c : @rive.Clip,
   at : Double,
   weight : Double,
+  position? : ClipPosition,
   key_binds? : ClipKeyBinds,
   store? : VmStore,
   vm_context~ : Array[Int32] = [],
@@ -650,7 +635,16 @@ fn Frame::apply_clip(
     return
   }
   for i, track in c.tracks {
-    if sample_track_bound(track, i, at, key_binds, store, vm_context, eases~)
+    if sample_track_bound(
+        track,
+        i,
+        at,
+        key_binds,
+        store,
+        vm_context,
+        eases~,
+        position?,
+      )
       is Some(value) {
       let k = (track.target, track.property)
       f.pose[k] = if weight != 1.0 &&
@@ -784,18 +778,28 @@ fn Player::evaluate(
           self.clip,
           dt,
           1.0,
-          self.events,
+          Some(self.events),
           local_pending,
           bubble_out,
         )
       }
       self.clock += dt
     }
-    let t = frame_time(self.clock, c, self.scrubbing, 1)
+    let position = if self.scrubbing {
+      None
+    } else {
+      self.clip_clock.position(c)
+    }
+    let precise = frame_time(self.clock, c, self.scrubbing, 1)
+    let t = match position {
+      Some(p) => p.frame(precise~)
+      None => precise
+    }
     self.frame.apply_clip(
       c,
       t,
       1,
+      position?,
       key_binds?=self.board.clip_key_binds.get(self.clip),
       store=self.vm_store,
       vm_context=ctx,

@@ -272,7 +272,7 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
     0,
     0.05,
     1.0,
-    queue,
+    Some(queue),
     local_pending,
     bubble_out,
   )
@@ -287,7 +287,7 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
     0,
     0.1,
     1.0,
-    queue,
+    Some(queue),
     local_pending,
     bubble_out,
   )
@@ -305,7 +305,7 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
     0,
     0.1,
     1.0,
-    queue,
+    Some(queue),
     local_pending,
     bubble_out,
   )

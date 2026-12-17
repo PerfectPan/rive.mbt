@@ -163,25 +163,6 @@ fn EventQueue::push(self : EventQueue, ev : ReportedEvent) -> Unit {
 }
 
 ///|
-priv struct ClipClock {
-  mut time : Double
-  mut direction : Int32
-  mut initialized : Bool
-}
-
-///|
-fn ClipClock::new() -> ClipClock {
-  { time: 0.0, direction: 1, initialized: false, }
-}
-
-///|
-fn ClipClock::reset(self : ClipClock) -> Unit {
-  self.time = 0.0
-  self.direction = 1
-  self.initialized = false
-}
-
-///|
 priv struct PointerState {
   hovered : Set[Int32]
   pressed : Map[Int32, Set[Int32]]
@@ -631,22 +612,22 @@ fn execute_fire_actions(
 /// Matches `KeyedProperty::closestFrameIndex` from rive-runtime.
 fn closest_callback_index(
   frames : Array[Int32],
-  fps : Double,
-  seconds : Double,
+  fps : Float,
+  seconds : Float,
   exact_offset : Int32,
 ) -> Int32 {
   let n = frames.length()
   if n == 0 {
     return 0
   }
-  if seconds > frames[n - 1].to_double() / fps {
+  if seconds > Float::from_int(frames[n - 1]) / fps {
     return n
   }
   let mut start = 0
   let mut end = n - 1
   while start <= end {
     let mid = (start + end) / 2
-    let s = frames[mid].to_double() / fps
+    let s = Float::from_int(frames[mid]) / fps
     if s < seconds {
       start = mid + 1
     } else if s > seconds {
@@ -665,41 +646,25 @@ fn report_callbacks_range(
   frame : Frame,
   nested : Array[NestedInstance],
   source_path : String,
-  clip : @rive.Clip,
+  span : ClipSpan,
   tracks : Array[@rive.CallbackTrack],
-  seconds_from : Double,
-  seconds_to : Double,
-  speed_dir : Double,
+  seconds_from : Float,
+  seconds_to : Float,
+  forward : Bool,
   from_pong : Bool,
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
 ) -> Unit {
-  if tracks.is_empty() || seconds_from == seconds_to || clip.fps <= 0 {
+  if tracks.is_empty() || seconds_from == seconds_to {
     return
   }
-  let fps = clip.fps.to_double()
-  let start_sec = if speed_dir >= 0.0 {
-    clip.start_frame.to_double() / fps
-  } else {
-    clip.end_frame.to_double() / fps
-  }
-  let is_at_start = (start_sec - seconds_from).abs() < 1.0e-9
+  let is_at_start = span.first_time(forward) == seconds_from
   if is_at_start && from_pong {
     return
   }
   let is_forward = seconds_from <= seconds_to
-  let from_exact = if is_forward {
-    if !is_at_start {
-      1
-    } else {
-      0
-    }
-  } else if is_at_start {
-    1
-  } else {
-    0
-  }
+  let from_exact = if is_forward != is_at_start { 1 } else { 0 }
   let to_exact = if is_forward { 1 } else { 0 }
   for track in tracks {
     if track.frames.is_empty() {
@@ -707,13 +672,13 @@ fn report_callbacks_range(
     }
     let mut idx = closest_callback_index(
       track.frames,
-      fps,
+      span.fps,
       seconds_from,
       from_exact,
     )
     let mut idx_to = closest_callback_index(
       track.frames,
-      fps,
+      span.fps,
       seconds_to,
       to_exact,
     )
@@ -723,8 +688,8 @@ fn report_callbacks_range(
       idx_to = tmp
     }
     while idx < idx_to {
-      let kf_sec = track.frames[idx].to_double() / fps
-      let delay = seconds_to - kf_sec
+      let kf_sec = Float::from_int(track.frames[idx]) / span.fps
+      let delay = (seconds_to - kf_sec).to_double()
       if track.property == 395 {
         emit_event_id(
           board,
@@ -765,139 +730,34 @@ fn advance_clip_clock_callbacks(
   clip_index : Int32,
   dt : Double,
   speed_mult : Double,
-  queue : EventQueue,
+  queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  nested_simple~ : Bool = false,
 ) -> Unit {
-  guard board.clips.get(clip_index) is Some(clip) else { return }
-  if clip.fps <= 0 {
+  guard board.clips.get(clip_index) is Some(clip) &&
+    ClipSpan::of(clip) is Some(span) else {
     return
   }
-  let fps = clip.fps.to_double()
-  let start = clip.start_frame.to_double()
-  let end = clip.end_frame.to_double()
-  let range = end - start
-  let rate = clip.speed * speed_mult
-  let speed_dir = if rate >= 0.0 { 1.0 } else { -1.0 }
-  if !clock.initialized {
-    clock.time = if rate >= 0.0 { start / fps } else { end / fps }
-    clock.direction = 1
-    clock.initialized = true
+  let speed = Float::from_double(clip.speed)
+  let multiplier = Float::from_double(speed_mult)
+  // Why: a NestedSimpleAnimation scales the time step after the clip
+  // has chosen its starting end. A state applies its speed at creation.
+  let forward = if nested_simple {
+    speed >= 0.0
+  } else {
+    speed * multiplier >= 0.0
   }
-  let delta_sec = dt * rate * clock.direction.to_double()
-  if delta_sec == 0.0 {
-    return
-  }
-  let tracks = match board.callbacks.get(clip_index) {
-    Some(t) => t
-    None => []
-  }
-  let mut last_time = clock.time
-  clock.time += delta_sec
-  if !tracks.is_empty() {
-    report_callbacks_range(
-      board,
-      frame,
-      nested,
-      source_path,
-      clip,
-      tracks,
-      last_time,
-      clock.time,
-      speed_dir,
-      false,
-      queue,
-      local_pending,
-      bubble_out,
-    )
-  }
-  if range <= 0.0 {
-    clock.time = start / fps
-    return
-  }
-  let mut frames = clock.time * fps
-  let mut direction = if delta_sec < 0.0 { -1 } else { 1 }
-  match clip.loop_mode {
-    0 =>
-      if direction == 1 && frames > end {
-        clock.time = end / fps
-      } else if direction == -1 && frames < start {
-        clock.time = start / fps
-      }
-    1 => {
-      let forward = direction == 1
-      if (forward && frames >= end) || (!forward && frames <= start) {
-        let offset = if forward { frames - start } else { start - frames }
-        let remaining = offset % range
-        clock.time = (if forward { start + remaining } else { end - remaining }) /
-          fps
-        // Why: the reference reports the outgoing interval above and the
-        // final partial loop here. Intermediate full wraps do not replay events.
-        if !tracks.is_empty() {
-          report_callbacks_range(
-            board,
-            frame,
-            nested,
-            source_path,
-            clip,
-            tracks,
-            (if forward { start } else { end }) / fps,
-            clock.time,
-            speed_dir,
-            false,
-            queue,
-            local_pending,
-            bubble_out,
-          )
-        }
-      }
+  let step = Float::from_double(dt) * multiplier * speed
+  let tracks = board.callbacks.get(clip_index).unwrap_or([])
+  clock.advance(span, clip.loop_mode, step, forward, fn(from, to, reflected) {
+    if queue is Some(q) && !tracks.is_empty() {
+      report_callbacks_range(
+        board, frame, nested, source_path, span, tracks, from, to, forward, reflected,
+        q, local_pending, bubble_out,
+      )
     }
-    2 => {
-      let mut from_pong = true
-      let mut wraps = 0
-      while wraps < MAX_LOOP_CALLBACK_WRAPS {
-        if direction == 1 && frames >= end {
-          frames = end + (end - frames)
-          last_time = end / fps
-        } else if direction == -1 && frames < start {
-          frames = start + (start - frames)
-          last_time = start / fps
-        } else {
-          break
-        }
-        clock.time = frames / fps
-        clock.direction = -clock.direction
-        direction = -direction
-        wraps += 1
-        if !tracks.is_empty() {
-          report_callbacks_range(
-            board,
-            frame,
-            nested,
-            source_path,
-            clip,
-            tracks,
-            last_time,
-            clock.time,
-            speed_dir,
-            from_pong,
-            queue,
-            local_pending,
-            bubble_out,
-          )
-        }
-        from_pong = !from_pong
-      }
-      // If step exceeded wrap cap, fold remaining position cleanly in O(1).
-      if frames > end || frames < start {
-        let period = range * 2.0
-        let r = positive_mod(frames - start, period)
-        frames = if r >= range { start + (period - r) } else { start + r }
-        clock.time = frames.clamp(min=start, max=end) / fps
-      }
-    }
-    _ => clock.time = frames.clamp(min=start, max=end) / fps
-  }
+  })
 }
 
 ///|

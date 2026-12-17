@@ -65,6 +65,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [组件属性用例](../../test/upstream/component-properties.mjs)在 `component_based_conditions.riv` 上分别修改数字和布尔值，检查图形变换和后续条件。对照 `custom_property_enum.riv` 时先推进 0.016 秒，再按 0.048 秒取帧。另以 60 Hz 核对枚举值和动画名称，防止刚好跳过改变颜色的那一帧。
 
+[循环边界测试](../../test/clip-clock.test.mjs)用同一条 120 帧的双倍速动画分别驱动独立时间线、单动画状态和嵌套动画。在 60 Hz 下，第 60 步还接近末帧，下一步才回绕，结束键与起始键各触发一次。改用 0.016 秒步长后检查第 125 步和第 126 步。另用[数值转换样本](../../test/upstream/to-number.mjs)和[图片布局的 7.2 副本](../../test/upstream/image-fit.mjs)观察同一计时差异对显示文字和像素边界的影响。
+
 验证[跨片段计时](../../test/transition-clock.test.mjs)时，同步比较当前片段、图形位置和回调顺序。保留一次推进跨过两个短片段的用例，拆成多个小步可能掩盖时间丢失。还要在上一段已经停住后再触发过渡，确认等待期间没有积累下一段的播放时间。
 
 [循环退出用例](../../test/transition-clock.test.mjs)让混合时长超过一轮动画。分别检查父模型的直接继承、两个局部模型各自改值和中途重绑，避免把时长更新统一延后一帧。

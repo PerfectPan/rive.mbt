@@ -59,9 +59,6 @@ priv struct NestedMachineState {
 ///|
 priv struct NestedSimpleState {
   clip_index : Int32
-  mut time : Double
-  mut direction : Int32
-  mut initialized : Bool
   clock : ClipClock
 }
 
@@ -558,9 +555,6 @@ fn make_nested_instance(
         if target_board.clips.get(anim_spec.animation_id) is Some(_) {
           Simple({
             clip_index: anim_spec.animation_id,
-            time: 0.0,
-            direction: 1,
-            initialized: false,
             clock: ClipClock::new(),
           })
         } else {
@@ -748,85 +742,6 @@ fn global_to_local_seconds(clip : @rive.Clip, seconds : Double) -> Double {
       }
     }
     _ => seconds + start_sec
-  }
-}
-
-///|
-fn advance_simple_state(
-  state : NestedSimpleState,
-  clip : @rive.Clip,
-  delta : Double,
-) -> Double {
-  let fps = clip.fps.to_double()
-  let start = clip.start_frame.to_double()
-  let end = clip.end_frame.to_double()
-  let range = end - start
-  let mut frames = if !state.initialized {
-    let initial = if clip.speed >= 0.0 { start } else { end }
-    state.time = initial / fps
-    state.direction = 1
-    state.initialized = true
-    initial
-  } else {
-    state.time * fps
-  }
-  if range <= 0.0 {
-    return start
-  }
-  let step = delta * clip.speed * state.direction.to_double()
-  if step != 0.0 {
-    state.time += step
-    frames = state.time * fps
-    let direction = if step < 0.0 { -1 } else { 1 }
-    match clip.loop_mode {
-      0 =>
-        if direction == 1 && frames > end {
-          frames = end
-        } else if direction == -1 && frames < start {
-          frames = start
-        }
-      1 =>
-        if direction == 1 && frames >= end {
-          frames = start + (frames - start) % range
-        } else if direction == -1 && frames <= start {
-          frames = end - (start - frames) % range
-        }
-      2 => {
-        // Closed-form mirror fold matching LinearAnimationInstance::advance's
-        // ping-pong reflection loop in O(1) for arbitrarily large time steps.
-        let period = range * 2.0
-        if direction == 1 && frames >= end {
-          let r = (frames - start) % period
-          if r == 0.0 {
-            frames = start
-            state.direction = -state.direction
-          } else if r >= range {
-            frames = start + (period - r)
-            state.direction = -state.direction
-          } else {
-            frames = start + r
-          }
-        } else if direction == -1 && frames < start {
-          let r = (start - frames) % period
-          if r == 0.0 {
-            frames = start
-          } else if r >= range {
-            frames = start + (period - r)
-          } else {
-            frames = start + r
-            state.direction = -state.direction
-          }
-        }
-        frames = frames.clamp(min=start, max=end)
-      }
-      _ => frames = frames.clamp(min=start, max=end)
-    }
-    state.time = frames / fps
-  }
-  if clip.quantize {
-    frames.floor()
-  } else {
-    frames
   }
 }
 
@@ -1056,30 +971,32 @@ fn apply_nested_simple(
     let is_playing = parent_frame.num(spec.id, 201, 0.0) != 0.0
     let anim_speed = parent_frame.num(spec.id, 199, 1.0)
     let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
-    let delta = if is_playing { local_dt * anim_speed } else { 0.0 }
-    if is_playing && local_dt > 0.0 {
-      if queue is Some(q) {
-        advance_clip_clock_callbacks(
-          simple.clock,
-          board,
-          frame,
-          nested,
-          source_path,
-          simple.clip_index,
-          local_dt,
-          anim_speed,
-          q,
-          local_pending,
-          bubble_out,
-        )
-      }
+    let dt = if is_playing { local_dt } else { 0.0 }
+    advance_clip_clock_callbacks(
+      simple.clock,
+      board,
+      frame,
+      nested,
+      source_path,
+      simple.clip_index,
+      dt,
+      anim_speed,
+      queue,
+      local_pending,
+      bubble_out,
+      nested_simple=true,
+    )
+    let position = simple.clock.position(clip)
+    let at = match position {
+      Some(p) => p.frame()
+      None => frame_time(dt, clip, false, anim_speed)
     }
-    let at = advance_simple_state(simple, clip, delta)
     if mix > 0.0 {
       frame.apply_clip(
         clip,
         at,
         mix,
+        position?,
         key_binds?=board.clip_key_binds.get(simple.clip_index),
         store?,
         vm_context~,
@@ -1711,12 +1628,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
         sm.vm_listener_consumed.clear()
         sm.synced_inputs.clear()
       }
-      Simple(simple) => {
-        simple.time = 0.0
-        simple.direction = 1
-        simple.initialized = false
-        simple.clock.reset()
-      }
+      Simple(simple) => simple.clock.reset()
       Remap(_) | Inactive => ()
     }
   }

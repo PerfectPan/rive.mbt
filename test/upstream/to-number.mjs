@@ -10,7 +10,9 @@ export function verifyToNumber(load) {
     const observed = [];
     for (let step = 0; step <= 76; step++) {
       if (step) movie.picture(0.016);
-      const [flag, text, color, option, index] = movie.textRunsByIds([13, 20, 27, 34, 41]);
+      const [flag, text, color, option, index, number] = movie.textRunsByIds([13, 20, 27, 34, 41, 48]);
+      if (step === 5) assert.equal(number, "16.000002");
+      if (step === 42) assert.equal(number, "31.200096");
       const raw = movie.componentProp("color-prop", 836);
       assert.equal(movie.vmGet("col").color, raw, "model color at step " + step);
       assert.equal(color, String(Math.fround(raw | 0)), "converted color at step " + step);

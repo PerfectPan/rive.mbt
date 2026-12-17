@@ -52,9 +52,17 @@ export async function verifyImageFit(load) {
 }
 
 export async function verifyFitFrames(load) {
-  for (const file of ["image_fit_alignment.riv", "image_fit_alignment_3.riv", "image_fit_alignment_updated_test.riv"]) {
-    const steps = [{ dt: 0.1 }, ...Array(60).fill({ dt: 0.016 })];
-    const frames = await compare(load(file), { machine: 0, bind: true, steps });
-    assertStrictPixels(file, frames);
+  const original = load("image_fit_alignment.riv");
+  const modern = new Uint8Array(original);
+  modern[5] = 2;
+  const steps = [{ dt: 0.1 }, ...Array(60).fill({ dt: 0.016 })];
+  for (const [name, bytes] of [
+    ["original", original],
+    ["7.2 copy", modern],
+    ["alignment 3", load("image_fit_alignment_3.riv")],
+    ["updated", load("image_fit_alignment_updated_test.riv")],
+  ]) {
+    const frames = await compare(bytes, { machine: 0, bind: true, steps });
+    assertStrictPixels("image fit " + name, frames);
   }
 }
