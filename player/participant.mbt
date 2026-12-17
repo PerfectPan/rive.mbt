@@ -49,6 +49,14 @@ fn Frame::participant_display_none(f : Frame, id : Int32) -> Bool {
 }
 
 ///|
+fn layout_slot_size(layout : LayoutSolution, id : Int32) -> (Double, Double)? {
+  match layout.boxes.get(id) {
+    Some((_, _, width, height)) => Some((width, height))
+    None => None
+  }
+}
+
+///|
 fn has_non_finite_prop(obj : @rive.RivObject, key : Int32) -> Bool {
   match obj.props.get(key) {
     Some(@rive.Float32(v)) => !v.is_finite()
@@ -606,9 +614,10 @@ fn compute_image_participant_fit(
     }
     _ => (slot_w / img_w, slot_h / img_h)
   }
-  let has_mesh = media.meshes.contains(id)
-  let ox = if has_mesh { 0.5 } else { f.num(id, 380, 0.5) }
-  let oy = if has_mesh { 0.5 } else { f.num(id, 381, 0.5) }
+  // Why: Image::updateImageScale centers vertex meshes but keeps a slice's origin.
+  let centers = media.meshes.get(id) is Some(Vertices(_))
+  let ox = if centers { 0.5 } else { f.num(id, 380, 0.5) }
+  let oy = if centers { 0.5 } else { f.num(id, 381, 0.5) }
   let x_align = (f.num(id, 975, 0.0) + 1.0) * 0.5
   let y_align = (f.num(id, 976, 0.0) + 1.0) * 0.5
   let scaled_left = -img_w * ox * sx

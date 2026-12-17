@@ -327,6 +327,8 @@ fn board_from(
         47 => validate_trim_mode(obj)
         // Checked with their paints once the child lists are complete.
         1069 | 207 => ()
+        // Checked against their parent below.
+        491 | 493 | 494 | 495 => ()
         1
         | 2
         | 4
@@ -476,6 +478,15 @@ fn board_from(
       objects[parent].kind is (128 | 131 | 407) {
       // Why: event payloads expose only number, boolean and string fields.
       warnings.insert(@rive.type_name(objects[i].kind))
+    } else if is_slice_part_kind(objects[i].kind) {
+      let pk = objects[parent].kind
+      let hosted = match objects[i].kind {
+        493 => pk == 100
+        _ => pk is (493 | 508)
+      }
+      if !hosted {
+        warnings.insert(@rive.type_name(objects[i].kind))
+      }
     } else if objects[i].kind == 1039 {
       let pk = objects[parent].kind
       if pk != 92 && pk != 409 && pk != 451 && pk != 452 {
@@ -552,10 +563,7 @@ fn board_from(
     constraints,
     bone_ids,
     has_solo,
-    // Why: upstream Text::import reads the version gates once per file; a
-    // decoder accepts only major 7, so the minor version alone decides them.
-    layout_sizes_box: file_minor >= 3,
-    fit_resizes_box: file_minor >= 4,
+    file_minor,
   }
   let raw_w = objects[0].props.get(7)
   let raw_h = objects[0].props.get(8)

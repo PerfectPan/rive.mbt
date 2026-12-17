@@ -2338,7 +2338,14 @@ fn display_artboard(
         )
       100 =>
         f.image_draw(
-          id, content_transform, board_alpha, masks, is_root, media, overrides,
+          id,
+          content_transform,
+          board_alpha,
+          masks,
+          is_root,
+          media,
+          overrides,
+          slot?=layout_slot_size(layout, id),
         )
       134 =>
         f.text_draw_with(

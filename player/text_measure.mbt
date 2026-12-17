@@ -321,11 +321,9 @@ fn measure_text(
 }
 
 ///|
-/// Whether a layout measures this Text at the size that fits its box: it asks
-/// for fitFontSize, the file is since 7.4 and the author left
-/// fitFontSizeResizesBox on.
+/// Why: since 7.4 a fitted text can use its fitted size during layout.
 fn Frame::resizes_fitted_text(f : Frame, text_id : Int32) -> Bool {
-  f.fit_resizes_box &&
+  f.file_minor >= 4 &&
   f.num(text_id, 287, 0.0).to_int() == 5 &&
   f.num(text_id, 315, 1.0) != 0.0
 }
@@ -348,8 +346,9 @@ fn Frame::slot_text_fit(
   // Why: a box the layout fixes on both axes is fitted by the host, whose
   // font engine shapes the text. A hug axis is measured from the core's own
   // reading of the font, so the size has to come from the same reading or
-  // the slot and the text disagree by a size.
-  if !f.layout_sizes_box ||
+  // the slot and the text disagree by a size. Files before 7.3 keep the box
+  // the content gives the text, so no slot sizes it.
+  if f.file_minor < 3 ||
     (width_boxed && height_boxed) ||
     f.num(text_id, 287, 0.0).to_int() != 5 {
     return None

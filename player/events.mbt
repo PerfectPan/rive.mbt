@@ -1415,7 +1415,35 @@ fn point_in_triangle_2d(p : Point, a : Point, b : Point, c : Point) -> Bool {
 }
 
 ///|
-/// Hit-test an Image (100) node (plain rectangle or deformed mesh) and masks.
+fn point_in_mesh(
+  to_content : Matrix,
+  world_pt : Point,
+  mesh : MeshDraw,
+) -> Bool {
+  let det = to_content.a * to_content.d - to_content.b * to_content.c
+  if !det.is_finite() || det.abs() < 1.0e-12 {
+    return false
+  }
+  let lp = to_content.invert_or_identity().apply(world_pt)
+  let mut i = 0
+  while i + 2 < mesh.triangles.length() {
+    let p0 = mesh.positions[mesh.triangles[i]]
+    let p1 = mesh.positions[mesh.triangles[i + 1]]
+    let p2 = mesh.positions[mesh.triangles[i + 2]]
+    if point_in_triangle_2d(
+        lp,
+        pt(p0[0], p0[1]),
+        pt(p1[0], p1[1]),
+        pt(p2[0], p2[1]),
+      ) {
+      return true
+    }
+    i += 3
+  }
+  false
+}
+
+///|
 fn Frame::hit_image(
   f : Frame,
   id : Int32,
@@ -1424,6 +1452,7 @@ fn Frame::hit_image(
   overrides : Map[Int32, Matrix],
   media : Media,
   world_pt : Point,
+  slot? : (Double, Double),
 ) -> Bool {
   let asset_id = f.int_prop(id, 206, -1)
   guard media.assets.get(asset_id) is Some(asset) && asset.info.image else {
@@ -1435,44 +1464,19 @@ fn Frame::hit_image(
   if !point_in_masks(world_pt, masks) {
     return false
   }
-  let (local_world, _) = f.world_with(id, identity(), overrides)
   match media.meshes.get(id) {
-    Some(spec) => {
-      let mesh = f.mesh_draw(spec, overrides)
-      let draw_transform = if mesh.skinned {
-        content_transform
-      } else {
-        content_transform.concat(local_world)
+    Some(plan) =>
+      match f.image_mesh(id, plan, media, content_transform, overrides, slot?) {
+        Some((mesh, to_content)) => point_in_mesh(to_content, world_pt, mesh)
+        None => false
       }
-      let det = draw_transform.a * draw_transform.d -
-        draw_transform.b * draw_transform.c
-      if !det.is_finite() || det.abs() < 1.0e-12 {
-        return false
-      }
-      let lp = draw_transform.invert_or_identity().apply(world_pt)
-      let mut i = 0
-      while i + 2 < mesh.triangles.length() {
-        let p0 = mesh.positions[mesh.triangles[i]]
-        let p1 = mesh.positions[mesh.triangles[i + 1]]
-        let p2 = mesh.positions[mesh.triangles[i + 2]]
-        if point_in_triangle_2d(
-            lp,
-            pt(p0[0], p0[1]),
-            pt(p1[0], p1[1]),
-            pt(p2[0], p2[1]),
-          ) {
-          return true
-        }
-        i += 3
-      }
-      false
-    }
     None => {
       let w = asset.info.width
       let h = asset.info.height
       if w <= 0.0 || h <= 0.0 {
         return false
       }
+      let (local_world, _) = f.world_with(id, identity(), overrides)
       let draw_transform = content_transform.concat(local_world)
       let det = draw_transform.a * draw_transform.d -
         draw_transform.b * draw_transform.c
@@ -1586,6 +1590,17 @@ fn fire_pointer_listeners(
 }
 
 ///|
+/// Why: before 7.5 an image contributed no hit area, even to a listener
+/// attached to one of its ancestors.
+fn Frame::hit_tests_kind(f : Frame, kind : Int32) -> Bool {
+  match kind {
+    3 | 409 | 134 => true
+    100 => f.file_minor >= 5
+    _ => false
+  }
+}
+
+///|
 fn hit_drawable_in_board(
   board : Board,
   frame : Frame,
@@ -1630,6 +1645,7 @@ fn hit_drawable_in_board(
         overrides,
         board.media,
         world_pt,
+        slot?=layout_slot_size(layout, id),
       )
     _ => false
   }
@@ -1830,7 +1846,7 @@ fn dispatch_pointer_artboard(
         continue
       }
       let kind = frame.objects[id].kind
-      if kind != 3 && kind != 409 && kind != 134 && kind != 100 {
+      if !frame.hit_tests_kind(kind) {
         continue
       }
       let masks = frame.layout_masks(
@@ -1934,7 +1950,7 @@ fn dispatch_pointer_artboard(
     let masks = frame.layout_masks(
       id, content_transform, effective_masks, overrides, layout,
     )
-    if kind == 3 || kind == 409 || kind == 134 || kind == 100 {
+    if frame.hit_tests_kind(kind) {
       let hit = action_kind != 1 &&
         !contents_collapsed &&
         hit_drawable_in_board(

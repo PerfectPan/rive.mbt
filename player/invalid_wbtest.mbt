@@ -1,7 +1,17 @@
 ///|
-fn invalid_encode(objects : Array[@rive.RivObject]) -> Bytes {
+fn invalid_encode(
+  objects : Array[@rive.RivObject],
+  minor~ : Int32 = 0,
+) -> Bytes {
   let buf : Array[Byte] = [
-    b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00',
+    b'R',
+    b'I',
+    b'V',
+    b'E',
+    b'\x07',
+    minor.to_byte(),
+    b'\x00',
+    b'\x00',
   ]
   img_write_varuint(buf, 23U)
   img_write_varuint(buf, 0U)

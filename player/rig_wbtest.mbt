@@ -60,8 +60,7 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
     constraints,
     bone_ids,
     has_solo,
-    layout_sizes_box: false,
-    fit_resizes_box: false,
+    file_minor: 0,
   }
 }
 

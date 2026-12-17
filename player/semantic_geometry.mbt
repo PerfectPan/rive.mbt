@@ -335,19 +335,25 @@ fn SemanticGeometry::measure(
       match self.media.assets.get(f.int_prop(id, 206, -1)) {
         Some(asset) if asset.info.image =>
           match self.media.meshes.get(id) {
-            Some(spec) => {
-              let mesh = f.mesh_draw(spec, self.overrides)
-              let draw_m = if mesh.skinned {
-                self.content_transform
-              } else {
-                self.world(id)
+            Some(plan) =>
+              match
+                f.image_mesh(
+                  id,
+                  plan,
+                  self.media,
+                  self.content_transform,
+                  self.overrides,
+                  slot?=layout_slot_size(self.layout, id),
+                ) {
+                Some((mesh, draw_m)) => {
+                  let acc = PointBounds::new()
+                  for pos in mesh.positions {
+                    acc.add_mapped(draw_m, pos[0], pos[1])
+                  }
+                  acc.done()
+                }
+                None => empty_semantic_bounds()
               }
-              let acc = PointBounds::new()
-              for pos in mesh.positions {
-                acc.add_mapped(draw_m, pos[0], pos[1])
-              }
-              acc.done()
-            }
             None => {
               let left = -asset.info.width * f.num(id, 380, 0.5)
               let top = -asset.info.height * f.num(id, 381, 0.5)

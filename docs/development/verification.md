@@ -101,6 +101,10 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [焦点滚动用例](../../test/upstream/reveal.mjs)同时读出焦点框、布局框和语义范围，比较滚动前、动画中和手动打断后的结果。[构造样本](../../test/reveal.test.mjs)区分直属子项与普通分组里的子项，并检查按图片自然尺寸计算的滚动范围。复现物理行为时核对文件中引用的物理对象。仅写入类型字段不会创建该对象。
 
+[图片切片用例](../../test/upstream/image-slice.mjs)在 `image_listener_targets.riv` 的第一个状态机上，每隔 5 像素按下、抬起并推进零秒，复位输入后再检查下一点。7.5 格式中，第四张图的 (305, 5) 能命中，(350, 50) 只显示背景且不响应。把同一文件副本的次版本改为 4，六列都应没有命中。
+
+Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试直接对照内嵌图片和[四象限 PNG](../../test/images.test.mjs)的颜色，另用[核心测试](../../player/image_slice_wbtest.mbt)检查动画、翻转和语义边界。手动比较参考渲染时，在支持 WebGL 2 的浏览器中用相同画板尺寸与时间步检查像素，区分纹理错位和斜边的抗锯齿差异。
+
 [布局矩阵](../../test/upstream/participants.mjs)从同一 Git 修订读取 `layout/matrix/*.expect`，只取上游标为 `C` 的断言。先检查目标是否参与布局，再比较有直接依据的尺寸和文字变换。旋转后的图形外接框不能用来反推布局尺寸。`matrix_image.riv` 没有内嵌图片数据，图片适配的像素对照使用[测试构造的 PNG](../../test/participant.test.mjs)。
 
 [换行测试](../../test/flex-measure.test.mjs)同时检查父容器、卡片和下一项的位置。只检查卡片可能漏掉父容器高度错误。真实文件用[筛选前后的语义节点](../../test/upstream/semantic.mjs)检查嵌套卡片所在的行。比较动画中的节点时，先对齐两边的零秒求值，再按相同步长推进。

@@ -533,6 +533,38 @@ function createScratchCanvas(w, h) {
   return null;
 }
 
+// Why: coincident slice stops can give a visible patch a single texture
+// coordinate. Canvas skips zero-width sources. Sample one texel for nearest
+// filtering, or a narrow band at the coordinate for linear filtering.
+function sampleSpan(start, end, size, linear) {
+  if (end > start) return [start * size, (end - start) * size];
+  if (!linear) return [Math.min(Math.floor(start * size), size - 1), 1];
+  const span = 1 / 256;
+  return [Math.max(0, Math.min(size - span, start * size)), span];
+}
+
+function isRect(a, b, c, d) {
+  return a && b && c && d && a[0] === c[0] && b[0] === d[0] && a[1] === b[1] && c[1] === d[1];
+}
+
+// Draw rectangular pairs together. Clipping two triangles separately leaves
+// a diagonal seam and their UV transform is singular at coincident stops.
+function drawMeshRect(ctx, bitmap, width, height, mesh, i) {
+  const { positions, uvs, triangles } = mesh;
+  const a = triangles[i], b = triangles[i + 1], c = triangles[i + 2], d = triangles[i + 4];
+  if (triangles[i + 3] !== b || triangles[i + 5] !== c ||
+      !isRect(positions[a], positions[b], positions[c], positions[d]) ||
+      !isRect(uvs[a], uvs[b], uvs[c], uvs[d])) return false;
+  const [x, y] = positions[a], [right, bottom] = positions[d];
+  const [u, v] = uvs[a], [endU, endV] = uvs[d];
+  if (!(right > x && bottom > y && Number.isFinite(right - x) && Number.isFinite(bottom - y) &&
+      u >= 0 && v >= 0 && endU >= u && endV >= v && endU <= 1 && endV <= 1)) return false;
+  const [sx, sw] = sampleSpan(u, endU, width, ctx.imageSmoothingEnabled);
+  const [sy, sh] = sampleSpan(v, endV, height, ctx.imageSmoothingEnabled);
+  ctx.drawImage(bitmap, sx, sy, sw, sh, x, y, right - x, bottom - y);
+  return true;
+}
+
 function drawMeshTriangles(ctx, bitmap, imgW, imgH, mesh, deviceExpand) {
   const { positions, uvs, triangles } = mesh;
   if (!positions?.length || !uvs?.length || !triangles?.length) return;
@@ -540,6 +572,10 @@ function drawMeshTriangles(ctx, bitmap, imgW, imgH, mesh, deviceExpand) {
   const scale = Math.max(Math.hypot(ctm.a, ctm.b), Math.hypot(ctm.c, ctm.d), 1e-4);
   const expand = deviceExpand > 0 ? deviceExpand / scale : 0;
   for (let i = 0; i + 2 < triangles.length; i += 3) {
+    if (i + 5 < triangles.length && drawMeshRect(ctx, bitmap, imgW, imgH, mesh, i)) {
+      i += 3;
+      continue;
+    }
     const i0 = triangles[i];
     const i1 = triangles[i + 1];
     const i2 = triangles[i + 2];

@@ -17,6 +17,7 @@ import * as globalText from "./upstream/global-text.mjs";
 import * as textPaint from "./upstream/text-adornment.mjs";
 import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
+import { verify as imageSlice } from "./upstream/image-slice.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
 import { verify as layout, verifyGrid, verifyStack } from "./upstream/layout.mjs";
 import { verifyParticipants, verifyMatrix } from "./upstream/participants.mjs";
@@ -82,6 +83,7 @@ test("official fixtures: text backgrounds follow the edited lines", () => textPa
 test("official fixtures: underline and strike paints follow each baseline", () => textPaint.verifyDecoration(load));
 test("official fixtures: text adornments preserve independent diagnostics", () => textPaint.verifyWarnings(load));
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
+test("official fixtures: image slices, their holes and the 7.5 pointer rule", () => imageSlice(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));
 test("official fixtures: flex rows, columns, wrapping and nested layouts", () => layout(load));

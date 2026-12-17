@@ -18,12 +18,8 @@ priv struct Frame {
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
   has_solo : Bool
-  /// Files since 7.3 let a layout size a Text's box, so its overflow modes
-  /// act on the slot. Older files keep the box the content gives them.
-  layout_sizes_box : Bool
-  /// Files since 7.4 measure a fitFontSize Text at its fitted size. Older
-  /// files were laid out against the authored size.
-  fit_resizes_box : Bool
+  /// The decoder accepts major version 7 only.
+  file_minor : Int32
 }
 
 ///|

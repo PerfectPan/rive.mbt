@@ -16,7 +16,7 @@ const UNSIGNED = new Set([
   92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 129, 141, 149, 151,
   152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 181, 196,
   197, 198, 201, 204, 206, 224, 225, 227, 228, 236, 237, 238, 298, 376, 536,
-  895, 1073, 1074, 1075, 1076, 1077, 1078,
+  672, 673, 895, 1073, 1074, 1075, 1076, 1077, 1078,
 ]);
 
 function pushVaruint(out, n) {
@@ -303,6 +303,84 @@ test("host external overrides, async redraw while paused, missing/corrupt/bomb d
   assert.equal(store.get(2), null);
   m1.dispose();
   m2.dispose();
+});
+
+function slicedImage(board, props, mode, stops = [10, 30]) {
+  const image = board.add(100, { 5: 0, 206: 0, ...props });
+  const slicer = board.add(493, { 5: image });
+  for (const axis of [495, 494]) {
+    for (const offset of stops) board.add(axis, { 5: slicer, 675: offset });
+  }
+  board.add(491, { 5: slicer, 672: 4, 673: mode });
+  return image;
+}
+
+test("sliced quadrants keep fixed corners, repeat the center and mirror the hole", async () => {
+  await official();
+  const { bytes } = makeQuadrantImage("png", 40);
+  const board = new MediaBoard("Slices", 320, 160);
+  const hole = slicedImage(board, { 13: 60, 14: 40, 16: 3, 17: 2 }, 2);
+  const tiles = slicedImage(board, { 13: 240, 14: 40, 16: 3, 17: 2 }, 1);
+  const mirror = slicedImage(board, { 13: 60, 14: 120, 16: -3, 17: 2 }, 2);
+  const movie = new Movie(packRiv([board], [{ kind: 105, width: 40, height: 40, bytes }]));
+  try {
+    await movie.ready();
+    movie.select(0);
+    const picture = movie.picture();
+    const canvas = createCanvas(320, 160);
+    const ctx = canvas.getContext("2d");
+    drawFrame(ctx, movie.board, picture);
+    const ids = new Set([hole, tiles, mirror]);
+    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+    const check = (x, y, color, id) => {
+      assert.deepEqual(pixelAt(canvas, x, y), color, "pixel at " + [x, y]);
+      assert.equal(hit(ctx, picture, ids, x, y), id, "hit at " + [x, y]);
+    };
+    check(4, 4, red, hole);
+    check(116, 76, yellow, hole);
+    check(5, 85, green, mirror);
+    check(115, 155, blue, mirror);
+    for (const y of [40, 120]) check(60, y, [0, 0, 0, 0], -1);
+    // Five by three 20-pixel tiles fill the area between the fixed borders.
+    for (let x = 190; x < 290; x += 20) {
+      for (let y = 10; y < 70; y += 20) {
+        check(x + 4, y + 4, red, tiles);
+        check(x + 16, y + 4, green, tiles);
+        check(x + 4, y + 16, blue, tiles);
+        check(x + 16, y + 16, yellow, tiles);
+      }
+    }
+  } finally {
+    movie.dispose();
+  }
+});
+
+test("coincident slice axes stretch one texture coordinate across a visible center", async () => {
+  await official();
+  const { bytes } = makeQuadrantImage();
+  for (const filter of [1, 2]) {
+    const board = new MediaBoard("Slice", 80, 80);
+    const image = slicedImage(board, { 13: 40, 14: 40, 16: 2, 17: 2, 1076: filter }, 0, [16, 16]);
+    const movie = new Movie(packRiv([board], [{ kind: 105, width: 32, height: 32, bytes }]));
+    try {
+      await movie.ready();
+      movie.select(0);
+      const frame = movie.picture();
+      const canvas = createCanvas(80, 80);
+      const ctx = canvas.getContext("2d");
+      drawFrame(ctx, movie.board, frame);
+      // Linear filtering averages the four adjacent texels. Nearest picks yellow.
+      const expected = filter === 1 ? [128, 128, 64, 255] : [255, 255, 0, 255];
+      for (const x of [26, 40, 54]) {
+        const pixel = pixelAt(canvas, x, 37);
+        assert.equal(hit(ctx, frame, new Set([image]), x, 37), image);
+        assert.ok(pixel.every((v, i) => Math.abs(v - expected[i]) <= 1), "filter " + filter + " got " + pixel);
+      }
+    } finally {
+      movie.dispose();
+    }
+  }
 });
 
 test("mesh vertex animation, skinned bone deformation, nested mesh transform and degenerate triangles", async () => {
