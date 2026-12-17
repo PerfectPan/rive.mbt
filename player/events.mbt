@@ -1452,7 +1452,7 @@ fn Frame::hit_image(
   overrides : Map[Int32, Matrix],
   media : Media,
   world_pt : Point,
-  slot? : (Double, Double),
+  scale? : (Double, Double),
 ) -> Bool {
   let asset_id = f.int_prop(id, 206, -1)
   guard media.assets.get(asset_id) is Some(asset) && asset.info.image else {
@@ -1466,7 +1466,8 @@ fn Frame::hit_image(
   }
   match media.meshes.get(id) {
     Some(plan) =>
-      match f.image_mesh(id, plan, media, content_transform, overrides, slot?) {
+      match
+        f.image_mesh(id, plan, media, content_transform, overrides, scale?) {
         Some((mesh, to_content)) => point_in_mesh(to_content, world_pt, mesh)
         None => false
       }
@@ -1645,7 +1646,7 @@ fn hit_drawable_in_board(
         overrides,
         board.media,
         world_pt,
-        slot?=layout_slot_size(layout, id),
+        scale?=layout.image_scales.get(id),
       )
     _ => false
   }

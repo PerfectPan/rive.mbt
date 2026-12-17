@@ -18,6 +18,7 @@ import * as textPaint from "./upstream/text-adornment.mjs";
 import * as editing from "./upstream/editing.mjs";
 import { verify as media } from "./upstream/media.mjs";
 import { verify as imageSlice } from "./upstream/image-slice.mjs";
+import { verifyFitFrames, verifyImageFit } from "./upstream/image-fit.mjs";
 import { verify as paint } from "./upstream/paint.mjs";
 import { verify as layout, verifyGrid, verifyStack } from "./upstream/layout.mjs";
 import { verifyParticipants, verifyMatrix } from "./upstream/participants.mjs";
@@ -84,6 +85,8 @@ test("official fixtures: underline and strike paints follow each baseline", () =
 test("official fixtures: text adornments preserve independent diagnostics", () => textPaint.verifyWarnings(load));
 test("official fixtures: embedded images, external overrides and skinned meshes", () => media(load));
 test("official fixtures: image slices, their holes and the 7.5 pointer rule", () => imageSlice(load));
+test("official fixtures: image fit composes the user scale from 7.2 onward", () => verifyImageFit(load));
+test("official fixtures: image fit through animated layout frames", () => verifyFitFrames(load));
 test("official fixtures: unassigned artboard slots preserve the containing file", () => verifyUnassigned(load));
 test("official fixtures: draw rules, clipping and path effects", () => paint(load));
 test("official fixtures: flex rows, columns, wrapping and nested layouts", () => layout(load));

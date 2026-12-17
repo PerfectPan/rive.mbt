@@ -343,7 +343,7 @@ fn SemanticGeometry::measure(
                   self.media,
                   self.content_transform,
                   self.overrides,
-                  slot?=layout_slot_size(self.layout, id),
+                  scale?=self.layout.image_scales.get(id),
                 ) {
                 Some((mesh, draw_m)) => {
                   let acc = PointBounds::new()

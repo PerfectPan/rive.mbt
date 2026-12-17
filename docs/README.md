@@ -10,7 +10,7 @@
 | 怎样载入文件、播放动画、处理输入和绘制一帧？ | [运行时接口与支持范围](reference/runtime.md) |
 | 文件编号、播放器状态、绘制和命中测试如何关联？ | [从文件到交互画面](architecture/overview.md) |
 | 怎样复现兼容性问题、对照官方结果和更新固定版本？ | [兼容性验证](development/verification.md) |
-| 图片切片如何绘制，哪些区域能响应点击？ | [图片切片](reference/runtime.md#图片切片)及[验收范围](development/verification.md#验收范围) |
+| 图片如何适配布局，切片后哪些区域能响应点击？ | [图片适配与切片](reference/runtime.md#图片适配与切片)及[验收范围](development/verification.md#验收范围) |
 | 怎样检查文字的样式、字号、裁切和装饰？ | [文字尺寸与基线](reference/runtime.md#文字尺寸与基线)及[验证用例](development/verification.md#验收范围) |
 | 怎样验证绑定值的计算和过渡时机？ | [绑定转换器](reference/runtime.md#绑定转换器)、[选择和播放](reference/runtime.md#选择和播放)及[验证用例](development/verification.md#验收范围) |
 | 怎样观察组件属性和状态变化？ | [组件属性](reference/runtime.md#组件属性)及[验证用例](development/verification.md#验收范围) |

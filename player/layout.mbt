@@ -23,6 +23,8 @@ priv struct LayoutSolution {
   /// Artboard-space slot top-left origins for LayoutParticipant (1066) hosts,
   /// shifted alongside `transforms` by `shift_layout_subtree`.
   slot_origins : Map[Int32, Point]
+  /// Why: a slice needs the image's own scale, before ancestor transforms.
+  image_scales : Map[Int32, (Double, Double)]
   /// Components collapsed by `display: none` (including their subtrees).
   hidden : Set[Int32]
   /// Resolved box size (width, height) passed down to NestedArtboardLayout (452).
@@ -57,6 +59,7 @@ fn empty_layout_solution() -> LayoutSolution {
     boxes: Map([]),
     transforms: Map([]),
     slot_origins: Map([]),
+    image_scales: Map([]),
     hidden: Set([]),
     nested_sizes: Map([]),
     list_row_boxes: Map([]),
@@ -2224,7 +2227,17 @@ fn solve_container_layout(
       None => (box_w, box_h, inner_w, inner_h)
     }
     propagate_content_size(
-      f, id, eff_w, eff_h, eff_inner_w, eff_inner_h, style, collapsed, sol, 0,
+      f,
+      id,
+      eff_w,
+      eff_h,
+      eff_inner_w,
+      eff_inner_h,
+      style,
+      collapsed,
+      sol,
+      0,
+      media~,
     )
   }
 

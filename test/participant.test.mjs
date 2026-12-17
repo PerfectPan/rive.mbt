@@ -218,6 +218,45 @@ test("an embedded PNG fits inside the remaining width of a row", async () => {
   }
 });
 
+test("resize keeps direct image offsets and places a participant at its image origin", async () => {
+  const bitmap = createCanvas(40, 20);
+  const ctx = bitmap.getContext("2d");
+  ctx.fillStyle = "#38bdf8";
+  ctx.fillRect(0, 0, 40, 20);
+  const assets = [[105, { 203: "Panel", 204: 1, 207: 20, 208: 40 }], [106, { 212: bitmap.toBuffer("image/png") }]];
+  for (const participant of [false, true]) {
+    const b = new Board("Panel", 200, 140);
+    const box = addLayoutBox(b, 0, "Box", { width: 120, height: 80 });
+    const image = b.add(100, {
+      5: box.id, 13: 36, 14: 24, 16: 0.5, 17: 0.75, 206: 0, 380: 0.25, 381: 0.25, 974: 0,
+    });
+    if (participant) b.add(1066, { 5: image, 655: 1, 656: 1 });
+    b.add(668, { 5: image, 982: 1, 983: "Panel" });
+    b.add(53, { 55: "Tap" });
+    b.add(59, { 138: "Hit" });
+    b.add(57);
+    b.add(63);
+    b.add(114, { 224: image, 225: 2 });
+    b.add(117, { 227: 0, 228: 1 });
+    for (const minor of [1, 2, 5]) {
+      const bytes = packBoards([b], assets);
+      bytes[5] = minor;
+      const [x, y] = participant ? [66, 44] : [36, 24];
+      const [width, height] = minor < 2 ? [120, 80] : [60, 60];
+      const bounds = [x - width / 4, y - height / 4, width, height];
+      const metrics = await compare(bytes, { machine: 0, steps: [{ dt: 0, inspect({ movie, picture }) {
+        const m = picture.draws.find(d => d.id === image).transform;
+        assertBoxClose([m.x, m.y, m.a * 40, m.d * 20], [x, y, width, height], "image");
+        assertBoxClose(boxTuple(movie.semanticNodes()[0]), bounds, "image semantics");
+        assert.equal(movie.pointerDown(bounds[0] + 2, bounds[1] + 2), minor >= 5);
+        movie.pointerUp(bounds[0] + 2, bounds[1] + 2);
+        assert.equal(movie.pointerDown(bounds[0] + width + 2, y), false);
+      } }] });
+      assertStrictPixels("resize 7." + minor, metrics);
+    }
+  }
+});
+
 test("invalid participant hosts and misplaced grid items retain warnings", () => {
   const b = new Board("BadPart", 200, 100);
   const box = addLayoutBox(b, 0, "Box", { width: 200, height: 100 });

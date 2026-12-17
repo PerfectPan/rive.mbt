@@ -306,12 +306,20 @@ fn Matrix::invert_or_identity(m : Matrix) -> Matrix {
 }
 
 ///|
+fn rotation_scale(
+  angle : Double,
+  sx : Double,
+  sy : Double,
+  x : Double,
+  y : Double,
+) -> Matrix {
+  let c = @math.cos(angle)
+  let s = @math.sin(angle)
+  { a: c * sx, b: s * sx, c: -s * sy, d: c * sy, x, y, }
+}
+
+///|
 fn Frame::transform(f : Frame, id : Int32) -> Matrix {
-  let a = f.num(id, 15, 0)
-  let sx = f.num(id, 16, 1)
-  let sy = f.num(id, 17, 1)
-  let c = @math.cos(a)
-  let s = @math.sin(a)
   let (x, y) = match f.objects[id].kind {
     41 => (f.num(id, 90, 0), f.num(id, 91, 0))
     40 => {
@@ -327,7 +335,7 @@ fn Frame::transform(f : Frame, id : Int32) -> Matrix {
     }
     _ => (f.num(id, 13, 0), f.num(id, 14, 0))
   }
-  { a: c * sx, b: s * sx, c: -s * sy, d: c * sy, x, y, }
+  rotation_scale(f.num(id, 15, 0), f.num(id, 16, 1), f.num(id, 17, 1), x, y)
 }
 
 ///|

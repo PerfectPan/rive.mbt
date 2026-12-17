@@ -2345,7 +2345,7 @@ fn display_artboard(
           is_root,
           media,
           overrides,
-          slot?=layout_slot_size(layout, id),
+          scale?=layout.image_scales.get(id),
         )
       134 =>
         f.text_draw_with(

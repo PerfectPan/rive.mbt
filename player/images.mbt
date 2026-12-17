@@ -302,22 +302,8 @@ fn Frame::int_prop(
 }
 
 ///|
-fn Frame::image_render_scale(
-  f : Frame,
-  id : Int32,
-  media : Media,
-  slot : (Double, Double)?,
-) -> (Double, Double) {
-  let user = (f.num(id, 16, 1.0), f.num(id, 17, 1.0))
-  match slot {
-    None => user
-    Some((width, height)) => {
-      let (fit_x, fit_y, _, _) = compute_image_participant_fit(
-        f, id, width, height, media,
-      )
-      (user.0 * fit_x, user.1 * fit_y)
-    }
-  }
+fn Frame::authored_image_scale(f : Frame, id : Int32) -> (Double, Double) {
+  (f.num(id, 16, 1.0), f.num(id, 17, 1.0))
 }
 
 ///|
@@ -330,7 +316,7 @@ fn Frame::image_mesh(
   media : Media,
   content_transform : Matrix,
   overrides : Map[Int32, Matrix],
-  slot? : (Double, Double),
+  scale? : (Double, Double),
   world? : Matrix,
 ) -> (MeshDraw, Matrix)? {
   let local_world = match world {
@@ -348,7 +334,7 @@ fn Frame::image_mesh(
       Some((mesh, to_content))
     }
     Slice(spec) =>
-      f.slice_draw(id, spec, media, local_world, content_transform, slot)
+      f.slice_draw(id, spec, media, local_world, content_transform, scale)
   }
 }
 
@@ -360,13 +346,16 @@ fn Frame::slice_draw(
   media : Media,
   local_world : Matrix,
   content_transform : Matrix,
-  slot : (Double, Double)?,
+  scale : (Double, Double)?,
 ) -> (MeshDraw, Matrix)? {
   let asset = media.assets.get(f.int_prop(id, 206, -1))
   guard asset is Some(a) && a.info.image else { return None }
   guard image_asset_size(a) is Some(size) else { return None }
   // Why: only the image transform reflects. Tile and patch lengths stay positive.
-  let (scale_x, scale_y) = f.image_render_scale(id, media, slot)
+  let (scale_x, scale_y) = match scale {
+    Some(solved) => solved
+    None => f.authored_image_scale(id)
+  }
   let scale = (scale_x.abs(), scale_y.abs())
   match
     (
@@ -399,7 +388,7 @@ fn Frame::image_draw(
   is_root : Bool,
   media : Media,
   overrides : Map[Int32, Matrix],
-  slot? : (Double, Double),
+  scale? : (Double, Double),
 ) -> Draw? {
   let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
   let opacity = own_alpha * board_alpha
@@ -420,7 +409,7 @@ fn Frame::image_draw(
           media,
           offset,
           overrides,
-          slot?,
+          scale?,
           world=local_world,
         )
         is Some((drawn, placed)) else {

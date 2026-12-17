@@ -426,7 +426,7 @@ test "a participating Image slices by its fitted scale and keeps its own origin"
         media,
         identity(),
         sol.transforms,
-        slot?=layout_slot_size(sol, 3),
+        scale?=sol.image_scales.get(3),
       )
       is Some(placed) else {
       fail("no slice mesh")

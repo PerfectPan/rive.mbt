@@ -49,14 +49,6 @@ fn Frame::participant_display_none(f : Frame, id : Int32) -> Bool {
 }
 
 ///|
-fn layout_slot_size(layout : LayoutSolution, id : Int32) -> (Double, Double)? {
-  match layout.boxes.get(id) {
-    Some((_, _, width, height)) => Some((width, height))
-    None => None
-  }
-}
-
-///|
 fn has_non_finite_prop(obj : @rive.RivObject, key : Int32) -> Bool {
   match obj.props.get(key) {
     Some(@rive.Float32(v)) => !v.is_finite()
@@ -572,59 +564,82 @@ fn resolve_participant_base_size(
 }
 
 ///|
-/// Compute `(scaleX, scaleY, offsetX, offsetY)` for a participating Image (100),
-/// matching `Image::updateImageScale` and `Image::updateTransform`.
-fn compute_image_participant_fit(
+priv struct ImageFit {
+  scale_x : Double
+  scale_y : Double
+  offset_x : Double
+  offset_y : Double
+}
+
+///|
+fn Frame::image_fit(
   f : Frame,
   id : Int32,
-  slot_w : Double,
-  slot_h : Double,
+  size : (Double, Double),
   media : Media,
-) -> (Double, Double, Double, Double) {
-  let asset_id = f.int_prop(id, 206, -1)
-  guard media.assets.get(asset_id) is Some(asset) && asset.info.image else {
-    return (1.0, 1.0, 0.0, 0.0)
-  }
-  let (img_w, img_h) = image_asset_dimensions(asset)
-  if !img_w.is_finite() || !img_h.is_finite() || img_w <= 0.0 || img_h <= 0.0 {
-    return (1.0, 1.0, 0.0, 0.0)
-  }
+  participating~ : Bool,
+) -> ImageFit? {
+  let asset = media.assets.get(f.int_prop(id, 206, -1))
+  guard asset is Some(a) && a.info.image else { return None }
+  guard image_asset_size(a) is Some(image) else { return None }
+  let (layout_w, layout_h) = size
+  let (img_w, img_h) = image
   let fit = f.num(id, 974, 0.0).to_int()
-  let (sx, sy) = match fit {
-    1 => {
-      let s = (slot_w / img_w).min(slot_h / img_h)
-      (s, s)
-    }
-    2 => {
-      let s = (slot_w / img_w).max(slot_h / img_h)
-      (s, s)
-    }
-    3 => {
-      let s = slot_w / img_w
-      (s, s)
-    }
-    4 => {
-      let s = slot_h / img_h
-      (s, s)
-    }
+  let (sx, sy) = (layout_w / img_w, layout_h / img_h)
+  let (scale_x, scale_y) = match fit {
+    1 => (sx.min(sy), sx.min(sy))
+    2 => (sx.max(sy), sx.max(sy))
+    3 => (sx, sx)
+    4 => (sy, sy)
     5 => (1.0, 1.0)
     6 => {
-      let s = (slot_w / img_w).min(slot_h / img_h).min(1.0)
+      let s = sx.min(sy).min(1.0)
       (s, s)
     }
-    _ => (slot_w / img_w, slot_h / img_h)
+    _ => (sx, sy)
   }
-  // Why: Image::updateImageScale centers vertex meshes but keeps a slice's origin.
-  let centers = media.meshes.get(id) is Some(Vertices(_))
-  let ox = if centers { 0.5 } else { f.num(id, 380, 0.5) }
-  let oy = if centers { 0.5 } else { f.num(id, 381, 0.5) }
+  // Why: resize on a directly sized image leaves its authored position
+  // intact. A participating image also needs the origin offset in its slot.
+  if fit == 0 && !participating {
+    return Some({ scale_x, scale_y, offset_x: 0.0, offset_y: 0.0, })
+  }
+  // Why: only a vertex mesh overrides the image origin with its center.
+  let centered = media.meshes.get(id) is Some(Vertices(_))
+  let left = -img_w * (if centered { 0.5 } else { f.num(id, 380, 0.5) })
+  let top = -img_h * (if centered { 0.5 } else { f.num(id, 381, 0.5) })
   let x_align = (f.num(id, 975, 0.0) + 1.0) * 0.5
   let y_align = (f.num(id, 976, 0.0) + 1.0) * 0.5
-  let scaled_left = -img_w * ox * sx
-  let scaled_top = -img_h * oy * sy
-  let off_x = -scaled_left + (slot_w - img_w * sx) * x_align
-  let off_y = -scaled_top + (slot_h - img_h * sy) * y_align
-  (sx, sy, off_x, off_y)
+  Some({
+    scale_x,
+    scale_y,
+    offset_x: -left * scale_x + (layout_w - img_w * scale_x) * x_align,
+    offset_y: -top * scale_y + (layout_h - img_h * scale_y) * y_align,
+  })
+}
+
+///|
+/// Why: Image::import applies the user scale on top of the layout fit from
+/// version 7.2 onward. Earlier exports use the fit scale alone.
+fn Frame::image_transform(
+  f : Frame,
+  id : Int32,
+  fit : ImageFit?,
+) -> (Matrix, (Double, Double)) {
+  let (sx, sy) = f.authored_image_scale(id)
+  guard fit is Some(fit) else { return (f.transform(id), (sx, sy)) }
+  let (scale_x, scale_y) = if f.file_minor >= 2 {
+    (sx * fit.scale_x, sy * fit.scale_y)
+  } else {
+    (fit.scale_x, fit.scale_y)
+  }
+  let own = rotation_scale(
+    f.num(id, 15, 0.0),
+    scale_x,
+    scale_y,
+    f.num(id, 13, 0.0) + fit.offset_x,
+    f.num(id, 14, 0.0) + fit.offset_y,
+  )
+  (own, (scale_x, scale_y))
 }
 
 ///|
@@ -677,33 +692,22 @@ fn place_participant(
       sol.text_slots[id] = (bw, bh, spec.w_scale, spec.h_scale)
     }
     100 => {
-      let (sx, sy, off_x, off_y) = compute_image_participant_fit(
-        f, id, bw, bh, media,
-      )
-      let base : Matrix = {
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 1.0,
-        x: x + off_x,
-        y: y + off_y,
-      }
-      let fit_scale : Matrix = { a: sx, b: 0.0, c: 0.0, d: sy, x: 0.0, y: 0.0, }
-      sol.transforms[id] = parent
-        .concat(base)
-        .concat(f.transform(id))
-        .concat(fit_scale)
+      let fit = f.image_fit(id, (bw, bh), media, participating=true)
+      let (own, scale) = f.image_transform(id, fit)
+      sol.transforms[id] = parent.concat({ ..identity(), x, y, }).concat(own)
+      sol.image_scales[id] = scale
     }
     _ => ()
   }
 }
 
 ///|
-/// Propagate size to Text (134), TextInput (569) and Shape
+/// Propagate size to Text (134), TextInput (569), Image (100) and Shape
 /// ParametricPath (4/7/8/51/52) children inside a LayoutComponent (409).
 /// Plain Node (2) groups act as barriers, while Solo (147) passes content
 /// sizing to its active child. Participating children own their own layout slot
 /// and must never be content-sized here (which would double-scale their paths).
+/// An Image takes the size as its fit, which moves and scales it in place.
 fn propagate_content_size(
   f : Frame,
   container_id : Int32,
@@ -715,6 +719,7 @@ fn propagate_content_size(
   collapsed : Array[Bool],
   sol : LayoutSolution,
   depth : Int32,
+  media~ : Media,
 ) -> Unit {
   if depth > MAX_PARTICIPANT_DESCEND_DEPTH {
     return
@@ -739,9 +744,21 @@ fn propagate_content_size(
         collapsed,
         sol,
         depth + 1,
+        media~,
       )
     } else if ck == 134 || ck == 569 {
       sol.text_slots[child] = (inner_w, inner_h, style.w_scale, style.h_scale)
+    } else if ck == 100 {
+      match f.image_fit(child, (box_w, box_h), media, participating=false) {
+        Some(fit) => {
+          let (own, scale) = f.image_transform(child, Some(fit))
+          sol.transforms[child] = parent_world_of(f, child, sol.transforms).concat(
+            own,
+          )
+          sol.image_scales[child] = scale
+        }
+        None => ()
+      }
     } else if ck == 3 {
       for sub in f.children[child] {
         let sk = f.objects[sub].kind
