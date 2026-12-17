@@ -414,6 +414,7 @@ fn Frame::text_draw_with(
   is_root : Bool,
   overrides : Map[Int32, Matrix],
   layout_slot? : (Double, Double, Int32, Int32),
+  path_sizes? : Map[Int32, (Double, Double)],
   media~ : Media = empty_media(),
   fonts~ : Map[Int32, SfntFont?] = Map([]),
 ) -> Draw? {
@@ -552,7 +553,14 @@ fn Frame::text_draw_with(
     },
     styles,
     paragraphs,
-    modifiers: f.text_modifiers(id, run_entries, scalars),
+    modifiers: f.text_modifiers(
+      id,
+      run_entries,
+      scalars,
+      local_world,
+      overrides,
+      path_sizes?,
+    ),
   }
   let out_id = if is_root { id } else { -1 }
   Some({

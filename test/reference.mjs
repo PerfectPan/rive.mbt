@@ -90,7 +90,6 @@ export async function compare(bytes, {
       drawFrame(canvas.getContext("2d"), actual.board, picture, fonts);
       const A = goal.getContext("2d").getImageData(0, 0, w, h).data;
       const B = canvas.getContext("2d").getImageData(0, 0, w, h).data;
-      inspect?.({ movie: actual, picture, canvas, fonts, pixels: B, art });
       let sum = 0, far = 0, nonempty = 0;
       for (let j = 0; j < A.length; j += 4) {
         let max = 0;
@@ -104,6 +103,7 @@ export async function compare(bytes, {
       }
       assert.ok(nonempty > 0, "Empty reference frame");
       metrics.push({ mean: sum / A.length, fraction: far / (w * h) });
+      inspect?.({ movie: actual, picture, canvas, fonts, pixels: B, referencePixels: A, art });
     }
     return metrics;
   } finally {

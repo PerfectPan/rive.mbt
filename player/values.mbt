@@ -25,6 +25,8 @@ priv struct Frame {
   list_paths : Map[Int32, ListPathState]
   list_path_limit : Int32
   clip_sources : Set[Int32]
+  text_targets : TextPathTargets
+  text_paths : Map[Int32, DirectTextPath]
   bound_dimensions : Set[(Int32, Int32)]
   /// Local geometry retained while a transparent shape defers a rebuild.
   measured_paths : Map[Int32, (Array[Vertex], Bool)]
@@ -42,6 +44,7 @@ fn Frame::new(
   node_slices~ : NodeSlices = NodeSlices::new(),
   list_path_limit~ : Int32 = MAX_VM_LIST_ITEMS,
   clip_sources~ : Set[Int32] = Set([]),
+  text_targets~ : TextPathTargets = TextPathTargets::new(),
   file_minor~ : Int32 = 0,
 ) -> Frame {
   {
@@ -60,6 +63,8 @@ fn Frame::new(
     list_paths: Map([]),
     list_path_limit,
     clip_sources,
+    text_targets,
+    text_paths: Map([]),
     bound_dimensions: Set([]),
     measured_paths: Map([]),
     file_minor,
@@ -79,8 +84,20 @@ fn Frame::instantiate(self : Frame) -> Frame {
     node_slices=self.node_slices,
     list_path_limit=self.list_path_limit,
     clip_sources=self.clip_sources,
+    text_targets=self.text_targets,
     file_minor=self.file_minor,
   )
+}
+
+///|
+/// A replacement model starts with no captured input or retained geometry.
+fn Frame::reset_bindings(self : Frame) -> Unit {
+  self.template_once.clear()
+  self.list_paths.clear()
+  self.measured_paths.clear()
+  self.text_paths.clear()
+  self.bound_dimensions.clear()
+  self.eases.clear()
 }
 
 ///|

@@ -52,6 +52,22 @@ fn cubic_pos_tan(
 }
 
 ///|
+/// The position and unit tangent `dist` units along one measured edge.
+fn edge_pos_tan(edge : TrimEdge, dist : Double) -> (Point, Point) {
+  let local_d = dist.clamp(min=0.0, max=edge.len)
+  match edge.kind {
+    Line(a, b) => {
+      let t = if edge.len > TRIM_EPS { local_d / edge.len } else { 0.0 }
+      (lerp_point(a, b, t), normalize_dir(b.x - a.x, b.y - a.y))
+    }
+    Cubic(p0, p1, p2, p3, samples) => {
+      let t = cubic_t_at_dist(samples, local_d, edge.len)
+      cubic_pos_tan(p0, p1, p2, p3, t)
+    }
+  }
+}
+
+///|
 fn contour_pos_tan(mc : MeasuredContour, raw_dist : Double) -> (Point, Point) {
   let d = raw_dist.clamp(min=0.0, max=mc.length)
   let n = mc.edges.length()
@@ -66,18 +82,7 @@ fn contour_pos_tan(mc : MeasuredContour, raw_dist : Double) -> (Point, Point) {
     }
   }
   let edge = mc.edges[idx]
-  let start_d = edge.cum_end - edge.len
-  let local_d = (d - start_d).clamp(min=0.0, max=edge.len)
-  match edge.kind {
-    Line(a, b) => {
-      let t = if edge.len > TRIM_EPS { local_d / edge.len } else { 0.0 }
-      (lerp_point(a, b, t), normalize_dir(b.x - a.x, b.y - a.y))
-    }
-    Cubic(p0, p1, p2, p3, samples) => {
-      let t = cubic_t_at_dist(samples, local_d, edge.len)
-      cubic_pos_tan(p0, p1, p2, p3, t)
-    }
-  }
+  edge_pos_tan(edge, d - (edge.cum_end - edge.len))
 }
 
 ///|
@@ -85,11 +90,12 @@ fn contour_pos_tan(mc : MeasuredContour, raw_dist : Double) -> (Point, Point) {
 /// `ListFollowPathConstraint`) avoid rebuilding arc-length tables per row.
 fn measure_follow_contours(
   contours : Array[Contour],
+  tolerance~ : Double = 0.5,
 ) -> (Array[MeasuredContour], Double) {
   let measured : Array[MeasuredContour] = []
   let mut total_length = 0.0
   for c in contours {
-    if measure_contour_wang(c) is Some(mc) {
+    if measure_contour_wang(c, tolerance~) is Some(mc) {
       total_length += mc.length
       measured.push(mc)
     }

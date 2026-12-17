@@ -300,12 +300,13 @@ fn push_cubic_edge_wang(
   p1 : Point,
   p2 : Point,
   p3 : Point,
+  tolerance~ : Double = 0.5,
 ) -> Double {
   let poly = point_dist(p0, p1) + point_dist(p1, p2) + point_dist(p2, p3)
   if poly <= TRIM_EPS {
     return acc
   }
-  let raw_n = cubic_segments(p0, p1, p2, p3, tolerance=0.5)
+  let raw_n = cubic_segments(p0, p1, p2, p3, tolerance~)
   let n = if raw_n <= 0 {
     if point_dist(p0, p3) > TRIM_EPS {
       1
@@ -340,7 +341,11 @@ fn push_cubic_edge_wang(
 }
 
 ///|
-fn measure_contour_with(src : Contour, use_wang : Bool) -> MeasuredContour? {
+fn measure_contour_with(
+  src : Contour,
+  use_wang : Bool,
+  tolerance~ : Double = 0.5,
+) -> MeasuredContour? {
   if src.segments.length() < 1 || src.segments[0].length() < 2 {
     return None
   }
@@ -373,7 +378,7 @@ fn measure_contour_with(src : Contour, use_wang : Bool) -> MeasuredContour? {
         return None
       }
       acc = if use_wang {
-        push_cubic_edge_wang(edges, acc, cur, c1, c2, next)
+        push_cubic_edge_wang(edges, acc, cur, c1, c2, next, tolerance~)
       } else {
         push_cubic_edge(edges, acc, cur, c1, c2, next)
       }
@@ -395,8 +400,13 @@ fn measure_contour(src : Contour) -> MeasuredContour? {
 }
 
 ///|
-fn measure_contour_wang(src : Contour) -> MeasuredContour? {
-  measure_contour_with(src, true)
+/// Measured by Wang's formula at `tolerance`: the follow-path constraints read
+/// their path at the default, a text's follow-path modifier at 0.1.
+fn measure_contour_wang(
+  src : Contour,
+  tolerance~ : Double = 0.5,
+) -> MeasuredContour? {
+  measure_contour_with(src, true, tolerance~)
 }
 
 ///|

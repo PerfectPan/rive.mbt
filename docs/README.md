@@ -12,13 +12,14 @@
 | 怎样复现兼容性问题、对照官方结果和更新固定版本？ | [兼容性验证](development/verification.md) |
 | 图片如何适配布局，切片后哪些区域能响应点击？ | [图片适配与切片](reference/runtime.md#图片适配与切片)及[验收范围](development/verification.md#验收范围) |
 | 怎样检查文字的样式、字号、裁切和装饰？ | [文字尺寸与基线](reference/runtime.md#文字尺寸与基线)及[验证用例](development/verification.md#验收范围) |
+| 怎样让文字沿曲线排版？ | [沿路径排版](reference/runtime.md#沿路径排版)及[字形位置对照](development/verification.md#验收范围) |
 | 怎样验证绑定值的计算和过渡时机？ | [绑定转换器](reference/runtime.md#绑定转换器)、[选择和播放](reference/runtime.md#选择和播放)及[验证用例](development/verification.md#验收范围) |
 | 怎样读取图形长度和观察组件状态变化？ | [组件属性](reference/runtime.md#组件属性)及[验证用例](development/verification.md#验收范围) |
 | 嵌套画板怎样按名称读取属性，换绑后保留哪些局部状态？ | [视图模型](reference/runtime.md#视图模型)及[实例归属](architecture/overview.md#谁持有播放状态) |
 | 如何用模型列表控制曲线和点击区域？ | [列表驱动的轮廓](reference/runtime.md#列表驱动的轮廓)及[列表用例](development/verification.md#验收范围) |
 | 如何检查矢量切片的路径和点击区域？ | [矢量切片](reference/runtime.md#矢量切片)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
 | 如何绘制变形的子画板并处理指针？ | [嵌套画板网格](reference/runtime.md#嵌套画板网格)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
-| 哪里可以查看实施中的设计？ | [列表驱动的轮廓与沿路径排版](plans/0007-live-paths.md)及[计划模板](plans/) |
+| 哪里可以查看实施中的设计？ | [活动计划与模板](plans/) |
 
 ## 仓库中的其他入口
 

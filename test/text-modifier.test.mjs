@@ -351,6 +351,32 @@ test("modifiers leave layout alone, keep letter spacing and stay inside a clippe
   assert.deepEqual(pixels(withModifiers.movie, unmodified(withModifiers.picture)).data, base.data);
 });
 
+test("an ellipsized line carries its kept characters and its ellipsis alike", () => {
+  // A fixed box wide enough for "MMMM", the space, one more "M" and the
+  // ellipsis, but not for the whole second word: the cut falls inside a word.
+  const ctx = createCanvas(4, 4).getContext("2d");
+  ctx.font = '80px system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+  const widthOf = (text) => ctx.measureText(text).width;
+  const box = {
+    284: 2, 286: 150, 287: 3, 683: 1,
+    285: widthOf("MMMMM ") + widthOf("...") + 1,
+  };
+  const make = (group, range) => shot(board("Cut", { content: "MMMM MMMM", text: box, width: 520, group, range }).bytes());
+  const plain = make(null);
+  assert.equal(bands(plain).length, 1);
+  // "MMMM M...": the second word loses three of its characters.
+  const cut = ink(plain).right - ink(plain).left;
+  assert.ok(widthOf("MMMM MMMM") - cut > 60 && cut > widthOf("MMMMM "), `cut to ${cut}`);
+
+  // The translation must also move the truncated part of the second word.
+  const lifted = make({ 335: 4, 323: 30 }, { 327: 0, 336: 1 });
+  assert.deepEqual(bands(lifted), bands(plain).map(([top, bottom]) => [top + 30, bottom + 30]));
+  assert.ok(Math.abs(ink(lifted).left - ink(plain).left) <= 1 && Math.abs(ink(lifted).right - ink(plain).right) <= 1);
+  assert.equal(ink(lifted).count, ink(plain).count);
+  plain.movie.dispose();
+  lifted.movie.dispose();
+});
+
 test("unsupported modifiers, invalid parents and empty ranges stay inert and keep their diagnostics", () => {
   const b = new Board("Broken", 360, 160);
   const t = b.add(134, { 5: 0, 13: 20, 14: 20 });
@@ -368,7 +394,11 @@ test("unsupported modifiers, invalid parents and empty ranges stay inert and kee
   b.add(135, { 5: t, 272: s, 268: "ab cd" });
   const broken = shot(b.bytes());
   assert.deepEqual([...broken.movie.info.boards[0].warnings].sort(), ["TextFollowPathModifier", "TextModifierGroup", "TextModifierRange"]);
-  assert.deepEqual(broken.picture.draws[0].text.modifiers.groups.map((g) => g.id), [empty, hidden], "a group with a follow-path modifier is left out");
+  const groups = broken.picture.draws[0].text.modifiers.groups;
+  // A follow-path modifier without a target is reported inert, in its group.
+  assert.deepEqual(groups.map((g) => g.id), [follow, empty, hidden]);
+  assert.deepEqual([groups[0].follow.length, groups[0].follow[0].length, groups[0].follow[0].spans], [1, 0, []]);
+  assert.ok(groups.slice(1).every((g) => g.follow === undefined));
   // Without a range nothing is selected, so an opacity group hides the text.
   assert.equal(ink(broken).count, 0);
 

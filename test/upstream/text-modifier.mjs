@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../../web/runtime.mjs";
 import { drawFrame } from "../../web/canvas.mjs";
+import { assertTextPlacement } from "../text-ink.mjs";
 import { coverage as coverageAt, prepareTextModifiers } from "../../web/text-modifier.mjs";
 import { compare } from "../reference.mjs";
 
@@ -278,9 +279,41 @@ export async function verifyAdornments(load) {
   assert.ok(frame.mean < 0.6 && frame.fraction < 0.007, JSON.stringify(frame));
 }
 
+// "Text follow path modifier" from follow_path_constraint_test.cpp.
+// The bottom shape has two closed contours, the others are open waves.
+export async function verifyFollowPath(load) {
+  const bytes = load("text_follow_path_shape_length.riv");
+  function inspect(frame) {
+    const { movie, picture } = frame;
+    assert.deepEqual(movie.board.warnings, []);
+    assert.deepEqual(movie.picture(), picture);
+    const path = id => textOf(picture, id).modifiers.groups[0].follow[0];
+    for (const [id, x, y] of [[32, 28.5, 27], [57, 28.5, 27], [97, 9, 42], [121, 28.5, 27]]) {
+      const wave = path(id);
+      assert.equal(wave.wrap, false);
+      assert.ok(wave.orient && !wave.radial);
+      near([wave.from, wave.to], id === 121 ? [0.2, 0.8] : [0, 1], "wave range");
+      near([wave.length], [221.84285], "fine path measurement", 0.001);
+      near(wave.spans[0].samples[0], [x, y, -1.4269], "local origin and tangent", 0.001);
+    }
+    const boxes = path(41);
+    assert.equal(boxes.wrap, true);
+    near([boxes.length], [524.5344], "combined length", 0.001);
+    // The move between the two rectangles contributes no distance.
+    const right = boxes.spans[4].samples[0][0];
+    assert.ok(right - boxes.spans[0].samples[0][0] > 100);
+    for (const region of [
+      [190, 22, 370, 93], [190, 98, 420, 179], [194, 199, 400, 292], [192, 300, 414, 400],
+    ]) assertTextPlacement(frame, region);
+  }
+  await compare(bytes, {
+    machine: 0, bind: true, embeddedFonts: true,
+    steps: [{ dt: 0.1, inspect }, ...Array.from({ length: 10 }, () => ({ dt: 0.016, inspect }))],
+  });
+}
+
 export function verifyWarnings(load) {
   for (const [file, board, effect] of [
-    ["text_follow_path_shape_length.riv", 0, "TextFollowPathModifier"],
     ["text_fit_modifier_coverage.riv", 0, "TextVariationModifier"],
     ["text_fit_modifier_coverage.riv", 2, "TextVariationModifier"],
     ["text_variation_modifier_hug.riv", 0, "TextVariationModifier"],

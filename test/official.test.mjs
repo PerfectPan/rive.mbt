@@ -69,6 +69,7 @@ test("official fixtures: text stroke and fill move together", () => textModifier
 test("official fixtures: text ranges follow runs, wraps and easing", () => textModifier.verifyCoverage(load));
 test("official fixtures: a text effect uses the highest glyph opacity", () => textModifier.verifyBuckets(load));
 test("official fixtures: text adornments follow the selected characters", () => textModifier.verifyAdornments(load));
+test("official fixtures: text follows the path of a shape", () => textModifier.verifyFollowPath(load));
 test("official fixtures: unsupported text effects keep their warnings", () => textModifier.verifyWarnings(load));
 test("official fixtures: a bound artboard property swaps a text style handle", () => globalText.verifyHandleSwap(load));
 test("official fixtures: text styles read the hosting artboard's data and stay per player", () => globalText.verifyHostData(load));

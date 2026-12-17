@@ -366,6 +366,19 @@ pub struct TextDraw {
 }
 
 #derive(@json.ToJson)
+pub struct TextFollowPathDraw {
+  id : Int32
+  radial : Bool
+  orient : Bool
+  strength : Double
+  from : Double
+  to : Double
+  wrap : Bool
+  length : Double
+  spans : Array[TextPathSpanDraw]
+}
+
+#derive(@json.ToJson)
 pub struct TextLineDraw {
   segments : Array[TextSegmentDraw]
 }
@@ -383,6 +396,7 @@ pub struct TextModifierGroupDraw {
   origin_y : Double
   opacity : Double
   ranges : Array[TextModifierRangeDraw]
+  follow : Array[TextFollowPathDraw]?
 }
 
 #derive(@json.ToJson)
@@ -411,6 +425,12 @@ pub struct TextModifiersDraw {
 pub struct TextParagraphDraw {
   direction : String
   lines : Array[TextLineDraw]
+}
+
+#derive(@json.ToJson)
+pub struct TextPathSpanDraw {
+  end_distance : Double
+  samples : Array[(Double, Double, Double)]
 }
 
 #derive(@json.ToJson)

@@ -11,6 +11,7 @@ import {
   isShift,
   modifierParts,
   peakOpacity,
+  pivotTransform,
   prepareTextModifiers,
   sameState,
 } from "./text-modifier.mjs";
@@ -566,6 +567,8 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
       paraLines.push(empty);
     }
 
+    const paragraphTop = y;
+    let previousBaseline = 0;
     for (let li = 0; li < paraLines.length; li++) {
       const vl = paraLines[li];
       const top = y;
@@ -582,10 +585,15 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
         paragraphIndex: pIdx,
         direction: para.direction,
         isLastInParagraph: li === paraLines.length - 1,
+        // Why: the path modifier subtracts the current paragraph's
+        // baseline from the rendered position, including any trim.
+        paragraphBaseline: baseline - paragraphTop,
+        previousBaseline,
         top,
         baseline,
         bottom,
       });
+      previousBaseline = baseline - paragraphTop;
     }
     if (pIdx + 1 < textDraw.paragraphs.length) {
       y += paragraphSpacing;
@@ -861,15 +869,7 @@ function drawModifiedString(ctx, chunk, parts, baseline, letterSpacing, isStroke
           const part = parts[i];
           ctx.save();
           ctx.globalAlpha = alpha * Math.min(1, opacity);
-          const cx = part.x + part.width / 2;
-          ctx.transform(
-            state.a,
-            state.b,
-            state.c,
-            state.d,
-            cx - (state.a * cx + state.c * baseline) + state.e,
-            baseline - (state.b * cx + state.d * baseline) + state.f,
-          );
+          ctx.transform(...pivotTransform(state, part.x + part.width / 2, baseline));
           drawTextString(ctx, part.text, part.x, baseline, letterSpacing, isStroke);
           ctx.restore();
         }
@@ -969,6 +969,18 @@ export function drawText(ctx, shape, helpers, fontMap) {
   ctx.translate(xOffset, yOffset);
   if (scale !== 1) ctx.scale(scale, scale);
 
+  // Why: index the original text first so a shortened chunk and its
+  // ellipsis retain the correct positions in each modifier range.
+  const modifiers = td.modifiers ? prepareTextModifiers(td, layout.lines) : null;
+  const measure = modifiers
+    ? (style, text) => {
+      const sm = stylesMetrics[style] ?? stylesMetrics[0];
+      if (!sm) return 0;
+      applyStyleFont(ctx, sm.measureFontStr, sm.variation);
+      return ctx.measureText(text).width * sm.ratio;
+    }
+    : null;
+
   // Filter / ellipsis lines for overflow modes in fixed box.
   let renderLines = lines;
   if (fixedBox && td.overflow === 1) {
@@ -1019,16 +1031,6 @@ export function drawText(ctx, shape, helpers, fontMap) {
       line.baseline -= topTrim;
     }
   }
-  // Why: text whose modifiers change nothing keeps its ordinary path.
-  const modifiers = td.modifiers ? prepareTextModifiers(td, layout.lines) : null;
-  const measure = modifiers
-    ? (style, text) => {
-      const sm = stylesMetrics[style] ?? stylesMetrics[0];
-      if (!sm) return 0;
-      applyStyleFont(ctx, sm.measureFontStr, sm.variation);
-      return ctx.measureText(text).width * sm.ratio;
-    }
-    : null;
   const adornments = prepareTextAdornments(
     td,
     renderLines,
@@ -1060,7 +1062,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
         continue;
       }
       const parts = modifiers
-        ? modifierParts(modifiers, chunk, cursorX, isRtl, (text) => measure(chunk.style, text), sm.letterSpacing)
+        ? modifierParts(modifiers, chunk, cursorX, isRtl, (text) => measure(chunk.style, text), sm.letterSpacing, line)
         : null;
       applyStyleFont(ctx, sm.fontStr, sm.variation);
       const baseline = line.baseline;

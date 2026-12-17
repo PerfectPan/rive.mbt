@@ -1,7 +1,7 @@
 // Text style backgrounds (TextStyleBackground, 1069) and decorations
 // (TextStyleDecoration, 207) for Canvas2D rendering in web/text.mjs.
 
-import { adornmentPlacement, modifierParts } from "./text-modifier.mjs";
+import { adornmentPlacement, modifierParts, pivotTransform } from "./text-modifier.mjs";
 
 const FALLBACK_FRAC = 1 / 18;
 // Why: Rive rounds orthogonal corners with a quarter-circle cubic.
@@ -479,7 +479,7 @@ function drawAdornmentPass(ctx, shape, helpers, paints, pass, radius) {
     }
     for (const entry of pass.apart) {
       ctx.save();
-      ctx.transform(entry.state.a, entry.state.b, entry.state.c, entry.state.d, entry.state.e, entry.state.f);
+      ctx.transform(...pivotTransform(entry.state, entry.pivot[0], entry.pivot[1]));
       traceRoundedContours(ctx, [corners(entry.item)], radius);
       paintPath(ctx, paint);
       ctx.restore();
@@ -548,7 +548,7 @@ export function prepareTextAdornments(
         const parts = modifiers
           ? modifierParts(
             modifiers, chunk, cursorX, isRtl, (text) => measure(sIdx, text),
-            stylesMetrics[sIdx]?.letterSpacing || 0,
+            stylesMetrics[sIdx]?.letterSpacing || 0, line,
           )
           : null;
         if (!parts) {
@@ -564,16 +564,17 @@ export function prepareTextAdornments(
             if (placement === null) continue;
             const state = typeof placement === "object" && "a" in placement ? placement : null;
             const opacity = placement === "joined" ? 1 : placement.opacity;
+            const pivot = state ? [part.x + part.width / 2, line.baseline] : undefined;
             if (bgRects[sIdx]) {
               const rect = [part.x, line.top, part.x + part.width, line.bottom];
               if (opacity === 1 && !state) appendMergedRect(bgRects[sIdx], ...rect);
-              else if (state) split.bg[sIdx].apart.push({ item: rect, state });
+              else if (state) split.bg[sIdx].apart.push({ item: rect, state, pivot });
               else faded(split.bg[sIdx], rect, opacity);
             }
             if (decSpans[sIdx]) {
               const span = { x0: part.x, x1: part.x + part.width, baseline: line.baseline };
               if (opacity === 1 && !state) appendMergedSpan(decSpans[sIdx], span.x0, span.x1, span.baseline);
-              else if (state) split.dec[sIdx].apart.push({ item: span, state });
+              else if (state) split.dec[sIdx].apart.push({ item: span, state, pivot });
               else faded(split.dec[sIdx], span, opacity);
             }
           }
@@ -680,7 +681,7 @@ export function drawTextDecorations(ctx, shape, helpers, state, fontMetricsMap, 
       }
       const joined = (spans ?? []).map(barRect);
       const fadedDec = new Map([...apart.faded].map(([opacity, list]) => [opacity, list.map(barRect)]));
-      const movedDec = apart.apart.map((entry) => ({ state: entry.state, item: barRect(entry.item) }));
+      const movedDec = apart.apart.map((entry) => ({ state: entry.state, item: barRect(entry.item), pivot: entry.pivot }));
       for (const pass of opacityPasses(joined, fadedDec, movedDec)) {
         drawAdornmentPass(ctx, shape, helpers, dec.paints, pass, 0);
       }

@@ -425,6 +425,7 @@ fn board_from(
         | 507
         | 513
         | 546
+        | 547
         | 548
         | 569
         | 571
@@ -561,7 +562,7 @@ fn board_from(
   }
   validate_text_adornment_warnings(objects, children, warnings)
   validate_text_glyph_effect_warnings(objects, children, warnings)
-  validate_text_modifier_warnings(objects, warnings)
+  let text_targets = index_text_modifiers(objects, children, warnings)
   validate_layout_warnings(objects, warnings)
   validate_participant_warnings(objects, warnings)
   let constraints = build_constraints(objects, children, warnings)
@@ -593,6 +594,7 @@ fn board_from(
     has_solo~,
     list_path_limit~,
     clip_sources~,
+    text_targets~,
     file_minor~,
   )
   frame.index_node_slices(warnings)

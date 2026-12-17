@@ -54,7 +54,8 @@ test "text modifiers report animated groups, eased ranges and the characters of 
     ]),
     // Without flags a group changes nothing.
     txt_obj(159, [(5, @rive.Uint(1U))]),
-    // A follow-path modifier has no Canvas path: its group is left out.
+    // A follow-path modifier without a target moves nothing, but upstream still
+    // takes its group's translation out.
     txt_obj(159, [(5, @rive.Uint(1U)), (335, @rive.Uint(4U))]),
     txt_obj(158, [(5, @rive.Uint(10U))]),
     txt_obj(547, [(5, @rive.Uint(10U))]),
@@ -80,7 +81,7 @@ test "text modifiers report animated groups, eased ranges and the characters of 
   inspect(modifiers.line_breaks.length(), content="2")
   assert_eq(modifiers.line_breaks[0], 0)
   assert_eq(modifiers.line_breaks[1], 2)
-  inspect(modifiers.groups.length(), content="2")
+  inspect(modifiers.groups.length(), content="3")
   let group = modifiers.groups[0]
   inspect(group.id, content="6")
   inspect(group.flags, content="127")
@@ -110,10 +111,21 @@ test "text modifiers report animated groups, eased ranges and the characters of 
   inspect(range.run[1], content="7")
   inspect(range.ease.length(), content="4")
   assert_eq(range.ease[2], 0.3)
-  let bare = modifiers.groups[1]
+  let pathless = modifiers.groups[1]
+  inspect(pathless.id, content="10")
+  inspect(pathless.flags, content="4")
+  inspect(pathless.ranges.length(), content="1")
+  guard pathless.follow is Some(follow) && follow.length() == 1 else {
+    fail("expected one inert follow-path modifier")
+  }
+  assert_eq(follow[0].length, 0.0)
+  inspect(follow[0].spans.length(), content="0")
+  assert_true(group.follow is None)
+  let bare = modifiers.groups[2]
   inspect(bare.id, content="13")
   inspect(bare.flags, content="32")
   inspect(bare.ranges.length(), content="0")
+  assert_true(bare.follow is None)
 
   // Animation and bindings land in the pose.
   f.pose[(6, 323)] = @rive.Float32(9.0)
@@ -133,14 +145,18 @@ test "text modifiers report animated groups, eased ranges and the characters of 
   inspect(span.length(), content="2")
   inspect(span[0], content="4")
   inspect(span[1], content="5")
-  // A group without flags, or none at all, reports no modifiers.
+  // A group without flags reports no modifiers, unless it follows a path.
   f.pose[(6, 335)] = @rive.Uint(0U)
+  f.pose[(10, 335)] = @rive.Uint(0U)
   f.pose[(13, 335)] = @rive.Uint(0U)
   guard f.text_draw_with(1, identity(), 1.0, [], true, {}) is Some(draw) &&
-    draw.text is Some(td) else {
-    fail("expected TextDraw")
+    draw.text is Some(td) &&
+    td.modifiers is Some(left) else {
+    fail("expected the follow-path group")
   }
-  assert_true(td.modifiers is None)
+  inspect(left.groups.length(), content="1")
+  inspect(left.groups[0].id, content="10")
+  inspect(left.groups[0].flags, content="0")
 }
 
 ///|

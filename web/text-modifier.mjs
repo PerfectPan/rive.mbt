@@ -1,3 +1,5 @@
+import { compileFollow, followGroup } from "./text-path.mjs";
+
 // Text range modifiers (TextModifierGroup 159, TextModifierRange 158) for the
 // Canvas2D text in web/text.mjs: which characters each group selects, and the
 // transform and opacity it gives them.
@@ -338,8 +340,9 @@ function coverageOf(plan, group, index) {
 }
 
 // What every active group does to the characters at `[index, index + count)`.
-// Null when the result is the character as laid out.
-export function glyphState(plan, index, count) {
+// Null when the result is the character as laid out. `place` tells where the
+// character is laid out, with its line and origin in text space.
+export function glyphState(plan, index, count, place) {
   let a = 1;
   let b = 0;
   let c = 0;
@@ -354,10 +357,21 @@ export function glyphState(plan, index, count) {
     if (!Number.isFinite(amount)) amount = 0;
     // Why: upstream transforms about the advance center of each character, and
     // moves the origin only when that flag is set.
-    if (amount !== 0 && g.transforms) {
+    if (amount !== 0 && (g.transforms || g.follow?.length)) {
       const scaleX = g.flags & SCALE ? 1 - amount + g.scaleX * amount : 1;
       const scaleY = g.flags & SCALE ? 1 - amount + g.scaleY * amount : 1;
-      const rotation = g.flags & ROTATE ? g.rotation * amount : 0;
+      let rotation = g.flags & ROTATE ? g.rotation * amount : 0;
+      const dx = g.flags & TRANSLATE ? g.x : 0;
+      const dy = g.flags & TRANSLATE ? g.y : 0;
+      // A group with a path uses its translation as a sampling offset.
+      let shiftX = g.follow ? 0 : dx * amount;
+      let shiftY = g.follow ? 0 : dy * amount;
+      if (place && g.follow?.length) {
+        const followed = followGroup(g.follow, place, dx, dy, amount);
+        rotation += followed.rotation;
+        shiftX = followed.x;
+        shiftY = followed.y;
+      }
       const cos = rotation !== 0 ? Math.cos(rotation) : 1;
       const sin = rotation !== 0 ? Math.sin(rotation) : 0;
       const ga = cos * scaleX;
@@ -366,8 +380,8 @@ export function glyphState(plan, index, count) {
       const gd = cos * scaleY;
       const ox = g.flags & ORIGIN ? g.originX : 0;
       const oy = g.flags & ORIGIN ? g.originY : 0;
-      const tx = (g.flags & TRANSLATE ? g.x * amount : 0) + ga * ox + gc * oy - ox;
-      const ty = (g.flags & TRANSLATE ? g.y * amount : 0) + gb * ox + gd * oy - oy;
+      const tx = shiftX + ga * ox + gc * oy - ox;
+      const ty = shiftY + gb * ox + gd * oy - oy;
       [a, b, c, d, e, f] = [
         ga * a + gc * b,
         gb * a + gd * b,
@@ -413,12 +427,17 @@ export function prepareTextModifiers(td, lines) {
   // added up before any range is resolved: a large text then costs no more
   // than its index, whatever its ranges select.
   let asked = 0;
+  let follows = false;
   for (const g of declared) {
     const flags = finite(g?.flags, 0) | 0;
     const transforms = (flags & (ORIGIN | TRANSLATE | ROTATE | SCALE)) !== 0;
-    if (!transforms && !(flags & OPACITY)) continue;
+    // Why: upstream applies a group with a follow-path modifier with no flag.
+    const followsPath = Array.isArray(g?.follow);
+    if (!transforms && !(flags & OPACITY) && !followsPath) continue;
     const ranges = Array.isArray(g.ranges) ? g.ranges : [];
-    asked += Math.max(1, ranges.length);
+    asked += Math.max(1, ranges.length) + (followsPath ? g.follow.length : 0);
+    const follow = followsPath ? g.follow.map(compileFollow).filter((mod) => mod !== null) : null;
+    if (follow?.length) follows = true;
     groups.push({
       flags,
       transforms,
@@ -432,6 +451,7 @@ export function prepareTextModifiers(td, lines) {
       originY: finite(g.origin_y, 0),
       opacity: finite(g.opacity, 1),
       ranges,
+      follow,
     });
   }
   if (!groups.length) return null;
@@ -446,9 +466,9 @@ export function prepareTextModifiers(td, lines) {
     // Why: upstream multiplies by the coverage where it is 0 too, so an
     // opacity group without the invert flag hides every character it does not
     // select.
-    if (g.selects || (g.flags & OPACITY && !g.invert)) active = true;
+    if (g.selects || (g.flags & OPACITY && !g.invert) || g.follow?.length) active = true;
   }
-  return active ? { groups, total, model } : null;
+  return active ? { groups, total, model, follows } : null;
 }
 
 /** Coverage of the group `group` of a resolved plan at character `index`. */
@@ -504,36 +524,54 @@ function prefixWidths(text, parts, measure, whole) {
 /**
  * Split a chunk a modifier changed into its characters with their places and
  * states. Null when no modifier changed the chunk. `measure` returns the width
- * of a run of the chunk in the chunk's font, without letter spacing.
+ * of a run of the chunk in the chunk's font, without letter spacing. `line` is
+ * the line the chunk belongs to: a follow-path modifier reads its baselines.
  */
-export function modifierParts(plan, chunk, x, isRtl, measure, letterSpacing) {
+export function modifierParts(plan, chunk, x, isRtl, measure, letterSpacing, line) {
   if (chunk.modified !== undefined) return chunk.modified;
   const parts = chunk.clusters;
   if (!parts?.length) return null;
-  const states = parts.map((part) => glyphState(plan, part.index, part.count));
-  if (states.every((state) => state === null)) {
+  const spacing = letterSpacing || 0;
+  // Why: an unspaced right-to-left chunk is shaped from its right end.
+  const mirror = isRtl && !spacing;
+  const whole = chunk.width - spacing * parts.reduce((sum, part) => sum + part.count, 0);
+  // A character on a path needs its advance even for a translation.
+  // Other modifiers can still skip measurement of an unchanged chunk.
+  const states = plan.follows ? null : parts.map(part => glyphState(plan, part.index, part.count));
+  if (states?.every(state => state === null)) {
     chunk.modified = null;
     return null;
   }
-  const spacing = letterSpacing || 0;
-  const widths = prefixWidths(
-    chunk.text, parts, measure,
-    chunk.width - spacing * parts.reduce((sum, part) => sum + part.count, 0),
-  );
-  // Why: an unspaced right-to-left chunk is shaped from its right end.
-  const mirror = isRtl && !spacing;
+  const widths = prefixWidths(chunk.text, parts, measure, whole);
   let codePoints = 0;
-  chunk.modified = parts.map((part, k) => {
+  const positioned = parts.map((part, k) => {
     const x0 = x + (mirror ? widths[parts.length] - widths[k + 1] : widths[k] + spacing * codePoints);
+    const width = widths[k + 1] - widths[k] + spacing * part.count;
     codePoints += part.count;
-    return {
-      ...part,
-      x: x0,
-      width: widths[k + 1] - widths[k] + spacing * part.count,
-      state: states[k],
-    };
+    // Why: TransformGlyphArg.originPosition is the advance centre. The
+    // Canvas transform uses this same pivot when turning the glyph.
+    const state = states ? states[k] : glyphState(plan, part.index, part.count, {
+      x: x0 + width / 2, y: line.baseline, line,
+    });
+    return { ...part, x: x0, width, state };
   });
+  chunk.modified = !states && positioned.every(part => part.state === null) ? null : positioned;
   return chunk.modified;
+}
+
+/**
+ * Glyphs, backgrounds and decorations share the same pivot at the centre
+ * of the character advance on the baseline.
+ */
+export function pivotTransform(state, x, y) {
+  return [
+    state.a,
+    state.b,
+    state.c,
+    state.d,
+    x - (state.a * x + state.c * y) + state.e,
+    y - (state.b * x + state.d * y) + state.f,
+  ];
 }
 
 // How a background or line follows its character: null hides it, "joined"

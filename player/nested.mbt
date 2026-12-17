@@ -1220,6 +1220,7 @@ fn NestedInstance::settle(
     )
   }
   sync_text_inputs(self.frame, self.text_inputs)
+  self.frame.update_text_paths(self.board.media)
   bubble_out
 }
 
@@ -1506,6 +1507,7 @@ fn NestedInstance::advance(
     }
   } else {
     self.adopt_remap_time(parent_frame)
+    self.frame.update_text_paths(self.board.media)
   }
   bubble_out
 }
@@ -1657,11 +1659,7 @@ fn NestedInstance::release_view_models(
   self.held_vms.clear()
   self.applied_once.clear()
   self.bind_sync.clear()
-  self.frame.template_once.clear()
-  self.frame.list_paths.clear()
-  self.frame.measured_paths.clear()
-  self.frame.bound_dimensions.clear()
-  self.frame.eases.clear()
+  self.frame.reset_bindings()
   for anim in self.animations {
     if anim.runtime is Machine(sm) {
       sm.vm_listener_consumed.clear()
@@ -1891,6 +1889,8 @@ fn NestedInstance::seek(
   sync_text_inputs(self.frame, self.text_inputs)
   if settle {
     ignore(self.settle(parent_frame, "", store, parent_ctx, None))
+  } else {
+    self.frame.update_text_paths(self.board.media)
   }
 }
 
@@ -2338,6 +2338,7 @@ fn display_artboard(
           is_root,
           overrides,
           layout_slot?=layout.text_slots.get(id),
+          path_sizes=layout.path_sizes,
           media~,
           fonts=layout.font_tables,
         )

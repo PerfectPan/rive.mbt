@@ -1231,6 +1231,7 @@ fn Player::evaluate(
   self.sync_layout_animations(
     animate=tick is Some(_) && self.layout_anim.initialized,
   )
+  self.frame.update_text_paths(self.board.media)
   self.sync_focus_state()
   // An evaluation that does not go through this function only reads.
   self.vm_store.ease_clock.reading = true
@@ -1886,11 +1887,7 @@ pub fn Player::reset_view_model(
   self.vm_globals = next_globals
   self.applied_once.clear()
   self.bind_sync.clear()
-  self.frame.template_once.clear()
-  self.frame.list_paths.clear()
-  self.frame.measured_paths.clear()
-  self.frame.bound_dimensions.clear()
-  self.frame.eases.clear()
+  self.frame.reset_bindings()
   self.vm_listener_consumed.clear()
   for cur in self.cursors {
     cur.vm_consumed.clear()
@@ -1925,6 +1922,7 @@ pub fn Player::reset_view_model(
   for inst in self.nested {
     inst.restore_durations(self.vm_store, kept)
   }
+  self.frame.update_text_paths(self.board.media)
   self.rebuild_focus_tree()
   self.sync_focus_state()
 }

@@ -410,3 +410,116 @@ test("trimming the top shifts glyphs, background and strike by the same distance
     m.dispose();
   }
 });
+
+// The opaque pixels of one ink: how many, their box and their centre.
+function inkOf(img, pred) {
+  const out = { count: 0, left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity, cx: 0, cy: 0 };
+  for (let y = 0; y < img.h; y++) {
+    for (let x = 0; x < img.w; x++) {
+      const [r, g, b, a] = pixelAt(img, x, y);
+      if (!pred(r, g, b, a)) continue;
+      out.count++;
+      out.cx += x + 0.5;
+      out.cy += y + 0.5;
+      out.left = Math.min(out.left, x);
+      out.right = Math.max(out.right, x + 1);
+      out.top = Math.min(out.top, y);
+      out.bottom = Math.max(out.bottom, y + 1);
+    }
+  }
+  out.cx /= out.count || 1;
+  out.cy /= out.count || 1;
+  return out;
+}
+
+const whiteInk = (r, g, b, a) => a > 200 && r > 200 && g > 200 && b > 200;
+const greenInk = (r, g, b, a) => a > 200 && g > 200 && r < 40 && b < 40;
+const blueInk = (r, g, b, a) => a > 200 && b > 200 && r < 40 && g < 40;
+const redInk = (r, g, b, a) => a > 200 && r > 200 && g < 40 && b < 40;
+
+// A white text at (40, 25) of font 40 on a green background with a blue
+// underline and a red strike. Its modifier group, if any, selects every
+// character; a path makes it a follow-path modifier.
+function adorned(name, content, { flags = 0, value = 0, path = null } = {}) {
+  const b = new Board(name, 420, 260);
+  const t = b.add(134, { 5: 0, 13: 40, 14: 25 });
+  const s = b.add(137, { 5: t, 274: 40 });
+  b.paint(s, "ffffff");
+  b.paint(b.add(1069, { 5: s, 1071: 0 }), "00ff00");
+  b.paint(b.add(207, { 5: s, 1149: 0, 1150: 4 }), "0000ff");
+  b.paint(b.add(207, { 5: s, 1149: 1, 1150: 4 }), "ff0000");
+  if (flags || path) {
+    const g = b.add(159, { 5: t, 335: flags, 332: value });
+    b.add(158, { 5: g, 327: 0, 336: 1 });
+    if (path) {
+      const shape = b.add(3, { 5: 0 });
+      const points = b.add(16, { 5: shape, 32: 0 });
+      for (const [x, y] of path) b.add(5, { 5: points, 24: x, 25: y });
+      b.add(547, { 5: g, 778: shape, 782: 1 });
+    }
+  }
+  b.add(135, { 5: t, 272: s, 268: content });
+  return b.bytes();
+}
+
+const playing = (bytes) => {
+  const movie = new Movie(bytes);
+  movie.select(0);
+  return movie;
+};
+
+const inks = (img) => ({
+  glyph: inkOf(img, whiteInk),
+  background: inkOf(img, greenInk),
+  underline: inkOf(img, blueInk),
+  strike: inkOf(img, redInk),
+});
+
+test("backgrounds and lines turn with their characters about the centre of the advance", () => {
+  const near = (actual, expected, what, tolerance) =>
+    assert.ok(Math.abs(actual - expected) <= tolerance, `${what}: ${actual}, expected ${expected}`);
+
+  // A quarter turn: what lay above the baseline now lies to the right of the
+  // centre of the advance, what lay below it to the left. The background keeps
+  // the glyph, the strike crosses it and the underline runs beside it, all on
+  // the baseline they turned about.
+  const turned = playing(adorned("Turned", "H", { flags: 8, value: Math.PI / 2 }));
+  const { glyph, background, underline, strike } = inks(render(turned));
+  assert.ok(glyph.count > 200, `glyph ${glyph.count}`);
+  assert.ok(background.count > 500, `background ${background.count}`);
+  assert.ok(underline.count > 40 && strike.count > 40, `lines ${underline.count}, ${strike.count}`);
+  for (const [name, adornment] of [["background", background], ["underline", underline], ["strike", strike]]) {
+    near(adornment.cy, glyph.cy, `${name} centre`, 2);
+  }
+  assert.ok(background.left <= glyph.left && background.right >= glyph.right &&
+    background.top <= glyph.top && background.bottom >= glyph.bottom, JSON.stringify({ background, glyph }));
+  assert.ok(underline.right <= glyph.left - 2 && underline.left >= background.left - 1,
+    `underline at ${underline.left} to ${underline.right}, glyph from ${glyph.left}`);
+  assert.ok(strike.cx > glyph.left + 2 && strike.cx < glyph.right - 2, `strike at ${strike.cx}`);
+
+  // Down a vertical line: the background surrounds the turned characters, and
+  // the underline runs along the side their baseline turned to.
+  const down = playing(adorned("Down", "ab", { flags: 0, path: [[123, 87], [123, 257]] }));
+  const upright = inks(render(down));
+  assert.ok(upright.glyph.count > 250 && upright.background.count > 800, `ink ${upright.glyph.count}, ${upright.background.count}`);
+  assert.ok(upright.background.left <= upright.glyph.left - 3, JSON.stringify(upright));
+  assert.ok(upright.background.right >= upright.glyph.right + 3);
+  assert.ok(upright.background.top <= upright.glyph.top && upright.background.bottom >= upright.glyph.bottom);
+  assert.ok(upright.underline.count > 40, `underline ${upright.underline.count}`);
+  assert.ok(upright.underline.right <= upright.glyph.left - 1, "the underline lies beside the characters");
+  assert.ok(upright.underline.left >= upright.background.left - 1);
+  near(upright.underline.cy, upright.glyph.cy, "underline beside", 3);
+
+  // Along a bent line, each background still holds the character it was laid
+  // out for, whatever its direction.
+  const curve = playing(adorned("Curved", "H H H", {
+    flags: 0,
+    path: [[73, 187], [128, 67], [218, 67], [273, 187]],
+  }));
+  const bent = inks(render(curve));
+  assert.ok(bent.glyph.count > 600 && bent.background.count > 1200, `ink ${bent.glyph.count}, ${bent.background.count}`);
+  assert.ok(bent.background.left <= bent.glyph.left && bent.background.right >= bent.glyph.right &&
+    bent.background.top <= bent.glyph.top && bent.background.bottom >= bent.glyph.bottom, JSON.stringify(bent));
+
+  for (const m of [turned, down, curve]) m.dispose();
+});

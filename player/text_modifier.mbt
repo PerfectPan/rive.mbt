@@ -46,6 +46,9 @@ pub struct TextModifierGroupDraw {
   origin_y : Double
   opacity : Double
   ranges : Array[TextModifierRangeDraw]
+  /// Follow-path modifiers in child order, absent for ordinary groups.
+  /// A path replaces the group's translation even when the path is empty.
+  follow : Array[TextFollowPathDraw]?
 }
 
 ///|
@@ -70,31 +73,78 @@ priv struct TextScalarMap {
 }
 
 ///|
-// Why: upstream refuses the file when a group or a range hangs off another
-// parent, or when a range names something other than a TextValueRun. The host
-// keeps drawing the text and reports what it left out.
-fn validate_text_modifier_warnings(
+// Count only descendants that belong to this shape, stopping at nested shapes.
+fn followed_path_count(
   objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
+  id : Int32,
+) -> Int32 {
+  let mut count = 0
+  for child in children[id] {
+    let kind = objects[child].kind
+    if is_path_kind(kind) {
+      count += 1
+    } else if kind is (2 | 40 | 41 | 147 | 508) {
+      count += followed_path_count(objects, children, child)
+    }
+  }
+  count
+}
+
+///|
+fn index_text_modifiers(
+  objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
   warnings : Set[String],
-) -> Unit {
+) -> TextPathTargets {
+  let plan = TextPathTargets::new()
+  let counts : Map[Int32, Int32] = Map([])
   for i in 1..<objects.length() {
     let kind = objects[i].kind
-    if kind != 159 && kind != 158 {
-      continue
+    let parent_kind = match kind {
+      159 => 134
+      158 | 547 => 159
+      _ => continue
     }
     let parent = int_field(objects[i], 5, 0)
-    let parent_kind = if kind == 159 { 134 } else { 159 }
     if !(objects.get(parent) is Some(p) && p.kind == parent_kind) {
       warnings.insert(@rive.type_name(kind))
       continue
     }
-    if kind == 158 {
-      let run = int_field(objects[i], 378, -1)
-      if run >= 0 && !(objects.get(run) is Some(r) && r.kind == 135) {
-        warnings.insert("TextModifierRange")
+    match kind {
+      158 => {
+        let run = int_field(objects[i], 378, -1)
+        if run >= 0 && !(objects.get(run) is Some(r) && r.kind == 135) {
+          warnings.insert("TextModifierRange")
+        }
       }
+      547 => {
+        let target = int_field(objects[i], 778, -1)
+        guard objects.get(target) is Some(obj) &&
+          plan.by_modifier.length() < MAX_TEXT_PATH_MODIFIERS else {
+          warnings.insert("TextFollowPathModifier")
+          continue
+        }
+        if obj.kind == 3 {
+          let count = counts.get_or_init(target, () => {
+            followed_path_count(objects, children, target)
+          })
+          if count > TEXT_PATH_SAMPLE_BUDGET / 2 {
+            warnings.insert("TextFollowPathModifier")
+            continue
+          }
+        } else if is_path_kind(obj.kind) {
+          plan.direct.insert(target)
+        } else {
+          warnings.insert("TextFollowPathModifier")
+          continue
+        }
+        plan.by_modifier[i] = target
+      }
+      _ => ()
     }
   }
+  plan
 }
 
 ///|
@@ -110,12 +160,12 @@ fn Frame::choice(f : Frame, id : Int32, key : Int32) -> Int32 {
 }
 
 ///|
-// Why: a shape or follow-path modifier reshapes or repaths the glyphs, which
-// only a shaper can do. Its group draws unmodified; its warning stays.
+// Why: a shape or variation modifier reshapes the glyphs, which only a shaper
+// can do. Its group draws unmodified; its warning stays.
 fn Frame::has_unsupported_text_modifier(f : Frame, group : Int32) -> Bool {
   for child in f.children[group] {
     let kind = f.objects[child].kind
-    if kind == 161 || kind == 162 || kind == 547 {
+    if kind is (161 | 162) {
       return true
     }
   }
@@ -169,12 +219,16 @@ fn Frame::text_modifier_range(
 
 ///|
 /// The modifier groups (159) under a Text (134) that can change a character in
-/// the current frame. Animation and bindings are already applied.
+/// the current frame. Animation and bindings are already applied. The paths of
+/// the follow-path modifiers are read in `text_world`, the space of the text.
 fn Frame::text_modifiers(
   f : Frame,
   id : Int32,
   runs : Array[(Int32, Int32, String)],
   scalars : TextScalarMap,
+  text_world : Matrix,
+  overrides : Map[Int32, Matrix],
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> TextModifiersDraw? {
   let run_spans : Map[Int32, (Int32, Int32)] = Map([])
   for j in 0..<runs.length() {
@@ -184,11 +238,23 @@ fn Frame::text_modifiers(
     }
   }
   let groups : Array[TextModifierGroupDraw] = []
+  // Why: the modifiers of a text that follow one target read its path once.
+  let paths : Map[Int32, TextFollowGeometry?] = Map([])
   for group in f.children[id] {
+    if f.objects[group].kind != 159 || f.has_unsupported_text_modifier(group) {
+      continue
+    }
+    let follow : Array[TextFollowPathDraw] = []
+    for child in f.children[group] {
+      if f.objects[child].kind == 547 {
+        follow.push(
+          f.text_follow_path(child, text_world, overrides, paths, path_sizes?),
+        )
+      }
+    }
     let flags = f.choice(group, 335)
-    if f.objects[group].kind != 159 ||
-      f.has_unsupported_text_modifier(group) ||
-      flags == 0 {
+    // Why: upstream applies a group with a follow-path modifier with no flag.
+    if flags == 0 && follow.is_empty() {
       continue
     }
     let ranges : Array[TextModifierRangeDraw] = []
@@ -209,6 +275,11 @@ fn Frame::text_modifiers(
       origin_y: f.num(group, 329, 0.0),
       opacity: f.num(group, 324, 1.0),
       ranges,
+      follow: if follow.is_empty() {
+        None
+      } else {
+        Some(follow)
+      },
     })
   }
   if groups.is_empty() {

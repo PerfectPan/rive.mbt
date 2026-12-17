@@ -159,6 +159,8 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 
 [文字范围测试](../../test/upstream/text-modifier.mjs)连续检查透明度和描边位移。像素比较之外，用同一帧去掉文字后的画面作为底图，确认完全透明时没有残影。核对 `modifier_to_run.riv` 要把折行处隐藏的空格计入字符索引。[构造用例](../../test/text-modifier.test.mjs)另查组合字符、范围叠加、变换中心和超限回退。
 
+[沿路径文字用例](../../test/upstream/text-modifier.mjs)与长度回写使用同一组 11 帧。按四个区域[双向核对白色文字的位置](../../test/text-ink.mjs)，每个方向至少 99% 的文字像素在另一帧的两像素范围内有对应点。该检查允许字体抗锯齿差异，整帧色差仍由[对照程序](../../test/reference.mjs)独立计算。[构造用例](../../test/text-follow-path.test.mjs)使用同一份内嵌字体，区分竖排、自动折行、新段落、省略号、闭合路径和动态列表。检查预览时，可在 `text_follow_path_shape_length.riv` 中调整 `start3`，观察第三条曲线上的文字范围，再复原模型。
+
 [跨画板文字用例](../../test/upstream/global-text.mjs)同时检查两个播放器的字号、颜色、列表重排与嵌套卡片的悬停。用 `text_style_global_binding.riv` 手动复查预览时，暂停后将数据绑定中的 `style` 依次改成 Body、Plain、清空。字号应先缩小、保持不变、再恢复。最后点击复原，确认选择回到 Heading。
 
 [标题布局对照](../../test/upstream/text-hug.mjs)用 `fit_font_size_hug_test.riv` 同时检查绘制字号、文字布局框和下方色条的位置。在内存中分别调整文件次版本、关闭随字号调整尺寸的选项、启用上下裁切，核对相同字号下容器保留的高度。将长标题换成短词再换回去，可以发现错误复用了上一次的布局尺寸。

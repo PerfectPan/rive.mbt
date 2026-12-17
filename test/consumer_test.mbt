@@ -494,3 +494,31 @@ test "list item edits update an external consumer's path on the next advance" {
     assert_true((length - expected).abs() < 0.001)
   }
 }
+
+///|
+test "a renderer can sample a followed text without loading the Canvas host" {
+  let p = @player.load(@hex.decode(path_text)).play(machine=0)
+  p.advance(0.1)
+  guard p.picture().draws.filter(d => d.id == 121) is [draw] &&
+    draw.text is Some(text) &&
+    text.modifiers is Some(modifiers) &&
+    modifiers.groups[0].follow is Some([path]) else {
+    fail("expected a followed text run")
+  }
+  assert_true(path.orient && !path.radial && !path.wrap)
+  assert_true((path.from - 0.2).abs() < 0.00001)
+  assert_true((path.to - 0.8).abs() < 0.00001)
+  assert_true((path.length - 221.84285).abs() < 0.001)
+  let (x, y, angle) = path.spans[0].samples[0]
+  assert_true((x - 28.5).abs() < 0.001 && (y - 27.0).abs() < 0.001)
+  assert_true((angle + 1.4269).abs() < 0.001)
+  let mut previous = 0.0
+  let mut count = 0
+  for span in path.spans {
+    assert_true(span.end_distance > previous && span.samples.length() >= 2)
+    previous = span.end_distance
+    count += span.samples.length()
+  }
+  assert_true(count <= 256)
+  assert_true((previous - path.length).abs() < 0.00001)
+}
