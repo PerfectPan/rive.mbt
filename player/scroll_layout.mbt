@@ -690,7 +690,9 @@ fn apply_scroll_bars(
         if is_collapsed(collapsed, child) {
           continue
         }
-        if f.objects[child].kind == 3 {
+        if f.objects[child].kind == 508 {
+          sol.path_sizes[child] = (final_w, final_h)
+        } else if f.objects[child].kind == 3 {
           for sub in f.children[child] {
             let sk = f.objects[sub].kind
             if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {

@@ -759,6 +759,8 @@ fn propagate_content_size(
         }
         None => ()
       }
+    } else if ck == 508 {
+      sol.path_sizes[child] = (box_w, box_h)
     } else if ck == 3 {
       for sub in f.children[child] {
         let sk = f.objects[sub].kind

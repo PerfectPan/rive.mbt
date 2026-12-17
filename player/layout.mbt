@@ -41,7 +41,7 @@ priv struct LayoutSolution {
   list_row_sizes : Map[(Int32, Int32), (Double, Double)]
   /// Resolved inner content size (w, h, w_scale, h_scale) for Text inside LayoutComponent.
   text_slots : Map[Int32, (Double, Double, Int32, Int32)]
-  /// Propagated (width, height) for ParametricPath children (4/7/8/51/52) inside LayoutComponent.
+  /// Layout-controlled sizes for parametric paths and NSlicedNode.
   path_sizes : Map[Int32, (Double, Double)]
   /// Per-frame memo for `measure_container_hug` keyed by
   /// `((id << 2) | exact_flags, avail_w, avail_h)` so wrapping or bounded
@@ -3218,4 +3218,25 @@ fn Frame::layout_masks(
     at = int_field(f.objects[at], 5, 0)
   }
   masks
+}
+
+///|
+/// Why: constraints, masks and direct drawing can all request the same path.
+/// Keep the solved sizes local to this pass so another layout of the same
+/// artboard cannot overwrite them.
+fn Frame::solve_geometry(
+  f : Frame,
+  layout : LayoutSolution,
+  collapsed : Array[Bool],
+  lists~ : Array[ComponentListState] = [],
+) -> (Frame, Map[Int32, Matrix]) {
+  let placed = if f.node_slices.by_target.is_empty() ||
+    layout.path_sizes.is_empty() {
+    f
+  } else {
+    { ..f, node_slices: { ..f.node_slices, sizes: Some(layout.path_sizes), }, }
+  }
+  let overrides = placed.solve_constraints(worlds=layout.transforms, collapsed~)
+  placed.solve_list_constraints(layout, overrides, collapsed, lists)
+  (placed, overrides)
 }

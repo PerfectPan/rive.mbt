@@ -18,6 +18,7 @@ priv struct Frame {
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
   has_solo : Bool
+  node_slices : NodeSlices
   /// The decoder accepts major version 7 only.
   file_minor : Int32
 }

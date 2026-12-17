@@ -52,26 +52,34 @@ fn SliceSpec::patches(self : SliceSpec) -> Int32 {
 }
 
 ///|
-fn Frame::slice_spec(f : Frame, slicer : Int32, budget : Int32) -> SliceSpec? {
+fn Frame::slice_axes(f : Frame, id : Int32) -> (Array[Int32], Array[Int32])? {
   let xs : Array[Int32] = []
   let ys : Array[Int32] = []
-  let modes : Map[UInt32, SliceTile] = Map([])
-  for child in f.children[slicer] {
+  for child in f.children[id] {
     match f.objects[child].kind {
       495 => xs.push(child)
       494 => ys.push(child)
-      491 => {
-        let mode = f.objects[child]
-        modes[uint_field(mode, 672, 0U)] = slice_tile(uint_field(mode, 673, 0U))
-      }
-      _ => ()
+      _ => continue
+    }
+    guard xs.length() <= MAX_SLICE_AXES && ys.length() <= MAX_SLICE_AXES else {
+      return None
+    }
+  }
+  Some((xs, ys))
+}
+
+///|
+fn Frame::slice_spec(f : Frame, slicer : Int32, budget : Int32) -> SliceSpec? {
+  guard f.slice_axes(slicer) is Some((xs, ys)) else { return None }
+  let modes : Map[UInt32, SliceTile] = Map([])
+  for child in f.children[slicer] {
+    let mode = f.objects[child]
+    if mode.kind == 491 {
+      modes[uint_field(mode, 672, 0U)] = slice_tile(uint_field(mode, 673, 0U))
     }
   }
   let spec : SliceSpec = { xs, ys, modes, budget, }
-  if xs.length() > MAX_SLICE_AXES ||
-    ys.length() > MAX_SLICE_AXES ||
-    spec.patches() > MAX_SLICE_PATCHES ||
-    spec.patches() * 4 > budget {
+  if spec.patches() > MAX_SLICE_PATCHES || spec.patches() * 4 > budget {
     None
   } else {
     Some(spec)

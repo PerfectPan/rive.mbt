@@ -155,28 +155,19 @@ fn Frame::collect_path_contour(
   out : Array[Contour],
 ) -> Unit {
   let kind = f.objects[path_id].kind
-  if kind == 16 {
-    let closed = f.num(path_id, 32, 0.0) != 0.0
-    match f.path_skin(path_id) {
-      Some(skin_id) => {
-        let vs = f.skinned_vertices(path_id, skin_id, worlds)
-        if vs.length() > 1 {
-          out.push(contour(vs, closed, identity()))
-        }
-      }
-      None => {
-        let vs = f.vertices(path_id)
-        if vs.length() > 1 {
-          out.push(contour(vs, closed, world_of(f, path_id, worlds)))
-        }
-      }
-    }
-  } else if is_path_kind(kind) {
-    let vs = f.vertices(path_id)
-    if vs.length() > 1 {
-      out.push(contour(vs, true, world_of(f, path_id, worlds)))
-    }
+  guard is_path_kind(kind) else { return }
+  let closed = kind != 16 || f.num(path_id, 32, 0.0) != 0.0
+  let (vertices, matrix) = if kind == 16 && f.path_skin(path_id) is Some(skin) {
+    (f.skinned_vertices(path_id, skin, worlds), identity())
+  } else {
+    (f.vertices(path_id), world_of(f, path_id, worlds))
   }
+  guard vertices.length() > 1 else { return }
+  let path = contour(vertices, closed, matrix)
+  if f.node_slices.by_target.get(path_id) is Some(node) {
+    f.slice_outline(node, [path], identity(), worlds)
+  }
+  out.push(path)
 }
 
 ///|
@@ -194,7 +185,7 @@ fn Frame::collect_shape_follow_contours(
     let kind = f.objects[child].kind
     if is_path_kind(kind) {
       f.collect_path_contour(child, worlds, out)
-    } else if kind == 2 || kind == 40 || kind == 41 || kind == 147 {
+    } else if kind is (2 | 40 | 41 | 147 | 508) {
       f.collect_shape_follow_contours(child, worlds, collapsed, out)
     }
   }
@@ -373,10 +364,10 @@ fn add_follow_path_deps(
           }
         }
       }
-    } else if kind == 3 || kind == 2 || kind == 40 || kind == 41 || kind == 147 {
+    } else if kind is (2 | 3 | 40 | 41 | 147 | 508) {
       for sub in children[cur] {
         let sk = objects[sub].kind
-        if is_path_kind(sk) || sk == 2 || sk == 40 || sk == 41 || sk == 147 {
+        if is_path_kind(sk) || sk is (2 | 40 | 41 | 147 | 508) {
           queue.push(sub)
         }
       }

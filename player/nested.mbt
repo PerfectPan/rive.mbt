@@ -2172,8 +2172,7 @@ fn display_artboard(
     parent_is_ltr~,
     anim=layout_anim,
   )
-  let overrides = f.solve_constraints(worlds=layout.transforms, collapsed~)
-  f.solve_list_constraints(layout, overrides, collapsed, lists)
+  let (f, overrides) = f.solve_geometry(layout, collapsed, lists~)
   f.collect_bones(
     content_transform, board_alpha, overrides, collapsed, bones_out,
   )

@@ -34,6 +34,7 @@ fn txt_frame(objects : Array[@rive.RivObject]) -> Frame {
     constraints: [],
     bone_ids: [],
     has_solo: false,
+    node_slices: NodeSlices::new(),
     file_minor: 0,
   }
 }

@@ -916,19 +916,13 @@ fn flatten_contour(c : Contour) -> Array[Point] {
       let c1 = pt(seg[0], seg[1])
       let c2 = pt(seg[2], seg[3])
       let p2 = pt(seg[4], seg[5])
-      let steps = 12
+      // Why: slicing can stretch a short curve over the full artboard.
+      // Retain the existing minimum for small curves under a large transform.
+      let steps = cubic_segments(cur, c1, c2, p2, tolerance=0.0625).max(12)
       for s in 1..<=steps {
-        let t = s.to_double() / steps.to_double()
-        let mt = 1.0 - t
-        let x = mt * mt * mt * cur.x +
-          3.0 * mt * mt * t * c1.x +
-          3.0 * mt * t * t * c2.x +
-          t * t * t * p2.x
-        let y = mt * mt * mt * cur.y +
-          3.0 * mt * mt * t * c1.y +
-          3.0 * mt * t * t * c2.y +
-          t * t * t * p2.y
-        pts.push(pt(x, y))
+        pts.push(
+          eval_cubic_point(cur, c1, c2, p2, s.to_double() / steps.to_double()),
+        )
       }
       cur = p2
     }
@@ -948,6 +942,16 @@ fn point_in_contours(
     let pts = flatten_contour(c)
     let n = pts.length()
     if n < 3 {
+      continue
+    }
+    // Why: a zero-size slice can collapse a filled contour to a line.
+    // Points on that line have no fill or mask area to hit.
+    let origin = pts[0]
+    guard pts.search_by(v => v.x != origin.x || v.y != origin.y) is Some(i) else {
+      continue
+    }
+    let axis = origin.to(pts[i])
+    guard pts.any(v => vec_cross(axis, origin.to(v)).abs() > 1.0e-9) else {
       continue
     }
     // Filled and clipped open subpaths close implicitly in Canvas2D and Rive.
@@ -1624,8 +1628,7 @@ fn dispatch_pointer_artboard(
     parent_is_ltr~,
     anim=layout_anim,
   )
-  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
-  frame.solve_list_constraints(layout, overrides, collapsed, lists)
+  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
   // Why: collapsing the artboard cancels every active gesture, including
   // scrolling and text selection. A miss on a group preserves a drag.
   let contents_collapsed = artboard_contents_collapsed(frame)

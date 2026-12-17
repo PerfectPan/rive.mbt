@@ -161,7 +161,7 @@ fn update_joystick_from_handle(
     scroll=scrolls,
     scroll_bars~,
   )
-  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
+  let (_, overrides) = frame.solve_geometry(layout, collapsed)
   let pos_x = frame.num(spec.id, 303, 0.0)
   let pos_y = frame.num(spec.id, 304, 0.0)
   if !pos_x.is_finite() || !pos_y.is_finite() {

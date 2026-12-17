@@ -22,6 +22,7 @@ fn ease_test_frame() -> Frame {
     text_overrides: Map([]),
     template_once: Map([]),
     styled_runs: Map([]),
+    node_slices: NodeSlices::new(),
     file_minor: 0,
     eases: Map([]),
     triggers: TriggerChanges::new(),

@@ -327,8 +327,8 @@ fn board_from(
         47 => validate_trim_mode(obj)
         // Checked with their paints once the child lists are complete.
         1069 | 207 => ()
-        // Checked against their parent below.
-        491 | 493 | 494 | 495 => ()
+        // Validate slice ownership and axis counts after building the tree.
+        491 | 493 | 494 | 495 | 508 => ()
         1
         | 2
         | 4
@@ -563,8 +563,10 @@ fn board_from(
     constraints,
     bone_ids,
     has_solo,
+    node_slices: NodeSlices::new(),
     file_minor,
   }
+  frame.index_node_slices(warnings)
   let raw_w = objects[0].props.get(7)
   let raw_h = objects[0].props.get(8)
   if raw_w is Some(@rive.Float32(v)) && !v.is_finite() {

@@ -333,9 +333,8 @@ fn Frame::collect_outline(
           paths.push(oriented)
         }
       }
-      // Paths may sit inside a Node, Bone or Solo grouped under a Shape; never
-      // cross into a nested Shape, which renders its own geometry.
-      2 | 40 | 41 | 147 =>
+      // Why: groups can contain paths, but nested shapes own their contours.
+      2 | 40 | 41 | 147 | 508 =>
         if id != 0 {
           let next_shape_to_target = match overrides.get(child) {
             Some(w) => world_to_target.concat(w)
@@ -390,6 +389,9 @@ fn Frame::outline(
     clockwise_turn?,
     shape_inv?,
   )
+  if f.node_slices.by_target.get(id) is Some(node) {
+    f.slice_outline(node, paths, world_to_target, overrides)
+  }
   if id == 0 {
     let w = f.num(0, 7, 0)
     let h = f.num(0, 8, 0)

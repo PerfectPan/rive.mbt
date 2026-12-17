@@ -27,7 +27,8 @@ fn is_transform_target(kind : Int32) -> Bool {
     | 147
     | 409
     | 451
-    | 452 => true
+    | 452
+    | 508 => true
     _ => false
   }
 }

@@ -37,7 +37,7 @@ fn is_drawable_kind(kind : Int32) -> Bool {
 ///|
 fn is_clip_source_kind(kind : Int32) -> Bool {
   match kind {
-    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 => true
+    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 | 508 => true
     _ => false
   }
 }

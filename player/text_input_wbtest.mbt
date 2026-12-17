@@ -75,6 +75,7 @@ fn make_text_input_frame(
     constraints: [],
     bone_ids: [],
     has_solo: false,
+    node_slices: NodeSlices::new(),
     file_minor: 0,
   }
 }

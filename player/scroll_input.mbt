@@ -527,8 +527,7 @@ fn dispatch_scroll_artboard(
     parent_is_ltr~,
     anim=layout_anim,
   )
-  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
-  frame.solve_list_constraints(layout, overrides, collapsed, lists)
+  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
 
   // 1. Keep routing to a latched scroll view in this board until it goes idle.
   for s in scrolls {

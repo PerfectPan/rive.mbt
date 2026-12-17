@@ -789,8 +789,7 @@ fn sync_focus_artboard(
     parent_is_ltr~,
     anim=layout_anim,
   )
-  let overrides = frame.solve_constraints(worlds=layout.transforms, collapsed~)
-  frame.solve_list_constraints(layout, overrides, collapsed, lists)
+  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
   for tid, st in text_inputs {
     if tid >= 0 &&
       tid < frame.objects.length() &&

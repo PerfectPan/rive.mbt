@@ -248,7 +248,25 @@ fn push_cubic_edge(
 const WANG_MAX_CUBIC_SEGMENTS : Int32 = 100
 
 ///|
-const WANG_CUBIC_LENGTH_TERM : Double = 1.5
+/// Wang's upper bound on the number of line segments needed at this tolerance.
+fn cubic_segments(
+  p0 : Point,
+  p1 : Point,
+  p2 : Point,
+  p3 : Point,
+  tolerance~ : Double,
+) -> Int32 {
+  let v0x = p0.x - 2.0 * p1.x + p2.x
+  let v0y = p0.y - 2.0 * p1.y + p2.y
+  let v1x = p1.x - 2.0 * p2.x + p3.x
+  let v1y = p1.y - 2.0 * p2.y + p3.y
+  let max_d2_sq = (v0x * v0x + v0y * v0y).max(v1x * v1x + v1y * v1y)
+  (max_d2_sq.sqrt() * (0.75 / tolerance))
+  .sqrt()
+  .ceil()
+  .clamp(min=0.0, max=WANG_MAX_CUBIC_SEGMENTS.to_double())
+  .to_int()
+}
 
 ///|
 fn eval_cubic_point(
@@ -287,16 +305,7 @@ fn push_cubic_edge_wang(
   if poly <= TRIM_EPS {
     return acc
   }
-  let v0x = p0.x - 2.0 * p1.x + p2.x
-  let v0y = p0.y - 2.0 * p1.y + p2.y
-  let v1x = p1.x - 2.0 * p2.x + p3.x
-  let v1y = p1.y - 2.0 * p2.y + p3.y
-  let max_d2_sq = (v0x * v0x + v0y * v0y).max(v1x * v1x + v1y * v1y)
-  let raw_n = (max_d2_sq.sqrt() * WANG_CUBIC_LENGTH_TERM)
-    .sqrt()
-    .ceil()
-    .clamp(min=0.0, max=WANG_MAX_CUBIC_SEGMENTS.to_double())
-    .to_int()
+  let raw_n = cubic_segments(p0, p1, p2, p3, tolerance=0.5)
   let n = if raw_n <= 0 {
     if point_dist(p0, p3) > TRIM_EPS {
       1
