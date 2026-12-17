@@ -1491,6 +1491,7 @@ fn board_target_value(
 /// without an interpolator answers the same for the same inputs, so a binding
 /// to the target only still runs every frame and keeps no record; one with an
 /// interpolator is evaluated when something changed or a tween is in flight.
+/// `defer_triggers` leaves every bind that fires a trigger to a later pass.
 fn apply_board_bindings(
   board : Board,
   frame : Frame,
@@ -1498,6 +1499,7 @@ fn apply_board_bindings(
   context : Array[Int32],
   applied_once : Set[Int32],
   bind_sync : Map[Int32, BindSync],
+  defer_triggers~ : Bool = false,
 ) -> Unit {
   if context.is_empty() || board.bindings.is_empty() {
     return
@@ -1517,6 +1519,9 @@ fn apply_board_bindings(
         continue
       }
       let cell = store.instances[inst_id].cells[prop_idx]
+      if defer_triggers && cell.kind == "trigger" {
+        continue
+      }
       let to_target = (bind.flags & 1) == 0 || (bind.flags & 2) != 0
       let to_source = (bind.flags & 1) == 1 || (bind.flags & 2) != 0
       // Read first: an evaluation below resets it.
@@ -2179,6 +2184,21 @@ fn eval_bindable_val(
 }
 
 ///|
+fn component_comparand(frame : Frame, id : Int32, prop : Int32) -> DataVal {
+  let obj = frame.objects[id]
+  match frame.value(id, prop) {
+    @rive.Float32(v) => Number(v)
+    @rive.Flag(b) => Boolean(b)
+    @rive.Text(s) => Text(s)
+    @rive.Color(c) => Color(c)
+    @rive.Uint(u) if obj.kind == 616 && prop == 872 =>
+      EnumVal(u.reinterpret_as_int(), int_field(obj, 873, -1))
+    @rive.Uint(u) => UintVal(u)
+    _ => Empty
+  }
+}
+
+///|
 fn eval_comparator(
   comp : VmComparatorSpec,
   board : Board,
@@ -2195,7 +2215,7 @@ fn eval_comparator(
     ValueBoolean(v) => (Boolean(v), None)
     ValueString(s) => (Text(s), None)
     ValueColor(c) => (Color(c), None)
-    ValueEnum(u) => (UintVal(u), None)
+    ValueEnum(u) => (EnumVal(u.reinterpret_as_int(), -1), None)
     ValueTrigger(u) => (Trigger(u), None)
     PropertyArtboard(prop_type) => {
       let v = if prop_type == 0 {
@@ -2207,15 +2227,7 @@ fn eval_comparator(
     }
     PropertyComponent(obj_id, prop_key) =>
       if obj_id >= 0 && obj_id < frame.objects.length() {
-        let rv = frame.value(obj_id, prop_key)
-        match rv {
-          @rive.Float32(v) => (Number(v), None)
-          @rive.Flag(b) => (Boolean(b), None)
-          @rive.Text(s) => (Text(s), None)
-          @rive.Color(c) => (Color(c), None)
-          @rive.Uint(u) => (UintVal(u), None)
-          _ => (Empty, None)
-        }
+        (component_comparand(frame, obj_id, prop_key), None)
       } else {
         (Empty, None)
       }
@@ -2349,7 +2361,8 @@ fn eval_vm_condition(
       }
     (EnumVal(a, _), UintVal(b)) =>
       compare_uint_op(cond.op, a.reinterpret_as_uint(), b)
-    (EnumVal(a, _), EnumVal(b, _)) =>
+    // Why: Rive only defines equality and inequality for enum options.
+    (EnumVal(a, _), EnumVal(b, _)) if cond.op <= 1 =>
       compare_uint_op(cond.op, a.reinterpret_as_uint(), b.reinterpret_as_uint())
     (UintVal(a), UintVal(b)) => compare_uint_op(cond.op, a, b)
     (Trigger(a), Trigger(b)) => compare_uint_op(cond.op, a, b)
@@ -2623,18 +2636,20 @@ fn find_component_prop(
 ) -> @rive.RivValue? {
   for id in 0..<frame.objects.length() {
     let obj = frame.objects[id]
-    if text(obj, 4) == name {
-      if frame.pose.get((id, prop_key)) is Some(v) {
-        return Some(v)
-      }
-      if obj.props.get(prop_key) is Some(v) {
-        return Some(v)
-      }
-      // For empty-name components (e.g. FollowPathConstraint), only match if
-      // the object actually owns the requested property or is that component type.
-      if name != "" {
-        return Some(frame.value(id, prop_key))
-      }
+    if text(obj, 4) != name {
+      continue
+    }
+    if name != "" {
+      return Some(frame.value(id, prop_key))
+    }
+    if frame.pose.get((id, prop_key)) is Some(v) {
+      return Some(v)
+    }
+    if obj.props.get(prop_key) is Some(v) {
+      return Some(v)
+    }
+    if custom_prop_initial(obj.kind, prop_key) is Some(v) {
+      return Some(v)
     }
   }
   None

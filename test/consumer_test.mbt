@@ -133,6 +133,36 @@ test "list edits and invalid indices stay local to a player" {
 }
 
 ///|
+test "an animated component, its model and the listening layer agree at 60 Hz" {
+  let movie = @player.load(@hex.decode(keyed_enum))
+  let p = movie.play(machine=0)
+  let peer = movie.play(machine=0)
+  let timelines = movie.info.boards[0].timelines
+  let changes = []
+  let mut last = ""
+  for i in 0..=180 {
+    if i > 0 {
+      p.advance(1.0 / 60.0)
+    }
+    guard p.vm_get("en") is Some(option) else { fail("missing enum") }
+    let index = option.enum_index.reinterpret_as_uint()
+    assert_eq(p.component_value("", 872), Some(@rive.Uint(index)))
+    let frame = p.picture()
+    assert_eq(timelines[frame.clips[1]].name, option.enum_value)
+    if option.enum_value != last {
+      last = option.enum_value
+      changes.push((i, last))
+    }
+  }
+  assert_eq(changes, [(0, "red"), (69, "blue"), (128, "green"), (178, "yellow")])
+  p.advance(0.0)
+  assert_eq(p.component_value("", 872), Some(@rive.Uint(3U)))
+  assert_eq(peer.component_value("", 872), Some(@rive.Uint(0U)))
+  assert_eq(peer.component_value("", 836), Some(@rive.Color(0xFF1D1D1DU)))
+  assert_eq(peer.component_value("", 246), Some(@rive.Text("")))
+}
+
+///|
 test "gamepad updates use the connected device and reject a truncated batch" {
   let p = @player.load(@hex.decode(listener_values)).play(machine=0)
   p.advance(0.016)

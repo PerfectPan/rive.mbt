@@ -267,7 +267,10 @@ fn Frame::value(self : Frame, id : Int32, prop : Int32) -> @rive.RivValue {
     305 | 306 => @rive.Float32(100)
     102 | 110 | 112 => @rive.Uint(255U)
     103 | 111 | 113 => @rive.Uint(1U)
-    _ => @rive.Float32(0)
+    _ =>
+      custom_prop_initial(self.objects[id].kind, prop).unwrap_or(
+        @rive.Float32(0),
+      )
   }
 }
 

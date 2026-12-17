@@ -12,6 +12,7 @@
 | 怎样复现兼容性问题、对照官方结果和更新固定版本？ | [兼容性验证](development/verification.md) |
 | 怎样检查文字的样式、字号、裁切和装饰？ | [文字尺寸与基线](reference/runtime.md#文字尺寸与基线)及[验证用例](development/verification.md#验收范围) |
 | 怎样验证绑定值的计算和过渡时机？ | [绑定转换器](reference/runtime.md#绑定转换器)、[选择和播放](reference/runtime.md#选择和播放)及[验证用例](development/verification.md#验收范围) |
+| 怎样观察组件属性和状态变化？ | [组件属性](reference/runtime.md#组件属性)及[验证用例](development/verification.md#验收范围) |
 | 哪些设计仍在实施？ | [组件属性、嵌套画板与切片交互](plans/0005-component-interaction.md)及[计划模板](plans/) |
 
 ## 仓库中的其他入口

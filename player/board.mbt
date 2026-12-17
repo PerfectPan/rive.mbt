@@ -72,6 +72,8 @@ priv struct Board {
   media : Media
   order : DrawOrderPlan
   bindings : Array[ComponentBindSpec]
+  /// Whether a binding of this artboard writes a property into a view model.
+  binds_to_source : Bool
   scrolls : Array[ScrollSpec]
   scroll_bars : Array[ScrollBarSpec]
   joysticks : Array[JoystickSpec]
@@ -401,6 +403,8 @@ fn board_from(
         | 572
         | 573
         | 574
+        | 592
+        | 616
         | 653
         | 668
         | 1039
@@ -464,6 +468,10 @@ fn board_from(
         objects[i].kind == 574
       ) &&
       objects[parent].kind != 569 {
+      warnings.insert(@rive.type_name(objects[i].kind))
+    } else if objects[i].kind is (592 | 616) &&
+      objects[parent].kind is (128 | 131 | 407) {
+      // Why: event payloads expose only number, boolean and string fields.
       warnings.insert(@rive.type_name(objects[i].kind))
     } else if objects[i].kind == 1039 {
       let pk = objects[parent].kind
@@ -684,6 +692,7 @@ fn board_from(
     lists,
     events,
     bindings,
+    binds_to_source: bindings.exists(b => (b.flags & 3) != 0),
     view_model_id,
     global_vm_ids,
     manifest,

@@ -52,6 +52,21 @@ fn int_field(obj : @rive.RivObject, key : Int32, fallback : Int32) -> Int32 {
 }
 
 ///|
+/// Why: unnamed components share a lookup path. Only the record that
+/// declares this field may supply its default.
+fn custom_prop_initial(kind : Int32, prop : Int32) -> @rive.RivValue? {
+  match (kind, prop) {
+    (127, 243) => Some(@rive.Float32(0))
+    (129, 245) => Some(@rive.Flag(false))
+    (130, 246) => Some(@rive.Text(""))
+    (592, 836) => Some(@rive.Color(0xFF1D1D1DU))
+    // Why: an unset `Id` is `kEmptyId`, which is no option of the enum.
+    (616, 872) => Some(@rive.Uint(0xFFFF_FFFFU))
+    _ => None
+  }
+}
+
+///|
 fn Frame::num(f : Frame, id : Int32, key : Int32, fallback : Double) -> Double {
   let value = match f.pose.get((id, key)) {
     Some(v) => Some(v)

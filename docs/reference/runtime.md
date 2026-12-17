@@ -50,6 +50,12 @@
 
 `events()` 读取最近的事件，`take_events()` 读取后清空。要保留事件，应在下次 `advance` 前取走它们。预览页把链接和音频事件作为文本展示，宿主决定是否执行后续操作。
 
+### 组件属性
+
+用 `component_value(name, property, path="")` 读取当前画板或嵌套画板的属性。JS 使用 `componentProp(name, property, path = "")`。播放器优先返回当前姿态中的值，其次是文件中的值。未写入初值的自定义颜色（836）默认为 `0xFF1D1D1D`，自定义枚举（872）的空选项为 `0xFFFFFFFF`。颜色和枚举在 MoonBit 中分别为 `Color` 和 `Uint`。传空名称时，只匹配实际持有该属性或声明了该值类型的无名组件。
+
+如果时间线把组件属性写回视图模型，同一状态机的其他层可以在本次推进中响应新值。例如 `custom_property_enum.riv` 的第一层切换枚举，第二层在同一帧切换颜色。
+
 ### 滚动
 
 `player.scroll(x, y, dx, dy)` 与 JS 的 `movie.scroll(x, y, dx, dy)` 都使用根画板坐标。`x`、`y` 是指针位置，`dx`、`dy` 是内容位移。要查看下方内容，传入负的 `dy`。宿主应在换算坐标时一并换算增量。返回 `true` 时本次滚动由画板接收。

@@ -61,6 +61,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 ## 验收范围
 
+[组件属性用例](../../test/upstream/component-properties.mjs)在 `component_based_conditions.riv` 上分别修改数字和布尔值，检查图形变换和后续条件。对照 `custom_property_enum.riv` 时先推进 0.016 秒，再按 0.048 秒取帧。另以 60 Hz 核对枚举值和动画名称，防止刚好跳过改变颜色的那一帧。
+
 验证[跨片段计时](../../test/transition-clock.test.mjs)时，同步比较当前片段、图形位置和回调顺序。保留一次推进跨过两个短片段的用例，拆成多个小步可能掩盖时间丢失。还要在上一段已经停住后再触发过渡，确认等待期间没有积累下一段的播放时间。
 
 [循环退出用例](../../test/transition-clock.test.mjs)让混合时长超过一轮动画。分别检查父模型的直接继承、两个局部模型各自改值和中途重绑，避免把时长更新统一延后一帧。

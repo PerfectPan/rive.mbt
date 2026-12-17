@@ -293,6 +293,24 @@ fn Player::apply_nested_vm_writebacks(
 }
 
 ///|
+/// Why: a layer may read a value written by another layer in this step.
+/// Check transitions again without advancing the animation a second time.
+fn Player::write_back_animated(self : Player, ctx : Array[Int32]) -> Bool {
+  guard self.board.binds_to_source else { return false }
+  let before = self.vm_store.seq
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    self.vm_store,
+    ctx,
+    self.applied_once,
+    self.bind_sync,
+    defer_triggers=true,
+  )
+  self.vm_store.seq != before
+}
+
+///|
 fn Player::vm_context(self : Player) -> Array[Int32] {
   let ctx : Array[Int32] = []
   if self.vm_root >= 0 {
@@ -948,7 +966,10 @@ fn Player::evaluate(
           local_pending,
           bubble_out,
         )
-        let can_step = (events_mutated || vm_fired || focus_changed) &&
+        let wrote_back = self.write_back_animated(ctx)
+        let can_step = (
+            events_mutated || vm_fired || wrote_back || focus_changed
+          ) &&
           machine_can_transition(
             self.board,
             self.frame,
