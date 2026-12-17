@@ -1348,7 +1348,16 @@ fn apply_bind_to_target(
     data_val_to_riv_value(converted)
   }
   if written is Some(rv) {
-    frame.pose[(bind.target, bind.property)] = rv
+    let key = (bind.target, bind.property)
+    frame.pose[key] = rv
+    if bind.property is (20 | 21) &&
+      is_path_kind(frame.objects[bind.target].kind) {
+      if cell.changed_seq > 0UL {
+        frame.bound_dimensions.insert(key)
+      } else {
+        frame.bound_dimensions.remove(key)
+      }
+    }
   }
   if scope is Some(sc) {
     sc.read_cells()
@@ -1369,6 +1378,7 @@ fn apply_bind_to_source(
   inst_id : Int32,
   prop_idx : Int32,
   cell : VmCell,
+  cur_rv : @rive.RivValue,
   dirty~ : Bool = true,
 ) -> BindInputs {
   if bind.target < 0 || bind.target >= frame.objects.length() {
@@ -1427,7 +1437,6 @@ fn apply_bind_to_source(
     bind_idx,
     track_inputs=true,
   )
-  let cur_rv = frame.value(bind.target, bind.property)
   let cur_dv = riv_value_to_source_input(
     cur_rv,
     cell.kind,
@@ -1507,8 +1516,12 @@ fn apply_board_bindings(
   }
   for pass in 0..<2 {
     let seq_before = store.seq
+    let mut geometry : ShapeMeasures? = None
     for idx, bind in board.bindings {
-      let once = (bind.flags & 4) != 0
+      let reads_length = bind.targets_shape_length(frame.objects)
+      // Why: length is read-only. Once limits writes to the component,
+      // but the model keeps observing changes in the measured value.
+      let once = (bind.flags & 4) != 0 && !reads_length
       let is_nested_wb = !board.nested_vm_writeback_targets.is_empty() &&
         board.nested_vm_writeback_targets.contains((bind.target, bind.property))
       let trigger_target = bind.targets_component_trigger(frame)
@@ -1564,7 +1577,7 @@ fn apply_board_bindings(
       if defer_triggers && cell.kind == "trigger" {
         continue
       }
-      let to_target = bind.writes_target()
+      let to_target = !reads_length && bind.writes_target()
       let to_source = bind.writes_source()
       // Read first: an evaluation below resets it.
       let (moving, writing) = bind_ease_in_flight(frame, idx)
@@ -1595,7 +1608,7 @@ fn apply_board_bindings(
                 )
               } else {
                 apply_bind_to_source(
-                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
+                  frame, store, context, bind, idx, inst_id, prop_idx, cell, cur_val,
                 )
               },
             )
@@ -1617,6 +1630,7 @@ fn apply_board_bindings(
                     inst_id,
                     prop_idx,
                     cell,
+                    cur_val,
                     dirty=target_dirty || inputs_dirty,
                   ),
                 )
@@ -1642,6 +1656,7 @@ fn apply_board_bindings(
                   inst_id,
                   prop_idx,
                   cell,
+                  cur_val,
                   dirty=target_dirty || inputs_dirty,
                 ),
               )
@@ -1718,7 +1733,22 @@ fn apply_board_bindings(
           }
         }
       } else if to_source {
-        let cur_val = board_target_value(frame, bind)
+        let cur_val = if reads_length {
+          let solved = match geometry {
+            Some(g) => g
+            None => {
+              let g = frame.shape_measures(media=board.media)
+              geometry = Some(g)
+              g
+            }
+          }
+          if is_collapsed(solved.collapsed, bind.target) {
+            continue
+          }
+          @rive.Float32(solved.length(bind.target, record=true))
+        } else {
+          board_target_value(frame, bind)
+        }
         let synced = bind_sync.get(idx)
         let dirty = match synced {
           None => true
@@ -1736,6 +1766,7 @@ fn apply_board_bindings(
             inst_id,
             prop_idx,
             cell,
+            cur_val,
             dirty~,
           )
           if live {
@@ -2693,6 +2724,9 @@ fn find_component_prop(
     let obj = frame.objects[id]
     if text(obj, 4) != name {
       continue
+    }
+    if prop_key == 781 && obj.kind == 3 {
+      return Some(@rive.Float32(frame.shape_measures().length(id)))
     }
     if name != "" {
       return Some(frame.value(id, prop_key))

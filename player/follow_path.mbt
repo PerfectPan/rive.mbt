@@ -153,14 +153,36 @@ fn Frame::collect_path_contour(
   path_id : Int32,
   worlds : Map[Int32, Matrix],
   out : Array[Contour],
+  mode~ : PathRead = Current,
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> Unit {
   let kind = f.objects[path_id].kind
   guard is_path_kind(kind) else { return }
-  let closed = !(kind is (16 | 619)) || f.num(path_id, 32, 0.0) != 0.0
-  let (vertices, matrix) = if kind == 16 && f.path_skin(path_id) is Some(skin) {
-    (f.skinned_vertices(path_id, skin, worlds), identity())
+  let (vertices, closed, matrix) = if kind == 16 &&
+    f.path_skin(path_id) is Some(skin) {
+    (
+      f.skinned_vertices(path_id, skin, worlds),
+      f.num(path_id, 32, 0.0) != 0.0,
+      identity(),
+    )
   } else {
-    (f.vertices(path_id), world_of(f, path_id, worlds))
+    let (vertices, closed) = match mode {
+      Deferred => {
+        guard f.measured_paths.get(path_id) is Some(saved) else { return }
+        saved
+      }
+      Current | Record => {
+        let vs = f.vertices(path_id, path_sizes?)
+        let closed = !(kind is (16 | 619)) || f.num(path_id, 32, 0.0) != 0.0
+        if mode is Record {
+          // Why: only list paths reuse the mutable array between frames.
+          let saved = if kind == 619 { vs.copy() } else { vs }
+          f.measured_paths[path_id] = (saved, closed)
+        }
+        (vs, closed)
+      }
+    }
+    (vertices, closed, world_of(f, path_id, worlds))
   }
   guard vertices.length() > 1 else { return }
   let path = contour(vertices, closed, matrix, list_path=kind == 619)
@@ -177,6 +199,8 @@ fn Frame::collect_shape_follow_contours(
   worlds : Map[Int32, Matrix],
   collapsed : Array[Bool],
   out : Array[Contour],
+  mode~ : PathRead = Current,
+  path_sizes? : Map[Int32, (Double, Double)],
 ) -> Unit {
   for child in f.children[container_id] {
     if is_collapsed(collapsed, child) {
@@ -184,9 +208,16 @@ fn Frame::collect_shape_follow_contours(
     }
     let kind = f.objects[child].kind
     if is_path_kind(kind) {
-      f.collect_path_contour(child, worlds, out)
+      f.collect_path_contour(child, worlds, out, mode~, path_sizes?)
     } else if kind is (2 | 40 | 41 | 147 | 508) {
-      f.collect_shape_follow_contours(child, worlds, collapsed, out)
+      f.collect_shape_follow_contours(
+        child,
+        worlds,
+        collapsed,
+        out,
+        mode~,
+        path_sizes?,
+      )
     }
   }
 }

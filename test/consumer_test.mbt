@@ -487,5 +487,10 @@ test "list item edits update an external consumer's path on the next advance" {
     let outline = shape.paths[0]
     assert_true(outline.closed)
     assert_eq(outline.segments[0], [x, 0.0])
+    guard p.component_value("", 781) is Some(@rive.Float32(length)) else {
+      fail("missing shape length")
+    }
+    let expected = 300.0 - x + (x * x + 10000.0).sqrt()
+    assert_true((length - expected).abs() < 0.001)
   }
 }

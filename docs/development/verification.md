@@ -91,6 +91,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 [数字转换用例](../../test/upstream/to-number.mjs)同时查看颜色属性、模型中的原始颜色和画面中的数字。用 `data_converter_to_number.riv` 从初始帧起每次推进 0.016 秒，检查透明度跨过 128 时数字的符号，以及 `1a1a` 和 `a1a1` 的不同结果。
 
+[长度回写用例](../../test/upstream/shape-length.mjs)用 `text_follow_path_shape_length.riv` 的首个状态机和默认模型，先推进 0.1 秒，再推进十次 0.016 秒。比较三个形状的长度、文字宽度和公式截取的范围。[构造用例](../../test/shape-length.test.mjs)检查几何改写、透明图形、遮罩、布局和动画。测量列表轮廓时还会用[独立调用方](../../test/consumer_test.mbt)核对公开属性。
+
 [公式用例](../../test/upstream/formula.mjs)分别核对 `data_binding_test.riv` 的输出文字、`text_follow_path_shape_length.riv` 的可用宽度和 `data_viz_demo.riv` 各项的数值与占比。改动公式解析时还应检查[字节流和分组用例](../../test/formula.test.mjs)，包括缺失的组成员和重复引用。
 
 [字符串模板用例](../../test/upstream/string-template.mjs)在 `string_template.riv` 上分别改动消息、姓名和分数，从组件读取展开后的值。用[列表行用例](../../test/string-template.test.mjs)区分换序和复用。两者都能让同一路径指向不同的项，只有复用需要重新读取一次性参数。

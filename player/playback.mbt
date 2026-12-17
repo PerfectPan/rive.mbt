@@ -1888,6 +1888,8 @@ pub fn Player::reset_view_model(
   self.bind_sync.clear()
   self.frame.template_once.clear()
   self.frame.list_paths.clear()
+  self.frame.measured_paths.clear()
+  self.frame.bound_dimensions.clear()
   self.frame.eases.clear()
   self.vm_listener_consumed.clear()
   for cur in self.cursors {

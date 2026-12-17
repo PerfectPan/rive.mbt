@@ -1659,6 +1659,8 @@ fn NestedInstance::release_view_models(
   self.bind_sync.clear()
   self.frame.template_once.clear()
   self.frame.list_paths.clear()
+  self.frame.measured_paths.clear()
+  self.frame.bound_dimensions.clear()
   self.frame.eases.clear()
   for anim in self.animations {
     if anim.runtime is Machine(sm) {

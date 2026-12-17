@@ -765,7 +765,19 @@ fn propagate_content_size(
       for sub in f.children[child] {
         let sk = f.objects[sub].kind
         if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
-          sol.path_sizes[sub] = (box_w, box_h)
+          // Why: the first layout sizes both axes, but a later binding
+          // edit of one dimension leaves the other axis under layout.
+          let width = if f.bound_dimensions.contains((sub, 20)) {
+            f.num(sub, 20, box_w)
+          } else {
+            box_w
+          }
+          let height = if f.bound_dimensions.contains((sub, 21)) {
+            f.num(sub, 21, box_h)
+          } else {
+            box_h
+          }
+          sol.path_sizes[sub] = (width, height)
         }
       }
     }

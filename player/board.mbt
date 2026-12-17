@@ -234,6 +234,8 @@ fn board_from(
   let bone_ids : Array[Int32] = []
   let machines : Array[Machine] = []
   let bindings : Array[ComponentBindSpec] = []
+  let length_binds : Array[ComponentBindSpec] = []
+  let clip_sources : Set[Int32] = Set([])
   let nested_paths : Map[Int32, Array[Int32]] = Map([])
   let nested_path_relative : Set[Int32] = Set([])
   let mut pending_nested_path : (Array[Int32], Bool)? = None
@@ -279,7 +281,13 @@ fn board_from(
             converter_id,
             source_path,
           }
-          bindings.push(bind)
+          if bind.targets_shape_length(objects) {
+            if bind.writes_source() {
+              length_binds.push(bind)
+            }
+          } else {
+            bindings.push(bind)
+          }
           if bind.targets_list_path(objects) && bind.writes_target() {
             if converter_id < 0 {
               list_path_count += 1
@@ -458,6 +466,9 @@ fn board_from(
   guard !objects.is_empty() && objects.length() <= 20000 else {
     fail("invalid component count")
   }
+  // Why: a shape can precede the bindings that supply its path. Read
+  // lengths after those writes, before the next pass consumes them.
+  bindings.append(length_binds)
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
   })
@@ -470,6 +481,8 @@ fn board_from(
         objects.get(source) is Some(s) &&
         is_clip_source_kind(s.kind)) {
         warnings.insert("GroupClip")
+      } else {
+        clip_sources.insert(source)
       }
       if int_field(objects[i], 93, 0) > 2 {
         warnings.insert("FillRule")
@@ -579,6 +592,7 @@ fn board_from(
     bone_ids~,
     has_solo~,
     list_path_limit~,
+    clip_sources~,
     file_minor~,
   )
   frame.index_node_slices(warnings)

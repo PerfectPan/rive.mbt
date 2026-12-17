@@ -24,6 +24,10 @@ priv struct Frame {
   /// the same table.
   list_paths : Map[Int32, ListPathState]
   list_path_limit : Int32
+  clip_sources : Set[Int32]
+  bound_dimensions : Set[(Int32, Int32)]
+  /// Local geometry retained while a transparent shape defers a rebuild.
+  measured_paths : Map[Int32, (Array[Vertex], Bool)]
   /// The decoder accepts major version 7 only.
   file_minor : Int32
 }
@@ -37,6 +41,7 @@ fn Frame::new(
   has_solo~ : Bool = false,
   node_slices~ : NodeSlices = NodeSlices::new(),
   list_path_limit~ : Int32 = MAX_VM_LIST_ITEMS,
+  clip_sources~ : Set[Int32] = Set([]),
   file_minor~ : Int32 = 0,
 ) -> Frame {
   {
@@ -54,6 +59,9 @@ fn Frame::new(
     node_slices,
     list_paths: Map([]),
     list_path_limit,
+    clip_sources,
+    bound_dimensions: Set([]),
+    measured_paths: Map([]),
     file_minor,
   }
 }
@@ -70,6 +78,7 @@ fn Frame::instantiate(self : Frame) -> Frame {
     has_solo=self.has_solo,
     node_slices=self.node_slices,
     list_path_limit=self.list_path_limit,
+    clip_sources=self.clip_sources,
     file_minor=self.file_minor,
   )
 }
