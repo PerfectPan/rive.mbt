@@ -183,47 +183,47 @@ fn write_cell_data_val(
     ("number", Number(v)) =>
       if v.is_finite() && cell.number != v {
         cell.number = v
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     ("number", UintVal(u)) => {
       let v = u.to_double()
       if cell.number != v {
         cell.number = v
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     }
     ("string", Text(s)) =>
       if cell.text != s {
         cell.text = s
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     ("boolean", Boolean(b)) =>
       if cell.boolean != b {
         cell.boolean = b
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     ("color", Color(c)) =>
       if cell.color != c {
         cell.color = c
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     ("enum", EnumVal(idx, _)) =>
       if cell.enum_index != idx {
         cell.enum_index = idx
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     ("enum", UintVal(u)) => {
       let idx = u.reinterpret_as_int()
       if cell.enum_index != idx {
         cell.enum_index = idx
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     }
     ("trigger", _) => store.fire_trigger_cell(inst_id, prop_idx)
     ("viewModel", VmRef(rid)) =>
       if cell.ref_inst != rid {
         cell.ref_inst = rid
-        cell.changed_seq = store.next_seq()
+        store.cell_changed(cell)
       }
     ("image", Image(selection)) =>
       store.assign_image(cell, selection, ApplyAsset)
@@ -2712,36 +2712,49 @@ fn check_vm_listeners(
   source_path : String,
   store : VmStore,
   context : Array[Int32],
-  vm_listener_consumed : Map[(Int32, Int32), UInt64],
+  consumed : Ref[UInt64],
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
 ) -> Bool {
-  if context.is_empty() {
+  let seen = consumed.val.max(store.listener_floor)
+  if context.is_empty() || seen >= store.seq {
     return false
   }
-  let mut fired = false
+  consumed.val = store.seq
+  // Why: a write reaches every matching input in declaration order. A
+  // listener that writes another property must start a separate batch.
+  let bound : Map[(Int32, Int32), Array[ListenerDef]] = Map([])
   for listener in machine.listener_defs {
-    let mut matched = false
     for tr in listener.triggers {
       if tr.kind == 11 && !tr.vm_path.is_empty() {
         let tr_flags = if tr.vm_path_relative { 16 } else { 0 }
         if store.resolve_bind_path(context, tr.vm_path, tr_flags)
           is Some((inst_id, prop_idx)) {
-          let cell = store.instances[inst_id].cells[prop_idx]
-          let prev = match vm_listener_consumed.get((inst_id, prop_idx)) {
-            Some(s) => s
-            None => 0UL
-          }
-          if cell.changed_seq > prev {
-            vm_listener_consumed[(inst_id, prop_idx)] = cell.changed_seq
-            matched = true
-            break
-          }
+          bound.get_or_init((inst_id, prop_idx), fn() { [] }).push(listener)
         }
       }
     }
-    if matched {
+  }
+  let pending : Array[(UInt64, Array[ListenerDef])] = []
+  for (inst, prop), listeners in bound {
+    let cell = store.instances[inst].cells[prop]
+    let before = pending.length()
+    if cell.earlier_changes is Some(changes) {
+      for seq in changes {
+        if seq > seen {
+          pending.push((seq, listeners))
+        }
+      }
+    }
+    if cell.changed_seq > seen && pending.length() - before < MAX_EVENT_QUEUE {
+      pending.push((cell.changed_seq, listeners))
+    }
+  }
+  pending.sort_by_key(pair => pair.0)
+  let mut fired = false
+  for (_, listeners) in pending {
+    for listener in listeners {
       for act in listener.actions {
         if execute_listener_action(
             board,

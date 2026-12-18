@@ -240,28 +240,28 @@ fn apply_parent_vm_prop_to_cell(
       if v.is_finite() && cell.number != v {
         cell.number = v
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     (433, @rive.Text(s)) =>
       if cell.text != s {
         cell.text = s
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     (449, @rive.Flag(b)) =>
       if cell.boolean != b {
         cell.boolean = b
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     (426, @rive.Color(c)) =>
       if cell.color != c {
         cell.color = c
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     (432, @rive.Uint(u)) => {
@@ -269,7 +269,7 @@ fn apply_parent_vm_prop_to_cell(
       if cell.enum_index != idx {
         cell.enum_index = idx
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     }
@@ -277,14 +277,14 @@ fn apply_parent_vm_prop_to_cell(
       if cell.trigger_count != u {
         cell.trigger_count = u
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     (566, @rive.Uint(u)) =>
       if cell.symbol_index != u {
         cell.symbol_index = u
         if bump_seq {
-          cell.changed_seq = store.next_seq()
+          store.cell_changed(cell)
         }
       }
     (587, @rive.Uint(u)) =>

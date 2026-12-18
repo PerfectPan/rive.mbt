@@ -61,6 +61,8 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 ## 验收范围
 
+[模型监听器用例](../../test/viewmodel.test.mjs)把两个监听器绑定到同一触发器，交替写入其他属性并检查事件顺序。重绑后连续触发 5,000 次，检查队列满时留下的事件和下一步收到的第一个事件。[点击用例](../../test/upstream/global-bindings.mjs)按 `view_model_change_window_test.cpp` 在 `trigger_based_listeners.riv` 上连续按下、松开三次。每次按下前都把两处文字改为 `waiting`，确认父子画板确实再次响应。
+
 [组件触发器用例](../../test/upstream/component-triggers.mjs)在 `component_trigger_condition.riv` 上交替触发 Press 和 Release。每次切换后再推进一帧，检查先前的触发不会让状态跳回去。在 `custom_property_trigger.riv` 上比较动画回调、组件和模型的计数。先触发再重绑，可区分新触发和旧计数的回放。
 
 [组件属性用例](../../test/upstream/component-properties.mjs)在 `component_based_conditions.riv` 上分别修改数字和布尔值，检查图形变换和后续条件。对照 `custom_property_enum.riv` 时先推进 0.016 秒，再按 0.048 秒取帧。另以 60 Hz 核对枚举值和动画名称，防止刚好跳过改变颜色的那一帧。

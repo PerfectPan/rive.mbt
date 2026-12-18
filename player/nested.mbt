@@ -52,7 +52,7 @@ priv struct NestedMachineState {
   machine : Machine
   cursors : Array[Cursor]
   values : Array[Double]
-  vm_listener_consumed : Map[(Int32, Int32), UInt64]
+  vm_listener_consumed : Ref[UInt64]
   synced_inputs : Map[Int32, Double]
 }
 
@@ -537,7 +537,7 @@ fn make_nested_instance(
                 Cursor::new(layer, focus~, scope=focus_scope_id, eases~)
               }),
               values: m.inputs.map(input => input.initial),
-              vm_listener_consumed: Map([]),
+              vm_listener_consumed: Ref(0UL),
               synced_inputs: Map([]),
             })
           }
@@ -1629,7 +1629,6 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
         for i, inp in sm.machine.inputs {
           sm.values[i] = inp.initial
         }
-        sm.vm_listener_consumed.clear()
         sm.synced_inputs.clear()
       }
       Simple(simple) => simple.clock.reset()
@@ -1662,7 +1661,7 @@ fn NestedInstance::release_view_models(
   self.frame.reset_bindings()
   for anim in self.animations {
     if anim.runtime is Machine(sm) {
-      sm.vm_listener_consumed.clear()
+      sm.vm_listener_consumed.val = 0UL
       for c in sm.cursors {
         c.vm_consumed.clear()
         c.forget_durations()

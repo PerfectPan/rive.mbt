@@ -359,3 +359,60 @@ test("rebinding refreshes deeply nested bindings without restarting the active m
   assert.deepEqual(m.takeEvents().map((e) => e.name), ["Ack"]);
   m.dispose();
 });
+
+function listenerScene() {
+  const listen = (property, event) => [
+    [654, { 224: 0 }], [660, { 965: 11, 963: [0, property] }], [168, { 389: event }],
+  ];
+  const movie = new Movie(encodeRiv([
+    [23], [435, { 557: "Root" }], [502, { 557: "go" }], [502, { 557: "reset" }],
+    [431, { 557: "level" }], [437, { 566: 0 }],
+    [501, { 554: 0 }], [501, { 554: 1 }], [442, { 554: 2 }],
+    [1, { 7: 100, 8: 100, 583: 0 }],
+    [128, { 4: "A", 5: 0 }], [128, { 4: "B", 5: 0 }], [128, { 4: "C", 5: 0 }],
+    [128, { 4: "D", 5: 0 }], [53], [57], [62], [64], [63],
+    ...listen(0, 1), ...listen(1, 2), ...listen(0, 3), ...listen(2, 4),
+  ]));
+  movie.select(0, -1, 0);
+  return movie;
+}
+
+test("model listeners receive every fire in source order, including shared inputs", () => {
+  const m = listenerScene();
+  try {
+    for (const name of ["go", "reset", "go"]) m.vmTrigger(name);
+    m.picture(0);
+    const events = () => m.events().map(e => e.name);
+    assert.deepEqual(events(), ["A", "C", "B", "A", "C"]);
+    assert.equal(m.vmGet("go").trigger_count, 2);
+    m.picture(0.016);
+    assert.deepEqual(events(), []);
+
+    m.vmSetNumber("level", 1);
+    m.vmSetNumber("level", 1);
+    m.vmTrigger("go");
+    m.vmTrigger("go");
+    m.vmSetNumber("level", 2);
+    m.picture(0.016);
+    assert.deepEqual(events(), ["D", "A", "C", "A", "C", "D"]);
+  } finally {
+    m.dispose();
+  }
+});
+
+test("a burst after rebinding cannot displace the first report of the next step", () => {
+  const m = listenerScene();
+  try {
+    m.vmTrigger("reset");
+    m.resetViewModel();
+    for (let i = 0; i < 5000; i++) m.vmTrigger(i % 2 ? "reset" : "go");
+    m.picture(0);
+    const events = () => m.events().map(e => e.name);
+    assert.deepEqual(events(), Array.from({ length: 256 }, (_, i) => ["A", "C", "B"][i % 3]));
+    m.vmTrigger("reset");
+    m.picture(0);
+    assert.deepEqual(events(), ["B"]);
+  } finally {
+    m.dispose();
+  }
+});

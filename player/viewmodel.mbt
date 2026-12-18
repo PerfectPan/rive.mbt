@@ -210,6 +210,9 @@ priv struct VmCell {
   mut ref_inst : Int32
   list_items : Array[VmListItem]
   mut changed_seq : UInt64
+  // Why: the latest sequence suffices for conditions. Listeners also need
+  // earlier writes to the same cell, including a burst just after a rebind.
+  mut earlier_changes : Array[UInt64]?
 }
 
 ///|
@@ -230,6 +233,7 @@ priv struct VmStore {
   free_slots : Array[Int32]
   mut live_count : Int32
   mut seq : UInt64
+  mut listener_floor : UInt64
   mut next_list_item_id : UInt64
   /// The evaluation in progress. Each player has a store of its own, and every
   /// artboard instance of it reaches the store.
@@ -969,6 +973,7 @@ fn VmStore::new(
     free_slots: [],
     live_count: 0,
     seq: 0UL,
+    listener_floor: 0UL,
     next_list_item_id: 1UL,
     ease_clock: {
       step: 0UL,
@@ -1025,9 +1030,24 @@ fn VmStore::alloc_inst(
 }
 
 ///|
-fn VmStore::next_seq(self : VmStore) -> UInt64 {
+fn VmStore::cell_changed(self : VmStore, cell : VmCell) -> Unit {
+  let previous = cell.changed_seq
   self.seq += 1UL
-  self.seq
+  cell.changed_seq = self.seq
+  if previous <= self.listener_floor {
+    cell.earlier_changes = None
+    return
+  }
+  // Why: a busy property cannot displace notifications on another one.
+  // Keep only sequence numbers, in the same order as the host event queue.
+  let changes = cell.earlier_changes.unwrap_or([])
+  if changes.get(0) is Some(first) && first <= self.listener_floor {
+    changes.retain(n => n > self.listener_floor)
+  }
+  if changes.length() < MAX_EVENT_QUEUE {
+    changes.push(previous)
+  }
+  cell.earlier_changes = Some(changes)
 }
 
 ///|
@@ -1098,6 +1118,7 @@ fn VmStore::make_blank_cells(
       ref_inst: -1,
       list_items: [],
       changed_seq: 0UL,
+      earlier_changes: None,
     }
   })
 }
@@ -1836,7 +1857,7 @@ fn VmStore::set_number(
   }
   if cell.number != value {
     cell.number = value
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 
@@ -1856,7 +1877,7 @@ fn VmStore::set_string(
   }
   if cell.text != value {
     cell.text = value
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 
@@ -1876,7 +1897,7 @@ fn VmStore::set_boolean(
   }
   if cell.boolean != value {
     cell.boolean = value
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 
@@ -1896,7 +1917,7 @@ fn VmStore::set_color(
   }
   if cell.color != argb {
     cell.color = argb
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 
@@ -1923,7 +1944,7 @@ fn VmStore::set_enum_index(
   }
   if cell.enum_index != index {
     cell.enum_index = index
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 
@@ -1948,7 +1969,7 @@ fn VmStore::set_artboard(
   let next = index.to_double()
   if cell.number != next {
     cell.number = next
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 
@@ -1986,7 +2007,7 @@ fn VmStore::assign_image(
     ApplyAsset if cell.image is None && slot is None => ()
     SetSlot | ApplyAsset => {
       cell.image = slot
-      cell.changed_seq = self.next_seq()
+      self.cell_changed(cell)
     }
   }
 }
@@ -2032,7 +2053,7 @@ fn VmStore::set_enum_name(
     if v == name {
       if cell.enum_index != i {
         cell.enum_index = i
-        cell.changed_seq = self.next_seq()
+        self.cell_changed(cell)
       }
       return
     }
@@ -2050,7 +2071,7 @@ fn VmStore::fire_trigger_cell(
     inst.cells.get(prop_idx) is Some(cell) &&
     cell.kind == "trigger" {
     cell.trigger_count += 1U
-    cell.changed_seq = self.next_seq()
+    self.cell_changed(cell)
   }
 }
 

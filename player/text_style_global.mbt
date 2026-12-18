@@ -148,7 +148,7 @@ fn StyleInstance::new(
         machine: m,
         cursors: m.layers.map(layer => Cursor::new(layer, eases~)),
         values: m.inputs.map(input => input.initial),
-        vm_listener_consumed: Map([]),
+        vm_listener_consumed: Ref(0UL),
         synced_inputs: Map([]),
       })
     }

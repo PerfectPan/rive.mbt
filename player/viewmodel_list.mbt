@@ -93,7 +93,7 @@ fn VmStore::assign_item_list_index(
       if cell.symbol_index != index {
         cell.symbol_index = index
         if bump_seq {
-          cell.changed_seq = self.next_seq()
+          self.cell_changed(cell)
         }
       }
       return
@@ -349,7 +349,7 @@ fn VmStore::list_insert(
     inst_id: new_inst,
   })
   self.sync_list_indices(inst_id, prop_idx, index, true)
-  cell.changed_seq = self.next_seq()
+  self.cell_changed(cell)
   true
 }
 
@@ -368,7 +368,7 @@ fn VmStore::list_remove(
   let removed = cell.list_items.remove(index)
   self.sync_list_indices(inst_id, prop_idx, index, true)
   self.sync_removed_instance_last_index(inst_id, prop_idx, removed.inst_id)
-  cell.changed_seq = self.next_seq()
+  self.cell_changed(cell)
   self.reclaim_unreachable(roots)
   true
 }
@@ -395,6 +395,6 @@ fn VmStore::list_swap(
   }
   // Why: upstream ViewModelInstanceList::swap always signals propertyValueChanged
   // for any in-bounds pair, including swap(i, i).
-  cell.changed_seq = self.next_seq()
+  self.cell_changed(cell)
   true
 }

@@ -283,3 +283,29 @@ export function verifyNestedWriteback(load) {
     peer.dispose();
   }
 }
+
+// Why: the second press writes the same labels as the first. Clear them
+// between presses to tell a new notification from a stale display value.
+export function verifyPressTriggers(load) {
+  const m = new Movie(load("trigger_based_listeners.riv"));
+  try {
+    m.select(0, -1, 0);
+    for (const count of [1, 2, 3]) {
+      m.vmSetString("vm1/str1", "waiting");
+      m.vmSetString("vm1/str2", "waiting");
+      m.pointerDown(25, 25);
+      assert.deepEqual(labels(m.picture(0.016)), ["waiting", "waiting"]);
+      m.pointerUp(25, 25);
+      assert.deepEqual(labels(m.picture(0.016)), ["changed-text-1", "changed-text-2"]);
+      for (const path of ["vm1/tri1", "vm1/tri2"]) {
+        assert.equal(m.vmGet(path).trigger_count, count);
+      }
+    }
+    m.resetViewModel();
+    assert.deepEqual(labels(m.picture(0)), ["Initial value", "Initial value"]);
+    m.vmTrigger("vm1/tri1");
+    assert.deepEqual(labels(m.picture(0.016)), ["changed-text-1", "Initial value"]);
+  } finally {
+    m.dispose();
+  }
+}

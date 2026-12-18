@@ -59,7 +59,7 @@ pub struct Player {
   priv mut vm_globals : Array[Int32]
   priv applied_once : Set[Int32]
   priv bind_sync : Map[Int32, BindSync]
-  priv vm_listener_consumed : Map[(Int32, Int32), UInt64]
+  priv vm_listener_consumed : Ref[UInt64]
   priv layout_anim : LayoutAnimState
   priv mut in_tick : Bool
 }
@@ -184,7 +184,7 @@ pub fn Movie::play(
     vm_globals,
     applied_once: Set([]),
     bind_sync: Map([]),
-    vm_listener_consumed: Map([]),
+    vm_listener_consumed: Ref(0UL),
     layout_anim: LayoutAnimState::new(),
     in_tick: false,
   }
@@ -664,6 +664,7 @@ fn Player::evaluate(
   tick : Double?,
   new_frame~ : Bool = false,
 ) -> Unit {
+  let listener_start = self.vm_store.seq
   self.vm_store.ease_clock.begin(tick, new_frame~)
   if new_frame &&
     tick is Some(dt) &&
@@ -1234,6 +1235,11 @@ fn Player::evaluate(
   )
   self.frame.update_text_paths(self.board.media)
   self.sync_focus_state()
+  // Why: writes after a child already checked its listeners must survive
+  // until the next evaluation. A seek does not deliver any notifications.
+  if emit_queue is Some(_) {
+    self.vm_store.listener_floor = listener_start
+  }
   // An evaluation that does not go through this function only reads.
   self.vm_store.ease_clock.reading = true
 }
@@ -1904,7 +1910,7 @@ pub fn Player::reset_view_model(
   self.applied_once.clear()
   self.bind_sync.clear()
   self.frame.reset_bindings()
-  self.vm_listener_consumed.clear()
+  self.vm_listener_consumed.val = 0UL
   for cur in self.cursors {
     cur.vm_consumed.clear()
     cur.forget_durations()
