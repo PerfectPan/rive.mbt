@@ -8,6 +8,7 @@ import {
 } from "./text-adornment.mjs";
 import {
   indexClusters,
+  indexLines,
   isWhiteSpace,
   isShift,
   modifierParts,
@@ -15,7 +16,9 @@ import {
   pivotTransform,
   prepareTextModifiers,
   sameState,
+  variedWidth,
 } from "./text-modifier.mjs";
+import { baseSettings, fontWeight } from "./text-variation.mjs";
 
 const FALLBACK_STACK = 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
 
@@ -24,6 +27,40 @@ const movieFontState = new WeakMap();
 // Why: the renderer receives the family map alone. Its lifetime matches
 // the loaded fonts whose line metrics we need when drawing decorations.
 const fontMetricsByMap = new WeakMap();
+// The FontFace prepareFonts loaded for each asset of the same family map, as
+// another map from asset index. Fonts a host callback registered have none.
+const fontFacesByMap = new WeakMap();
+// The variation settings a face carries, as some draw of its movie last set it.
+const faceSettings = new WeakMap();
+
+// Varied runs one draw of a text may measure, over every size its fit probes.
+// Why: the host makes a font instance for every distinct set of axis values,
+// which a falloff asks for at every character. Past this the characters keep
+// the layout of their original style.
+const MAX_VARIATION_RUNS = 1 << 12;
+
+function setFaceSettings(face, settings) {
+  face.variationSettings = settings;
+  faceSettings.set(face, settings);
+}
+
+// Why: a host may show the axes of a face as a string it will not let change,
+// and assigning one throws. Such a face is no face to vary a text with.
+function acceptsSettings(face) {
+  for (let at = face; at; at = Object.getPrototypeOf(at)) {
+    const descriptor = Object.getOwnPropertyDescriptor(at, "variationSettings");
+    if (descriptor) return typeof descriptor.set === "function" || descriptor.writable === true;
+  }
+  return false;
+}
+
+// Why: a face belongs to this movie alone, yet a caller that selects its family
+// with no style must find the font as it was loaded.
+function releaseFaces(faces) {
+  for (const face of faces?.values() ?? []) {
+    if (faceSettings.get(face) !== "normal") setFaceSettings(face, "normal");
+  }
+}
 
 function detectFontFormat(bytes) {
   if (!bytes || bytes.length < 4) return null;
@@ -59,6 +96,8 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
   }
 
   const decorationMetrics = new Map();
+  // global asset index -> the FontFace the browser loaded for it
+  const faces = new Map();
   const state = {
     families: new Map(), // global asset index -> CSS font-family name
     faces: new Set(),    // FontFace objects added to document.fonts
@@ -84,6 +123,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
       }
       state.faces.clear();
       state.families.clear();
+      faces.clear();
       decorationMetrics.clear();
       if (movieFontState.get(movie) === state) {
         movieFontState.delete(movie);
@@ -91,6 +131,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
     },
   };
   fontMetricsByMap.set(state.families, decorationMetrics);
+  fontFacesByMap.set(state.families, faces);
   if (onReady) state.listeners.add(onReady);
   movieFontState.set(movie, state);
 
@@ -161,6 +202,10 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
             if (state.disposed) return;
             globalThis.document.fonts.add(loaded);
             state.faces.add(loaded);
+            if (acceptsSettings(loaded)) {
+              faces.set(idx, loaded);
+              faceSettings.set(loaded, loaded.variationSettings);
+            }
             registerLoaded();
           },
           () => {
@@ -210,7 +255,7 @@ const MAX_FIT_SIZE = 1 << 24;
 
 function buildFontString(style, size, fontMap) {
   const safeSize = Math.max(0.5, size);
-  const weight = Math.max(100, Math.min(1000, Math.round(style.font_weight || 400)));
+  const weight = fontWeight(style);
   const slant = style.font_slant || 0;
   const slope = slant !== 0 ? `oblique ${(-slant).toFixed(1)}deg ` : "";
   const family = fontMap && style.font_asset_id >= 0 ? fontMap.get(style.font_asset_id) : null;
@@ -218,21 +263,12 @@ function buildFontString(style, size, fontMap) {
   return `${slope}${weight} ${safeSize}px ${familyList}`;
 }
 
-// Why: skip quotes and escapes that would break the CSS string for a font axis.
-const VALID_AXIS_TAG = /^[\x20\x21\x23-\x5b\x5d-\x7e]{4}$/;
-
-function buildVariationSettings(style) {
-  const axes = [];
-  for (const { tag, value } of style.axes || []) {
-    if (tag === "wght" || tag === "slnt" || tag === "ital") continue;
-    if (typeof tag !== "string" || !VALID_AXIS_TAG.test(tag)) continue;
-    if (!Number.isFinite(value)) continue;
-    axes.push(`"${tag}" ${value}`);
+function applyStyleFont(ctx, fontStr, variation, face) {
+  // Why: a canvas without the settings property takes the axes from this
+  // movie's own face, which the canvas resolves as the font is set.
+  if (face && !("fontVariationSettings" in ctx) && faceSettings.get(face) !== variation) {
+    setFaceSettings(face, variation);
   }
-  return axes.length ? axes.join(", ") : "normal";
-}
-
-function applyStyleFont(ctx, fontStr, variation) {
   ctx.font = fontStr;
   // Why: automatic optical sizing can override the authored optical size during fitting.
   if ("fontOpticalSizing" in ctx) ctx.fontOpticalSizing = "none";
@@ -261,20 +297,22 @@ function isCjkOrBreakable(cp) {
   );
 }
 
+// Why: one entry per Unicode scalar, not per grapheme cluster, whatever the
+// name says. Characters are numbered the same way, so a combining mark counts.
 function splitGraphemes(text) {
   if (!text) return [];
   return Array.from(text);
 }
 
 // Why: a cache shared between draws could outlive a font registration or its context.
-function emMetrics(ctx, style, fontMap, variation, emCache) {
+function emMetrics(ctx, style, fontMap, variation, emCache, face) {
   const fontStr = buildFontString(style, METRIC_SIZE, fontMap);
   const key = `${fontStr}|${variation}`;
   const cached = emCache.get(key);
   if (cached) return cached;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
-  applyStyleFont(ctx, fontStr, variation);
+  applyStyleFont(ctx, fontStr, variation, face);
   const box = ctx.measureText("Hg中");
   const ascent = positiveOr(box.fontBoundingBoxAscent, positiveOr(box.actualBoundingBoxAscent, METRIC_SIZE * 0.8));
   const descent = positiveOr(box.fontBoundingBoxDescent, positiveOr(box.actualBoundingBoxDescent, METRIC_SIZE * 0.2));
@@ -290,10 +328,11 @@ function emMetrics(ctx, style, fontMap, variation, emCache) {
   return metrics;
 }
 
-function measureStyleMetrics(ctx, style, scale, fontMap, emCache) {
+function measureStyleMetrics(ctx, style, scale, fontMap, emCache, faces) {
   const fontSize = Math.min(MAX_FIT_SIZE, Math.max(0.5, (style.font_size || 12) * scale));
-  const variation = buildVariationSettings(style);
-  const em = emMetrics(ctx, style, fontMap, variation, emCache);
+  const variation = baseSettings(style);
+  const face = faces?.get(style.font_asset_id) ?? null;
+  const em = emMetrics(ctx, style, fontMap, variation, emCache, face);
   const fontStr = buildFontString(style, fontSize, fontMap);
   // Why: some hosts stop scaling glyph metrics for very large sizes.
   const measureSize = Math.min(fontSize, METRIC_SIZE);
@@ -318,6 +357,7 @@ function measureStyleMetrics(ctx, style, scale, fontMap, emCache) {
     ratio: fontSize / measureSize,
     fontSize,
     letterSpacing: (style.letter_spacing || 0) * scale,
+    face,
     em,
     naturalAscent,
     ascent,
@@ -327,40 +367,51 @@ function measureStyleMetrics(ctx, style, scale, fontMap, emCache) {
 
 function measureTextAdvance(ctx, text, sm) {
   if (!text) return 0;
-  applyStyleFont(ctx, sm.measureFontStr, sm.variation);
+  applyStyleFont(ctx, sm.measureFontStr, sm.variation, sm.face);
   const base = ctx.measureText(text).width * sm.ratio;
   if (!sm.letterSpacing) return base;
   const count = splitGraphemes(text).length;
   return base + sm.letterSpacing * count;
 }
 
+// Width of a run of a style at the measure size, without letter spacing, as
+// its characters are styled or with `variation` in place of the style's own
+// settings. A varied run past the end of `budget` measures NaN.
+function measureRun(ctx, stylesMetrics, style, text, variation, budget) {
+  const sm = stylesMetrics[style] ?? stylesMetrics[0];
+  if (!sm) return 0;
+  if (variation !== null && budget && budget.left-- < 0) return NaN;
+  applyStyleFont(ctx, sm.measureFontStr, variation ?? sm.variation, sm.face);
+  return ctx.measureText(text).width * sm.ratio;
+}
+
+// A width measured without letter spacing, as a varied run is, takes the
+// spacing of the style from there.
+function withSpacing(width, text, sm) {
+  return sm.letterSpacing ? width + sm.letterSpacing * splitGraphemes(text).length : width;
+}
+
 /**
  * Tokenize a line's styled segments into breakable atoms (spaces, CJK chars,
  * non-CJK word units) while preserving style index and character ranges.
+ * `origin` numbers the first character of the line, as indexLines numbers it.
  */
-function tokenizeLine(segments) {
+function tokenizeLine(segments, origin = 0) {
   const tokens = [];
+  // Unicode scalars before the current segment, as indexLines counts them.
+  let before = 0;
   for (const seg of segments) {
     const chars = splitGraphemes(seg.text);
     let i = 0;
     while (i < chars.length) {
+      const start = i;
       const ch = chars[i];
       const cp = ch.codePointAt(0);
       if (isWhitespaceChar(ch)) {
         let j = i + 1;
         while (j < chars.length && isWhitespaceChar(chars[j])) j++;
-        tokens.push({
-          text: chars.slice(i, j).join(""),
-          style: seg.style,
-          isSpace: true,
-        });
         i = j;
       } else if (isCjkOrBreakable(cp)) {
-        tokens.push({
-          text: ch,
-          style: seg.style,
-          isSpace: false,
-        });
         i++;
       } else {
         let j = i + 1;
@@ -370,14 +421,16 @@ function tokenizeLine(segments) {
           if (isWhitespaceChar(next) || isCjkOrBreakable(ncp)) break;
           j++;
         }
-        tokens.push({
-          text: chars.slice(i, j).join(""),
-          style: seg.style,
-          isSpace: false,
-        });
         i = j;
       }
+      tokens.push({
+        text: chars.slice(start, i).join(""),
+        style: seg.style,
+        isSpace: isWhitespaceChar(ch),
+        index: origin + before + start,
+      });
     }
+    before += chars.length;
   }
   return tokens;
 }
@@ -428,12 +481,20 @@ function finalizeVisualLine(chunks, stylesMetrics, isFirstInParagraph) {
   };
 }
 
-function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
+// `widthOf(text, style, index)`, when the text has variation modifiers, returns
+// the width of a run of a token without letter spacing as its characters are
+// styled, or null where they are styled as authored.
+function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak, widthOf) {
   if (tokens.length === 0) {
     return [finalizeVisualLine([], stylesMetrics, false)];
   }
-  const measureToken = (tok) =>
-    measureTextAdvance(ctx, tok.text, stylesMetrics[tok.style] ?? stylesMetrics[0]);
+  const measureToken = (tok) => {
+    const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
+    const varied = widthOf ? widthOf(tok.text, tok.style, tok.index) : null;
+    return varied === null
+      ? measureTextAdvance(ctx, tok.text, sm)
+      : withSpacing(varied, tok.text, sm);
+  };
 
   if (!(maxWidth > 0 && Number.isFinite(maxWidth))) {
     const chunks = [];
@@ -460,10 +521,15 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
   };
 
   const splitTokenByChars = (tok) => {
-    const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
     const chars = splitGraphemes(tok.text);
+    let at = 0;
     for (const ch of chars) {
-      const cw = measureTextAdvance(ctx, ch, sm);
+      const varied = widthOf ? widthOf(ch, tok.style, tok.index + at) : null;
+      const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
+      const cw = varied === null
+        ? measureTextAdvance(ctx, ch, sm)
+        : withSpacing(varied, ch, sm);
+      at++;
       if (chunks.length > 0 && lineWidth + cw > maxWidth) {
         flushLine();
       }
@@ -523,11 +589,24 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak) {
 /**
  * Lay out a TextDraw at the given font scale, computing line positions, box
  * dimensions, ellipsis, and alignment offsets.
+ *
+ * `vary`, for a text with variation modifiers, holds the plan their coverage
+ * comes from and the budget of varied runs: the text is then measured and
+ * wrapped with the axes the plan gives its characters. The result is null once
+ * the budget is spent.
  */
-function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
+function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) {
   const stylesMetrics = textDraw.styles.map((s) =>
-    measureStyleMetrics(ctx, s, scale, fontMap, emCache),
+    measureStyleMetrics(ctx, s, scale, fontMap, emCache, fontFacesByMap.get(fontMap)),
   );
+  // Why: a range selects characters by their number in the layout of the
+  // original style, so the varied lines number them the same way.
+  const origins = vary?.plan.model.origins;
+  const widthOf = vary
+    ? (text, style, index) =>
+        variedWidth(text, index, style, vary.plan, (variation, run) =>
+          measureRun(ctx, stylesMetrics, style, run, variation, vary.budget))
+    : null;
   const autoWidth = textDraw.sizing === 0;
   const fixedSize = textDraw.sizing === 2;
   const noWrap = textDraw.wrap === 1;
@@ -548,13 +627,14 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
     const para = textDraw.paragraphs[pIdx];
     let paraLines = [];
     for (const line of para.lines) {
-      const tokens = tokenizeLine(line.segments);
+      const tokens = tokenizeLine(line.segments, origins?.[explicit]);
       const broken = breakLineTokens(
         ctx,
         tokens,
         stylesMetrics,
         wrapWidth,
         textDraw.word_break,
+        widthOf,
       );
       for (const vl of broken) {
         vl.explicit = explicit;
@@ -650,6 +730,7 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache) {
     line.justifyGap = justifyGap;
   }
 
+  if (vary && vary.budget.left < 0) return null;
   return {
     stylesMetrics,
     lines: allLines,
@@ -676,7 +757,7 @@ function lineInkExtents(ctx, line, stylesMetrics) {
   for (const chunk of line.chunks) {
     if (chunk.isSpace) continue;
     const sm = stylesMetrics[chunk.style];
-    applyStyleFont(ctx, sm.measureFontStr, sm.variation);
+    applyStyleFont(ctx, sm.measureFontStr, sm.variation, sm.face);
     const m = ctx.measureText(chunk.text);
     top = Math.min(top, -positiveOr(m.actualBoundingBoxAscent, 0) * sm.ratio);
     bottom = Math.max(bottom, positiveOr(m.actualBoundingBoxDescent, 0) * sm.ratio);
@@ -732,7 +813,37 @@ function verticalTrim(ctx, textDraw, lines, stylesMetrics) {
   return [topTrim, bottomTrim];
 }
 
-function solveFitFontScale(ctx, textDraw, fontMap, emCache) {
+/**
+ * The layout of a text at a font scale, and the plan its modifiers resolve to.
+ * A text with variation modifiers is laid out again with the axes its
+ * characters take. Their coverage comes from the layout of the original style
+ * at the same size, as upstream computes its range maps before it styles the
+ * runs with the axes. Without `vary`, or once the budget of varied runs is
+ * spent, `layout` is the layout of the original style and `plan` still serves
+ * the other modifiers.
+ */
+function variedText(ctx, textDraw, scale, fontMap, emCache, vary) {
+  const layout = layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache);
+  if (!vary) return { layout, plan: null };
+  const plan = prepareTextModifiers(textDraw, layout.lines, vary.hosts);
+  if (!plan?.varies) return { layout, plan };
+  const varied = layoutTextAtScale(
+    ctx,
+    textDraw,
+    scale,
+    fontMap,
+    emCache,
+    { plan, budget: vary.budget },
+  );
+  if (!varied) {
+    plan.varies = false;
+    return { layout, plan };
+  }
+  indexLines(varied.lines, textDraw.modifiers.line_breaks);
+  return { layout: varied, plan };
+}
+
+function solveFitFontScale(ctx, textDraw, fontMap, emCache, vary) {
   if (textDraw.sizing === 0) return 1;
   const boxWidth = textDraw.width;
   const boxHeight = textDraw.sizing === 2 ? textDraw.height : Infinity;
@@ -752,7 +863,7 @@ function solveFitFontScale(ctx, textDraw, fontMap, emCache) {
 
   const trimmed = textDraw.sizing !== 2;
   const fits = (topSize) => {
-    const layout = layoutTextAtScale(ctx, textDraw, topSize / maxSize, fontMap, emCache);
+    const { layout } = variedText(ctx, textDraw, topSize / maxSize, fontMap, emCache, vary);
     const height = layout.totalHeight -
       (trimmed ? layout.topTrim + layout.bottomTrim : 0);
     return layout.maxWidth <= boxWidth && height <= boxHeight;
@@ -775,7 +886,9 @@ function solveFitFontScale(ctx, textDraw, fontMap, emCache) {
   return best / maxSize;
 }
 
-function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
+// `widthOf(text, style, index)`, for a text with variation modifiers, is the
+// one of breakLineTokens: the cut then measures each character with its axes.
+function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth, widthOf) {
   if (!(maxWidth > 0)) return line;
   const lastChunk = line.chunks[line.chunks.length - 1];
   const styleIdx = lastChunk ? lastChunk.style : 0;
@@ -794,11 +907,15 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
       continue;
     }
     const csm = stylesMetrics[chunk.style] ?? stylesMetrics[0];
-    const chars = splitGraphemes(chunk.text);
     let kept = "";
     let keptW = 0;
-    for (const ch of chars) {
-      const cw = measureTextAdvance(ctx, ch, csm);
+    const units = widthOf && chunk.clusters ? chunk.clusters : splitGraphemes(chunk.text);
+    for (const unit of units) {
+      const ch = typeof unit === "string" ? unit : unit.text;
+      const varied = typeof unit === "string" ? null : widthOf(ch, chunk.style, unit.index);
+      const cw = varied === null
+        ? measureTextAdvance(ctx, ch, csm)
+        : withSpacing(varied, ch, csm);
       if (x + keptW + cw + ellWidth > maxWidth) break;
       kept += ch;
       keptW += cw;
@@ -816,6 +933,9 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth) {
     text: "...",
     width: ellWidth,
     isSpace: false,
+    // Why: upstream styles the ellipsis as a run of the style alone, so no
+    // variation modifier moves its axes.
+    ellipsis: true,
     clusters: indexClusters("...", (nextIndex?.index ?? 0) + (nextIndex?.count ?? 0)),
   });
   return { ...line, chunks: out, width: x + ellWidth, justifyGap: 0 };
@@ -840,10 +960,13 @@ function drawTextString(ctx, text, x, y, letterSpacing, isStroke) {
 // that share a state are still shaped as one string; each other one takes the
 // transform about the center of its own advance, as the upstream runtime does.
 // `once` replaces every visible character's opacity, for a paint that draws
-// the whole chunk alike.
-function drawModifiedString(ctx, chunk, parts, baseline, letterSpacing, isStroke, once) {
+// the whole chunk alike. A run with its own axes is drawn with them.
+function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once) {
+  const letterSpacing = sm.letterSpacing;
   const alpha = ctx.globalAlpha;
   let start = 0;
+  // Whether the font is that of a varied run rather than the chunk's own.
+  let varied = false;
   while (start < parts.length) {
     const state = parts[start].state;
     let end = start + 1;
@@ -856,6 +979,16 @@ function drawModifiedString(ctx, chunk, parts, baseline, letterSpacing, isStroke
     const own = state === null ? 1 : state.opacity;
     const opacity = once ?? own;
     if (own > 0) {
+      // Why: the axes are set before the run saves its transform, so that a
+      // restore brings back a font that agrees with the face again.
+      const axes = state?.variation;
+      if (axes !== undefined) {
+        applyStyleFont(ctx, sm.fontStr, axes, sm.face);
+        varied = true;
+      } else if (varied) {
+        applyStyleFont(ctx, sm.fontStr, sm.variation, sm.face);
+        varied = false;
+      }
       if (state === null && opacity === 1) {
         drawTextString(ctx, text, first.x, baseline, letterSpacing, isStroke);
       } else if (state === null || (end - start > 1 && isShift(state))) {
@@ -878,12 +1011,13 @@ function drawModifiedString(ctx, chunk, parts, baseline, letterSpacing, isStroke
     }
     start = end;
   }
+  if (varied) applyStyleFont(ctx, sm.fontStr, sm.variation, sm.face);
   ctx.globalAlpha = alpha;
 }
 
 function drawGlyph(target, chunk, sm, x, baseline, parts, stroke, once) {
   if (parts) {
-    drawModifiedString(target, chunk, parts, baseline, sm.letterSpacing, stroke, once);
+    drawModifiedString(target, chunk, parts, baseline, sm, stroke, once);
   } else if (once !== undefined && once !== 1) {
     target.save();
     target.globalAlpha *= once;
@@ -933,6 +1067,15 @@ export function drawText(ctx, shape, helpers, fontMap) {
   ctx.textAlign = "left";
 
   const emCache = new Map();
+  const faces = fontFacesByMap.get(fontMap);
+  // Why: a canvas without the settings property varies a text only through the
+  // face prepareFonts loaded for the font of its style.
+  const onCanvas = "fontVariationSettings" in ctx;
+  const hosts = td.styles.map((style) =>
+    onCanvas || typeof faces?.get(style?.font_asset_id)?.variationSettings === "string");
+  const variedGroups = td.modifiers?.groups?.some(
+    (group) => Array.isArray(group?.variations) && group.variations.length);
+  const vary = variedGroups ? { hosts, budget: { left: MAX_VARIATION_RUNS } } : null;
   // Why: a slot that hugs the text was measured from the core's own fit.
   // Fitting into it again with the host's metrics can only find a smaller
   // size, which leaves the dead space the fit was meant to remove.
@@ -940,12 +1083,14 @@ export function drawText(ctx, shape, helpers, fontMap) {
     td.overflow === 5
       ? typeof td.fit_font_scale === "number"
         ? td.fit_font_scale
-        : solveFitFontScale(ctx, td, fontMap, emCache)
+        : solveFitFontScale(ctx, td, fontMap, emCache, vary)
       : 1;
-  const layout = layoutTextAtScale(ctx, td, fitFontScale, fontMap, emCache);
+  const varied = variedText(ctx, td, fitFontScale, fontMap, emCache, vary);
+  const layout = varied.layout;
   const { stylesMetrics, lines, minY, maxWidth, totalHeight, boxWidth, boxHeight, topTrim } =
     layout;
   if (lines.length === 0) {
+    releaseFaces(faces);
     ctx.restore();
     return;
   }
@@ -1011,15 +1156,25 @@ export function drawText(ctx, shape, helpers, fontMap) {
 
   // Why: index the original text first so a shortened chunk and its
   // ellipsis retain the correct positions in each modifier range.
-  const modifiers = td.modifiers ? prepareTextModifiers(td, layout.lines) : null;
-  const measure = modifiers
-    ? (style, text) => {
-      const sm = stylesMetrics[style] ?? stylesMetrics[0];
-      if (!sm) return 0;
-      applyStyleFont(ctx, sm.measureFontStr, sm.variation);
-      return ctx.measureText(text).width * sm.ratio;
-    }
-    : null;
+  const modifiers = vary
+    ? varied.plan
+    : td.modifiers
+      ? prepareTextModifiers(td, layout.lines)
+      : null;
+  // Why: the places of a run are measured as the layout measured it, with the
+  // axes of its characters. Their font instances are the ones the layout made,
+  // so this spends none of its budget: a line is varied as a whole or not at all.
+  const advance = (style, text, variation = null) =>
+    measureRun(ctx, stylesMetrics, style, text, variation, null);
+  const measure = modifiers ? (style, text) => advance(style, text) : null;
+  let widthOf = null;
+  if (modifiers?.varies) {
+    // Why: backgrounds ask for the places of the characters through a measure
+    // that knows their style alone.
+    modifiers.advance = advance;
+    widthOf = (text, style, index) =>
+      variedWidth(text, index, style, modifiers, (variation, run) => advance(style, run, variation));
+  }
 
   // Filter / ellipsis lines for overflow modes in fixed box.
   let renderLines = lines;
@@ -1052,6 +1207,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
         target,
         stylesMetrics,
         boxWidth,
+        widthOf,
       );
       // Re-align the ellipsized line
       const ellLine = renderLines[renderLines.length - 1];
@@ -1113,7 +1269,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
         const run = groups[chunk.style] ??= [];
         run.push({ chunk, x: cursorX, baseline: line.baseline, parts, isRtl });
       } else {
-        applyStyleFont(ctx, sm.fontStr, sm.variation);
+        applyStyleFont(ctx, sm.fontStr, sm.variation, sm.face);
         for (const paint of style.paints) {
           const once = glyphOnce(paint, chunk.style);
           if (once === 0) continue;
@@ -1133,7 +1289,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
       if (once === 0) continue;
       const opacity = shape.opacity * paint.opacity;
       const draw = (target, alpha, mode, coverage) => {
-        applyStyleFont(target, sm.fontStr, sm.variation);
+        applyStyleFont(target, sm.fontStr, sm.variation, sm.face);
         helpers.selectPaint(target, paint, alpha, mode, coverage);
         for (const { chunk, x, baseline, parts, isRtl } of glyphs) {
           target.direction = isRtl ? "rtl" : "ltr";
@@ -1152,5 +1308,6 @@ export function drawText(ctx, shape, helpers, fontMap) {
     drawTextDecorations(ctx, shape, helpers, adornments, fontMetricsMap, true);
   }
 
+  releaseFaces(faces);
   ctx.restore();
 }

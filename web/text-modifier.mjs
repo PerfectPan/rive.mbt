@@ -1,8 +1,9 @@
 import { compileFollow, followGroup } from "./text-path.mjs";
+import { baseSettings, compileVariations, settingsOf, styleAxes, styleStarts } from "./text-variation.mjs";
 
 // Text range modifiers (TextModifierGroup 159, TextModifierRange 158) for the
 // Canvas2D text in web/text.mjs: which characters each group selects, and the
-// transform and opacity it gives them.
+// transform, opacity and font axes it gives them.
 
 // A state this close to the unmodified one keeps the character on the plain path.
 const UNMODIFIED = 1e-9;
@@ -142,11 +143,14 @@ function coverageAt(t, from, to, falloffFrom, falloffTo, ease) {
   return 1;
 }
 
-// Number every character as the upstream runtime does: over every line, with
-// the whitespace the layout dropped at a line break and the separators the
-// player counted before each explicit line.
-function indexLines(lines, breaks) {
-  const model = { scalars: [], starts: [], ends: [], ordinals: [], lineSpans: [], words: null };
+/**
+ * Number every character as the upstream runtime does: over every line, with
+ * the whitespace the layout dropped at a line break and the separators the
+ * player counted before each explicit line. Also gives each explicit line the
+ * number of its first character in `origins`.
+ */
+export function indexLines(lines, breaks) {
+  const model = { scalars: [], starts: [], ends: [], ordinals: [], lineSpans: [], origins: [], words: null };
   let ordinal = 0;
   // One character of its own: a placeholder for whitespace or a separator.
   const single = (cp) => {
@@ -167,6 +171,7 @@ function indexLines(lines, breaks) {
       for (let i = 0; i < gap; i++) single(0x20);
       previousBreaks += gap;
       previous = explicit;
+      model.origins[explicit] = model.scalars.length;
     }
     for (let i = (line.droppedBefore || 0) | 0; i > 0; i--) single(0x20);
     const first = model.scalars.length;
@@ -339,6 +344,15 @@ function coverageOf(plan, group, index) {
   return current;
 }
 
+// What one group does at the characters `[index, index + count)`: the mean of
+// its coverage over them, as upstream glyphCoverage averages it.
+function amountOf(plan, group, index, count) {
+  let amount = 0;
+  for (let i = index; i < index + count && i < plan.total; i++) amount += coverageOf(plan, group, i);
+  amount /= count;
+  return Number.isFinite(amount) ? amount : 0;
+}
+
 // What every active group does to the characters at `[index, index + count)`.
 // Null when the result is the character as laid out. `place` tells where the
 // character is laid out, with its line and origin in text space.
@@ -351,10 +365,7 @@ export function glyphState(plan, index, count, place) {
   let f = 0;
   let opacity = 1;
   for (const g of plan.groups) {
-    let amount = 0;
-    for (let i = index; i < index + count && i < plan.total; i++) amount += coverageOf(plan, g, i);
-    amount /= count;
-    if (!Number.isFinite(amount)) amount = 0;
+    const amount = amountOf(plan, g, index, count);
     // Why: upstream transforms about the advance center of each character, and
     // moves the origin only when that flag is set.
     if (amount !== 0 && (g.transforms || g.follow?.length)) {
@@ -411,14 +422,31 @@ export function glyphState(plan, index, count, place) {
   return { a, b, c, d, e, f, opacity };
 }
 
+// Per style: its axes, where a modifier finds each of them, the settings of
+// the style itself, and whether the host can set axes for its font at all.
+function fontSettings(styles, hosts) {
+  const out = [];
+  for (const [index, style] of (styles ?? []).entries()) {
+    const axes = styleAxes(style);
+    out.push({ axes, starts: styleStarts(style), base: baseSettings(style), varies: hosts?.[index] === true });
+  }
+  return out;
+}
+
 /**
  * Resolve the modifiers of a laid out TextDraw. `lines` are every broken line of
  * layoutTextAtScale. Returns null when no group changes any character or when
  * the characters times the ranges exceed MAX_RANGE_CHARACTERS, which both leave
  * the text on its ordinary path, and otherwise the groups. Coverage is read per
  * character with `coverage(plan, group, index)`.
+ *
+ * `hosts` tells per style whether the host can set the axes of that style's
+ * font. Only then does a variation modifier take part: `plan.varies` says one
+ * does, and `plan.advance(style, run, variation)` must then return the width of
+ * a run of the style at the measure size with those settings, without letter
+ * spacing.
  */
-export function prepareTextModifiers(td, lines) {
+export function prepareTextModifiers(td, lines, hosts) {
   const declared = td.modifiers?.groups;
   if (!Array.isArray(declared) || !declared.length || !lines?.length) return null;
   const groups = [];
@@ -428,14 +456,21 @@ export function prepareTextModifiers(td, lines) {
   // than its index, whatever its ranges select.
   let asked = 0;
   let follows = false;
+  let variations = false;
   for (const g of declared) {
     const flags = finite(g?.flags, 0) | 0;
     const transforms = (flags & (ORIGIN | TRANSLATE | ROTATE | SCALE)) !== 0;
-    // Why: upstream applies a group with a follow-path modifier with no flag.
+    // Why: upstream applies a group with a follow-path modifier with no flag,
+    // and one with a variation modifier changes its glyphs with none either.
     const followsPath = Array.isArray(g?.follow);
-    if (!transforms && !(flags & OPACITY) && !followsPath) continue;
+    const axes = compileVariations(g?.variations);
+    if (!transforms && !(flags & OPACITY) && !followsPath && !axes) continue;
+    if (axes) variations = true;
     const ranges = Array.isArray(g.ranges) ? g.ranges : [];
-    asked += Math.max(1, ranges.length) + (followsPath ? g.follow.length : 0);
+    asked +=
+      Math.max(1, ranges.length) +
+      (followsPath ? g.follow.length : 0) +
+      (Array.isArray(g?.variations) ? g.variations.length : 0);
     const follow = followsPath ? g.follow.map(compileFollow).filter((mod) => mod !== null) : null;
     if (follow?.length) follows = true;
     groups.push({
@@ -452,12 +487,15 @@ export function prepareTextModifiers(td, lines) {
       opacity: finite(g.opacity, 1),
       ranges,
       follow,
+      variations: axes,
     });
   }
   if (!groups.length) return null;
   const model = indexLines(lines, td.modifiers.line_breaks);
   const total = model.scalars.length;
   if (total * asked > MAX_RANGE_CHARACTERS) return null;
+  const fonts = variations ? fontSettings(td.styles, hosts) : null;
+  const varies = fonts?.some((font) => font.varies) === true;
   let active = false;
   for (const g of groups) {
     g.ranges = g.ranges.map((range) => compileRange(range, model, total)).filter(Boolean);
@@ -465,15 +503,71 @@ export function prepareTextModifiers(td, lines) {
     if (g.ranges.some((range) => range.strength !== 0 && range.from <= range.count - 0.5 && range.to >= 0.5)) g.selects = true;
     // Why: upstream multiplies by the coverage where it is 0 too, so an
     // opacity group without the invert flag hides every character it does not
-    // select.
-    if (g.selects || (g.flags & OPACITY && !g.invert) || g.follow?.length) active = true;
+    // select. A group with no effect but its axes does nothing where the host
+    // cannot set them.
+    const acts = g.transforms || (g.flags & OPACITY) !== 0 || g.follow?.length || (g.variations && varies);
+    if (g.selects ? acts : (g.flags & OPACITY && !g.invert) || g.follow?.length) active = true;
   }
-  return active ? { groups, total, model, follows } : null;
+  if (!active) return null;
+  return { groups, total, model, follows, fonts, varies };
 }
 
 /** Coverage of the group `group` of a resolved plan at character `index`. */
 export function coverage(plan, group, index) {
   return coverageOf(plan, plan.groups[group], index);
+}
+
+/**
+ * The `font-variation-settings` of the characters `[index, index + count)` of
+ * the style `style`, or null when the variation modifiers leave them as styled.
+ */
+export function variationAt(plan, style, index, count) {
+  const font = plan.fonts?.[style] ?? plan.fonts?.[0];
+  if (!font?.varies) return null;
+  let settings = font.base;
+  for (const g of plan.groups) {
+    if (!g.variations) continue;
+    const amount = amountOf(plan, g, index, count);
+    if (amount === 0) continue;
+    const values = new Map();
+    for (const [tag, target] of g.variations) {
+      const from = values.get(tag) ?? font.starts.get(tag);
+      // Why: the start is where the style already is. Without one the axis can
+      // take only its target, where the coverage is total: a font's default is
+      // not the host's to assume.
+      const value = from === undefined
+        ? (amount === 1 ? target : NaN)
+        : from * (1 - amount) + target * amount;
+      if (Number.isFinite(value)) values.set(tag, value);
+    }
+    // Why: upstream styles every group's runs from the style's own font, so the
+    // last group to reach a character decides all of its axes.
+    if (values.size) settings = settingsOf(font.axes, values);
+  }
+  return settings === font.base ? null : settings;
+}
+
+/**
+ * The width of `text`, whose first character is numbered `index`, with the axes
+ * the variation modifiers give its characters. Null when they give none.
+ * Characters that share their axes are measured as one run, as upstream shapes
+ * a run of equal coverage apart from its neighbours.
+ */
+export function variedWidth(text, index, style, plan, advance) {
+  if (!plan.varies || !text) return null;
+  const parts = indexClusters(text, index);
+  const variations = parts.map((part) => variationAt(plan, style, part.index, part.count));
+  if (!variations.some((axes) => axes !== null)) return null;
+  let width = 0;
+  let start = 0;
+  while (start < parts.length) {
+    let end = start + 1;
+    while (end < parts.length && variations[end] === variations[start]) end++;
+    const last = parts[end - 1];
+    width += advance(variations[start], text.slice(parts[start].start, last.start + last.text.length));
+    start = end;
+  }
+  return width;
 }
 
 // The highest opacity a character of `style` has. A paint whose outline effect
@@ -500,8 +594,10 @@ export function peakOpacity(plan, style, lines) {
 // are fitted to `whole`, the width the layout measured for the entire chunk.
 function prefixWidths(text, parts, measure, whole) {
   const widths = [0];
-  // The text offset after character `k` - 1.
-  const edge = (k) => (k ? parts[k - 1].start + parts[k - 1].text.length : 0);
+  // The text offset after character `k` - 1. The first character is the first
+  // of these parts, which may begin a way into `text`.
+  const edge = (k) =>
+    k ? parts[k - 1].start + parts[k - 1].text.length : parts[0].start;
   let base = 0;
   for (let first = 0; first < parts.length; first += MEASURE_SPAN) {
     const last = Math.min(parts.length, first + MEASURE_SPAN);
@@ -521,11 +617,49 @@ function prefixWidths(text, parts, measure, whole) {
   return widths;
 }
 
+// Width of the text before each character of a chunk whose characters take
+// varied axes. Characters that share their axes are measured as one run, each
+// with those axes, as the layout measured them. The runs are fitted to `whole`,
+// the width the layout measured for the entire chunk.
+function variedPrefixWidths(text, parts, variations, advance, whole) {
+  const widths = [0];
+  let at = 0;
+  let start = 0;
+  while (start < parts.length) {
+    let end = start + 1;
+    while (end < parts.length && variations[end] === variations[start]) end++;
+    const run = prefixWidths(
+      text,
+      parts.slice(start, end),
+      (slice) => advance(variations[start], slice),
+      0,
+    );
+    for (let k = 1; k < run.length; k++) widths.push(at + run[k]);
+    at += run[run.length - 1];
+    start = end;
+  }
+  if (at > 0 && whole > 0 && Math.abs(at - whole) > 1e-9 * whole) {
+    const fit = whole / at;
+    for (let k = 1; k < widths.length; k++) widths[k] *= fit;
+  }
+  return widths;
+}
+
+// The state of a character whose axes alone differ from those of its style.
+function variedState(state, variation) {
+  if (variation === null) return state;
+  return state
+    ? { ...state, variation }
+    : { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, opacity: 1, variation };
+}
+
 /**
  * Split a chunk a modifier changed into its characters with their places and
  * states. Null when no modifier changed the chunk. `measure` returns the width
  * of a run of the chunk in the chunk's font, without letter spacing. `line` is
  * the line the chunk belongs to: a follow-path modifier reads its baselines.
+ * A character a variation modifier changes carries its `font-variation-settings`
+ * in `state.variation`, and is measured through `plan.advance` instead.
  */
 export function modifierParts(plan, chunk, x, isRtl, measure, letterSpacing, line) {
   if (chunk.modified !== undefined) return chunk.modified;
@@ -538,11 +672,18 @@ export function modifierParts(plan, chunk, x, isRtl, measure, letterSpacing, lin
   // A character on a path needs its advance even for a translation.
   // Other modifiers can still skip measurement of an unchanged chunk.
   const states = plan.follows ? null : parts.map(part => glyphState(plan, part.index, part.count));
-  if (states?.every(state => state === null)) {
+  const variations = plan.varies && !chunk.ellipsis
+    ? parts.map((part) => variationAt(plan, chunk.style, part.index, part.count))
+    : null;
+  const varied = variations?.some((axes) => axes !== null) === true;
+  if (!varied && states?.every(state => state === null)) {
     chunk.modified = null;
     return null;
   }
-  const widths = prefixWidths(chunk.text, parts, measure, whole);
+  const advance = (variation, run) => plan.advance(chunk.style, run, variation);
+  const widths = varied
+    ? variedPrefixWidths(chunk.text, parts, variations, advance, whole)
+    : prefixWidths(chunk.text, parts, measure, whole);
   let codePoints = 0;
   const positioned = parts.map((part, k) => {
     const x0 = x + (mirror ? widths[parts.length] - widths[k + 1] : widths[k] + spacing * codePoints);
@@ -550,9 +691,12 @@ export function modifierParts(plan, chunk, x, isRtl, measure, letterSpacing, lin
     codePoints += part.count;
     // Why: TransformGlyphArg.originPosition is the advance centre. The
     // Canvas transform uses this same pivot when turning the glyph.
-    const state = states ? states[k] : glyphState(plan, part.index, part.count, {
-      x: x0 + width / 2, y: line.baseline, line,
-    });
+    const state = variedState(
+      states ? states[k] : glyphState(plan, part.index, part.count, {
+        x: x0 + width / 2, y: line.baseline, line,
+      }),
+      variations?.[k] ?? null,
+    );
     return { ...part, x: x0, width, state };
   });
   chunk.modified = !states && positioned.every(part => part.state === null) ? null : positioned;
@@ -593,6 +737,7 @@ export function sameState(a, b) {
   return (
     (a === null) === (b === null) && (
       a === null || (
+        a.variation === b.variation &&
         Math.abs(a.a - b.a) < SAME && Math.abs(a.b - b.b) < SAME &&
         Math.abs(a.c - b.c) < SAME && Math.abs(a.d - b.d) < SAME &&
         Math.abs(a.e - b.e) < SAME && Math.abs(a.f - b.f) < SAME &&

@@ -52,7 +52,7 @@ test "text modifiers report animated groups, eased ranges and the characters of 
       (339, @rive.Float32(0.3)),
       (340, @rive.Float32(0.4)),
     ]),
-    // Without flags a group changes nothing.
+    // An empty group has neither flags nor modifier children.
     txt_obj(159, [(5, @rive.Uint(1U))]),
     // A follow-path modifier without a target moves nothing, but upstream still
     // takes its group's translation out.
@@ -191,4 +191,81 @@ test "misplaced modifiers, unreadable runs and trimmed glyph paints keep distinc
   assert_true(warnings.contains("TrimPath"))
   assert_false(warnings.contains("DashPath"))
   assert_eq(warnings.length(), 4)
+}
+
+///|
+test "a variation-only group keeps ordered targets separate from style coordinates" {
+  let width = @rive.Uint(test_tag("wdth"))
+  let board = board_from(
+    [
+      txt_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
+      txt_obj(134, [(5, @rive.Uint(0U))]),
+      txt_obj(137, [(5, @rive.Uint(1U)), (279, @rive.Uint(0U))]),
+      txt_obj(20, [(5, @rive.Uint(2U))]),
+      txt_obj(18, [(5, @rive.Uint(3U)), (37, @rive.Color(0xFF000000U))]),
+      txt_obj(135, [
+        (5, @rive.Uint(1U)),
+        (272, @rive.Uint(2U)),
+        (268, @rive.Text("Wide")),
+      ]),
+      txt_obj(159, [(5, @rive.Uint(1U))]),
+      txt_obj(158, [(5, @rive.Uint(6U))]),
+      txt_obj(162, [
+        (5, @rive.Uint(6U)),
+        (320, width),
+        (321, @rive.Float32(100.0)),
+      ]),
+      txt_obj(162, [
+        (5, @rive.Uint(6U)),
+        (320, width),
+        (321, @rive.Float32(151.0)),
+      ]),
+      txt_obj(144, [
+        (5, @rive.Uint(2U)),
+        (289, width),
+        (288, @rive.Float32(120.0)),
+      ]),
+    ],
+    [],
+  )
+  assert_eq(board.info.warnings, [])
+  let media = test_media(0, 700, [
+    (
+      test_tag("fvar"),
+      variation_table([("wdth", 100 << 16), ("wght", 400 << 16)]),
+    ),
+  ])
+  fn targets() -> Array[(String, Double)] raise {
+    guard board.frame.text_draw_with(1, identity(), 1.0, [], true, {}, media~)
+      is Some(draw) &&
+      draw.text is Some(text) &&
+      text.modifiers is Some({ groups: [group], .. }) &&
+      group.variations is Some(axes) else {
+      fail("missing width modifier")
+    }
+    assert_eq(group.id, 6)
+    assert_eq(group.flags, 0)
+    assert_eq(text.styles[0].axes.map(a => (a.tag, a.value)), [("wdth", 120.0)])
+    axes.map(a => (a.tag, a.value))
+  }
+  assert_eq(targets(), [("wdth", 100.0), ("wdth", 151.0)])
+  board.frame.pose[(8, 321)] = @rive.Float32(132.0)
+  assert_eq(targets(), [("wdth", 132.0), ("wdth", 151.0)])
+}
+
+///|
+test "variation targets require a valid axis tag and modifier group" {
+  for
+    (parent, tag) in [(0U, test_tag("wdth")), (2U, 0U), (2U, test_tag("w\\th"))] {
+    let b = board_from(
+      [
+        txt_obj(1, []),
+        txt_obj(134, [(5, @rive.Uint(0U))]),
+        txt_obj(159, [(5, @rive.Uint(1U))]),
+        txt_obj(162, [(5, @rive.Uint(parent)), (320, @rive.Uint(tag))]),
+      ],
+      [],
+    )
+    assert_eq(b.info.warnings, ["TextVariationModifier"])
+  }
 }

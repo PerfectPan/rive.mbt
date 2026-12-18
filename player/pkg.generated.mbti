@@ -409,6 +409,7 @@ pub struct TextModifierGroupDraw {
   opacity : Double
   ranges : Array[TextModifierRangeDraw]
   follow : Array[TextFollowPathDraw]?
+  variations : Array[TextAxis]?
 }
 
 #derive(@json.ToJson)

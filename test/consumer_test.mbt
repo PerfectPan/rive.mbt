@@ -420,12 +420,30 @@ test "renderers can read text trim, adornments and modifier ranges" {
   assert_eq(strike.paints[0].stops[0].argb, 0xFFCD1033U)
   guard text.modifiers is Some(effects) else { fail("missing text ranges") }
   let group = effects.groups[0]
+  assert_true(group.variations is None)
   assert_eq(group.flags, 36)
   assert_eq(group.x, 4.0)
   assert_eq(group.opacity, 0.5)
   let range = group.ranges[0]
   assert_eq(range.modify_to, 0.5)
   assert_eq(range.run, [0, 2])
+}
+
+///|
+test "a renderer sees the font base and the ordered variation targets" {
+  let p = @player.load(@hex.decode(variable_text)).play()
+  guard p.picture().draws[0].text is Some(text) &&
+    text.modifiers is Some(modifiers) &&
+    modifiers.groups is [group] &&
+    group.variations is Some([axis]) &&
+    text.styles[0].axes is [base] else {
+    fail("missing width modifier")
+  }
+  assert_eq(group.flags, 0)
+  assert_eq(axis.tag, "wdth")
+  assert_eq(axis.value, 100.0)
+  assert_eq(base.tag, axis.tag)
+  assert_eq(base.value, 100.0)
 }
 
 ///|

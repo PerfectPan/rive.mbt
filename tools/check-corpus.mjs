@@ -52,6 +52,13 @@ function checkPaints(paints) {
 function checkText(text) {
   assert.ok([text.origin_x, text.origin_y, text.width, text.height, text.paragraph_spacing]
     .every(Number.isFinite), "Invalid text layout");
+  for (const group of text.modifiers?.groups ?? []) {
+    if (group.variations === undefined) continue;
+    assert.ok(group.variations.length > 0, "Empty variation group");
+    for (const { tag, value } of group.variations) {
+      assert.ok(tag.length === 4 && Number.isFinite(value), "Invalid font variation");
+    }
+  }
   for (const style of text.styles) {
     assert.ok([style.font_size, style.line_height, style.letter_spacing, style.font_weight, style.font_slant]
       .every(Number.isFinite), "Invalid text metrics");

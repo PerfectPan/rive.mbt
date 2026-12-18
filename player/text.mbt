@@ -28,7 +28,7 @@ pub struct TextRunInfo {
 }
 
 ///|
-/// OpenType variable font axis setting from TextStyleAxis (144).
+/// An OpenType axis coordinate, such as the width axis `wdth`.
 #derive(ToJson)
 pub struct TextAxis {
   tag : String
@@ -48,6 +48,8 @@ pub struct TextStyleDraw {
   letter_spacing : Double
   font_weight : Double
   font_slant : Double
+  /// Authored coordinates followed by embedded font defaults for axes
+  /// changed by a modifier but absent from this style.
   axes : Array[TextAxis]
   /// Paints of the style's glyphs.
   paints : Array[Paint]
@@ -190,6 +192,44 @@ fn decode_tag(tag : UInt32) -> String {
     }
   }
   String::from_array(chars)
+}
+
+///|
+// Why: hosts quote an axis tag as a CSS string. Reject malformed bytes
+// before decode_tag can substitute a printable question mark for them.
+fn is_text_axis_tag(tag : UInt32) -> Bool {
+  for shift in [24, 16, 8, 0] {
+    let byte = ((tag >> shift) & 0xFFU).reinterpret_as_int()
+    if byte < 32 || byte > 126 || byte == 34 || byte == 92 {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn TextStyleDraw::with_axis_defaults(
+  self : TextStyleDraw,
+  varied : Set[String],
+  media : Media,
+  fonts : Map[Int32, SfntFont?],
+) -> TextStyleDraw {
+  guard lookup_sfnt_font(media, fonts, self.font_asset_id) is Some(font) else {
+    return self
+  }
+  // Why: a global style can serve other texts. Add defaults only to this
+  // draw, iterating the bounded font table instead of every modifier.
+  let axes = self.axes.copy()
+  for axis in font.axis_defaults {
+    if varied.contains(axis.tag) && !axes.exists(own => own.tag == axis.tag) {
+      axes.push(axis)
+    }
+  }
+  if axes.length() == self.axes.length() {
+    self
+  } else {
+    { ..self, axes, }
+  }
 }
 
 ///|
@@ -503,6 +543,22 @@ fn Frame::text_draw_with(
 
   let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
   let (paragraphs, scalars) = split_runs_into_paragraphs(run_entries)
+  let modifiers = f.text_modifiers(
+    id,
+    run_entries,
+    scalars,
+    local_world,
+    overrides,
+    path_sizes?,
+  )
+  if modifiers is Some(groups) {
+    let varied = groups.varied_axes()
+    if !varied.is_empty() {
+      for i, style in styles {
+        styles[i] = style.with_axis_defaults(varied, media, fonts)
+      }
+    }
+  }
   let authored_sizing = f.num(id, 284, 0.0).to_int()
   let authored_w = f.num(id, 285, 0.0)
   let authored_h = f.num(id, 286, 0.0)
@@ -553,14 +609,7 @@ fn Frame::text_draw_with(
     },
     styles,
     paragraphs,
-    modifiers: f.text_modifiers(
-      id,
-      run_entries,
-      scalars,
-      local_world,
-      overrides,
-      path_sizes?,
-    ),
+    modifiers,
   }
   let out_id = if is_root { id } else { -1 }
   Some({

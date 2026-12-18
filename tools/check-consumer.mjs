@@ -53,6 +53,7 @@ import {
   const files = {
     radio: readFileSync(join(root, "examples/radio.riv")),
     styled_text: styledText(),
+    variable_text: load("text_variation_modifier_hug.riv"),
     bound_images: load("data_binding_images_test.riv"),
     path_text: load("text_follow_path_shape_length.riv"),
     fitted_title: load("fit_font_size_hug_test.riv"),

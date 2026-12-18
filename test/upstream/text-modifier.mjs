@@ -312,21 +312,55 @@ export async function verifyFollowPath(load) {
   });
 }
 
-export function verifyWarnings(load) {
-  for (const [file, board, effect] of [
-    ["text_fit_modifier_coverage.riv", 0, "TextVariationModifier"],
-    ["text_fit_modifier_coverage.riv", 2, "TextVariationModifier"],
-    ["text_variation_modifier_hug.riv", 0, "TextVariationModifier"],
-  ]) {
-    const m = new Movie(load(file));
-    try {
-      m.select(board);
-      const warnings = m.board.warnings;
-      assert.ok(warnings.includes(effect), file);
-      assert.ok(!warnings.includes("TextModifierGroup"), file);
-      assert.ok(!warnings.includes("TextModifierRange"), file);
-    } finally {
-      m.dispose();
-    }
+// Why: the fixture's modifier initially matches the font default, so a
+// renderer that drops the group would still draw the original word correctly.
+export async function verifyVariationWidth(load) {
+  const original = load("text_variation_modifier_hug.riv");
+  const field = Buffer.from([0xc1, 0x02, 0, 0, 0xc8, 0x42]); // axisValue (321), 100.0f
+  const offset = original.indexOf(field);
+  assert.ok(offset >= 0 && offset === original.lastIndexOf(field));
+  for (const [width, ink] of [[100, 130], [200, 183]]) {
+    const bytes = Buffer.from(original);
+    bytes.writeFloatLE(width, offset + 2);
+    await compare(bytes, { embeddedFonts: true, steps: [{ inspect(frame) {
+      const { movie, picture, canvas, pixels, referencePixels } = frame;
+      const text = textOf(picture, 4);
+      assert.deepEqual(movie.board.warnings, []);
+      assert.deepEqual(text.modifiers.groups[0].variations, [{ tag: "wdth", value: width }]);
+      assert.deepEqual(text.styles[0].axes, [{ tag: "wdth", value: 100 }]);
+      near([text.width], [131], "unmodified hug width", 0.5);
+      for (const data of [pixels, referencePixels]) {
+        let right = 0;
+        for (let i = 3; i < data.length; i += 4) {
+          if (data[i] > 32) right = Math.max(right, ((i - 3) / 4) % canvas.width + 1);
+        }
+        near([right], [ink], "modified right edge", 2);
+      }
+      assert.deepEqual(movie.picture(), picture);
+    } }] });
+  }
+}
+
+// Why: a change of size can change which words a line range selects. The
+// fitted sizes in text_fit_modifier_test.cpp depend on the probe order.
+export async function verifyVariationFit(load) {
+  const bytes = load("text_fit_modifier_coverage.riv");
+  for (const [board, size] of [[0, 79], [2, 74], [3, 99], [4, 84]]) {
+    await compare(bytes, { board, embeddedFonts: true, steps: [{ inspect({ movie, fonts, picture }) {
+      const ctx = createCanvas(movie.board.width, movie.board.height).getContext("2d");
+      const sizes = new Set();
+      ctx.fillText = () => sizes.add(parseFloat(ctx.font.match(/[\d.]+px/)[0]));
+      if (board === 0) {
+        assert.ok(movie.setTextRunById(4, "WWWW"));
+        picture = movie.picture(0);
+        const text = textOf(picture, 1);
+        text.overflow = 5;
+        text.wrap = 1;
+      }
+      drawFrame(ctx, movie.board, picture, fonts);
+      near([...sizes], [size], movie.board.name, 0.01);
+      assert.deepEqual(textOf(picture, 1).styles[0].axes, [{ tag: "wdth", value: 100 }]);
+      assert.deepEqual(movie.board.warnings, []);
+    } }] });
   }
 }

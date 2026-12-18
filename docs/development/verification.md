@@ -171,6 +171,8 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 
 [文字范围测试](../../test/upstream/text-modifier.mjs)连续检查透明度和描边位移。像素比较之外，用同一帧去掉文字后的画面作为底图，确认完全透明时没有残影。核对 `modifier_to_run.riv` 要把折行处隐藏的空格计入字符索引。[构造用例](../../test/text-modifier.test.mjs)另查组合字符、范围叠加、变换中心和超限回退。
 
+[可变字体用例](../../test/upstream/text-modifier.mjs)按 `text_test.cpp` 比较 `text_variation_modifier_hug.riv` 的两种字宽。只在内存副本上把 `wdth` 目标从 100 改成 200，检查文字右边缘移动而容器宽度不变。按 `text_fit_modifier_test.cpp` 把首个画板上的文字换成 `WWWW` 并关闭换行，再检查 `searched`、`lines` 和 `authored` 三个画板。逐行范围会随候选字号变化，单独核对最终字号能发现错误地复用范围的问题。[构造用例](../../test/text-variation.test.mjs)另查同一单词内切换轴时两段首尾相接、变宽后的换行与省略号、折行后的字符编号、超限后整体回到原样式，以及没有 `fontVariationSettings` 的 Canvas 借本实例的 `FontFace` 设置轴并在结束时复原。
+
 [沿路径文字用例](../../test/upstream/text-modifier.mjs)与长度回写使用同一组 11 帧。按四个区域[双向核对白色文字的位置](../../test/text-ink.mjs)，每个方向至少 99% 的文字像素在另一帧的两像素范围内有对应点。该检查允许字体抗锯齿差异，整帧色差仍由[对照程序](../../test/reference.mjs)独立计算。[构造用例](../../test/text-follow-path.test.mjs)使用同一份内嵌字体，区分竖排、自动折行、新段落、省略号、闭合路径和动态列表。检查预览时，可在 `text_follow_path_shape_length.riv` 中调整 `start3`，观察第三条曲线上的文字范围，再复原模型。
 
 [跨画板文字用例](../../test/upstream/global-text.mjs)同时检查两个播放器的字号、颜色、列表重排与嵌套卡片的悬停。用 `text_style_global_binding.riv` 手动复查预览时，暂停后将数据绑定中的 `style` 依次改成 Body、Plain、清空。字号应先缩小、保持不变、再恢复。最后点击复原，确认选择回到 Heading。

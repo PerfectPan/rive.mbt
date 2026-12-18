@@ -49,17 +49,35 @@ pub struct TextModifierGroupDraw {
   /// Follow-path modifiers in child order, absent for ordinary groups.
   /// A path replaces the group's translation even when the path is empty.
   follow : Array[TextFollowPathDraw]?
+  /// Axis targets in child order, including repeated tags. Interpolate from
+  /// the style coordinate by the range coverage before measuring the text.
+  /// Absent when the group has no variation modifiers.
+  variations : Array[TextAxis]?
 }
 
 ///|
 /// Modifiers of a text that can change its characters in the current frame.
-/// Layout never depends on them.
+/// Variation modifiers affect glyph advances inside the original layout box.
 #derive(ToJson)
 pub struct TextModifiersDraw {
   groups : Array[TextModifierGroupDraw]
   /// Line and paragraph separators before each explicit line, in order. A host
   /// adds them to its own character count to index characters as the ranges do.
   line_breaks : Array[Int32]
+}
+
+///|
+/// The axes the variation modifiers of these groups change.
+fn TextModifiersDraw::varied_axes(self : TextModifiersDraw) -> Set[String] {
+  let tags : Set[String] = Set([])
+  for group in self.groups {
+    if group.variations is Some(variations) {
+      for axis in variations {
+        tags.insert(axis.tag)
+      }
+    }
+  }
+  tags
 }
 
 ///|
@@ -103,7 +121,7 @@ fn index_text_modifiers(
     let kind = objects[i].kind
     let parent_kind = match kind {
       159 => 134
-      158 | 547 => 159
+      158 | 162 | 547 => 159
       _ => continue
     }
     let parent = int_field(objects[i], 5, 0)
@@ -141,6 +159,11 @@ fn index_text_modifiers(
         }
         plan.by_modifier[i] = target
       }
+      162 =>
+        if !(objects[i].props.get(320) is Some(@rive.Uint(tag)) &&
+          is_text_axis_tag(tag)) {
+          warnings.insert("TextVariationModifier")
+        }
       _ => ()
     }
   }
@@ -160,16 +183,9 @@ fn Frame::choice(f : Frame, id : Int32, key : Int32) -> Int32 {
 }
 
 ///|
-// Why: a shape or variation modifier reshapes the glyphs, which only a shaper
-// can do. Its group draws unmodified; its warning stays.
+// Why: a bare TextShapeModifier leaves the whole group unsupported.
 fn Frame::has_unsupported_text_modifier(f : Frame, group : Int32) -> Bool {
-  for child in f.children[group] {
-    let kind = f.objects[child].kind
-    if kind is (161 | 162) {
-      return true
-    }
-  }
-  false
+  f.children[group].exists(child => f.objects[child].kind == 161)
 }
 
 ///|
@@ -245,16 +261,26 @@ fn Frame::text_modifiers(
       continue
     }
     let follow : Array[TextFollowPathDraw] = []
+    let variations : Array[TextAxis] = []
     for child in f.children[group] {
-      if f.objects[child].kind == 547 {
+      let kind = f.objects[child].kind
+      if kind == 547 {
         follow.push(
           f.text_follow_path(child, text_world, overrides, paths, path_sizes?),
         )
+      } else if kind == 162 {
+        let tag = f.uint(child, 320, 0U)
+        if is_text_axis_tag(tag) {
+          variations.push({
+            tag: decode_tag(tag),
+            value: f.num(child, 321, 0.0),
+          })
+        }
       }
     }
     let flags = f.choice(group, 335)
-    // Why: upstream applies a group with a follow-path modifier with no flag.
-    if flags == 0 && follow.is_empty() {
+    // Why: path and font modifiers apply independently of the transform flags.
+    if flags == 0 && follow.is_empty() && variations.is_empty() {
       continue
     }
     let ranges : Array[TextModifierRangeDraw] = []
@@ -279,6 +305,11 @@ fn Frame::text_modifiers(
         None
       } else {
         Some(follow)
+      },
+      variations: if variations.is_empty() {
+        None
+      } else {
+        Some(variations)
       },
     })
   }

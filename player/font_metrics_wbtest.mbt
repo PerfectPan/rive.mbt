@@ -1050,3 +1050,99 @@ test "a final composite without scale never reads past its offsets" {
   assert_eq(top, -0.65)
   assert_eq(bottom, 0.05)
 }
+
+///|
+fn variation_table(
+  axes : Array[(String, Int32)],
+  major~ : Int32 = 1,
+  offset~ : Int32 = 16,
+  stride~ : Int32 = 20,
+  count? : Int32,
+) -> Bytes {
+  let out : Array[Byte] = []
+  let total = count.unwrap_or(axes.length())
+  for field in [major, 0, offset, 2, total, stride, 0, 4] {
+    put(out, be16(field))
+  }
+  for _ in 16..<offset {
+    out.push(b'\x00')
+  }
+  for (tag, value) in axes {
+    put(out, be32(test_tag(tag).reinterpret_as_int()))
+    put(out, be32(-2147483648))
+    put(out, be32(value))
+    put(out, be32(2147483647))
+    put(out, be16(0))
+    put(out, be16(256))
+    for _ in 20..<stride {
+      out.push(b'\x00')
+    }
+  }
+  Bytes::from_array(out)
+}
+
+///|
+test "font axis defaults use the signed middle coordinate and declared stride" {
+  let axes = [
+    ("wdth", 100 << 16),
+    ("wght", 400 << 16),
+    ("slnt", -32768),
+    ("low.", -2147483648),
+    ("hi..", 32767 << 16),
+    ("half", 98304),
+    ("\u{1}dth", 0),
+    ("w\\th", 0),
+    ("\"dth", 0),
+    ("wéth", 0),
+  ]
+  guard test_font([
+      (test_tag("fvar"), variation_table(axes, offset=20, stride=24)),
+    ])
+    is Some(font) else {
+    fail("unreadable font")
+  }
+  assert_eq(font.axis_defaults.map(a => (a.tag, a.value)), [
+    ("wdth", 100.0),
+    ("wght", 400.0),
+    ("slnt", -0.5),
+    ("low.", -32768.0),
+    ("hi..", 32767.0),
+    ("half", 1.5),
+  ])
+}
+
+///|
+test "invalid font variation tables preserve base metrics without reading adjacent tables" {
+  let axes = [("wdth", 100 << 16), ("wght", 400 << 16)]
+  let good = variation_table(axes)
+  // Why: an unreadable tag could mask a decoder that accepts records
+  // overlapping the last four bytes of the header.
+  let overlap = test_after(
+    variation_table(axes, offset=12)[:12].to_owned(),
+    good[16:].to_owned(),
+  )
+  for
+    table in [
+      test_fvar(),
+      good[:15].to_owned(),
+      good[:good.length() - 1].to_owned(),
+      variation_table(axes, major=2),
+      variation_table(axes, stride=16),
+      overlap,
+      variation_table(axes, count=3),
+      variation_table([], count=65535, stride=65535),
+      variation_table([], offset=200, count=1)[:20].to_owned(),
+    ] {
+    guard test_font([(test_tag("fvar"), table)]) is Some(font) else {
+      fail("damaged axes invalidated the font")
+    }
+    assert_true(font.axis_defaults.is_empty())
+    assert_eq(font.glyph_advance(0), 0.5)
+  }
+  let many = Array::makei(70, i => ("axis", i << 16))
+  guard test_font([(test_tag("fvar"), variation_table(many))]) is Some(font) else {
+    fail("unreadable font")
+  }
+  assert_eq(font.axis_defaults.length(), 64)
+  assert_eq(font.axis_defaults[63].value, 63.0)
+}

@@ -15,6 +15,9 @@ priv struct SfntFont {
   x_height : Double
   /// The header box of a variable font can be stale, so its outlines are read.
   variable : Bool
+  /// The axes a variable font declares, each with the default its fvar record
+  /// gives, in table order. Empty for a static font or an unreadable table.
+  axis_defaults : Array[TextAxis]
   hmtx_off : Int32
   num_hmetrics : Int32
   num_glyphs : Int32
@@ -41,6 +44,10 @@ const SFNT_MAX_OUTLINE_PARTS : Int32 = 256
 /// Points of one simple glyph that are still read; a larger one falls back to
 /// its header box.
 const SFNT_MAX_POINTS : Int32 = 2048
+
+///|
+// Why: every varied style inspects the defaults of its font.
+const SFNT_MAX_AXES : Int32 = 64
 
 ///|
 fn sfnt_range_ok(off : Int32, need : Int32, limit : Int32) -> Bool {
@@ -290,6 +297,37 @@ fn SfntFont::char_glyph(self : SfntFont, cp : Int32) -> Int32 {
   } else {
     -1
   }
+}
+
+///|
+fn sfnt_axis_defaults(
+  data : Bytes,
+  start : Int32,
+  length : Int32,
+) -> Array[TextAxis] {
+  guard length >= 16 && sfnt_u16(data, start) == 1 else { return [] }
+  let offset = sfnt_u16(data, start + 4)
+  let count = sfnt_u16(data, start + 8)
+  let stride = sfnt_u16(data, start + 10)
+  // Why: the records must fit after the header, including any padding.
+  // Multiplying two untrusted 16-bit sizes can overflow a signed Int32.
+  guard offset >= 16 &&
+    offset <= length &&
+    stride >= 20 &&
+    count <= (length - offset) / stride else {
+    return []
+  }
+  let axes : Array[TextAxis] = []
+  for i in 0..<count.min(SFNT_MAX_AXES) {
+    let record = start + offset + i * stride
+    let tag = sfnt_u32(data, record)
+    if is_text_axis_tag(tag) {
+      // Why: fvar stores minimum, default and maximum as signed 16.16 numbers.
+      let raw = sfnt_u32(data, record + 8).reinterpret_as_int()
+      axes.push({ tag: decode_tag(tag), value: raw.to_double() / 65536.0, })
+    }
+  }
+  axes
 }
 
 ///|
@@ -891,7 +929,7 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
   let mut loca : (Int32, Int32) = (-1, 0)
   let mut glyf : (Int32, Int32) = (-1, 0)
   let mut gpos : (Int32, Int32) = (-1, 0)
-  let mut variable = false
+  let mut fvar : (Int32, Int32)? = None
   for i in 0..<num_tables {
     let rec = 12 + i * 16
     let off = sfnt_size(sfnt_u32(data, rec + 8), total)
@@ -913,7 +951,7 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
       0x6C6F6361U => loca = span
       0x676C7966U => glyf = span
       0x47504F53U => gpos = span
-      0x66766172U => variable = len >= 16
+      0x66766172U => fvar = if len >= 16 { Some(span) } else { None }
       _ => ()
     }
   }
@@ -981,6 +1019,7 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
     0.0
   }
   let (gpos_off, gpos_len) = gpos
+  let variable = fvar is Some(_)
   let font : SfntFont = {
     data,
     upem,
@@ -989,6 +1028,10 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
     cap_height: ascent,
     x_height: ascent,
     variable,
+    axis_defaults: match fvar {
+      Some((off, len)) => sfnt_axis_defaults(data, off, len)
+      None => []
+    },
     hmtx_off,
     num_hmetrics,
     num_glyphs,

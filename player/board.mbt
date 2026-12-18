@@ -414,6 +414,7 @@ fn board_from(
         | 159
         // A TextModifier or TextTargetModifier by itself changes no glyph.
         | 160
+        | 162
         | 163
         | 164
         | 165
