@@ -54,6 +54,7 @@ priv struct NestedMachineState {
   values : Array[Double]
   vm_listener_consumed : Ref[UInt64]
   synced_inputs : Map[Int32, Double]
+  held_events : HeldEvents
 }
 
 ///|
@@ -539,6 +540,7 @@ fn make_nested_instance(
               values: m.inputs.map(input => input.initial),
               vm_listener_consumed: Ref(0UL),
               synced_inputs: Map([]),
+              held_events: HeldEvents::new(),
             })
           }
           _ => Inactive
@@ -857,6 +859,7 @@ fn evaluate_nested_machine(
 ) -> Unit {
   if tick is Some(_) && !scrubbing {
     if queue is Some(q) {
+      release_held_events(store, sm.held_events, local_pending)
       ignore(
         check_vm_listeners(
           board,
@@ -893,6 +896,7 @@ fn evaluate_nested_machine(
     queue,
     local_pending,
     bubble_out,
+    held=sm.held_events,
     deferred~,
   )
   if tick is Some(_) {

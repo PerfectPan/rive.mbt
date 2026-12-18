@@ -290,6 +290,7 @@ fn flush_teardown_vm_listeners(
         queue,
         local_pending,
         bubble_out,
+        flush=true,
       ) {
       any_fired = true
     }
@@ -334,10 +335,12 @@ fn exit_instance_pointers_on_teardown(
   let bubble_out : Array[EventRecord] = []
   let mut primary_sm : Machine? = None
   let mut primary_vals : Array[Double] = []
+  let mut held : HeldEvents? = None
   for anim in inst.animations {
     if anim.runtime is Machine(sm) {
       primary_sm = Some(sm.machine)
       primary_vals = sm.values
+      held = Some(sm.held_events)
       break
     }
   }
@@ -411,6 +414,11 @@ fn exit_instance_pointers_on_teardown(
 
   let has_hover = !inst.pointer_state.hovered.is_empty()
   let has_press = !inst.pointer_state.pressed.is_empty()
+  // Why: this machine is discarded here and gets no frame to read what its
+  // state fired last. Its own listeners run now, as `applyPendingReports` does.
+  if held is Some(events) {
+    release_held_events(store, events, local_pending, flush=true)
+  }
   if (has_hover || has_press) && primary_sm is Some(m) {
     let prev_scope = queue.focus.active_scope
     queue.focus.active_scope = inst.focus_scope_id

@@ -2703,6 +2703,11 @@ fn execute_vm_listener_change(
 }
 
 ///|
+/// Runs the listeners of this machine on the view model writes they watch.
+///
+/// `flush` is for a machine that is about to be discarded: it also reads what
+/// states and transitions reported in the frame running, which otherwise
+/// waits for a new frame.
 fn check_vm_listeners(
   board : Board,
   frame : Frame,
@@ -2716,9 +2721,16 @@ fn check_vm_listeners(
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  flush~ : Bool = false,
 ) -> Bool {
   let seen = consumed.val.max(store.listener_floor)
-  if context.is_empty() || seen >= store.seq {
+  // Why: upstream applies a machine's reports before it advances it again. A
+  // released report takes a new number, which no cursor has read past, so
+  // every listener still hears it once.
+  if !flush {
+    store.release_state_reports()
+  }
+  if context.is_empty() || (seen >= store.seq && !flush) {
     return false
   }
   consumed.val = store.seq
@@ -2740,6 +2752,9 @@ fn check_vm_listeners(
   for (inst, prop), listeners in bound {
     let cell = store.instances[inst].cells[prop]
     let before = pending.length()
+    if flush {
+      store.release_state_reports(cell~)
+    }
     if cell.earlier_changes is Some(changes) {
       for seq in changes {
         if seq > seen {
@@ -2747,7 +2762,11 @@ fn check_vm_listeners(
         }
       }
     }
-    if cell.changed_seq > seen && pending.length() - before < MAX_EVENT_QUEUE {
+    // Why: a change a state or a transition reported is told by the number
+    // its release gave it, never by the cell's own.
+    if cell.changed_seq > seen &&
+      cell.changed_seq != cell.state_seq &&
+      pending.length() - before < MAX_EVENT_QUEUE {
       pending.push((cell.changed_seq, listeners))
     }
   }

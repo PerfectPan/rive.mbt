@@ -309,3 +309,51 @@ export function verifyPressTriggers(load) {
     m.dispose();
   }
 }
+
+// Why: the three drawings in data_binding_test.cpp skip the advance that
+// fires the triggers. Observe it too, before the listeners edit the labels.
+export function verifyTransitionTriggers(load) {
+  const bytes = load("state_transition_fire_trigger.riv");
+  const paths = ["vm3-tr1", "propVm2/vm2-tr1", "propVm2/vm2-tr2", "propVm2/propVm1/vm1-tr1"];
+  const initial = ["vm1-text", "vm2-text", "vm3-string", "vm3-str-2"];
+  const exited = ["changed-from-main", "vm2-text", "updated-from-child-2", "changed-from-child-3"];
+  const entered = ["changed-from-child", "child-text", "updated-from-child-2", "changed-from-child-3"];
+  const movie = new Movie(bytes);
+  try {
+    movie.select(0, -1, 0);
+    const check = (dt, counts, expected, events = []) => {
+      const frame = movie.picture(dt);
+      assert.deepEqual(paths.map(path => movie.vmGet(path).trigger_count), counts);
+      assert.deepEqual(labels(frame), expected);
+      // The host reads an event in the step it fired in and is not told again.
+      assert.deepEqual(movie.events().map(e => [e.artboard, e.name]), events);
+      assert.deepEqual(movie.picture(), frame);
+    };
+    check(0, [0, 0, 0, 0], initial);
+    check(0.016, [0, 0, 0, 0], initial);
+    check(0.1, [0, 0, 0, 0], initial);
+    // The counts are at once; the listeners wait for the next advance.
+    check(1, [1, 0, 0, 1], initial, [["child3", "exitEvent"]]);
+    check(0.1, [1, 0, 0, 1], exited);
+    check(1, [1, 1, 1, 1], exited);
+    check(0.1, [1, 1, 1, 1], entered);
+    check(1, [1, 1, 1, 1], entered);
+    check(0, [1, 1, 1, 1], entered);
+    check(1, [1, 1, 1, 1], entered);
+  } finally {
+    movie.dispose();
+  }
+  // One long step takes every transition. Their reports still wait for the
+  // next advance, which needs no time.
+  const once = new Movie(bytes);
+  try {
+    once.select(0, -1, 0);
+    assert.deepEqual(labels(once.picture(3.25)), initial);
+    once.picture(0);
+    const rows = labels(once.picture());
+    assert.equal(rows[0], "changed-from-child");
+    assert.equal(rows[1], "child-text");
+  } finally {
+    once.dispose();
+  }
+}

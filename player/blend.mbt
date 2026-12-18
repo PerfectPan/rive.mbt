@@ -508,6 +508,7 @@ fn evaluate_machine_pose(
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  held~ : HeldEvents,
   deferred~ : HostSyncs = [],
 ) -> Unit {
   if !m.ease_bindables.is_empty() {
@@ -556,6 +557,7 @@ fn evaluate_machine_pose(
             q,
             local_pending,
             bubble_out,
+            held~,
           )
         }
       }
@@ -642,6 +644,7 @@ fn evaluate_machine_pose(
               q,
               local_pending,
               bubble_out,
+              held~,
             )
             execute_fire_actions(
               board,
@@ -658,6 +661,7 @@ fn evaluate_machine_pose(
               q,
               local_pending,
               bubble_out,
+              held~,
             )
             execute_fire_actions(
               board,
@@ -674,6 +678,7 @@ fn evaluate_machine_pose(
               q,
               local_pending,
               bubble_out,
+              held~,
             )
             if cur.transition_completed {
               execute_fire_actions(
@@ -691,6 +696,7 @@ fn evaluate_machine_pose(
                 q,
                 local_pending,
                 bubble_out,
+                held~,
               )
             }
             // Why: report keys crossed on entry before another transition

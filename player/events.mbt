@@ -140,14 +140,33 @@ priv struct EventRecord {
 }
 
 ///|
+/// The events a state or a transition of one machine fired while a frame
+/// advanced it. The host is told of them at once and the artboard hosting the
+/// machine hears them at once; the machine's own listeners read them in its
+/// next advance.
+priv struct HeldEvents {
+  events : Array[EventRecord]
+  /// The clock step they were held in.
+  mut step : UInt64
+}
+
+///|
+fn HeldEvents::new() -> HeldEvents {
+  { events: [], step: 0UL, }
+}
+
+///|
 priv struct EventQueue {
   items : Array[ReportedEvent]
   focus : FocusManager
+  /// Set while a state's or a transition's actions run in a new frame. What
+  /// they report goes to that machine's `HeldEvents`, not to its listeners.
+  mut holding : Array[EventRecord]?
 }
 
 ///|
 fn EventQueue::new(focus~ : FocusManager = FocusManager::new()) -> EventQueue {
-  { items: [], focus, }
+  { items: [], focus, holding: None, }
 }
 
 ///|
@@ -329,8 +348,49 @@ fn emit_event_id(
   let reported = build_reported_event(board, frame, spec, source_path, delay)
   queue.push(reported)
   let rec : EventRecord = { event_id: spec.id, }
-  local_pending.push(rec)
+  // Why: an event of a nested artboard reaches the host artboard's listeners
+  // at once, as it always did. Only the machine that fired it waits.
   bubble_out.push(rec)
+  match queue.holding {
+    Some(held) => hold_event(held, rec)
+    None => local_pending.push(rec)
+  }
+}
+
+///|
+/// Why: a machine that stops advancing never reads what it held. A full list
+/// drops its oldest, so what a live machine fires is never refused.
+fn hold_event(held : Array[EventRecord], event : EventRecord) -> Unit {
+  if held.length() >= MAX_EVENT_QUEUE {
+    ignore(held.remove(0))
+  }
+  held.push(event)
+}
+
+///|
+/// Hands the events a state or a transition of this machine fired in an
+/// earlier frame to its own listeners. They come first in this pass, before
+/// anything the machine reports in it.
+///
+/// Only a new frame reads them: a pass within the frame they fired in, or an
+/// input settled between frames, would run them early. `flush` is for a
+/// machine that is about to be discarded and will get no frame.
+fn release_held_events(
+  store : VmStore,
+  held : HeldEvents,
+  local_pending : Array[EventRecord],
+  flush~ : Bool = false,
+) -> Unit {
+  if held.events.is_empty() {
+    return
+  }
+  if !flush && (!store.ease_clock.live() || held.step == store.ease_clock.step) {
+    return
+  }
+  for rec in held.events {
+    local_pending.push(rec)
+  }
+  held.events.clear()
 }
 
 ///|
@@ -560,7 +620,20 @@ fn execute_fire_actions(
   queue : EventQueue,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  held~ : HeldEvents,
 ) -> Unit {
+  // Why: in a new frame a state's or a transition's actions are the machine's
+  // own advance. Upstream applies a machine's events before that, so what
+  // they report reaches the machine's own listeners in the next frame, while
+  // the host sees an event now and a condition sees a trigger count at once.
+  // An input settled between frames runs its whole chain at once, as it
+  // always did.
+  let advance = store.ease_clock.live()
+  if advance {
+    queue.holding = Some(held.events)
+    held.step = store.ease_clock.step
+    store.state_reports = true
+  }
   for fa in fire_actions {
     if fa.occurs != occurs {
       continue
@@ -605,6 +678,10 @@ fn execute_fire_actions(
         bubble_out,
       ),
     )
+  }
+  if advance {
+    queue.holding = None
+    store.state_reports = false
   }
 }
 

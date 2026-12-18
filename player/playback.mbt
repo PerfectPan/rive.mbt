@@ -60,6 +60,7 @@ pub struct Player {
   priv applied_once : Set[Int32]
   priv bind_sync : Map[Int32, BindSync]
   priv vm_listener_consumed : Ref[UInt64]
+  priv held_events : HeldEvents
   priv layout_anim : LayoutAnimState
   priv mut in_tick : Bool
 }
@@ -185,6 +186,7 @@ pub fn Movie::play(
     applied_once: Set([]),
     bind_sync: Map([]),
     vm_listener_consumed: Ref(0UL),
+    held_events: HeldEvents::new(),
     layout_anim: LayoutAnimState::new(),
     in_tick: false,
   }
@@ -713,6 +715,7 @@ fn Player::evaluate(
   }
   if self.machine is Some(m) {
     if emit_queue is Some(q) {
+      release_held_events(self.vm_store, self.held_events, local_pending)
       if check_vm_listeners(
           self.board,
           self.frame,
@@ -748,6 +751,7 @@ fn Player::evaluate(
       emit_queue,
       local_pending,
       bubble_out,
+      held=self.held_events,
     )
     if emit_queue is Some(q) {
       if apply_local_events(
@@ -1039,6 +1043,7 @@ fn Player::evaluate(
             Some(q),
             local_pending,
             bubble_out,
+            held=self.held_events,
           )
         }
         ignore(

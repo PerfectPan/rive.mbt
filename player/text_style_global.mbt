@@ -150,6 +150,7 @@ fn StyleInstance::new(
         values: m.inputs.map(input => input.initial),
         vm_listener_consumed: Ref(0UL),
         synced_inputs: Map([]),
+        held_events: HeldEvents::new(),
       })
     }
     _ => None

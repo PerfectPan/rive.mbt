@@ -213,6 +213,10 @@ priv struct VmCell {
   // Why: the latest sequence suffices for conditions. Listeners also need
   // earlier writes to the same cell, including a burst just after a rebind.
   mut earlier_changes : Array[UInt64]?
+  /// The latest change, while a state or a transition reported it. That number
+  /// counts for conditions and relays; the listeners read the number
+  /// `VmStore::release_state_reports` gives the report instead.
+  mut state_seq : UInt64
 }
 
 ///|
@@ -235,6 +239,16 @@ priv struct VmStore {
   mut seq : UInt64
   mut listener_floor : UInt64
   mut next_list_item_id : UInt64
+  /// Set while the states and transitions of a machine run their actions in a
+  /// new frame. Upstream reports what they write to the listeners of the next
+  /// frame, after it has advanced the machine.
+  mut state_reports : Bool
+  /// The cells states and transitions wrote in the frame being advanced, in
+  /// the order of their reports. A listener pass of a later frame releases
+  /// them.
+  state_reported : Array[VmCell]
+  /// The clock step of the latest report in `state_reported`.
+  mut report_step : UInt64
   /// The evaluation in progress. Each player has a store of its own, and every
   /// artboard instance of it reaches the store.
   ease_clock : EaseClock
@@ -975,6 +989,9 @@ fn VmStore::new(
     seq: 0UL,
     listener_floor: 0UL,
     next_list_item_id: 1UL,
+    state_reports: false,
+    state_reported: [],
+    report_step: 0UL,
     ease_clock: {
       step: 0UL,
       frame: 0L,
@@ -1030,22 +1047,90 @@ fn VmStore::alloc_inst(
 }
 
 ///|
+/// A cell took a new value. It takes the store's next sequence number, which
+/// conditions and relays read at once. Its notification joins the cell's
+/// history, where the changes of one cell written in a row are each kept.
 fn VmStore::cell_changed(self : VmStore, cell : VmCell) -> Unit {
   let previous = cell.changed_seq
+  // Why: a write a state or a transition makes in a new frame is a report to
+  // the listeners of the next frame, as upstream applies a machine's events
+  // before it advances the machine. The number stays for conditions; the
+  // listeners read the one `release_state_reports` gives the report instead.
+  let reported = self.state_reports
+  let was_reported = cell.state_seq == previous
   self.seq += 1UL
   cell.changed_seq = self.seq
-  if previous <= self.listener_floor {
-    cell.earlier_changes = None
+  cell.state_seq = if reported { self.seq } else { 0UL }
+  if reported {
+    if self.state_reported.length() >= MAX_EVENT_QUEUE {
+      ignore(self.state_reported.remove(0))
+    }
+    self.state_reported.push(cell)
+    self.report_step = self.ease_clock.step
+  }
+  match cell.earlier_changes {
+    Some(changes) if changes.get(0) is Some(first) &&
+      first <= self.listener_floor =>
+      changes.retain(n => n > self.listener_floor)
+    _ => ()
+  }
+  // Why: a change any pass may have read was delivered as it stood, so a
+  // later change of the same cell starts another. The number of a reported
+  // change notifies no one by itself.
+  if previous <= self.listener_floor || was_reported {
     return
   }
   // Why: a busy property cannot displace notifications on another one.
   // Keep only sequence numbers, in the same order as the host event queue.
   let changes = cell.earlier_changes.unwrap_or([])
-  if changes.get(0) is Some(first) && first <= self.listener_floor {
-    changes.retain(n => n > self.listener_floor)
-  }
   if changes.length() < MAX_EVENT_QUEUE {
     changes.push(previous)
+  }
+  cell.earlier_changes = Some(changes)
+}
+
+///|
+/// Lets listener passes read the writes states and transitions reported in an
+/// earlier frame. Each takes a new number, past every cursor that read the
+/// changes written after it, so every listener still hears it.
+///
+/// A listener pass of a new frame calls this without `cell`, once the frame
+/// that reported is over. With `cell` it releases that cell's reports at
+/// once, for a machine that is about to be discarded and gets no new frame.
+fn VmStore::release_state_reports(self : VmStore, cell? : VmCell) -> Unit {
+  if self.state_reported.is_empty() {
+    return
+  }
+  if cell is None {
+    if !self.ease_clock.live() || self.report_step == self.ease_clock.step {
+      return
+    }
+    for reported in self.state_reported {
+      self.release_report(reported)
+    }
+    self.state_reported.clear()
+    return
+  }
+  let mut kept = 0
+  for reported in self.state_reported {
+    if physical_equal(reported, cell.unwrap()) {
+      self.release_report(reported)
+    } else {
+      self.state_reported[kept] = reported
+      kept += 1
+    }
+  }
+  self.state_reported.truncate(kept)
+}
+
+///|
+/// Gives one report its number as a notification, which orders it after the
+/// changes written since. The cell's own number stays what conditions read.
+fn VmStore::release_report(self : VmStore, cell : VmCell) -> Unit {
+  self.seq += 1UL
+  let changes = cell.earlier_changes.unwrap_or([])
+  if changes.length() < MAX_EVENT_QUEUE {
+    changes.push(self.seq)
   }
   cell.earlier_changes = Some(changes)
 }
@@ -1119,6 +1204,7 @@ fn VmStore::make_blank_cells(
       list_items: [],
       changed_seq: 0UL,
       earlier_changes: None,
+      state_seq: 0UL,
     }
   })
 }
