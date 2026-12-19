@@ -10,7 +10,10 @@
 npm ci --ignore-scripts
 npm run build
 node tools/compile.mjs examples/signal.riv --machine 0 -o _build/switch.mjs
+node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 ```
+
+加 `--html` 会生成可以直接打开的单文件页面，内含编译模块、画布、输入控件和暂停按钮。交付页面不需要额外的 `.riv`、脚本服务器或 Rive SDK。
 
 指定 `--board N` 选择画板，默认 0。只给 `--machine N` 或 `--clip N` 之一。两者都省略时，依次尝试画板的默认状态机、首个状态机、首条时间线，最后才取静态画面。索引从 0 开始。导出失败时检查错误指出的记录、属性或上限，保留原始文件并改用完整运行时。
 

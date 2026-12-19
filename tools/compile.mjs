@@ -1,8 +1,9 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { compile } from "../aot/compile.mjs";
+import { standalonePage } from "../aot/page.mjs";
 
-const usage = "Usage: node tools/compile.mjs input.riv -o player.mjs [--board N] [--machine N | --clip N]";
+const usage = "Usage: node tools/compile.mjs input.riv -o player.mjs [--html] [--board N] [--machine N | --clip N]";
 
 async function main() {
   const { values, positionals } = parseArgs({
@@ -10,7 +11,7 @@ async function main() {
     options: {
       out: { type: "string", short: "o" },
       board: { type: "string" }, machine: { type: "string" }, clip: { type: "string" },
-      help: { type: "boolean", short: "h" },
+      help: { type: "boolean", short: "h" }, html: { type: "boolean" },
     },
   });
   if (values.help) return console.log(usage);
@@ -25,8 +26,9 @@ async function main() {
   const file = await stat(input);
   if (!file.isFile() || file.size > 1024 * 1024) throw Error("expected a regular file of at most 1 MiB");
   const { code } = await compile(await readFile(input), options);
-  await writeFile(values.out, code, { flag: "wx" });
-  console.log(`Wrote ${values.out} (${Buffer.byteLength(code)} bytes)`);
+  const output = values.html ? standalonePage(Buffer.from(code)) : code;
+  await writeFile(values.out, output, { flag: "wx" });
+  console.log(`Wrote ${values.out} (${Buffer.byteLength(output)} bytes)`);
 }
 
 main().catch(error => {

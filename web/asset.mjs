@@ -8,3 +8,21 @@ export function copyAsset(bytes) {
   }
   return new Uint8Array(bytes);
 }
+
+export function decodeBase64(text) {
+  if (typeof Buffer === "function") {
+    return new Uint8Array(Buffer.from(text, "base64"));
+  }
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+export function encodeBase64(data) {
+  const chunks = [];
+  for (let i = 0; i < data.length; i += 32768) {
+    chunks.push(String.fromCharCode(...data.subarray(i, i + 32768)));
+  }
+  return btoa(chunks.join(""));
+}

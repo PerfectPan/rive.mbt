@@ -1,18 +1,8 @@
 import * as jsBridge from "../_build/js/release/build/bridge/bridge.js";
 import wasmSource from "../_build/wasm-gc/bridge.wasm.js";
-import { MAX_FILE_BYTES } from "./asset.mjs";
+import { decodeBase64, MAX_FILE_BYTES } from "./asset.mjs";
 import { createWasmBridge, releaseHandle } from "./wasm-bridge.mjs";
 import { attachStore, ImageStore } from "./images.mjs";
-
-function decodeBase64(text) {
-  if (typeof Buffer === "function") {
-    return new Uint8Array(Buffer.from(text, "base64"));
-  }
-  const binary = atob(text);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
 
 function requestedBackend() {
   const env = globalThis.process?.env?.RIVE_BACKEND;

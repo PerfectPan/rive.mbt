@@ -309,3 +309,21 @@ test("AOT treats names as data and the CLI writes a deterministic, standalone mo
   assert.equal(failure.status, 1);
   assert.deepEqual(readdirSync(dir).sort(), ["bad.riv", "player.mjs"]);
 });
+
+test("the standalone page embeds only the compiled asset module and treats names as data", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "rive-page-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const board = new Board("A </script> 湖", 120, 60);
+  board.rect(0, 60, 30, 100, 40, 5, "FE1939");
+  writeFileSync(join(dir, "demo.riv"), board.bytes());
+  const cli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
+  execFileSync(process.execPath, [cli, "demo.riv", "-o", "demo.html", "--html"], { cwd: dir });
+  const page = readFileSync(join(dir, "demo.html"), "utf8");
+  assert.equal(page.match(/<\/script>/gi).length, 1);
+  const encoded = page.match(/data:text\/javascript;base64,([a-zA-Z\d+/=]+)"/)[1];
+  const code = Buffer.from(encoded, "base64").toString();
+  assert.equal(code, (await compile(board.bytes())).code);
+  assert.ok(code.includes("MIT License"));
+  assert.doesNotMatch(code, /loadRive|WebAssembly|fetch\(/);
+  assert.ok(!page.includes(Buffer.from(board.bytes()).toString("base64")));
+});
