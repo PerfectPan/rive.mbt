@@ -1,0 +1,104 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { createCanvas } from "@napi-rs/canvas";
+import { build } from "esbuild";
+import { compile } from "../aot/compile.mjs";
+import { standalonePage } from "../aot/page.mjs";
+import { createBackend } from "../lab/session.mjs";
+import { sweep } from "../lab/explore.mjs";
+import { nodeOfficial } from "./lab/official.mjs";
+import { packPage } from "../lab/ui/reproduction.mjs";
+import { helpers } from "../aot/emit.mjs";
+import { Movie } from "../web/runtime.mjs";
+import { drawFrame } from "../web/canvas.mjs";
+import { skyBytes } from "./artboards/sky.mjs";
+import { pulseBytes } from "./artboards/pulse.mjs";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const file = (path, encoding) => readFile(new URL("../" + path, import.meta.url), encoding);
+const assets = [
+  ["sky", "山湖天色", "语义选择", skyBytes()],
+  ["pulse", "脉冲信标", "动态命中", pulseBytes()],
+  ["signal", "轻触开关", "触发器"],
+  ["airship", "飞艇巡航", "多层过渡"],
+  ["radio", "调频电台", "数值混合"],
+  ["orbit", "环星轨道", "动画时钟"],
+  ["koi", "锦鲤游弋", "骨骼变形"],
+];
+
+function thumbnail(bytes) {
+  const movie = new Movie(bytes);
+  try {
+    const b = movie.info.boards[0];
+    movie.select(0, -1, b.machines.length ? 0 : -1);
+    const surface = createCanvas(144, Math.round(144 * b.height / b.width));
+    drawFrame(surface.getContext("2d"), b, movie.picture());
+    return surface.toDataURL("image/png");
+  } finally {
+    movie.dispose();
+  }
+}
+
+const catalog = [];
+for (const [id, name, topic, embedded] of assets) {
+  const bytes = embedded ?? await file("examples/" + id + ".riv");
+  catalog.push({ id, name, topic, image: thumbnail(bytes), data: Buffer.from(bytes).toString("base64") });
+}
+
+// The browser cannot run native esbuild. Bind the same fixed helper set once
+// here; the CLI additionally eliminates unused helpers for each asset.
+const exports = Object.entries(helpers).map(([mod, symbols]) =>
+  'export { ' + symbols + ' } from "./' + mod + '.mjs";').join("\n");
+const { outputFiles } = await build({
+  stdin: { contents: exports, resolveDir: root + "aot" },
+  format: "iife", globalName: "support", platform: "neutral",
+  minify: true, bundle: true, write: false, target: "es2020",
+});
+const header = outputFiles[0].text + "\nconst {" + Object.values(helpers).join(",") + "}=support;\n";
+const [template, css, notices, validation, license] = await Promise.all([
+  file("lab/ui/index.html", "utf8"), file("lab/ui/style.css", "utf8"),
+  file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
+  file("LICENSE", "utf8"),
+]);
+const shell = template.replace("/* STYLE */", () => css)
+  .replace("</body>", () => "<!--\n" + [license, notices, "Valibot", validation].join("\n") + "\n-->\n</body>");
+const bundle = await build({
+  absWorkingDir: root,
+  entryPoints: ["lab/ui/app.mjs"], bundle: true, minify: true, write: false,
+  format: "esm", target: "es2022", platform: "browser",
+  define: { LAB_SHELL: JSON.stringify(shell), LAB_EXAMPLES: JSON.stringify(catalog), LAB_PRELUDE: JSON.stringify("/*!\n" + license + "\n*/\n" + header) },
+  loader: { ".wasm": "binary" },
+});
+const js = bundle.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
+const output = shell.replace("/* SCRIPT */", () => js);
+if (!output.includes('id="program"') || !output.includes('id="recording">null')) {
+  throw Error("Missing an offline lab entry point");
+}
+const destination = root + "_build/lab/";
+await mkdir(destination, { recursive: true });
+await writeFile(destination + "index.html", output);
+for (const [id, , , bytes] of assets) {
+  if (bytes) await writeFile(destination + id + ".riv", bytes);
+}
+
+const { code } = await compile(skyBytes());
+await writeFile(destination + "sky.mjs", code);
+await writeFile(destination + "sky.html", standalonePage(Buffer.from(code)));
+
+// Produce a real reloadable case with the same probe as the UI. A runtime
+// fix can close the discrepancy, in which case keep the centre sample.
+const pulse = pulseBytes();
+const reference = await createBackend("official", pulse, { official: await nodeOfficial() });
+const moonbit = await createBackend("moonbit", pulse);
+const trace = {
+  version: 1, sha256: moonbit.sha256, board: 0, machine: 0, clip: -1,
+  watch: [{ path: "lastPressed", kind: "string" }], steps: [],
+};
+const { samples } = await sweep(reference, moonbit, trace, { role: 1, label: "Pulse" });
+const sample = samples.find(s => s.change) ?? samples[Math.floor(samples.length / 2)];
+if (!sample.steps) throw Error("Pulse target not found");
+trace.steps = sample.steps;
+const record = { asset: { id: "pulse" }, runtime: "moonbit", pair: true, trace };
+await writeFile(destination + "pulse.json", JSON.stringify(trace) + "\n");
+await writeFile(destination + "pulse-replay.html", packPage(shell, js, record));
+console.log("Built _build/lab with the workbench, standalone sky control and pulse replay");

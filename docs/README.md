@@ -7,6 +7,7 @@
 | 要解决的问题 | 文档 |
 | --- | --- |
 | 怎样验证可替换运行时与按资产编译？ | [交互回放、可替换运行时和按资产编译](plans/0013-runtime-lab.md) |
+| 如何在不同运行时重放、修改和导出交互？ | [Rive Lab 工作台](guides/runtime-lab.md) |
 | 如何把交互写成测试，或交给 Agent 执行？ | [记录格式与命令行](reference/interaction-records.md) |
 | 如何在升级官方 SDK 前定位热区和布局变化？ | [升级检查](guides/sdk-upgrade.md) |
 | 如何把固定控件编译成独立的 JS 模块？ | [矢量模块编译与使用范围](reference/compiled-modules.md) |

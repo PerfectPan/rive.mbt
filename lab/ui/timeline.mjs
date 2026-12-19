@@ -1,0 +1,123 @@
+import { byId as $, button, format, tag } from "./elements.mjs";
+import { MAX_STEPS } from "../trace.mjs";
+
+function label(step) {
+  switch (step.op) {
+    case "advance": return "+" + format(step.seconds * 1000) + " ms";
+    case "focus": return "聚焦 " + step.target.label;
+    case "act": return step.action + " " + step.target.label;
+    case "input": return "输入 " + step.index + " = " + step.value;
+    case "set": return "写入 " + step.path;
+    case "expect": return "检查 " + step.kind;
+    case "text": return "输入文字";
+    default: return step.op;
+  }
+}
+
+export function drawTimeline({ log, position, backup }, seek) {
+  const steps = log.steps;
+  const list = $("steps");
+  const first = Math.max(0, position - 14);
+  const items = [];
+  const stepButton = (index, title) => {
+    const b = button(title, () => seek(index), index > position ? "future" : "");
+    if (index === position) b.setAttribute("aria-current", "step");
+    return b;
+  };
+  items.push(stepButton(0, "起点"));
+  if (first) items.push(stepButton(first, "… " + first));
+  for (let i = first; i < Math.min(steps.length, position + 6); i++) {
+    const b = stepButton(i + 1, label(steps[i]));
+    b.prepend(tag("small", i + 1));
+    items.push(b);
+  }
+  list.replaceChildren(...items);
+  const here = list.querySelector("[aria-current]");
+  list.scrollLeft = here.offsetLeft - list.offsetLeft - list.clientWidth * .5;
+  $("position").textContent = position + " / " + steps.length;
+  $("cursor").value = 0;
+  $("cursor").max = Math.max(1, steps.length);
+  $("cursor").value = position;
+  $("cursor").disabled = !steps.length;
+  $("back").disabled = $("home").disabled = position === 0;
+  $("clear").disabled = !steps.length;
+  $("undo").hidden = !backup;
+  let time = 0;
+  for (let i = 0; i < position; i++) if (steps[i].op === "advance") time += steps[i].seconds;
+  $("clock").textContent = time.toFixed(3) + " s";
+  $("historyNote").textContent = position < steps.length
+    ? "此处继续操作会创建新分支，可切回上一条记录。"
+    : "拖动进度条回到任意一步。导出会保存当前位置之前的全部操作。";
+}
+
+// Consume operations in order without charging a display frame for each
+// read, pointer sample or zero-duration update. Yield on long bursts.
+export function dueSteps(steps, position, balance) {
+  let end = position;
+  while (end < steps.length && end - position < 128) {
+    const step = steps[end];
+    const cost = step.op === "advance" ? step.seconds : 0;
+    if (cost > balance) break;
+    balance -= cost;
+    end++;
+  }
+  return { batch: steps.slice(position, end), remaining: balance };
+}
+
+export function playback(current, go, send, error) {
+  let frame = 0;
+  const toggle = $("play");
+  function pause() {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    toggle.title = "播放";
+    toggle.setAttribute("aria-label", "播放");
+    toggle.firstElementChild.firstElementChild.setAttribute("d", "M8 5l11 7-11 7Z");
+  }
+  function start(limit = Infinity) {
+    if (frame) return pause();
+    let last, balance = 0;
+    const reviewing = current().position < current().log.steps.length;
+    toggle.title = "暂停";
+    toggle.setAttribute("aria-label", "暂停");
+    toggle.firstElementChild.firstElementChild.setAttribute("d", "M7 5h3v14H7zM14 5h3v14h-3z");
+    function tick(now) {
+      try {
+        const { position, log } = current();
+        if (position >= MAX_STEPS) return pause();
+        balance += (now - (last ?? now)) / 1000;
+        last = now;
+        if (reviewing) {
+          if (position === log.steps.length) return pause();
+          const { batch, remaining } = dueSteps(log.steps, position, balance);
+          balance = remaining;
+          if (batch.length) send(batch, true);
+          if (current().position === log.steps.length) return pause();
+        } else if (balance >= 1 / 40) {
+          const seconds = Math.min(balance, .1, limit);
+          send([{ op: "advance", seconds }], true);
+          limit -= seconds;
+          if (limit <= 0) return pause();
+          balance = 0;
+        }
+        if (frame) frame = requestAnimationFrame(tick);
+      } catch (e) {
+        pause();
+        error(e);
+      }
+    }
+    frame = requestAnimationFrame(tick);
+  }
+  toggle.onclick = () => start();
+  $("home").onclick = () => go(0);
+  $("cursor").onchange = e => go(+e.target.value);
+  $("back").onclick = () => go(current().position - 1);
+  $("forward").onclick = () => {
+    const { position, log } = current();
+    pause();
+    if (position < log.steps.length) go(position + 1);
+    else send([{ op: "advance", seconds: 1 / 60 }]);
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+  return { pause, animate() { if (!frame) start(.72); } };
+}

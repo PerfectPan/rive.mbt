@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; connect-src blob:; img-src data: blob:; font-src data: blob:; style-src 'unsafe-inline'">
+  <title>Rive Lab · 交互工作台</title>
+  <style>/* STYLE */</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect x="1" y="1" width="34" height="34" rx="10" fill="#243256"/><path d="M6 24 17 7v17Z" fill="#ffd983"/><path d="M20 10 30 24H20Z" fill="#fa886e"/><path d="M7 27q4-2 10 0t12 0" stroke="#a8dcfd" fill="none" stroke-width="2" stroke-linecap="round"/></svg>Rive Lab</div>
+  <span class="brand-detail">交互工作台</span>
+  <div class="right"><span class="offline">本地运行</span>
+  <button id="help">使用说明</button>
+  <button class="solid" id="pick"><svg viewBox="0 0 20 20"><path d="M2 6V4h6l2 2h8v10H2zM2 9h16"/></svg>打开 .riv</button></div>
+</header>
+<input hidden id="file" type="file" accept=".riv">
+<input hidden id="traceFile" type="file" accept=".json,application/json">
+<div id="alert" hidden role="alert"><span id="errorText"></span><button id="dismiss">关闭</button></div>
+<main>
+  <aside class="library">
+    <div class="heading"><h2>样本库</h2><small id="total"></small></div>
+    <div id="samples"></div>
+    <div class="file-note">也可以把自己的 .riv 拖到这里。文件保留在本机。</div>
+  </aside>
+  <div class="center">
+    <div class="heading stage-head">
+      <div><h1 id="title">正在载入</h1><span id="meta"></span></div>
+      <div class="mode">
+        <select id="board" aria-label="画板"></select>
+        <select id="mode" aria-label="播放模式"></select>
+      </div>
+    </div>
+    <section class="stage" aria-label="交互画布">
+      <div id="screens"></div>
+      <div class="transport">
+        <button class="icon" id="home" title="回到开头" aria-label="回到开头"><svg viewBox="0 0 24 24"><path d="M5 8V3M5 8h5M5 8a8 8 0 1 1-1 8"/></svg></button>
+        <button class="icon" id="back" title="上一步" aria-label="上一步"><svg viewBox="0 0 24 24"><path d="M6 6v12M18 6l-9 6 9 6z"/></svg></button>
+        <button class="icon play" id="play" aria-label="播放" title="播放"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7Z"/></svg></button>
+        <button class="icon" id="forward" title="下一步，末尾时推进一帧" aria-label="下一步"><svg viewBox="0 0 24 24"><path d="M18 6v12M6 6l9 6-9 6z"/></svg></button>
+        <input type="range" min="0" value="0" max="1" id="cursor" aria-label="回放到第几步">
+        <output id="clock" for="cursor">0.000 s</output>
+        <button id="pixels" title="查看当前帧的像素差异" hidden>像素差异</button>
+      </div>
+    </section>
+    <section class="history">
+      <div class="heading"><div class="history-title"><h2>操作记录</h2><small id="position"></small></div>
+      <div class="history-actions"><button id="undo" hidden>切回原分支</button><button id="clear">清空</button><button id="loadTrace">导入</button><button id="saveTrace">导出 JSON</button><button id="savePage">保存复现页</button></div></div>
+      <div id="steps"></div>
+      <div id="historyNote"></div>
+    </section>
+  </div>
+  <aside class="inspector">
+    <section>
+      <div class="heading"><h2>运行时</h2><label class="inline"><input type="checkbox" id="split">并排对照</label></div>
+      <div id="engines" class="seg" aria-label="切换运行时" role="group">
+        <button data-engine="moonbit" aria-pressed="true">MoonBit</button>
+        <button data-engine="official" aria-pressed="false">官方</button>
+        <button data-engine="aot" aria-pressed="false">AOT</button>
+      </div>
+      <div id="engineNote"></div>
+      <div class="heading" id="moduleBox" hidden><span id="moduleSize"></span><div><button id="saveModule">下载 .mjs</button><button id="saveControl">导出控件页</button></div></div>
+    </section>
+    <section id="response">
+      <div class="heading"><h2>实时状态</h2><span id="indicator" role="status"></span></div>
+      <div id="readouts"></div>
+      <div id="controls" role="group" aria-label="语义操作"></div>
+      <div id="inputs"></div>
+      <label class="inline" id="settleControl" hidden><input type="checkbox" id="settle">操作后播放过渡</label>
+      <label class="inline" id="hoverControl" hidden><input type="checkbox" id="hover">记录悬停和移出</label>
+      <details id="extra"><summary>键盘与输入</summary>
+        <small>点击画布后可录制实体按键。Tab 留给页面导航。文字请在下方提交。</small>
+        <div id="keys"><button id="focusBack">上一焦点</button><button id="focusForward">下一焦点</button><button id="blur">取消焦点</button></div>
+        <form id="entry"><input id="text" type="text" placeholder="输入测试文字" aria-label="输入测试文字" maxlength="1024" autocomplete="off"><button>发送</button></form>
+        <small>输入的文字会保存在导出的操作记录中。</small>
+      </details>
+    </section>
+    <section class="analysis">
+      <div class="heading"><h2>交互检查</h2><span id="busy" role="status"></span></div>
+      <div class="checks" id="checks">
+        <button id="explore"><svg viewBox="0 0 20 20"><circle cx="4" cy="10" r="2.4"/><circle cx="15" cy="5" r="2.4"/><circle cx="15" cy="15" r="2.4"/><path d="M6 10h2q2 0 2-2V7q0-2 2-2h1M8 10q2 0 2 2v1q0 2 2 2h1"/></svg>探索路径</button>
+        <button id="sweep"><svg viewBox="0 0 20 20"><path d="M2 11h3L8 3l4 14 3-6h3"/></svg>扫描时序</button>
+        <button id="compare"><svg viewBox="0 0 20 20"><path d="M4 3v14M16 3v14M4 10h12M8 6l-4 4 4 4M12 6l4 4-4 4"/></svg>定位分歧</button>
+      </div>
+      <label class="inline check-option"><input type="checkbox" id="everyStep">定位时也比较输入后的瞬时状态</label>
+      <div id="results" aria-live="polite"></div>
+    </section>
+  </aside>
+</main>
+<dialog id="guide">
+  <form method="dialog"><div class="heading"><h2>在同一段操作上切换运行时</h2><button>关闭</button></div></form>
+  <p>点击湖面下方的三个图标，或用 Tab 选中右侧按钮，再按 Enter。开启并排对照或切到官方运行时，同一份记录会从头重放到当前位置。</p>
+  <p><b>探索路径</b> 从初始状态尝试可见控件，点击结果即可重放。没有语义树时，尝试输入和有限的坐标网格。未探索到的状态仍可能存在。</p>
+  <p><b>扫描时序</b> 可用脉冲信标试验。对同一时点的两个全新实例派发相同的画板坐标，查看哪些时刻会产生不同的行为。点击色块载入该次记录。</p>
+  <p><b>定位分歧</b> 比较当前记录的可观察状态与事件，尝试删除无关操作。比较结果不能证明逐像素一致。拖回任意步骤后进行新操作，工具保留一份可切回的原分支。</p>
+  <p><b>AOT</b> 把支持的矢量资产编译成独立 JS 模块。浏览器版包含通用绘制辅助函数，命令行会进一步裁剪和压缩。遇到不支持的特性会明确报错。「导出控件页」仅携带编译好的控件和使用界面，不含原文件与操作历史。</p>
+  <p>文件上限 16 MiB，AOT 上限 1 MiB。所有记录保留在内存，重新载入或切换文件前请导出。选择「保存复现页」可以生成包含素材和重放步骤的单个 HTML，直接在本机打开。请勿输入真实密码或其他隐私信息。</p>
+</dialog>
+<dialog id="pixelDialog">
+  <form method="dialog"><div class="heading"><h2>当前帧像素差异</h2><button>关闭</button></div></form>
+  <div id="pixelMap"></div>
+</dialog>
+<dialog id="confirmPage">
+  <form method="dialog">
+    <div class="heading"><h2>保存可直接打开的复现页</h2></div>
+    <p>HTML 将内嵌当前素材、到这一步为止的操作和运行时。打开它会在本地重放，接收者无需安装工具。</p>
+    <p>这份文件可能包含你输入的文字和原始素材。请先确认你可以保存和分享这些内容。</p>
+    <p class="actions"><button value="cancel">取消</button> <button class="solid" value="save">保存 HTML</button></p>
+  </form>
+</dialog>
+<script type="application/json" id="recording">null</script>
+<script id="program" type="module">/* SCRIPT */</script>
+</body></html>

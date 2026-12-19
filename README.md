@@ -1,17 +1,42 @@
 # rive.mbt
 
-用 MoonBit 读取 Rive 7.x 文件，驱动动画和状态机，输出可以交给不同渲染器的帧数据。核心只依赖 MoonBit 标准库。仓库附带一个离线的 Canvas 2D 播放器，可以查看骨骼、拖动时间线、编辑绑定值和观察交互事件。
+用 MoonBit 读取 Rive 7.x 文件，驱动动画与状态机，输出可交给不同渲染器的帧数据。播放器核心只依赖 MoonBit 标准库。
 
-![同一帧的锦鲤，左侧为原画，右侧叠加了 18 节骨骼](docs/reference/koi.webp)
+**Rive Lab** 可以把一次操作交给 MoonBit、官方 Web 运行时或独立编译模块，重放到第一处差异。应用可以保留官方 SDK，直接用现有素材检查升级影响。对支持的固定控件，还可以导出无需安装运行时的 JS 或 HTML。
 
-## 打开离线预览
+![Rive Lab 用三个语义按钮切换山湖天色，并自动验证九种选择路径](docs/reference/lab.webp)
 
-安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本（推荐使用 Node 26 覆盖两种宿主后端）。已验证的编译器版本为 `1.0.0-rc2+ca74ebe6d`。
+## 先试一条交互
+
+安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本。推荐用 Node 26 覆盖两种宿主后端。已验证的 MoonBit 编译器版本为 `1.0.0-rc2+ca74ebe6d`。
 
 ```sh
 npm ci --ignore-scripts
-npm run build
+npm run lab
 ```
+
+| 直接打开本地文件 | 可以做什么 |
+| --- | --- |
+| `_build/lab/index.html` | 在山湖画面点击月亮，切换运行时。选择「探索路径」查看语义和指针操作是否选中同一标签。 |
+| `_build/lab/pulse-replay.html` | 查看构建时实测的按钮点击，选择「定位分歧」尝试缩减操作，再用「像素差异」检查当前帧。 |
+| `_build/lab/sky.html` | 单独运行三档天空控件，试试键盘和点击。旁边的 `sky.mjs` 可独立集成。 |
+| `index.html` | 用完整 MoonBit 播放器看动画、骨骼、布局、数据绑定和事件。 |
+
+[工作台操作与复现页](docs/guides/runtime-lab.md) · [Agent、命令行与记录格式](docs/reference/interaction-records.md) · [比较两版官方 SDK](docs/guides/sdk-upgrade.md) · [AOT 编译范围](docs/reference/compiled-modules.md)
+
+```sh
+node tools/lab.mjs explore @sky --runtime official
+node tools/lab.mjs replay @pulse _build/lab/pulse.json
+node tools/compile.mjs examples/signal.riv -o _build/switch.mjs
+```
+
+完整播放器能打开的文件中，只有受支持的矢量子集能编译。嵌套骨骼、脚本或任意数据绑定超出范围时，编译器会明确拒绝。运行时观测一致也不代表每个像素相同。对比口径见[验证说明](docs/development/verification.md#交互工作台与独立模块)。
+
+## 打开离线预览
+
+只需要原有播放器时，安装依赖后运行 `npm run build` 即可。普通预览不内置官方 SDK。
+
+![同一帧的锦鲤，左侧为原画，右侧叠加了 18 节骨骼](docs/reference/koi.webp)
 
 双击生成的 `index.html`。页面、播放器和五个原创示例在一个文件里，无需启动服务器。拖入本地 `.riv` 即可打开，文件上限为 16 MiB。页面不上传文件，也不会自动下载字体或图片。遇到坏文件时保留此前能播放的画面。
 
@@ -62,7 +87,7 @@ npm run verify
 
 - **导入测试**按官方 C++ 的结果核对 647 份文件，其中 646 份应载入，1 份应拒绝。还会比较画板名称、尺寸以及时间线和状态机名单。
 - **行为测试**在 JS、Wasm-GC 和 Native 上验证核心和独立调用方。宿主测试在 JS 和 Wasm-GC 桥接上各跑一遍，遍历每个有效画板、每条时间线和每个已支持的状态机，单列仍不支持的功能。
-- **像素测试**使用官方 Web 运行时作对照，检查 18 份上游文件中的 180 个采样帧。其他场景分别验证几何、事件、数据或像素。参考运行时只用于测试。
+- **像素测试**使用官方 Web 运行时作对照，检查 18 份上游文件中的 180 个采样帧。其他场景分别验证几何、事件、数据或像素。官方运行时用于测试和单独构建的工具。
 
 [画笔羽化](docs/reference/runtime.md#画笔羽化)使用 Canvas 2D 滤镜。浏览器缺少相关能力时，预览会提示并显示普通填充和描边。
 
