@@ -272,7 +272,7 @@
 
 ### 后端选择
 
-[离线预览宿主](../../web/runtime.mjs)在模块加载时把后端确定下来。Node 读取环境变量 `RIVE_BACKEND`，页面读取查询参数 `backend`，取值 `js`、`wasm-gc` 或 `auto`，缺省为 `auto`：先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；显式指定 `wasm-gc` 而引擎不支持时抛出说明原因的错误。模块导出实际选中的 `backend`，测试据此断言。Node 22 之前没有 Wasm-GC 和 JavaScript 字符串内置函数，自动回退到 JS。已检查的浏览器和 Node 版本见[兼容性验证](../development/verification.md#两个宿主后端)。
+[离线预览宿主](../../web/runtime.mjs)在模块加载时把后端确定下来。Node 读取环境变量 `RIVE_BACKEND`，页面读取查询参数 `backend`，取值 `js`、`wasm-gc` 或 `auto`，缺省为 `auto`：先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；显式指定 `wasm-gc` 而引擎不支持时抛出说明原因的错误。模块导出实际选中的 `backend`，测试据此断言。部分 Node 版本能解析 GC 类型，但不支持字符串内置函数或导入的字符串常量。自动模式在这些版本中使用 JS。已检查的浏览器和 Node 版本见[兼容性验证](../development/verification.md#两个宿主后端)。
 
 ### Wasm-GC 桥接接口
 

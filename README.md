@@ -6,7 +6,7 @@
 
 ## 打开离线预览
 
-安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本（宿主测试中的 Wasm-GC 后端需要 Node 22 或更高版本）。已验证的编译器版本为 `1.0.0-rc2+ca74ebe6d`。
+安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本（推荐使用 Node 26 覆盖两种宿主后端）。已验证的编译器版本为 `1.0.0-rc2+ca74ebe6d`。
 
 ```sh
 npm ci --ignore-scripts

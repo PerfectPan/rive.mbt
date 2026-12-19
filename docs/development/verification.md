@@ -206,7 +206,7 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 
 ## 两个宿主后端
 
-[JS 宿主](../../web/runtime.mjs)默认先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；`RIVE_BACKEND=js|wasm-gc|auto` 和页面的 `?backend=` 可以指定。显式指定 `wasm-gc` 而引擎不支持时会报错。[宿主测试脚本](../../tools/test-host.mjs)在 Node 22 或更高版本上分别用 `RIVE_BACKEND=js` 和 `RIVE_BACKEND=wasm-gc` 运行全部宿主测试并比较数量；更早的 Node 只运行 JS 后端并说明跳过原因。CI 使用 Node 26。
+[JS 宿主](../../web/runtime.mjs)默认先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；`RIVE_BACKEND=js|wasm-gc|auto` 和页面的 `?backend=` 可以指定。显式指定 `wasm-gc` 而引擎不支持时会报错。[宿主测试脚本](../../tools/test-host.mjs)用独立的[能力探针](../../tools/host-capabilities.mjs)检查 GC 类型、字符串内置函数和导入常量。具备这三项能力时，两种桥接分别运行全部宿主测试并核对数量。缺少能力时运行 JS 套件，单列 Wasm-GC 跳过原因。CI 使用 Node 26。
 
 [后端对照测试](../../test/backends.test.mjs)检查选择与回退、显式后端报错、打包产物内联 Wasm-GC 模块且不含第三方 JS、句柄释放后的安全结果，并在[固定对照文件](../../test/upstream-hashes.json)上逐项比较两个接口的 `describeRive`、多个时刻的 `frameRive`、`eventsRive`、`semanticNodesRive`、资源字节和字体字节。字符串和字节必须完全相同；数值容许 1e-9 的相对误差，因为两个后端的数学函数末位可能不同。语料对照在两个后端上各运行一次：
 
@@ -221,7 +221,7 @@ RIVE_BACKEND=wasm-gc node tools/check-corpus.mjs
 
 浏览器检查覆盖三个引擎。Google Chrome 159.0.8154.112 无头模式从 `file://` 打开 `index.html`：默认和 `?backend=wasm-gc` 都编译 Wasm-GC 模块，`?backend=js` 不编译；五个示例都能切换并绘出画面，骨骼按钮切换有效，`text_input_tray.riv` 拖入后能点击画布聚焦输入框并插入文字，无控制台错误。Mozilla Firefox 126.0.1 不支持 JavaScript 字符串内置函数：`WebAssembly.compile` 忽略选项后实例化报 `import object field '_' is not an Object`，页面自动回退到 JS；五个示例和拖入的 `text_input_tray.riv` 都能绘出画面，骨骼按钮切换有效，没有提示错误。Safari 27.2 的 JavaScriptCore 支持 Wasm-GC 与 JavaScript 字符串内置函数：直接调用 `jsc` 编译并实例化本项目的 Wasm-GC 模块成功，`reserveRive(4)` 返回 65536；Safari 的远程自动化未开启，五个示例、骨骼叠层和输入框没有在 Safari 窗口中重复检查，窗口检查跟踪见 [#1](https://github.com/PerfectPan/rive.mbt/issues/1)。因此离线包继续保留 JS 构建作为回退。
 
-Node 20.11.0 实际运行 `tools/test-host.mjs`：471 项测试中 469 项通过，2 项 Wasm-GC 专属测试跳过，脚本还打印了跳过 Wasm-GC 后端的原因；缺省 `auto` 在 Node 20 中选择 `js` 并成功取帧。测试运行器为 Node 20 补了 `navigator` 全局的最小回退，Node 22 及以上行为不变。损坏文件提示和羽化提示沿用[离线预览](#离线预览)的手动清单，本次未重复检查。
+本机实测 Node 20.11.0 缺少 GC 类型，Node 22.14.0 支持 GC 类型但无法解析字符串导入。两者均自动选择 JS，显式指定 Wasm-GC 会失败。Node 24.18.0 和 26.13.1 均通过能力探针。损坏文件提示和羽化提示沿用[离线预览](#离线预览)的手动清单。
 
 ### 帧数据往返
 

@@ -87,8 +87,8 @@ Run `npm ci --ignore-scripts` before building or testing the host.
 
 Read [verification](docs/development/verification.md) before changing a
 reference result, the unsupported-machine inventory, the C++ test
-expectations, a comparison threshold or the upstream pin. Host tests run both
-bridge backends; forcing Wasm-GC requires Node 22 or later. Keep official
+expectations, a comparison threshold or the upstream pin. Host tests run JS and, when the
+[feature probe](tools/host-capabilities.mjs) succeeds, Wasm-GC. Keep official
 assets in the separate checkout. Keep generated `.riv` files, `index.html`,
 build outputs and reports out of Git.
 

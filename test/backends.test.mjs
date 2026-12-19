@@ -9,11 +9,9 @@ import * as jsBridge from "../_build/js/release/build/bridge/bridge.js";
 import wasmSource from "../_build/wasm-gc/bridge.wasm.js";
 import { createWasmBridge, releaseHandle } from "../web/wasm-bridge.mjs";
 import { load } from "./upstream/snapshot.mjs";
+import { wasmUnsupported } from "../tools/host-capabilities.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const nodeMajor = Number(process.versions.node.split(".")[0]);
-const wasmUnsupported = nodeMajor < 22 &&
-  `Wasm-GC requires Node 22 or later (running ${process.versions.node})`;
 const wasmBytes = new Uint8Array(Buffer.from(wasmSource, "base64"));
 
 function scenario(code, env = {}) {
@@ -37,8 +35,14 @@ function selected(backend) {
 
 test("the runtime selects the requested backend and rejects unknown ones", () => {
   assert.equal(selected("js"), "js");
-  assert.equal(selected("auto"), nodeMajor < 22 ? "js" : "wasm-gc");
-  if (nodeMajor >= 22) assert.equal(selected("wasm-gc"), "wasm-gc");
+  assert.equal(selected("auto"), wasmUnsupported ? "js" : "wasm-gc");
+  if (wasmUnsupported) {
+    const forced = scenario('await import("./web/runtime.mjs");', { RIVE_BACKEND: "wasm-gc" });
+    assert.notEqual(forced.status, 0);
+    assert.match(forced.stderr, /Wasm-GC backend is unavailable/);
+  } else {
+    assert.equal(selected("wasm-gc"), "wasm-gc");
+  }
   const unknown = scenario(
     'await import("./web/runtime.mjs");',
     { RIVE_BACKEND: "bogus" },
@@ -87,7 +91,7 @@ test("the page reads the backend from its query string", () => {
      console.log((await import("./web/runtime.mjs")).backend);`,
   );
   assert.equal(automatic.status, 0, automatic.stderr);
-  assert.equal(automatic.stdout.trim(), nodeMajor < 22 ? "js" : "wasm-gc");
+  assert.equal(automatic.stdout.trim(), wasmUnsupported ? "js" : "wasm-gc");
 });
 
 test("the built page inlines the Wasm-GC module and no third-party script", () => {

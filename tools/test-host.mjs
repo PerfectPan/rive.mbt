@@ -1,16 +1,15 @@
-// Run the Node host test suite once per backend. Node versions that predate
-// Wasm-GC and JavaScript string builtins only run the JS backend; forcing
-// them to Wasm-GC is skipped with a reason.
+// Run the Node host test suite once per backend. Probe the host before
+// forcing the Wasm-GC backend. An unsupported engine still runs the JS suite.
 import { spawnSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { wasmUnsupported } from "./host-capabilities.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const files = readdirSync(new URL("../test/", import.meta.url))
   .filter((name) => name.endsWith(".test.mjs"))
   .sort()
   .map((name) => `test/${name}`);
-const [major] = process.versions.node.split(".").map(Number);
 
 function run(backend) {
   const result = spawnSync(process.execPath, ["--test", ...files], {
@@ -30,11 +29,8 @@ function run(backend) {
 }
 
 const js = run("js");
-if (major < 22) {
-  console.log(
-    `Skipping the Wasm-GC host tests: Node ${process.versions.node} predates ` +
-      "WebAssembly string builtins; Node 22 or later is required.",
-  );
+if (wasmUnsupported) {
+  console.log(`Skipping the Wasm-GC host tests: Node ${process.versions.node}, ${wasmUnsupported}.`);
 } else {
   const wasm = run("wasm-gc");
   if (wasm !== js) {
