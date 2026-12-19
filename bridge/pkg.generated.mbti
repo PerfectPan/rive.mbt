@@ -64,6 +64,8 @@ pub fn scroll(Handle, Double, Double, Double, Double) -> Bool
 
 pub fn select_player(Handle, Int32, Int32, Int32) -> String
 
+pub fn select_static(Handle, Int32) -> String
+
 pub fn semantic_action(Handle, String, String) -> Bool
 
 pub fn semantic_nodes(Handle) -> String

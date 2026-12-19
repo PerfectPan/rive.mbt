@@ -146,3 +146,11 @@ test("official letter shortcuts work in Node even without a browser navigator", 
   assert.equal(response.at(-1).position, 5);
   assert.equal(response.at(-1).snapshot.values.first, "AB");
 });
+
+test("AOT static selection stays static even when the asset has a default machine", () => {
+  const normal = run(["inspect", "@signal", "--runtime", "aot"]);
+  const still = run(["inspect", "@signal", "--runtime", "aot", "--machine=-1"]);
+  assert.equal(normal.inputs[0].kind, "trigger");
+  assert.deepEqual(still.inputs, []);
+  assert.deepEqual([still.machine, still.clip], [-1, -1]);
+});

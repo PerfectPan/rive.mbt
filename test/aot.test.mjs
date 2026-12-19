@@ -327,3 +327,28 @@ test("the standalone page embeds only the compiled asset module and treats names
   assert.doesNotMatch(code, /loadRive|WebAssembly|fetch\(/);
   assert.ok(!page.includes(Buffer.from(board.bytes()).toString("base64")));
 });
+
+test("explicit static output skips the default timeline and machine", async () => {
+  const bytes = example("radio");
+  const m = new Movie(bytes);
+  const { createPlayer, info } = await moduleFor(bytes, { static: true });
+  const p = createPlayer();
+  try {
+    m.select(0, -1, -1);
+    assert.deepEqual(m.picture(.3).clips, [0]);
+    m.selectStatic();
+    assert.throws(() => m.selectStatic(999), /unknown artboard/);
+    const a = createCanvas(320, 200).getContext("2d");
+    const b = createCanvas(320, 200).getContext("2d");
+    assert.equal(info.machine, undefined);
+    assert.equal(info.clip, undefined);
+    p.advance(.3);
+    const picture = m.picture(.3);
+    drawFrame(a, m.board, picture);
+    equalFrame(p, b, picture, a.getImageData(0, 0, 320, 200).data);
+    await assert.rejects(compile(bytes, { machine: 0, static: true }), /static/);
+  } finally {
+    p.dispose();
+    m.dispose();
+  }
+});

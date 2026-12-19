@@ -97,6 +97,25 @@ pub fn Movie::play(
     }
     None => if b.clips.is_empty() || active is Some(_) { -1 } else { 0 }
   }
+  self.start_player(b, board, selected, active)
+}
+
+///|
+/// Keep the root artboard in its authored pose, even when it has timelines.
+/// Nested content and data bindings can still respond to playback steps.
+pub fn Movie::play_static(self : Movie, board~ : Int32 = 0) -> Player raise {
+  guard self.boards.get(board) is Some(b) else { fail("unknown artboard") }
+  self.start_player(b, board, -1, None)
+}
+
+///|
+fn Movie::start_player(
+  self : Movie,
+  b : Board,
+  board : Int32,
+  selected : Int32,
+  active : Machine?,
+) -> Player raise {
   let values = match active {
     Some(m) => m.inputs.map(input => input.initial)
     None => []

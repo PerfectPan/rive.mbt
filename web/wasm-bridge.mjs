@@ -77,6 +77,7 @@ export async function createWasmBridge(bytes) {
     loadRive,
     describeRive: call("describeRive"),
     selectRive: call("selectRive"),
+    selectStaticRive: call("selectStaticRive"),
     advanceRive: call("advanceRive"),
     inputsRive: call("inputsRive"),
     frameRive: call("frameRive"),

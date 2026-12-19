@@ -76,6 +76,7 @@ const {
   resetViewModelRive,
   scrollRive,
   selectRive,
+  selectStaticRive,
   semanticActionRive,
   semanticNodesRive,
   setJoystickRive,
@@ -165,6 +166,12 @@ export class Movie {
     if (error) throw Error(error);
     this.board = this.info.boards[board];
     this.machine = this.board.machines[machine];
+  }
+  selectStatic(board = 0) {
+    const error = selectStaticRive(this.#handle, board);
+    if (error) throw Error(error);
+    this.board = this.info.boards[board];
+    this.machine = undefined;
   }
   advance(seconds) {
     const error = advanceRive(this.#handle, seconds);

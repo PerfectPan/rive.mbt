@@ -235,10 +235,10 @@ function validateDraws(nodes, draws, listeners, clips) {
   }
 }
 
-export function plan(scene, { board, machine, clip }) {
+export function plan(scene, { board, machine, clip, still }) {
   const nodes = components(scene.records);
   const machines = sections(scene, nodes);
-  if (machine === undefined && clip === undefined) {
+  if (!still && machine === undefined && clip === undefined) {
     if (machines.length) machine = scene.defaultMachine < 0 ? 0 : scene.defaultMachine;
     else if (scene.clips.length) clip = 0;
   }

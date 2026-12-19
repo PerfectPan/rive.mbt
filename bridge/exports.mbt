@@ -20,6 +20,13 @@ pub fn select_player(
 }
 
 ///|
+/// Select the artboard without starting its default timeline or machine.
+#export_name("selectStaticRive")
+pub fn select_static(h : HostHandle, board : Int32) -> String {
+  resolve_handle(h).select_player(board, -1, -1, still=true)
+}
+
+///|
 /// Advance one logical step without constructing a picture. An empty string
 /// means success.
 #export_name("advanceRive")

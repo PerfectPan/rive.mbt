@@ -27,13 +27,20 @@ fn Handle::select_player(
   board : Int32,
   clip : Int32,
   machine : Int32,
+  still~ : Bool = false,
 ) -> String {
   guard h.movie is Ok(movie) else { return "No movie" }
-  let next = movie.play(
-    board~,
-    clip?=if clip >= 0 { Some(clip) } else { None },
-    machine?=if machine >= 0 { Some(machine) } else { None },
-  ) catch {
+  let next = try {
+    if still {
+      movie.play_static(board~)
+    } else {
+      movie.play(
+        board~,
+        clip?=if clip >= 0 { Some(clip) } else { None },
+        machine?=if machine >= 0 { Some(machine) } else { None },
+      )
+    }
+  } catch {
     e => return e.to_string()
   }
   h.active = Some(next)

@@ -15,7 +15,7 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 加 `--html` 会生成可以直接打开的单文件页面，内含编译模块、画布、输入控件和暂停按钮。交付页面不需要额外的 `.riv`、脚本服务器或 Rive SDK。
 
-指定 `--board N` 选择画板，默认 0。只给 `--machine N` 或 `--clip N` 之一。两者都省略时，依次尝试画板的默认状态机、首个状态机、首条时间线，最后才取静态画面。索引从 0 开始。导出失败时检查错误指出的记录、属性或上限，保留原始文件并改用完整运行时。
+指定 `--board N` 选择画板，默认 0。播放模式可指定 `--machine N`、`--clip N` 或 `--static` 之一。静态模式保留画板初始图形，枚举选项卡仍须选择对应状态机。省略模式时，依次尝试画板的默认状态机、首个状态机、首条时间线，最后才取静态画面。索引从 0 开始。导出失败时检查错误指出的记录、属性或上限，保留原始文件并改用完整运行时。
 
 把生成的文件和以下 HTML 放在同一目录，用支持 ES 模块的开发服务器访问。此例用固定的 960 × 600 画布坐标。画布缩放或留白时按[宿主输入指南](../guides/host-input.md)换算。
 
@@ -44,7 +44,7 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 ## 接口
 
-通过 [`compile(bytes, options)`](../../aot/compile.mjs) 在构建流程中生成模块。输入是 `Uint8Array`，选项为上面的 `board`、`machine` 或 `clip`。返回的 Promise 提供 `code` 与 `info`。对不支持的输入抛出 `CompileError`。编译器不执行产物。
+通过 [`compile(bytes, options)`](../../aot/compile.mjs) 在构建流程中生成模块。输入是 `Uint8Array`，选项为上面的 `board`、`machine`、`clip` 或 `static: true`。返回的 Promise 提供 `code` 与 `info`。对不支持的输入抛出 `CompileError`。编译器不执行产物。
 
 | 模块导出或实例方法 | 用法 |
 | --- | --- |

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import * as v from "valibot";
+import { compileTarget } from "../../lab/runtime/compiled.mjs";
 import { compare } from "../../lab/compare.mjs";
 import { explore, sweep } from "../../lab/explore.mjs";
 import { createBackend, replay } from "../../lab/session.mjs";
@@ -188,10 +189,7 @@ async function backend(runtime, bytes, { board, machine, clip }) {
   }
   if (runtime === "aot") {
     const { compile } = await import("../../aot/compile.mjs");
-    const target = { board };
-    if (machine >= 0) target.machine = machine;
-    if (clip >= 0) target.clip = clip;
-    const { code } = await compile(bytes, target);
+    const { code } = await compile(bytes, compileTarget({ board, machine, clip }));
     const module = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
     return createBackend(runtime, bytes, { compiled: { sha256: await assetDigest(bytes), module } });
   }

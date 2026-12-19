@@ -3,12 +3,13 @@ import { parseArgs } from "node:util";
 import { compile } from "../aot/compile.mjs";
 import { standalonePage } from "../aot/page.mjs";
 
-const usage = "Usage: node tools/compile.mjs input.riv -o player.mjs [--html] [--board N] [--machine N | --clip N]";
+const usage = "Usage: node tools/compile.mjs input.riv -o player.mjs [--html] [--board N] [--machine N | --clip N | --static]";
 
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
+      static: { type: "boolean" },
       out: { type: "string", short: "o" },
       board: { type: "string" }, machine: { type: "string" }, clip: { type: "string" },
       help: { type: "boolean", short: "h" }, html: { type: "boolean" },
@@ -17,7 +18,7 @@ async function main() {
   if (values.help) return console.log(usage);
   const [input] = positionals;
   if (positionals.length !== 1 || !values.out) throw Error(usage);
-  const options = {};
+  const options = { static: Boolean(values.static) };
   for (const key of ["board", "machine", "clip"]) {
     if (values[key] === undefined) continue;
     if (!/^\d+$/.test(values[key])) throw Error(`invalid ${key} index`);

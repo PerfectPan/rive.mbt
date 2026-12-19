@@ -4,6 +4,7 @@ import { generate } from "../../aot/source.mjs";
 import { decodeBase64 } from "../../web/asset.mjs";
 import { Movie } from "../../web/runtime.mjs";
 import { assetDigest, parseTrace } from "../trace.mjs";
+import { compileTarget } from "../runtime/compiled.mjs";
 import { createBackend } from "../session.mjs";
 
 const prelude = LAB_PRELUDE;
@@ -34,7 +35,8 @@ export async function describeAsset(asset) {
 export function selection(asset, board = 0, mode = playback(asset.boards[board])) {
   const movie = new Movie(asset.bytes);
   try {
-    movie.select(board, mode.clip, mode.machine);
+    if (mode.clip < 0 && mode.machine < 0) movie.selectStatic(board);
+    else movie.select(board, mode.clip, mode.machine);
     const watch = movie.vmProperties()
       .filter(p => ["enum", "number", "boolean", "string"].includes(p.kind))
       .slice(0, 12).map(p => ({ path: p.name, kind: p.kind }));
@@ -56,10 +58,7 @@ export function checkSelection(asset, trace) {
 async function compile(asset, trace) {
   const { board, machine, clip } = trace;
   if (!asset.artifact || ![board, machine, clip].every((v, i) => v === asset.artifact.mode[i])) {
-    const target = { board };
-    if (machine >= 0) target.machine = machine;
-    if (clip >= 0) target.clip = clip;
-    const { contents } = generate(asset.bytes, target, prelude);
+    const { contents } = generate(asset.bytes, compileTarget(trace), prelude);
     // Only the local compiler can create this module. Neither .riv files nor
     // imported recordings can provide a JS source or a module URL.
     const blob = new Blob([contents], { type: "text/javascript" });

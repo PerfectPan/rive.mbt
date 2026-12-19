@@ -1,3 +1,11 @@
+// In a recording, two -1 indices mean a still frame. In the build API,
+// omitting both selects the default animation.
+export function compileTarget({ board, machine, clip }) {
+  if (machine >= 0) return { board, machine };
+  if (clip >= 0) return { board, clip };
+  return { board, static: true };
+}
+
 export function openCompiled(module, { board, machine, clip, watch, canvas }) {
   const { info } = module;
   if (board !== info.board || (info.machine ?? -1) !== machine || (info.clip ?? -1) !== clip) {

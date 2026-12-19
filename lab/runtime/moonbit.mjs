@@ -62,7 +62,8 @@ export async function openMoonBit(bytes, { board, machine, clip, watch, canvas }
   }
   try {
     if (machine >= 0 && clip >= 0) throw Error("Select either a machine or a clip");
-    movie.select(board, clip, machine);
+    if (machine < 0 && clip < 0) movie.selectStatic(board);
+    else movie.select(board, clip, machine);
     if (canvas) {
       fonts = prepareFonts(movie);
       await Promise.all([movie.ready(), fonts.ready]);
