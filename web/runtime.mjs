@@ -1,4 +1,59 @@
-import {
+import * as jsBridge from "../_build/js/release/build/bridge/bridge.js";
+import wasmSource from "../_build/wasm-gc/bridge.wasm.js";
+import { createWasmBridge } from "./wasm-bridge.mjs";
+import { attachStore, ImageStore } from "./images.mjs";
+
+function decodeBase64(text) {
+  if (typeof Buffer === "function") {
+    return new Uint8Array(Buffer.from(text, "base64"));
+  }
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function requestedBackend() {
+  const env = globalThis.process?.env?.RIVE_BACKEND;
+  if (typeof env === "string" && env.length > 0) return env;
+  const search = globalThis.location?.search;
+  if (typeof search === "string" && search.length > 0) {
+    return new URLSearchParams(search).get("backend") ?? "";
+  }
+  return "";
+}
+
+const requested = requestedBackend();
+if (!["", "js", "wasm-gc", "auto"].includes(requested)) {
+  throw Error(`Unknown backend: ${requested}`);
+}
+const wanted = requested || "auto";
+let selected;
+if (wanted === "js") {
+  selected = { backend: "js", api: jsBridge };
+} else if (wanted === "wasm-gc") {
+  try {
+    selected = {
+      backend: "wasm-gc",
+      api: await createWasmBridge(decodeBase64(wasmSource)),
+    };
+  } catch (error) {
+    throw new Error(`Wasm-GC backend is unavailable: ${error.message}`, {
+      cause: error,
+    });
+  }
+} else {
+  try {
+    selected = {
+      backend: "wasm-gc",
+      api: await createWasmBridge(decodeBase64(wasmSource)),
+    };
+  } catch {
+    selected = { backend: "js", api: jsBridge };
+  }
+}
+export const backend = selected.backend;
+const {
   assetBytesRive,
   clearFocusRive,
   componentPropRive,
@@ -53,8 +108,7 @@ import {
   vmSetNumberRive,
   vmSetStringRive,
   vmTriggerRive,
-} from "../_build/js/release/build/bridge/bridge.js";
-import { attachStore, ImageStore } from "./images.mjs";
+} = selected.api;
 
 function decodeResult(text) {
   const result = JSON.parse(text);

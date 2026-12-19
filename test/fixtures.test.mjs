@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import { official } from "./official-runtime.mjs";
-import { corpus, load } from "./upstream/snapshot.mjs";
+import { checkout, corpus, load, revision } from "./upstream/snapshot.mjs";
 
-test("the pinned upstream corpus contains 547 runtime and 94 scripting fixtures", () => {
+test("the pinned upstream corpus contains 550 runtime and 97 scripting fixtures", () => {
   const suites = corpus();
-  assert.deepEqual(suites.map((x) => [x.name, x.files.length]), [["unit_tests", 547], [
+  assert.deepEqual(suites.map((x) => [x.name, x.files.length]), [["unit_tests", 550], [
     "web_scripting",
-    94,
+    97,
   ]]);
   for (const suite of suites) {
     for (const name of suite.files) {
@@ -59,5 +60,18 @@ test("the upstream light switch toggles off and on at the authored hit location"
     machine.delete();
     art.delete();
     file.delete();
+  }
+});
+
+test("the C++ test expectations skip only units that still need private headers", () => {
+  const expectations = JSON.parse(readFileSync(new URL("./upstream/cpp-test-expectations.json", import.meta.url)));
+  assert.equal(expectations.revision, revision);
+  const subset = readFileSync(new URL("./upstream/subset.mk", import.meta.url), "utf8");
+  const objects = [...subset.matchAll(/\$\(OBJDIR\)\/([A-Za-z0-9_]+\.o)/g)].map((m) => m[1]);
+  assert.deepEqual(objects, expectations.skipped.map((s) => s.object));
+  for (const { source, includes } of expectations.skipped) {
+    if (!source) continue;
+    const text = readFileSync(join(checkout, "tests", "unit_tests", source), "utf8");
+    assert.ok(text.includes(`#include "${includes}"`), `${source} no longer includes ${includes}`);
   }
 });

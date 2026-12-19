@@ -2,6 +2,15 @@ import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 const base = new URL("../", import.meta.url);
+const wasm = await readFile(
+  new URL("_build/wasm-gc/release/build/bridge/bridge.wasm", base),
+);
+// Node tests and the offline page both import this module. The page gets it
+// inlined by esbuild; the host decodes it once when it starts the backend.
+await writeFile(
+  new URL("_build/wasm-gc/bridge.wasm.js", base),
+  `export default ${JSON.stringify(wasm.toString("base64"))};\n`,
+);
 const [source, css, notices, bundled] = await Promise.all([
   readFile(new URL("web/index.html", base), "utf8"),
   readFile(new URL("web/style.css", base), "utf8"),
@@ -10,7 +19,7 @@ const [source, css, notices, bundled] = await Promise.all([
     absWorkingDir: fileURLToPath(base),
     entryPoints: ["web/app.mjs"],
     bundle: true,
-    format: "iife",
+    format: "esm",
     write: false,
     minify: true,
     target: "es2022",

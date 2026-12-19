@@ -1,15 +1,15 @@
 {
-  "revision": "d3a30b84d72cb40da768504f835a9514f287bc18",
+  "revision": "8f65f9129ea55002c5021a4c631a1642368de7c2",
   "suites": {
     "unit_tests": {
       "malformed": [
         "solar-system.riv"
       ],
-      "sha256": "689ba1b99fb465ea6a308fb85e64fc8c94a507095946c084217e6b2c9a29152c"
+      "sha256": "e95592c4510a13f8a7a5de73d5bd47d0bff4a839676aa51af3449bb525f8574d"
     },
     "web_scripting": {
       "malformed": [],
-      "sha256": "9944a33cc23cde191046f8721f5c9437ebd5fe4f602e2e213d6f719ab2029d0c"
+      "sha256": "6e878af3b538ec46ff240d936691cc9b74f26a7b3c4715102a5d39ec5e2e9ba5"
     }
   }
 }

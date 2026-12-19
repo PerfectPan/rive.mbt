@@ -44,7 +44,7 @@ ownership, step order and failure boundaries.
 | Letters drift off a curve or leave a decoration behind | [path samples](player/text_follow_path.mbt), [text layout](web/text.mjs), [glyph placement](web/text-path.mjs) | Sampling at the left edge, counting wrapped lines as new paragraphs or rotating a background about the canvas origin |
 | A field edits twice or the caret lands outside its viewport | [text dispatch](player/text_input.mbt), [editor](player/text_input_state.mbt), [field geometry](player/text_input_draw.mbt) | Inferring committed text from key codes or equating a listener's return value with a binding change |
 | Tab traps the user, a paste disappears or the sidebar activates the wrong target | [browser input](web/preview-input.mjs), [semantic panel](web/semantic-panel.mjs), [host fixtures](test/upstream/preview-input.mjs) | Clearing the incoming scene's focus or keeping action keys from the previous selection |
-| A JS call or the offline page behaves differently | [exports](bridge/exports.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
+| A JS call or the offline page behaves differently | [bridge](bridge/bridge.mbt), [JS exports](bridge/exports_js.mbt), [Wasm-GC exports](bridge/exports_wasm.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
 
 Keep decoding and playback portable across JS, Wasm-GC and Native. The JS-only
 bridge adapts the public player. Canvas drawing, DOM events, image decoding and
@@ -81,12 +81,16 @@ Run `npm ci --ignore-scripts` before building or testing the host.
 | Run one upstream test group after a source edit | `npm run fixtures && npm run build && node --test --test-name-pattern='view models' test/official.test.mjs` |
 | Check a downstream caller, including the README | `npm run test:consumer` |
 | Check selected pixels or all import and playback modes | `npm run test:upstream` or `npm run test:corpus` |
+| Run the pinned runtime's own C++ unit tests, about eight minutes | `npm run test:upstream-cpp` |
+| Measure the two bridge backends' import time | `node tools/measure-import.mjs` |
 | Run the same full suite as Linux CI | `npm run verify` |
 
 Read [verification](docs/development/verification.md) before changing a
-reference result, the unsupported-machine inventory, a comparison threshold
-or the upstream pin. Keep official assets in the separate checkout. Keep
-generated `.riv` files, `index.html`, build outputs and reports out of Git.
+reference result, the unsupported-machine inventory, the C++ test
+expectations, a comparison threshold or the upstream pin. Host tests run both
+bridge backends; forcing Wasm-GC requires Node 22 or later. Keep official
+assets in the separate checkout. Keep generated `.riv` files, `index.html`,
+build outputs and reports out of Git.
 
 ## Documentation and delivery
 

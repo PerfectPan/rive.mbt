@@ -5,7 +5,12 @@ import {
 
 pkgtype(kind: "foreign_library")
 
+supported_targets = "-all+js+wasm-gc"
+
 options(
-  supported_targets: "js",
-  link: { "js": { "format": "esm" } },
+  link: {
+    "js": { "format": "esm" },
+    "wasm-gc": { "use-js-builtin-string": true, "export-memory-name": "memory" },
+  },
+  targets: { "exports_js.mbt": [ "js" ], "exports_wasm.mbt": [ "wasm-gc" ] },
 )

@@ -6,7 +6,7 @@
 
 ## 打开离线预览
 
-安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本。已验证的编译器版本为 `1.0.0-rc2+ca74ebe6d`。
+安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本（宿主测试中的 Wasm-GC 后端需要 Node 22 或更高版本）。已验证的编译器版本为 `1.0.0-rc2+ca74ebe6d`。
 
 ```sh
 npm ci --ignore-scripts
@@ -14,6 +14,8 @@ npm run build
 ```
 
 双击生成的 `index.html`。页面、播放器和五个原创示例在一个文件里，无需启动服务器。拖入本地 `.riv` 即可打开，文件上限为 16 MiB。页面不上传文件，也不会自动下载字体或图片。遇到坏文件时保留此前能播放的画面。
+
+页面在支持 Wasm-GC 和 JavaScript 字符串内置函数的浏览器中使用 Wasm-GC 桥接，否则自动回退到 JS 桥接。地址后加 `?backend=js` 或 `?backend=wasm-gc` 可以指定后端；显式指定不可用的后端会报错。
 
 如果画板定义了可交互滚动区域，把指针放在区域内滚动滚轮，或按住主键拖动内容。只有画板接收滚轮输入时，预览页才会阻止浏览器滚动。按住 Ctrl 滚动仍交给浏览器缩放。
 
@@ -56,10 +58,10 @@ fn tune(data : Bytes) -> @player.Picture raise {
 npm run verify
 ```
 
-完整验证需要 Git 检出、本地 C 编译器和 Python 3.9 或更高版本。首次运行会在仓库外获取固定版本的 [Rive 参考实现](https://github.com/rive-app/rive-runtime/tree/d3a30b84d72cb40da768504f835a9514f287bc18)。也可以[复用本地检出](docs/development/verification.md#上游版本与素材)。只想检查 MoonBit 核心时可运行 `npm run verify:core`，无需下载上游样本或安装 npm 依赖。
+完整验证需要 Git 检出、本地 C 编译器和 Python 3.9 或更高版本。首次运行会在仓库外获取固定版本的 [Rive 参考实现](https://github.com/rive-app/rive-runtime/tree/8f65f9129ea55002c5021a4c631a1642368de7c2)。也可以[复用本地检出](docs/development/verification.md#上游版本与素材)。只想检查 MoonBit 核心时可运行 `npm run verify:core`，无需下载上游样本或安装 npm 依赖。
 
-- **导入测试**按官方 C++ 的结果核对 641 份文件，其中 640 份应载入，1 份应拒绝。还会比较画板名称、尺寸以及时间线和状态机名单。
-- **行为测试**在 JS、Wasm-GC 和 Native 上验证核心和独立调用方。另有 JS 宿主检查遍历每个有效画板、每条时间线和每个已支持的状态机，单列仍不支持的功能。
+- **导入测试**按官方 C++ 的结果核对 647 份文件，其中 646 份应载入，1 份应拒绝。还会比较画板名称、尺寸以及时间线和状态机名单。
+- **行为测试**在 JS、Wasm-GC 和 Native 上验证核心和独立调用方。宿主测试在 JS 和 Wasm-GC 桥接上各跑一遍，遍历每个有效画板、每条时间线和每个已支持的状态机，单列仍不支持的功能。
 - **像素测试**使用官方 Web 运行时作对照，检查 18 份上游文件中的 180 个采样帧。其他场景分别验证几何、事件、数据或像素。参考运行时只用于测试。
 
 [画笔羽化](docs/reference/runtime.md#画笔羽化)使用 Canvas 2D 滤镜。浏览器缺少相关能力时，预览会提示并显示普通填充和描边。

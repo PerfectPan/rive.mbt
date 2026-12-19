@@ -1,24 +1,11 @@
-///|
-/// A caller may load and inspect a second document before replacing a playing one.
-pub struct Handle {
-  priv movie : Result[@player.Movie, String]
-  priv mut active : @player.Player?
-}
+// JS interface. The functions keep the names and signatures the host imports.
 
 ///|
 /// Create a handle without selecting an artboard. Loading errors stay on the
 /// handle so `describe` can return them to the host.
 #export_name("loadRive")
 pub fn load_rive(data : Bytes) -> Handle {
-  let file = @player.load(data) catch {
-    err => return { movie: Err(err.to_string()), active: None, }
-  }
-  { movie: Ok(file), active: None, }
-}
-
-///|
-fn error_json(message : String) -> String {
-  ({ "error": message } : Json).stringify()
+  create_handle(data)
 }
 
 ///|
@@ -26,10 +13,7 @@ fn error_json(message : String) -> String {
 /// loading failed.
 #export_name("describeRive")
 pub fn describe(h : Handle) -> String {
-  match h.movie {
-    Ok(movie) => @json.to_json(movie.info).stringify()
-    Err(message) => error_json(message)
-  }
+  h.describe()
 }
 
 ///|
@@ -42,16 +26,7 @@ pub fn select_player(
   clip : Int32,
   machine : Int32,
 ) -> String {
-  guard h.movie is Ok(movie) else { return "No movie" }
-  let next = movie.play(
-    board~,
-    clip?=if clip >= 0 { Some(clip) } else { None },
-    machine?=if machine >= 0 { Some(machine) } else { None },
-  ) catch {
-    e => return e.to_string()
-  }
-  h.active = Some(next)
-  ""
+  h.select_player(board, clip, machine)
 }
 
 ///|
@@ -59,17 +34,7 @@ pub fn select_player(
 /// seconds. Use `current` for a read without evaluation.
 #export_name("frameRive")
 pub fn render(h : Handle, seconds : Double, seek : Bool) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  try {
-    if seek {
-      p.seek(seconds)
-    } else {
-      p.advance(seconds)
-    }
-  } catch {
-    e => return error_json(e.to_string())
-  }
-  @json.to_json(p.picture()).stringify()
+  h.render(seconds, seek)
 }
 
 ///|
@@ -77,11 +42,7 @@ pub fn render(h : Handle, seconds : Double, seek : Bool) -> String {
 /// trigger inputs accept zero or one. Success returns an empty string.
 #export_name("inputRive")
 pub fn set_value(h : Handle, id : Int32, value : Double) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.input(id, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.set_value(id, value)
 }
 
 ///|
@@ -89,8 +50,7 @@ pub fn set_value(h : Handle, id : Int32, value : Double) -> String {
 /// coordinate-based functions when the player owns hit testing.
 #export_name("pointerRive")
 pub fn pointer(h : Handle, id : Int32, event : Int32) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer(id, event)
+  h.pointer(id, event)
 }
 
 ///|
@@ -98,14 +58,7 @@ pub fn pointer(h : Handle, id : Int32, event : Int32) -> Bool {
 /// absent or non-image) so hosts decode binary directly without per-frame Base64.
 #export_name("assetBytesRive")
 pub fn asset_bytes(h : Handle, index : Int32) -> Bytes {
-  match h.movie {
-    Ok(movie) =>
-      match movie.asset_bytes(index) {
-        Some(data) => data
-        None => b""
-      }
-    Err(_) => b""
-  }
+  h.asset_bytes(index)
 }
 
 ///|
@@ -113,8 +66,7 @@ pub fn asset_bytes(h : Handle, index : Int32) -> Bytes {
 /// each clock event, including an explicit zero-second update.
 #export_name("currentRive")
 pub fn current(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.picture()).stringify()
+  h.current()
 }
 
 ///|
@@ -122,16 +74,14 @@ pub fn current(h : Handle) -> String {
 /// the preceding queue.
 #export_name("eventsRive")
 pub fn events(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.events()).stringify()
+  h.events()
 }
 
 ///|
 /// Return queued events as a JSON array and clear them in the same call.
 #export_name("takeEventsRive")
 pub fn take_events(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.take_events()).stringify()
+  h.take_events()
 }
 
 ///|
@@ -139,8 +89,7 @@ pub fn take_events(h : Handle) -> String {
 /// secondary and middle respectively.
 #export_name("pointerDownRive")
 pub fn pointer_down(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_down(x, y, button~)
+  h.pointer_down(x, y, button)
 }
 
 ///|
@@ -148,8 +97,7 @@ pub fn pointer_down(h : Handle, x : Double, y : Double, button : Int32) -> Bool 
 /// click, so the host should send one release.
 #export_name("pointerUpRive")
 pub fn pointer_up(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_up(x, y, button~)
+  h.pointer_up(x, y, button)
 }
 
 ///|
@@ -157,16 +105,14 @@ pub fn pointer_up(h : Handle, x : Double, y : Double, button : Int32) -> Bool {
 /// actions.
 #export_name("pointerMoveRive")
 pub fn pointer_move(h : Handle, x : Double, y : Double) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_move(x, y)
+  h.pointer_move(x, y)
 }
 
 ///|
 /// Notify the player that the pointer left the artboard, ending the active hover.
 #export_name("pointerExitRive")
 pub fn pointer_exit(h : Handle, x : Double, y : Double) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_exit(x, y)
+  h.pointer_exit(x, y)
 }
 
 ///|
@@ -180,8 +126,7 @@ pub fn scroll(
   dx : Double,
   dy : Double,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.scroll(x, y, dx, dy)
+  h.scroll(x, y, dx, dy)
 }
 
 ///|
@@ -189,11 +134,7 @@ pub fn scroll(
 /// unknown path or name.
 #export_name("nestedInputRive")
 pub fn nested_input(h : Handle, path : String, name : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  match p.nested_input(path, name) {
-    Some(v) => ({ "value": v } : Json).stringify()
-    None => ({ "value": Json::null() } : Json).stringify()
-  }
+  h.nested_input(path, name)
 }
 
 ///|
@@ -206,11 +147,7 @@ pub fn set_nested_input(
   name : String,
   value : Double,
 ) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.set_nested_input(path, name, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.set_nested_input(path, name, value)
 }
 
 ///|
@@ -218,11 +155,7 @@ pub fn set_nested_input(
 /// kind returns an error string.
 #export_name("fireNestedTriggerRive")
 pub fn fire_nested_trigger(h : Handle, path : String, name : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.fire_nested_trigger(path, name) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.fire_nested_trigger(path, name)
 }
 
 ///|
@@ -236,11 +169,7 @@ pub fn fire_component_trigger(
   name : String,
   path : String,
 ) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.fire_component_trigger(name, path~) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.fire_component_trigger(name, path)
 }
 
 ///|
@@ -248,32 +177,7 @@ pub fn fire_component_trigger(
 /// Returns empty bytes when the index does not reference an embedded FontAsset.
 #export_name("fontBytesRive")
 pub fn font_bytes(h : Handle, index : Int32) -> Bytes {
-  guard h.movie is Ok(movie) else { return b"" }
-  match movie.font_bytes(index) {
-    Some(b) => b
-    None => b""
-  }
-}
-
-///|
-fn parse_nested_path(raw : String) -> Array[String] {
-  if raw.is_empty() {
-    return []
-  }
-  let parsed = @json.parse(raw) catch { _ => return [raw] }
-  match parsed {
-    Array(items) => {
-      let out : Array[String] = []
-      for item in items {
-        if item is String(s) {
-          out.push(s)
-        }
-      }
-      out
-    }
-    String(s) => if s.is_empty() { [] } else { [s] }
-    _ => []
-  }
+  h.font_bytes(index)
 }
 
 ///|
@@ -281,12 +185,7 @@ fn parse_nested_path(raw : String) -> Array[String] {
 /// `found` flag distinguishes missing runs from empty text.
 #export_name("textRunRive")
 pub fn text_run(h : Handle, name : String, path : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let segments = parse_nested_path(path)
-  match p.text_run(name, path=segments) {
-    Some(value) => ({ "found": true, "value": value } : Json).stringify()
-    None => ({ "found": false } : Json).stringify()
-  }
+  h.text_run(name, path)
 }
 
 ///|
@@ -299,9 +198,7 @@ pub fn set_text_run(
   value : String,
   path : String,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  let segments = parse_nested_path(path)
-  p.set_text_run(name, value, path=segments)
+  h.set_text_run(name, value, path)
 }
 
 ///|
@@ -309,8 +206,7 @@ pub fn set_text_run(
 /// return false.
 #export_name("setTextRunByIdRive")
 pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.set_text_run_by_id(id, value)
+  h.set_text_run_by_id(id, value)
 }
 
 ///|
@@ -318,22 +214,7 @@ pub fn set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
 /// null slots. An invalid input array returns an empty array.
 #export_name("textRunsByIdsRive")
 pub fn text_runs_by_ids(h : Handle, ids_json : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let parsed = @json.parse(ids_json) catch { _ => return "[]" }
-  guard parsed is Array(items) else { return "[]" }
-  let out : Array[Json] = []
-  for item in items {
-    let entry : Json = match item {
-      Number(n, ..) if n >= 0 && n <= 2147483647 && n.to_int().to_double() == n =>
-        match p.text_run_by_id(n.to_int()) {
-          Some(text) => @json.to_json(text)
-          None => Json::null()
-        }
-      _ => Json::null()
-    }
-    out.push(entry)
-  }
-  @json.to_json(out).stringify()
+  h.text_runs_by_ids(ids_json)
 }
 
 ///|
@@ -341,8 +222,7 @@ pub fn text_runs_by_ids(h : Handle, ids_json : String) -> String {
 /// unresolved instance produces an empty array.
 #export_name("vmPropertiesRive")
 pub fn vm_properties(h : Handle, path : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.vm_properties(path~)).stringify()
+  h.vm_properties(path)
 }
 
 ///|
@@ -350,11 +230,7 @@ pub fn vm_properties(h : Handle, path : String) -> String {
 /// unresolved property.
 #export_name("vmGetRive")
 pub fn vm_get(h : Handle, path : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  match p.vm_get(path) {
-    Some(v) => ({ "value": @json.to_json(v) } : Json).stringify()
-    None => ({ "value": Json::null() } : Json).stringify()
-  }
+  h.vm_get(path)
 }
 
 ///|
@@ -362,12 +238,7 @@ pub fn vm_get(h : Handle, path : String) -> String {
 /// A nonempty error leaves the image property unchanged.
 #export_name("vmSetImageRive")
 pub fn vm_set_image(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  let selection : Int32? = if index == -1 { None } else { Some(index) }
-  p.vm_set_image(path, selection) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_image(path, index)
 }
 
 ///|
@@ -375,11 +246,7 @@ pub fn vm_set_image(h : Handle, path : String, index : Int32) -> String {
 /// evaluate pending changes.
 #export_name("vmSetNumberRive")
 pub fn vm_set_number(h : Handle, path : String, value : Double) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_number(path, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_number(path, value)
 }
 
 ///|
@@ -387,11 +254,7 @@ pub fn vm_set_number(h : Handle, path : String, value : Double) -> String {
 /// text run.
 #export_name("vmSetStringRive")
 pub fn vm_set_string(h : Handle, path : String, value : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_string(path, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_string(path, value)
 }
 
 ///|
@@ -399,11 +262,7 @@ pub fn vm_set_string(h : Handle, path : String, value : String) -> String {
 /// returns an error string.
 #export_name("vmSetBooleanRive")
 pub fn vm_set_boolean(h : Handle, path : String, value : Bool) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_boolean(path, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_boolean(path, value)
 }
 
 ///|
@@ -411,11 +270,7 @@ pub fn vm_set_boolean(h : Handle, path : String, value : Bool) -> String {
 /// returns an empty string.
 #export_name("vmSetColorRive")
 pub fn vm_set_color(h : Handle, path : String, argb : UInt32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_color(path, argb) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_color(path, argb)
 }
 
 ///|
@@ -423,22 +278,14 @@ pub fn vm_set_color(h : Handle, path : String, argb : UInt32) -> String {
 /// error string.
 #export_name("vmSetEnumRive")
 pub fn vm_set_enum(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_enum(path, index) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_enum(path, index)
 }
 
 ///|
 /// Set an enum by its exact member name. Unknown names return an error string.
 #export_name("vmSetEnumNameRive")
 pub fn vm_set_enum_name(h : Handle, path : String, name : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_enum_name(path, name) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_enum_name(path, name)
 }
 
 ///|
@@ -447,11 +294,7 @@ pub fn vm_set_enum_name(h : Handle, path : String, name : String) -> String {
 /// returns an error string and leaves the value unchanged.
 #export_name("vmSetArtboardRive")
 pub fn vm_set_artboard(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_artboard(path, index) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_set_artboard(path, index)
 }
 
 ///|
@@ -459,11 +302,7 @@ pub fn vm_set_artboard(h : Handle, path : String, index : Int32) -> String {
 /// listeners on its next tick.
 #export_name("vmTriggerRive")
 pub fn vm_trigger(h : Handle, path : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_trigger(path) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.vm_trigger(path)
 }
 
 ///|
@@ -471,11 +310,7 @@ pub fn vm_trigger(h : Handle, path : String) -> String {
 /// when `path` does not resolve to a list property.
 #export_name("vmListLengthRive")
 pub fn vm_list_length(h : Handle, path : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  match p.vm_list_length(path) {
-    Some(len) => ({ "length": len } : Json).stringify()
-    None => ({ "length": Json::null() } : Json).stringify()
-  }
+  h.vm_list_length(path)
 }
 
 ///|
@@ -490,11 +325,7 @@ pub fn vm_list_insert(
   model : String,
   instance : String,
 ) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let ok = p.vm_list_insert(path, index, model, instance~) catch {
-    err => return error_json(err.to_string())
-  }
-  ({ "ok": ok } : Json).stringify()
+  h.vm_list_insert(path, index, model, instance)
 }
 
 ///|
@@ -503,11 +334,7 @@ pub fn vm_list_insert(
 /// `{"error": ...}`.
 #export_name("vmListRemoveRive")
 pub fn vm_list_remove(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let ok = p.vm_list_remove(path, index) catch {
-    err => return error_json(err.to_string())
-  }
-  ({ "ok": ok } : Json).stringify()
+  h.vm_list_remove(path, index)
 }
 
 ///|
@@ -520,11 +347,7 @@ pub fn vm_list_swap(
   first : Int32,
   second : Int32,
 ) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let ok = p.vm_list_swap(path, first, second) catch {
-    err => return error_json(err.to_string())
-  }
-  ({ "ok": ok } : Json).stringify()
+  h.vm_list_swap(path, first, second)
 }
 
 ///|
@@ -532,11 +355,7 @@ pub fn vm_list_swap(
 /// the default for an empty name.
 #export_name("resetViewModelRive")
 pub fn reset_view_model(h : Handle, name : String, blank : Bool) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.reset_view_model(name~, blank~) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.reset_view_model(name, blank)
 }
 
 ///|
@@ -549,8 +368,7 @@ pub fn component_prop(
   property : Int32,
   path : String,
 ) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  ({ "value": p.component_prop_json(name, property, path~) } : Json).stringify()
+  h.component_prop(name, property, path)
 }
 
 ///|
@@ -558,8 +376,7 @@ pub fn component_prop(
 /// without advancing time or mutating state.
 #export_name("semanticNodesRive")
 pub fn semantic_nodes(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.semantic_nodes()).stringify()
+  h.semantic_nodes()
 }
 
 ///|
@@ -567,8 +384,7 @@ pub fn semantic_nodes(h : Handle) -> String {
 /// identified by a `key` returned from `semanticNodesRive`.
 #export_name("semanticActionRive")
 pub fn semantic_action(h : Handle, key : String, action : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.semantic_action(key, action)
+  h.semantic_action(key, action)
 }
 
 ///|
@@ -576,8 +392,7 @@ pub fn semantic_action(h : Handle, key : String, action : String) -> Bool {
 /// lands on a stop, or `false` when focus clears past the root end or stays put.
 #export_name("focusNextRive")
 pub fn focus_next(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_next()
+  h.focus_next()
 }
 
 ///|
@@ -586,8 +401,7 @@ pub fn focus_next(h : Handle) -> Bool {
 /// put.
 #export_name("focusPreviousRive")
 pub fn focus_previous(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_previous()
+  h.focus_previous()
 }
 
 ///|
@@ -595,25 +409,21 @@ pub fn focus_previous(h : Handle) -> Bool {
 /// blurred focus chain.
 #export_name("clearFocusRive")
 pub fn clear_focus(h : Handle) -> Unit {
-  if h.active is Some(p) {
-    p.clear_focus()
-  }
+  h.clear_focus()
 }
 
 ///|
 /// Return `true` when any focusable node currently holds primary focus.
 #export_name("hasFocusRive")
 pub fn has_focus(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.has_focus()
+  h.has_focus()
 }
 
 ///|
 /// Return `true` when the active artboard tree contains at least one focus node.
 #export_name("hasFocusNodesRive")
 pub fn has_focus_nodes(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.has_focus_nodes()
+  h.has_focus_nodes()
 }
 
 ///|
@@ -622,8 +432,7 @@ pub fn has_focus_nodes(h : Handle) -> Bool {
 /// component names. Returns `true` when focus lands on that target.
 #export_name("focusTargetRive")
 pub fn focus_target(h : Handle, target : Int32, path : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_target(target, path~)
+  h.focus_target(target, path)
 }
 
 ///|
@@ -631,13 +440,7 @@ pub fn focus_target(h : Handle, target : Int32, path : String) -> Bool {
 /// space, or `null` when no layout-backed element holds primary focus.
 #export_name("focusBoundsRive")
 pub fn focus_bounds(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let b = p.focus_bounds()
-  if b.length() == 4 {
-    ({ "bounds": @json.to_json(b) } : Json).stringify()
-  } else {
-    ({ "bounds": Json::null() } : Json).stringify()
-  }
+  h.focus_bounds()
 }
 
 ///|
@@ -652,8 +455,7 @@ pub fn key_input(
   is_down : Bool,
   repeat : Bool,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.key_input(key, modifiers~, is_down~, repeat~)
+  h.key_input(key, modifiers, is_down, repeat)
 }
 
 ///|
@@ -669,8 +471,7 @@ pub fn key_input_with_system(
   repeat : Bool,
   system_modifier : Int32,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.key_input(key, modifiers~, is_down~, repeat~, system_modifier~)
+  h.key_input_with_system(key, modifiers, is_down, repeat, system_modifier)
 }
 
 ///|
@@ -679,8 +480,7 @@ pub fn key_input_with_system(
 /// only observed by non-claiming listeners.
 #export_name("textInputRive")
 pub fn text_input(h : Handle, text : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.text_input(text)
+  h.text_input(text)
 }
 
 ///|
@@ -696,8 +496,7 @@ pub fn set_joystick(
   y : Double,
   path : String,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.set_joystick(id, x, y, path~)
+  h.set_joystick(id, x, y, path)
 }
 
 ///|
@@ -706,6 +505,5 @@ pub fn set_joystick(
 /// with no state changes on malformed, out-of-range, or unknown-device input.
 #export_name("submitGamepadsRive")
 pub fn submit_gamepads(h : Handle, data : Bytes) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.submit_gamepads(data)
+  h.submit_gamepads(data)
 }

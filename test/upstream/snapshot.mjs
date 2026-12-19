@@ -8,8 +8,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const revision = "d3a30b84d72cb40da768504f835a9514f287bc18";
-const expectedTree = "64fedb161ca239738203e9e72e91b9c35a165458";
+export const revision = "8f65f9129ea55002c5021a4c631a1642368de7c2";
+const expectedTree = "fd960230c0a6a174973d6efc020c8f36349ca73a";
 const cache = process.env.XDG_CACHE_HOME ||
   join(homedir(), process.platform === "darwin" ? "Library/Caches" : ".cache");
 const submodule = fileURLToPath(new URL("../../vendor/rive-runtime/", import.meta.url));
@@ -35,7 +35,7 @@ export function inspectCheckout(directory) {
     const match = /^100(?:644|755) blob ([a-f0-9]{40})\t(.+\.riv)$/.exec(entry);
     if (match) files.set(match[2], match[1]);
   }
-  assert.equal(files.size, 641, "Unexpected Rive fixture count");
+  assert.equal(files.size, 647, "Unexpected Rive fixture count");
   return files;
 }
 

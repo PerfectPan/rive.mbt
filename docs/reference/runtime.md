@@ -87,7 +87,7 @@
 | `focus_bounds()` | `focusBounds()` | 返回根画板上的 `[minX, minY, maxX, maxY]`。没有焦点或焦点目标没有布局框时，MoonBit 返回空数组，JS 返回 `null`。 |
 | `key_input(key, modifiers=0, is_down=true, repeat=false, system_modifier=8)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | 返回按键是否被场景接收。重复按键传入按下状态和 `repeat=true`。抬起时传入 `false` 作为按下状态。 |
 
-按键使用 [Rive 键码](https://github.com/rive-app/rive-runtime/blob/d3a30b84d72cb40da768504f835a9514f287bc18/include/rive/input/focusable.hpp)，例如 A 为 65、Enter 为 257。修饰键按位组合，Shift 为 1，Ctrl 为 2，Alt 为 4，Meta 为 8。接收按键只表示匹配了输入规则，文件中的脚本动作仍然不会执行。
+按键使用 [Rive 键码](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/include/rive/input/focusable.hpp)，例如 A 为 65、Enter 为 257。修饰键按位组合，Shift 为 1，Ctrl 为 2，Alt 为 4，Meta 为 8。接收按键只表示匹配了输入规则，文件中的脚本动作仍然不会执行。
 
 ### 文字输入
 
@@ -107,7 +107,7 @@
 
 宿主显式提交设备事件。MoonBit 使用 `player.submit_gamepads(data)`，参数类型是 `Bytes`。JS 使用 `movie.submitGamepadsFromBuffer(data)`，参数是 `Uint8Array`。离线预览不会主动枚举或读取设备。
 
-输入使用 [Rive v2 批次格式](https://github.com/rive-app/rive-runtime/blob/d3a30b84d72cb40da768504f835a9514f287bc18/src/input/gamepad_batch.cpp)。多字节数值按小端序写入。开头是值为 2 的 `uint32`，此后每条记录先写一个类型字节和一个 `int32` 设备 ID。
+输入使用 [Rive v2 批次格式](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/src/input/gamepad_batch.cpp)。多字节数值按小端序写入。开头是值为 2 的 `uint32`，此后每条记录先写一个类型字节和一个 `int32` 设备 ID。
 
 | 类型 | 设备 ID 后的字段 |
 | --- | --- |
@@ -266,6 +266,26 @@
 [Canvas 适配器](../../web/canvas.mjs)按绘制指令渲染。[图片模块](../../web/images.mjs)处理 PNG、JPEG、WebP 以及网格变形。[文字模块](../../web/text.mjs)负责浏览器字体加载和测量。字体与图片共用文件级资源编号，二进制内容通过 `font_bytes` 和 `asset_bytes` 单独获取。
 
 [JS 宿主](../../web/runtime.mjs)使用 `new Movie(bytes)` 和 `select(board, clip, machine)`，未指定的索引传 −1。`picture()` 读取，`picture(dt)` 推进，`picture(seconds, true)` 定位。图片准备完成时 `ready()` 返回的 Promise 会结束，`imageIssues()` 提供缺失或解码失败的资源。可通过 `setImage` 提供缺失的图片。替换文件时调用 `dispose()` 释放图片资源，另行释放宿主持有的字体注册。
+
+### 后端选择
+
+[离线预览宿主](../../web/runtime.mjs)在模块加载时把后端确定下来。Node 读取环境变量 `RIVE_BACKEND`，页面读取查询参数 `backend`，取值 `js`、`wasm-gc` 或 `auto`，缺省为 `auto`：先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；显式指定 `wasm-gc` 而引擎不支持时抛出说明原因的错误。模块导出实际选中的 `backend`，测试据此断言。Node 22 之前没有 Wasm-GC 和 JavaScript 字符串内置函数，自动回退到 JS。
+
+### Wasm-GC 桥接接口
+
+[Wasm-GC 接口](../../bridge/exports_wasm.mbt)导出与 [JS 接口](../../bridge/exports_js.mbt)同名的函数，句柄和字节的传递方式不同：
+
+| 项 | JS 接口 | Wasm-GC 接口 |
+| --- | --- | --- |
+| 文件数据 | `loadRive(Bytes) -> Handle` | 先调用 `reserveRive(len)` 取得中转区偏移（增长失败返回 −1），宿主把字节写入导出的 `memory`，再调用 `loadRive() -> Int` 得到句柄编号 |
+| 句柄参数 | `Handle` | `Int`，0 表示无效或已释放的句柄 |
+| `assetBytesRive`、`fontBytesRive` | 返回 `Bytes` | 返回长度，字节位于 `stagedRive()` 给出的偏移处；宿主必须在下次调用前复制，增长失败时返回 −1 |
+| `submitGamepadsRive` | 接收 `Bytes` | 接收已写入中转区的字节长度 |
+| 其它字符串和数值参数 | 相同 | 相同 |
+| `Bool` 结果 | 布尔值 | 0 或 1 |
+| 释放 | 由 GC 回收 | `releaseRive(Int)` 清空表项，编号从 1 开始并复用空位 |
+
+中转区位于模块自身内存之后，按整页 `memory.grow` 扩展；容量不足时取 `len` 和两倍现有容量的较大值，增长失败时 `reserveRive` 返回 −1，适配层让 `describeRive` 报告载入错误。[JS 适配层](../../web/wasm-bridge.mjs)把句柄编号包装成不透明对象，由 `FinalizationRegistry` 在对象回收后调用 `releaseRive`。页面不需要手动释放；写入中转区的字节会在下次调用时被覆盖。
 
 ### 画笔羽化
 

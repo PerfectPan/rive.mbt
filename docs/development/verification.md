@@ -5,10 +5,12 @@
 | 目标 | 命令 | 能发现的问题 |
 | --- | --- | --- |
 | 离线检查核心 | `npm run verify:core` | 格式、JS 编译警告、生成接口漂移、公开接口缺少文档，以及 JS、Wasm-GC 和 Native 单元测试失败。无需 npm 依赖和上游检出。 |
-| 验证 JS 宿主 | `npm test` | JS 核心和构建后的桥接层是否一致，样本、交互与绘制断言是否通过。 |
+| 验证宿主 | `npm test` | JS 核心和构建后的两个桥接后端是否一致，样本、交互与绘制断言是否通过。 |
 | 比较指定画面 | `npm run test:upstream` | 与官方 Canvas 在相同输入和时刻的像素差异。 |
 | 遍历所有样本 | `npm run test:corpus` | 导入、元数据、可选状态机和取帧异常。 |
 | 验证公开接口 | `npm run test:consumer` | 独立模块能否在三个后端运行 README 示例和外部调用方测试。 |
+| 运行上游的 C++ 单元测试 | `npm run test:upstream-cpp` | 固定版本的参考实现是否健康，本实现引用的上游断言是否成立。 |
+| 测量两个后端的导入速度 | `node tools/measure-import.mjs` | Wasm-GC 导入是否不超过 JS 的三分之一。 |
 
 `moon info` 会写入各包的 `pkg.generated.mbti`。[接口检查](../../tools/check-interfaces.mjs)以 Git 暂存区为基准，列出发生变化和新增的接口文件。先检查 `git diff -- '*.mbti'` 和 `git status --short`。预期的接口变化连同源码一起暂存，再重跑验证。意外导出的符号应在源码中修正。
 
@@ -36,12 +38,12 @@ npm run fixtures -- --check-schema
 
 [原生读取器](../../test/upstream/catalog.cpp)调用固定版本的 `rive::File::import` 和 `NoOpFactory`，记录所有输入的导入结果。有效文件按原序保留画板名称、单精度宽高、时间线名称和状态机名称。静态画板缺省时，官方会补一个 `Auto Generated State Machine`。MoonBit 对外保留文件中实际声明的列表，比较时单独处理这个差异。
 
-[基准文件](../../test/upstream/native-catalog.json)仅包含上游提交、应当被拒绝的文件名和每组记录的 SHA-256。官方 [file_test.cpp](https://github.com/rive-app/rive-runtime/blob/d3a30b84d72cb40da768504f835a9514f287bc18/tests/unit_tests/runtime/file_test.cpp)要求把含非法混合模式的 `solar-system.riv` 判定为损坏。
+[基准文件](../../test/upstream/native-catalog.json)仅包含上游提交、应当被拒绝的文件名和每组记录的 SHA-256。官方 [file_test.cpp](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/tests/unit_tests/runtime/file_test.cpp)要求把含非法混合模式的 `solar-system.riv` 判定为损坏。
 
 | 上游目录 | 有效文件 | 损坏文件 | 画板 | 时间线 | 显式状态机 | 自动生成 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `tests/unit_tests/assets` | 546 | 1 | 1,980 | 2,535 | 1,082 | 865 |
-| `tests/web_scripting` | 94 | 0 | 94 | 1 | 94 | 0 |
+| `tests/unit_tests/assets` | 549 | 1 | 1,990 | 2,547 | 1,092 | 865 |
+| `tests/web_scripting` | 97 | 0 | 97 | 1 | 97 | 0 |
 
 ### 重新生成基准
 
@@ -54,6 +56,25 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 ```
 
 如有差异，逐项查看 `_build/reports/native-unit_tests.json` 和 `_build/reports/native-web_scripting.json`，确认版本、编译选项和预期变化。生成器不会覆盖已审核的基准。原生读取器不渲染帧，也不验证脚本执行结果。
+
+构建目录由上游脚本生成。在检出的 `tests/unit_tests` 中，用上游 `test.sh` 的参数运行 `../../build/build_rive.sh debug --with_rive_tools --with_rive_audio=external --with_rive_scripting --no_ffp_contract -- <库>`，把 `debug` 换成 `nobuild` 可以只生成 makefile。`<库>` 是 `out/debug/unit_tests.make` 中 `LDDEPS` 列出的库。随后执行 `make -C out/debug -f unit_tests.make obj/default/unit_tests/no_op_factory.o`，不必编译单测可执行文件。
+
+上游脚本找不到 premake 时会从源码引导。默认 SDK 落到 CommandLineTools 时，引导和录制中的链接都会因 `.tbd` 里的未知架构失败。把预编译的 `premake5` 放到 `build/dependencies/premake-core/bin/<标签>_release/`，标签取脚本的 `RIVE_PREMAKE_TAG`，并在录制前把 `SDKROOT` 设为 `xcrun --sdk macosx --show-sdk-path` 的输出。
+
+## 上游单元测试
+
+[检查脚本](../../tools/check-upstream-cpp.mjs)在固定版本上运行上游自己的 C++ 单元测试，确认参考实现是健康的，本实现引用的断言在这个版本上成立。它检查的是参考版本，不是播放器的验收门槛，`npm run verify` 不包含它。
+
+```sh
+npm run test:upstream-cpp
+npm run test:upstream-cpp -- --keep
+```
+
+公开检出缺少内部仓库里的 `texture_compressor` 和 `rive_native`，上游的 `unit_tests` 目标因此编不出来，上游自己的公开 CI 也停在这里。脚本不修改上游文件，只在链接时去掉[附加 Makefile](../../test/upstream/subset.mk)列出的三个编译单元：纹理压缩写入器、它的测试和渲染器线程同步测试。[预期清单](../../test/upstream/cpp-test-expectations.json)记录跳过的单元和各平台允许失败的用例。跳过的测试文件不再包含私有头文件，或者出现清单之外的失败时，检查失败。允许失败的用例开始通过时，脚本提示更新清单。
+
+脚本把固定版本的检出到 `_build/upstream-cpp`，按上游 `test.sh` 的参数编译，并下载校验过的预编译 premake。运行结束后删除构建目录，`--keep` 保留它以便再次运行。编译加运行约八分钟，占用 6 GB 磁盘。汇总写入 `_build/reports/cpp-tests.json`，并单独列出本仓库引用的上游测试文件。完整的 XML 报告在 `_build/reports/cpp-tests.xml`。
+
+渲染器的 Metal 测试与显卡驱动相关。固定在 `8f65f912` 时，清单里的两个用例在一台 Apple M1 Max 上稳定失败，换一台机器可能不同。Linux 上的运行没有验证过。上游 CI 在 Ubuntu 上先安装 `build-essential clang libclang-rt-dev g++ llvm-dev uuid-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev freeglut3-dev zlib1g-dev`。
 
 ## 状态机覆盖
 
@@ -182,6 +203,23 @@ Node 的 Canvas 宿主没有官方网格绘制需要的 WebGL 2 环境。测试�
 [文字背景与装饰](../../test/upstream/text-adornment.mjs)除了比较整幅图，还分别检查每条基线上下的颜色。小字号下漏画一条线对全帧平均误差影响很小。修改背景轮廓时，用[相邻行与孔洞测试](../../test/text-adornment.test.mjs)核对合并和绕向，再把三行文字改成一行，确认原位置没有残余颜色。
 
 [外部调用方](../../tools/check-consumer.mjs)在临时工作区建立独立模块，把[根 README](../../README.md#在-moonbit-中使用) 和[宿主输入指南](../guides/host-input.md)复制为 `.mbt.md` 文件，编译标为 `mbt check` 的代码块。[调用方测试](../../test/consumer_test.mbt)直接调用示例里的 `tune` 和 `scroll_canvas`，还会检查嵌套布局、语义动作、键盘和手柄输入、列表编辑、IK 端点和损坏文件。测试结束后删除临时模块和注入的输入。
+
+## 两个宿主后端
+
+[JS 宿主](../../web/runtime.mjs)默认先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；`RIVE_BACKEND=js|wasm-gc|auto` 和页面的 `?backend=` 可以指定。显式指定 `wasm-gc` 而引擎不支持时会报错。[宿主测试脚本](../../tools/test-host.mjs)在 Node 22 或更高版本上分别用 `RIVE_BACKEND=js` 和 `RIVE_BACKEND=wasm-gc` 运行全部宿主测试并比较数量；更早的 Node 只运行 JS 后端并说明跳过原因。CI 使用 Node 26。
+
+[后端对照测试](../../test/backends.test.mjs)检查选择与回退、显式后端报错、打包产物内联 Wasm-GC 模块且不含第三方 JS、句柄释放后的安全结果，并在[固定对照文件](../../test/upstream-hashes.json)上逐项比较两个接口的 `describeRive`、多个时刻的 `frameRive`、`eventsRive`、`semanticNodesRive`、资源字节和字体字节。字符串和字节必须完全相同；数值容许 1e-9 的相对误差，因为两个后端的数学函数末位可能不同。语料对照在两个后端上各运行一次：
+
+```sh
+RIVE_BACKEND=js node tools/check-corpus.mjs
+RIVE_BACKEND=wasm-gc node tools/check-corpus.mjs
+```
+
+两次都得到 647 份文件、646 份载入，画板、时间线、状态机和取帧统计相同（`unit_tests` 550 份、`web_scripting` 97 份）。
+
+[导入计时脚本](../../tools/measure-import.mjs)在独立进程中各运行五轮，每轮前执行 GC，Wasm-GC 每导入一份文件后释放句柄。Node v26.13.1，647 份文件（646 份载入，172.2 MiB）：JS 中位数 725 ms（764、736、722、725、725），Wasm-GC 中位数 202 ms（201、206、201、202、203），比值 0.278，低于三分之一的要求。打包后 `index.html` 为 2,784,228 字节，比原 JS 构建 1,424,880 字节多出 1,359,348 字节（约 1.30 MiB），Wasm-GC 模块本身 1,013,208 字节。
+
+浏览器检查使用 Google Chrome 159.0.8154.112 无头模式，通过 `file://` 打开 `index.html`：默认和 `?backend=wasm-gc` 都编译 Wasm-GC 模块，`?backend=js` 不编译；五个示例都能切换并绘出画面，骨骼按钮切换有效，`text_input_tray.riv` 拖入后能点击画布聚焦输入框并插入文字，无控制台错误。Firefox 和 Safari 未检查，二者对 Wasm-GC 与 JavaScript 字符串内置函数的支持仍未确认；Node 22 之前的回退只在后端选择测试中模拟，未在 Node 20 上实际运行。损坏文件提示和羽化提示沿用[离线预览](#离线预览)的手动清单，本次未重复检查。
 
 ## 离线预览
 

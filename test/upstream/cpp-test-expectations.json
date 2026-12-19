@@ -1,0 +1,39 @@
+{
+  "revision": "8f65f9129ea55002c5021a4c631a1642368de7c2",
+  "skipped": [
+    {
+      "object": "write_ktx2.o",
+      "source": null,
+      "cases": 0,
+      "reason": "texture_compressor/src/write_ktx2.cpp is only in the private monorepo"
+    },
+    {
+      "object": "texture_compressor_test.o",
+      "source": "runtime/texture_compressor_test.cpp",
+      "includes": "write_ktx2.hpp",
+      "cases": 7,
+      "reason": "the only header it includes is the private texture_compressor writer"
+    },
+    {
+      "object": "fence_wait_thread_test.o",
+      "source": "renderer/fence_wait_thread_test.cpp",
+      "includes": "rive_native/fence_wait_thread.hpp",
+      "cases": 3,
+      "reason": "the header is only in the private rive_native repository"
+    }
+  ],
+  "allowedFailures": [
+    {
+      "name": "ore metal reads zeros from a texture nothing wrote",
+      "file": "renderer/ore_metal_compute_test.cpp",
+      "platform": "darwin",
+      "reason": "the readback is not all zero on the Apple M1 Max that recorded this baseline"
+    },
+    {
+      "name": "ore metal loads stencil by its own op",
+      "file": "renderer/ore_metal_compute_test.cpp",
+      "platform": "darwin",
+      "reason": "the stencil readback differs from the expected pixels on the Apple M1 Max that recorded this baseline"
+    }
+  ]
+}

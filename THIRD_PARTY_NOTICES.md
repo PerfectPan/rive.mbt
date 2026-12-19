@@ -1,6 +1,6 @@
 # Third-party notices
 
-The generated wire dictionary in `schema.mbt` is derived from the C++ headers in [rive-app/rive-runtime](https://github.com/rive-app/rive-runtime/tree/d3a30b84d72cb40da768504f835a9514f287bc18/include/rive/generated). The runtime and conformance tests use the same revision for playback, layout, data binding, geometry, event handling and reference assertions. The MIT notice below applies to the upstream material. The offline page bundles the first-party player and examples. Official test assets remain in their separate Git checkout.
+The generated wire dictionary in `schema.mbt` is derived from the C++ headers in [rive-app/rive-runtime](https://github.com/rive-app/rive-runtime/tree/8f65f9129ea55002c5021a4c631a1642368de7c2/include/rive/generated). The runtime and conformance tests use the same revision for playback, layout, data binding, geometry, event handling and reference assertions. The MIT notice below applies to the upstream material. The offline page bundles the first-party player and examples. Official test assets remain in their separate Git checkout.
 
 MIT License
 
