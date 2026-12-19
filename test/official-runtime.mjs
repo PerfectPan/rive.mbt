@@ -50,6 +50,8 @@ export function official() {
       },
       requestAnimationFrame: () => 1,
       cancelAnimationFrame: () => {},
+    }, "navigator" in globalThis ? {} : {
+      navigator: { platform: process.platform === "win32" ? "Win32" : "" },
     });
     const binary = new URL("rive.wasm", import.meta.resolve("@rive-app/canvas-advanced"));
     wasm = init({ wasmBinary: readFileSync(binary) });

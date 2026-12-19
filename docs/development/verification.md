@@ -219,7 +219,13 @@ RIVE_BACKEND=wasm-gc node tools/check-corpus.mjs
 
 [导入计时脚本](../../tools/measure-import.mjs)在独立进程中各运行五轮，每轮前执行 GC，Wasm-GC 每导入一份文件后释放句柄。Node v26.13.1，647 份文件（646 份载入，172.2 MiB）：JS 中位数 725 ms（764、736、722、725、725），Wasm-GC 中位数 202 ms（201、206、201、202、203），比值 0.278，低于三分之一的要求。打包后 `index.html` 为 2,784,228 字节，比原 JS 构建 1,424,880 字节多出 1,359,348 字节（约 1.30 MiB），Wasm-GC 模块本身 1,013,208 字节。
 
-浏览器检查使用 Google Chrome 159.0.8154.112 无头模式，通过 `file://` 打开 `index.html`：默认和 `?backend=wasm-gc` 都编译 Wasm-GC 模块，`?backend=js` 不编译；五个示例都能切换并绘出画面，骨骼按钮切换有效，`text_input_tray.riv` 拖入后能点击画布聚焦输入框并插入文字，无控制台错误。Firefox 和 Safari 未检查，二者对 Wasm-GC 与 JavaScript 字符串内置函数的支持仍未确认；Node 22 之前的回退只在后端选择测试中模拟，未在 Node 20 上实际运行。损坏文件提示和羽化提示沿用[离线预览](#离线预览)的手动清单，本次未重复检查。
+浏览器检查覆盖三个引擎。Google Chrome 159.0.8154.112 无头模式从 `file://` 打开 `index.html`：默认和 `?backend=wasm-gc` 都编译 Wasm-GC 模块，`?backend=js` 不编译；五个示例都能切换并绘出画面，骨骼按钮切换有效，`text_input_tray.riv` 拖入后能点击画布聚焦输入框并插入文字，无控制台错误。Mozilla Firefox 126.0.1 不支持 JavaScript 字符串内置函数：`WebAssembly.compile` 忽略选项后实例化报 `import object field '_' is not an Object`，页面自动回退到 JS；五个示例和拖入的 `text_input_tray.riv` 都能绘出画面，骨骼按钮切换有效，没有提示错误。Safari 27.2 的 JavaScriptCore 支持 Wasm-GC 与 JavaScript 字符串内置函数：直接调用 `jsc` 编译并实例化本项目的 Wasm-GC 模块成功，`reserveRive(4)` 返回 65536；Safari 的远程自动化未开启，五个示例、骨骼叠层和输入框没有在 Safari 窗口中重复检查，窗口检查跟踪见 [#1](https://github.com/PerfectPan/rive.mbt/issues/1)。因此离线包继续保留 JS 构建作为回退。
+
+Node 20.11.0 实际运行 `tools/test-host.mjs`：471 项测试中 469 项通过，2 项 Wasm-GC 专属测试跳过，脚本还打印了跳过 Wasm-GC 后端的原因；缺省 `auto` 在 Node 20 中选择 `js` 并成功取帧。测试运行器为 Node 20 补了 `navigator` 全局的最小回退，Node 22 及以上行为不变。损坏文件提示和羽化提示沿用[离线预览](#离线预览)的手动清单，本次未重复检查。
+
+### 帧数据往返
+
+在 Node v26.13.1 上对五个示例和 23 份固定对照文件（默认画板与首个可用模式）各用两个后端推进 120 帧：Wasm-GC 的 `frameRive` 平均 0.255 ms、宿主 `JSON.parse` 平均 0.058 ms；JS 后端为 0.310 ms 和 0.087 ms；平均每帧 JSON 15.9 KiB。最重的 `koi.riv` 有 310 条绘制指令、约 213 KiB JSON，Wasm-GC 为 `frameRive` 3.443 ms 加上解析 0.701 ms 等于 4.144 ms（解析占 16.9%），JS 为 4.169 ms 加上 1.059 ms 等于 5.228 ms（解析占 20.3%）；`radio.riv` 分别为 1.696 ms 和 1.950 ms，其余示例不超过 0.813 ms 和 0.958 ms。按 60 帧的 16.7 ms 预算，最重示例的 JSON 往返约占 25%（JS 约 31%），暂不需要另写二进制帧格式计划；若以后增加绘制项数量或提高目标帧率，再按同一口径复测。后续跟踪见 [#2](https://github.com/PerfectPan/rive.mbt/issues/2)。
 
 ## 离线预览
 
