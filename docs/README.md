@@ -22,7 +22,7 @@
 | 如何还原柔化边缘和内侧阴影？ | [画笔羽化](reference/runtime.md#画笔羽化)及[绘制与命中](architecture/overview.md#绘制与命中共用坐标) |
 | 如何检查矢量切片的路径和点击区域？ | [矢量切片](reference/runtime.md#矢量切片)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
 | 如何绘制变形的子画板并处理指针？ | [嵌套画板网格](reference/runtime.md#嵌套画板网格)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
-| 哪里可以查看实施中的设计？ | [活动计划与模板](plans/) |
+| 哪里可以查看实施中的设计？ | [离线预览改用 Wasm-GC 桥接](plans/0011-wasm-gc-bridge.md)及[计划模板](plans/) |
 
 ## 仓库中的其他入口
 
