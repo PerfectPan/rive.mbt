@@ -1,6 +1,28 @@
 ///|
-/// Hard cap on an action target key length accepted by `semantic_action`.
+/// Hard cap on a semantic action or focus key.
 const MAX_SEMANTIC_KEY_LEN : Int32 = 256
+
+///|
+fn Player::semantic_target(self : Player, key : String) -> RawSemanticNode? {
+  if key.is_empty() || key.length() > MAX_SEMANTIC_KEY_LEN {
+    return None
+  }
+  let (arena, _, by_key) = self.build_semantic_snapshot()
+  guard by_key.get(key) is Some(idx) else { return None }
+  Some(arena[idx])
+}
+
+///|
+/// Request focus on the component owning a visible `semantic_nodes()` key.
+/// Returns `false` for missing, hidden or unfocusable targets. No semantic
+/// action or pointer event is required.
+pub fn Player::focus_semantic(self : Player, key : String) -> Bool {
+  if self.in_tick || self.focus.nodes.is_empty() {
+    return false
+  }
+  guard self.semantic_target(key) is Some(raw) else { return false }
+  self.focus_in_scope(raw.focus_scope_id, raw.owner_id)
+}
 
 ///|
 fn semantic_action_code(action : String) -> Int32 {
@@ -329,16 +351,14 @@ pub fn Player::semantic_action(
   key : String,
   action : String,
 ) -> Bool {
-  if self.in_tick || key.is_empty() || key.length() > MAX_SEMANTIC_KEY_LEN {
+  if self.in_tick {
     return false
   }
   let action_code = semantic_action_code(action)
   if action_code < 0 {
     return false
   }
-  let (arena, _, by_key) = self.build_semantic_snapshot()
-  guard by_key.get(key) is Some(arena_idx) else { return false }
-  let raw = arena[arena_idx]
+  guard self.semantic_target(key) is Some(raw) else { return false }
   let root_machines : Array[(Machine, Array[Double])] = match self.machine {
     Some(m) => [(m, self.values)]
     None => []

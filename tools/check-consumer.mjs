@@ -65,6 +65,7 @@ import {
     soft_strokes: load("ai_assitant.riv"),
     grid_placement: load("layout/grid_placement_bound.riv"),
     semantic_tabs: load("semantic/tabtest.riv"),
+    semantic_rows: load("semantic/focus_nodes_list_order.riv"),
     key_events: load("text_input_event.riv"),
     text_tray: load("text_input_tray.riv"),
     scroll_view: load("layout/layout_scroll_vertical.riv"),

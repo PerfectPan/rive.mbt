@@ -67,6 +67,7 @@ const {
   focusBoundsRive,
   focusNextRive,
   focusPreviousRive,
+  focusSemanticRive,
   focusTargetRive,
   fontBytesRive,
   frameRive,
@@ -209,6 +210,10 @@ export class Movie {
   semanticAction(key, action) {
     if (typeof key !== "string" || typeof action !== "string") return false;
     return !!semanticActionRive(this.#handle, key, action);
+  }
+  focusSemantic(key) {
+    if (typeof key !== "string") return false;
+    return !!focusSemanticRive(this.#handle, key);
   }
   focusNext() {
     return !!focusNextRive(this.#handle);

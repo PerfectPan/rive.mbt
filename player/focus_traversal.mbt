@@ -786,6 +786,15 @@ pub fn Player::focus_target(
       None => return false
     }
   }
+  self.focus_in_scope(scope_id, target)
+}
+
+///|
+fn Player::focus_in_scope(
+  self : Player,
+  scope_id : Int32,
+  target : Int32,
+) -> Bool {
   guard self.focus.node_by_target.get((scope_id, target)) is Some(nid) else {
     return false
   }

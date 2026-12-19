@@ -391,6 +391,14 @@ pub fn semantic_action(h : HostHandle, key : String, action : String) -> Bool {
 }
 
 ///|
+/// Focus the component owning a visible key from `semanticNodesRive`.
+/// Returns `false` if the key is stale or the target cannot take focus.
+#export_name("focusSemanticRive")
+pub fn focus_semantic(h : HostHandle, key : String) -> Bool {
+  resolve_handle(h).focus_semantic(key)
+}
+
+///|
 /// Move focus to the next traversable focus stop. Returns `true` when focus
 /// lands on a stop, or `false` when focus clears past the root end or stays put.
 #export_name("focusNextRive")

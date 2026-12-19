@@ -86,6 +86,7 @@
 | `has_focus_nodes()`、`has_focus()` | `hasFocusNodes()`、`hasFocus()` | 分别判断场景中有没有焦点节点、是否已有节点持有焦点。 |
 | `focus_next()`、`focus_previous()` | `focusNext()`、`focusPrevious()` | 按焦点树顺序前进或后退。返回 `false` 时宿主可以继续处理导航。到达边界时是否清空、循环或停留取决于场景设置。 |
 | `focus_target(id, path="")` | `focusTarget(id, path = "")` | 指定拥有焦点数据的组件 ID。嵌套路径按组件名称用斜线分隔。不可聚焦、已隐藏或不存在的目标不会接收焦点。 |
+| `focus_semantic(key)` | `focusSemantic(key)` | 通过当前可见语义节点的键，聚焦同一实例中对应的组件。不可见、没有焦点数据或已移除的目标返回 `false`。无需先触发点击。 |
 | `clear_focus()` | `clearFocus()` | 清除焦点并处理失焦监听器，同时取消还在等待行挂载的焦点请求。 |
 | `focus_bounds()` | `focusBounds()` | 返回根画板上的 `[minX, minY, maxX, maxY]`。没有焦点或焦点目标没有布局框时，MoonBit 返回空数组，JS 返回 `null`。 |
 | `key_input(key, modifiers=0, is_down=true, repeat=false, system_modifier=8)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | 返回按键是否被场景接收。重复按键传入按下状态和 `repeat=true`。抬起时传入 `false` 作为按下状态。 |

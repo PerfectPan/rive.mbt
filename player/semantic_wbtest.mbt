@@ -31,6 +31,42 @@ test "resolve_semantic_state_flags merges bit overrides and tri-state check fiel
 }
 
 ///|
+test "semantic focus requires an exposed key and an eligible FocusData sibling" {
+  let p = load(
+    invalid_rect_file(extra=[
+      rig_obj(653, [(5, @rive.Uint(1U))]),
+      rig_obj(668, [
+        (5, @rive.Uint(1U)),
+        (982, @rive.Uint(1U)),
+        (983, @rive.Text("Open")),
+      ]),
+      rig_obj(2, [(5, @rive.Uint(1U))]),
+      rig_obj(653, [(5, @rive.Uint(7U))]),
+      rig_obj(668, [
+        (5, @rive.Uint(7U)),
+        (982, @rive.Uint(7U)),
+        (983, @rive.Text("Caption")),
+      ]),
+    ]),
+  ).play()
+  guard p.semantic_nodes() is [button, caption] else { fail("missing nodes") }
+  p.frame.pose[(6, 983)] = @rive.Text("")
+  assert_eq(p.semantic_nodes().map(n => n.label), ["Caption"])
+  assert_false(p.focus_semantic(caption.key))
+  p.frame.pose[(6, 1004)] = @rive.Flag(true)
+  assert_true(p.semantic_nodes().is_empty())
+  assert_false(p.focus_semantic(button.key))
+  assert_false(p.has_focus())
+  p.frame.pose[(6, 1004)] = @rive.Flag(false)
+  p.frame.pose[(5, 953)] = @rive.Flag(false)
+  assert_false(p.focus_semantic(button.key))
+  assert_false(p.has_focus())
+  p.frame.pose[(5, 953)] = @rive.Flag(true)
+  assert_true(p.focus_semantic(button.key))
+  assert_eq(p.semantic_nodes()[0].state_flags & 128U, 128U)
+}
+
+///|
 test "sort_semantic_children orders by top-to-bottom left-to-right and preserves tie order" {
   let mk = fn(
     key : String,
@@ -42,6 +78,7 @@ test "sort_semantic_children orders by top-to-bottom left-to-right and preserves
       key,
       is_boundary: false,
       hidden: false,
+      focus_scope_id: 0,
       owner_id: 0,
       sd_id: 1,
       host_path: [],
@@ -95,6 +132,7 @@ test "derive_labels_visit derives text over image, excludes textField, and keeps
       key,
       is_boundary: false,
       hidden: false,
+      focus_scope_id: 0,
       owner_id: 0,
       sd_id: 1,
       host_path: [],
@@ -200,6 +238,7 @@ test "derive_labels_visit handles Unicode and overlong child text without splitt
       key,
       is_boundary: false,
       hidden: false,
+      focus_scope_id: 0,
       owner_id: 0,
       sd_id: 1,
       host_path: [],

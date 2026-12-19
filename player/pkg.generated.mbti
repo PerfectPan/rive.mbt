@@ -256,6 +256,7 @@ pub fn Player::fire_nested_trigger(Self, String, String) -> Unit raise
 pub fn Player::focus_bounds(Self) -> Array[Double]
 pub fn Player::focus_next(Self) -> Bool
 pub fn Player::focus_previous(Self) -> Bool
+pub fn Player::focus_semantic(Self, String) -> Bool
 pub fn Player::focus_target(Self, Int32, path? : String) -> Bool
 pub fn Player::has_focus(Self) -> Bool
 pub fn Player::has_focus_nodes(Self) -> Bool

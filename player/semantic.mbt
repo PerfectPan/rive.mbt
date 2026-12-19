@@ -44,6 +44,7 @@ priv struct RawSemanticNode {
   key : String
   is_boundary : Bool
   hidden : Bool
+  focus_scope_id : Int32
   owner_id : Int32
   sd_id : Int32
   host_path : Array[SemanticPathSeg]
@@ -356,6 +357,7 @@ fn collect_semantic_artboard(
       key: "",
       is_boundary: true,
       hidden: false,
+      focus_scope_id: scope_id,
       owner_id: 0,
       sd_id: -1,
       host_path: host_path.copy(),
@@ -423,6 +425,7 @@ fn collect_semantic_artboard(
       key: format_semantic_key(host_path, sd_id),
       is_boundary: false,
       hidden,
+      focus_scope_id: scope_id,
       owner_id,
       sd_id,
       host_path: host_path.copy(),

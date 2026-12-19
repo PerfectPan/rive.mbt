@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../web/runtime.mjs";
-import { compare } from "../reference.mjs";
+import { compare, official } from "../reference.mjs";
 
 const byLabel = (nodes, label) => nodes.find(n => n.label === label);
 const items = nodes => nodes.filter(n => n.role === 11);
@@ -50,8 +50,11 @@ export async function verifyTabs(load) {
       { dt: 0.016, update: (_, movie, state) => state.enableSemantics() },
       { dt: 0.016, update(_, movie, state) {
         const parent = byLabel(state.drainSemanticsDiff().added, "Parent");
+        const key = byLabel(movie.semanticNodes(), "Parent").key;
+        assert.equal(state.focusSemanticNode(parent.id), false);
+        assert.equal(movie.focusSemantic(key), false);
         state.fireSemanticAction(parent.id, 0);
-        assert.equal(movie.semanticAction(byLabel(movie.semanticNodes(), "Parent").key, "tap"), true);
+        assert.equal(movie.semanticAction(key, "tap"), true);
       } },
       { dt: 0.25 },
     ],
@@ -126,12 +129,22 @@ export function verifyVisibility(load) {
     assert.deepEqual(order.filter(s => s.startsWith("Bare ")), ["Bare header", "Bare leaf", "Bare footer"]);
     assert.deepEqual(order.filter(s => s.startsWith("Tie ")), ["Tie A", "Tie B"]);
     const toggle = byLabel(initial, "Hide or show"), outer = byLabel(initial, "Outer");
+    const middle = byLabel(initial, "Middle");
+    assert.ok(movie.focusSemantic(middle.key));
+    assert.ok(byLabel(movie.semanticNodes(), "Middle").state_flags & 128);
+    assert.ok(movie.focusSemantic(toggle.key));
     assert.deepEqual(toggle.actions, ["tap"]);
     assert.deepEqual(outer.actions, ["tap"]);
     assert.equal(movie.vmGet("visible").boolean, true);
     assert.equal(movie.semanticAction(toggle.key, "tap"), true);
     assert.equal(movie.vmGet("visible").boolean, false);
-    assert.deepEqual(movie.semanticNodes().map(n => n.label), ["Hide or show"]);
+    const hidden = movie.semanticNodes();
+    assert.deepEqual(hidden.map(n => n.label), ["Hide or show"]);
+    for (const key of [middle.key, "", null, 42, "missing", "1".repeat(300)]) {
+      assert.equal(movie.focusSemantic(key), false);
+    }
+    assert.deepEqual(movie.semanticNodes(), hidden);
+    assert.ok(hidden[0].state_flags & 128);
     assert.equal(movie.semanticAction(outer.key, "tap"), false);
     assert.equal(movie.vmGet("outer/tapped").boolean, false);
     assert.equal(movie.semanticAction(toggle.key, "tap"), true);
@@ -162,7 +175,7 @@ export function verifyVisibility(load) {
   });
 }
 
-export function verifyLists(load) {
+export async function verifyLists(load) {
   scene(load("semantic/data_binding_lists.riv"), (movie, nodes) => {
     const button = byLabel(nodes, "Select a fandom");
     assert.equal(button.role, 1);
@@ -177,19 +190,54 @@ export function verifyLists(load) {
       assert.equal(current.expanded, expanded);
     }
   });
-  scene(load("semantic/semantic_list_scroll_focus_fixed.riv"), (movie, nodes) => {
-    const list = nodes.find(n => n.role === 10);
-    assert.equal(list.label, "A list of some element");
-    const rows = items(nodes);
-    assert.deepEqual(rows.map(n => n.label), [1, 2, 3, 4, 5].map(i => "Element " + i));
-    assert.equal(new Set(rows.map(n => n.key)).size, 5);
-    for (const item of rows) {
-      assert.equal(item.parent_key, list.key);
-      assert.ok(item.trait_flags & 64);
-      assert.deepEqual(item.actions, []);
-      assert.equal(movie.semanticAction(item.key, "tap"), false);
-    }
-  });
+  const bytes = load("semantic/semantic_list_scroll_focus_fixed.riv");
+  const R = await official();
+  const source = await R.load(bytes, undefined, false);
+  const art = source.artboardByIndex(0);
+  const state = new R.StateMachineInstance(art.stateMachineByIndex(0), art);
+  const vm = source.defaultArtboardViewModel(art).defaultInstance();
+  try {
+    state.bindViewModelInstance(vm);
+    state.enableSemantics();
+    state.advanceAndApply(0);
+    const initial = state.drainSemanticsDiff().added;
+    scene(bytes, (movie, nodes) => {
+      const list = nodes.find(n => n.role === 10);
+      assert.equal(list.label, "A list of some element");
+      const rows = items(nodes);
+      assert.deepEqual(rows.map(n => n.label), [1, 2, 3, 4, 5].map(i => "Element " + i));
+      assert.equal(new Set(rows.map(n => n.key)).size, 5);
+      for (const item of rows) {
+        assert.equal(item.parent_key, list.key);
+        assert.ok(item.trait_flags & 64);
+        assert.deepEqual(item.actions, []);
+        assert.equal(movie.semanticAction(item.key, "tap"), false);
+      }
+      const target = byLabel(initial, "Element 5");
+      const key = byLabel(rows, target.label).key;
+      assert.equal(state.focusSemanticNode(target.id), true);
+      assert.equal(movie.focusSemantic(key), true);
+      state.advanceAndApply(0.016);
+      movie.advance(0.016);
+      const diff = state.drainSemanticsDiff();
+      const current = items(movie.semanticNodes());
+      assert.ok(state.focusState().hasFocus && movie.hasFocus());
+      assert.deepEqual(diff.updatedSemantic.filter(n => n.stateFlags & 128).map(n => n.id), [target.id]);
+      assert.deepEqual(current.filter(n => n.state_flags & 128).map(n => n.key), [key]);
+      for (const row of current) {
+        const before = byLabel(initial, row.label);
+        const after = diff.updatedGeometry.find(n => n.id === before.id);
+        assert.ok(after.minY < before.minY, row.label);
+        assert.ok(Math.abs(after.minY - row.y) < 0.001, row.label);
+      }
+      assert.equal(movie.focusBounds()[1], byLabel(current, target.label).y);
+    });
+  } finally {
+    state.delete();
+    vm.delete();
+    art.delete();
+    source.delete();
+  }
 }
 
 export function verifyWrappedCards(load) {

@@ -26,6 +26,8 @@ pub fn focus_next(Handle) -> Bool
 
 pub fn focus_previous(Handle) -> Bool
 
+pub fn focus_semantic(Handle, String) -> Bool
+
 pub fn focus_target(Handle, Int32, String) -> Bool
 
 pub fn font_bytes(Handle, Int32) -> Bytes

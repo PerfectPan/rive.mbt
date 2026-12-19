@@ -444,6 +444,12 @@ fn Handle::semantic_action(h : Handle, key : String, action : String) -> Bool {
 }
 
 ///|
+fn Handle::focus_semantic(h : Handle, key : String) -> Bool {
+  guard h.active is Some(p) else { return false }
+  p.focus_semantic(key)
+}
+
+///|
 fn Handle::focus_next(h : Handle) -> Bool {
   guard h.active is Some(p) else { return false }
   p.focus_next()

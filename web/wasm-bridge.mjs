@@ -119,6 +119,7 @@ export async function createWasmBridge(bytes) {
     componentPropRive: call("componentPropRive"),
     semanticNodesRive: call("semanticNodesRive"),
     semanticActionRive: flag("semanticActionRive"),
+    focusSemanticRive: flag("focusSemanticRive"),
     focusNextRive: flag("focusNextRive"),
     focusPreviousRive: flag("focusPreviousRive"),
     clearFocusRive: call("clearFocusRive"),

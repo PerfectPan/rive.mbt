@@ -93,6 +93,26 @@ test "a semantic action changes only the selected player's tab" {
 }
 
 ///|
+test "semantic focus follows the row key across a swap and rejects removed keys" {
+  let movie = @player.load(@hex.decode(semantic_rows))
+  let p = movie.play(machine=0)
+  let peer = movie.play(machine=0)
+  let nodes = p.semantic_nodes()
+  let key = nodes[2].key
+  assert_true(p.vm_list_swap("listProperty", 0, 2))
+  p.advance(0.0)
+  assert_true(p.focus_semantic(key))
+  assert_eq(p.focus_bounds(), [0.0, 0.0, 122.0, 59.0])
+  assert_false(peer.has_focus())
+  assert_true(p.vm_list_remove("listProperty", 0))
+  p.advance(0.0)
+  assert_false(p.has_focus())
+  assert_true(p.focus_semantic(nodes[0].key))
+  assert_false(p.focus_semantic(key))
+  assert_eq(p.focus_bounds(), [0.0, 75.0, 122.0, 134.0])
+}
+
+///|
 test "keyboard phases reach only the active focus path" {
   let m = @player.load(@hex.decode(key_events))
   let p = m.play(machine=0)
