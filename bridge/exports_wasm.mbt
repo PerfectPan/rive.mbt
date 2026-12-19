@@ -130,6 +130,21 @@ pub fn select_player(
 }
 
 ///|
+/// Advance one logical step without constructing a picture. An empty string
+/// means success.
+#export_name("advanceRive")
+pub fn advance(handle : Int32, seconds : Double) -> String {
+  at(handle).step(seconds, false)
+}
+
+///|
+/// Read the selected machine's input values as JSON without a playback step.
+#export_name("inputsRive")
+pub fn inputs(handle : Int32) -> String {
+  at(handle).inputs()
+}
+
+///|
 #export_name("frameRive")
 pub fn render(handle : Int32, seconds : Double, seek : Bool) -> String {
   at(handle).render(seconds, seek)

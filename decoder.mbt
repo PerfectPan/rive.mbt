@@ -192,6 +192,7 @@ fn decode_bounded(
   max_toc : Int32,
   max_objects : Int32,
   max_total_props : Int32,
+  locations? : (Int32, Map[(Int32, Int32), Int32]),
 ) -> RivFile raise DecodeError {
   if data.length() < 4 ||
     data[0] != b'R' ||
@@ -274,6 +275,9 @@ fn decode_bounded(
         )
       }
       total_props += 1
+      if locations is Some((wanted, positions)) && kind == wanted {
+        positions[(objects.length(), prop_key)] = reader.pos
+      }
       let value = read_property_value(reader, toc, kind, prop_key, prop_offset)
       props[prop_key] = value
     }
@@ -287,4 +291,23 @@ fn decode_bounded(
 /// Decode a Rive 7.x `.riv` binary buffer into a `RivFile`.
 pub fn decode(data : Bytes) -> RivFile raise DecodeError {
   decode_bounded(data, MAX_TOC_ENTRIES, MAX_OBJECTS, MAX_TOTAL_PROPERTIES)
+}
+
+///|
+/// Decode a file and locate each stored property on objects of the given type.
+/// Keys are (zero-based file object index, property key). Offsets point to the
+/// value's first byte in this input. A repeated property keeps its last value.
+pub fn decode_with_offsets(
+  data : Bytes,
+  kind~ : Int32,
+) -> (RivFile, Map[(Int32, Int32), Int32]) raise DecodeError {
+  let positions = Map([])
+  let file = decode_bounded(
+    data,
+    MAX_TOC_ENTRIES,
+    MAX_OBJECTS,
+    MAX_TOTAL_PROPERTIES,
+    locations=(kind, positions),
+  )
+  (file, positions)
 }

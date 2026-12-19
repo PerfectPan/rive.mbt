@@ -53,6 +53,7 @@ export async function createWasmBridge(bytes) {
     ids.set(handle, id);
     releasers.set(handle, () => {
       registry.unregister(handle);
+      ids.delete(handle);
       e.releaseRive(id);
     });
     registry.register(handle, id, handle);
@@ -76,6 +77,8 @@ export async function createWasmBridge(bytes) {
     loadRive,
     describeRive: call("describeRive"),
     selectRive: call("selectRive"),
+    advanceRive: call("advanceRive"),
+    inputsRive: call("inputsRive"),
     frameRive: call("frameRive"),
     inputRive: call("inputRive"),
     pointerRive: flag("pointerRive"),

@@ -1282,6 +1282,13 @@ fn Player::sync_text_styles(
 }
 
 ///|
+/// Read the current state-machine inputs in declaration order, without
+/// evaluating a frame or creating the display list.
+pub fn Player::input_values(self : Player) -> Array[Double] {
+  self.values.copy()
+}
+
+///|
 /// Produce a renderer-independent vector display list without advancing time.
 pub fn Player::picture(self : Player) -> Picture {
   let draws : Array[Draw] = []
@@ -1323,7 +1330,7 @@ pub fn Player::picture(self : Player) -> Picture {
         c.speed
       }
     }),
-    inputs: self.values.copy(),
+    inputs: self.input_values(),
     contributions: self.contributions.copy(),
   }
 }

@@ -1,6 +1,7 @@
 import * as jsBridge from "../_build/js/release/build/bridge/bridge.js";
 import wasmSource from "../_build/wasm-gc/bridge.wasm.js";
-import { createWasmBridge } from "./wasm-bridge.mjs";
+import { MAX_FILE_BYTES } from "./asset.mjs";
+import { createWasmBridge, releaseHandle } from "./wasm-bridge.mjs";
 import { attachStore, ImageStore } from "./images.mjs";
 
 function decodeBase64(text) {
@@ -54,6 +55,7 @@ if (wanted === "js") {
 }
 export const backend = selected.backend;
 const {
+  advanceRive,
   assetBytesRive,
   clearFocusRive,
   componentPropRive,
@@ -71,6 +73,7 @@ const {
   hasFocusNodesRive,
   hasFocusRive,
   inputRive,
+  inputsRive,
   keyInputWithSystemRive,
   loadRive,
   nestedInputRive,
@@ -147,7 +150,7 @@ function hostSystemModifier() {
   return globalThis.process?.platform === "win32" ? 2 : 8;
 }
 
-export const MAX_FILE_BYTES = 16 * 1024 * 1024;
+export { MAX_FILE_BYTES };
 
 export class Movie {
   #handle;
@@ -171,6 +174,13 @@ export class Movie {
     if (error) throw Error(error);
     this.board = this.info.boards[board];
     this.machine = this.board.machines[machine];
+  }
+  advance(seconds) {
+    const error = advanceRive(this.#handle, seconds);
+    if (error) throw Error(error);
+  }
+  inputs() {
+    return decodeResult(inputsRive(this.#handle));
   }
   picture(seconds, seek = false) {
     const result = seconds === undefined
@@ -291,6 +301,7 @@ export class Movie {
   }
   dispose() {
     this.images.dispose();
+    releaseHandle(this.#handle);
   }
   nestedInput(path, name) {
     const result = decodeResult(nestedInputRive(this.#handle, path, name));

@@ -13,7 +13,7 @@ if (pending) {
 
 // Why: the compiler decides which declarations and methods appear in the public API.
 execFileSync("moon", ["doc"], { stdio: "inherit" });
-for (const pkg of ["PerfectPan/rive", "PerfectPan/rive/player", "PerfectPan/rive/bridge"]) {
+for (const pkg of ["PerfectPan/rive", "PerfectPan/rive/player", "PerfectPan/rive/bridge", "PerfectPan/rive/inspection"]) {
   const { types, errors, values } = JSON.parse(readFileSync(`_build/doc/${pkg}/package_data.json`, "utf8"));
   const items = [...types, ...errors, ...values, ...types.flatMap((type) => type.methods)];
   for (const item of items) {

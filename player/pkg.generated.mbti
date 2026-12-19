@@ -259,6 +259,7 @@ pub fn Player::focus_target(Self, Int32, path? : String) -> Bool
 pub fn Player::has_focus(Self) -> Bool
 pub fn Player::has_focus_nodes(Self) -> Bool
 pub fn Player::input(Self, Int32, Double) -> Unit raise
+pub fn Player::input_values(Self) -> Array[Double]
 pub fn Player::key_input(Self, Int32, modifiers? : Int32, is_down? : Bool, repeat? : Bool, system_modifier? : Int32) -> Bool
 pub fn Player::nested_input(Self, String, String) -> Double?
 pub fn Player::picture(Self) -> Picture

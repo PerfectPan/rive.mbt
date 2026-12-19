@@ -16,6 +16,7 @@ test "an external player toggles the upstream lamp at artboard coordinates" {
     ignore(instance.pointer_up(150.0, 258.0))
     instance.advance(0.25)
     assert_eq(instance.picture().inputs[0], expected)
+    assert_eq(instance.input_values()[0], expected)
   }
 }
 
@@ -596,4 +597,14 @@ test "a paint exposes its optional feather independently of an adjacent stroke" 
   assert_eq([fx.strength, fx.offset_x, fx.offset_y], [12.0, 0.0, 0.0])
   assert_false(fx.inner)
   assert_false(fx.local_offset)
+}
+
+///|
+test "an inspector can locate and read a particular wire property without re-encoding the file" {
+  let data = @hex.decode(radio)
+  let (file, offsets) = @rive.decode_with_offsets(data, kind=1)
+  let width = offsets.get((1, 7)).unwrap()
+  assert_eq(file.objects[1].get(7), Some(@rive.Float32(960.0)))
+  assert_eq(data[width:width + 4].to_owned(), b"\x00\x00\x70\x44")
+  assert_eq(offsets.get((2, 13)), None)
 }

@@ -30,6 +30,21 @@ pub fn select_player(
 }
 
 ///|
+/// Advance one logical step without constructing a picture. An empty string
+/// means success.
+#export_name("advanceRive")
+pub fn advance(h : Handle, seconds : Double) -> String {
+  h.step(seconds, false)
+}
+
+///|
+/// Read the selected machine's input values as JSON without a playback step.
+#export_name("inputsRive")
+pub fn inputs(h : Handle) -> String {
+  h.inputs()
+}
+
+///|
 /// Return a frame as JSON after a relative advance or an absolute seek in
 /// seconds. Use `current` for a read without evaluation.
 #export_name("frameRive")

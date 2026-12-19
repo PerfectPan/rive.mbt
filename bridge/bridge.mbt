@@ -41,8 +41,8 @@ fn Handle::select_player(
 }
 
 ///|
-fn Handle::render(h : Handle, seconds : Double, seek : Bool) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
+fn Handle::step(h : Handle, seconds : Double, seek : Bool) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
   try {
     if seek {
       p.seek(seconds)
@@ -50,9 +50,24 @@ fn Handle::render(h : Handle, seconds : Double, seek : Bool) -> String {
       p.advance(seconds)
     }
   } catch {
-    e => return error_json(e.to_string())
+    e => return e.to_string()
   }
-  @json.to_json(p.picture()).stringify()
+  ""
+}
+
+///|
+fn Handle::render(h : Handle, seconds : Double, seek : Bool) -> String {
+  let error = h.step(seconds, seek)
+  if error != "" {
+    return error_json(error)
+  }
+  h.current()
+}
+
+///|
+fn Handle::inputs(h : Handle) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  @json.to_json(p.input_values()).stringify()
 }
 
 ///|

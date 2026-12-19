@@ -259,4 +259,8 @@ test("releasing a handle makes its methods safe and frees its slot", {
   releaseHandle(eager);
   assert.ok(JSON.parse(bridge.describeRive(eager)).error);
   releaseHandle(eager);
+  const replacement = bridge.loadRive(bytes);
+  assert.equal(JSON.parse(bridge.describeRive(replacement)).error, undefined);
+  assert.ok(JSON.parse(bridge.describeRive(eager)).error, "a released slot must not alias its next owner");
+  releaseHandle(replacement);
 });

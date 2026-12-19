@@ -14,6 +14,8 @@ pub fn callbacks(RivFile) -> Array[CallbackTrack]
 
 pub fn decode(Bytes) -> RivFile raise DecodeError
 
+pub fn decode_with_offsets(Bytes, kind~ : Int32) -> (RivFile, Map[(Int32, Int32), Int32]) raise DecodeError
+
 pub fn ease_factor(Interpolation, Interpolator?, Double) -> Double
 
 pub fn parse_interpolator(RivObject) -> Interpolator?

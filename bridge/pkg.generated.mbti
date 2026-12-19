@@ -2,6 +2,8 @@
 package "PerfectPan/rive/bridge"
 
 // Values
+pub fn advance(Handle, Double) -> String
+
 pub fn asset_bytes(Handle, Int32) -> Bytes
 
 pub fn clear_focus(Handle) -> Unit
@@ -31,6 +33,8 @@ pub fn font_bytes(Handle, Int32) -> Bytes
 pub fn has_focus(Handle) -> Bool
 
 pub fn has_focus_nodes(Handle) -> Bool
+
+pub fn inputs(Handle) -> String
 
 pub fn key_input(Handle, Int32, Int32, Bool, Bool) -> Bool
 

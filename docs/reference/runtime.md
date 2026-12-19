@@ -14,6 +14,7 @@
 | 采样一个属性 | `@rive.sample(track, frame)` | 以帧为单位。越过起止帧时取相邻端点，空轨道或 NaN 返回 `None`。 |
 | 追溯关键帧 | `@rive.animations_with_key_sources(file)` | 返回 `(clips, sources)`。`sources[c][t][k]` 是 `clips[c].tracks[t].keys[k]` 在 `file.objects` 中从 0 开始的索引。 |
 | 替换采样端点 | `@rive.sample_with(track, frame, resolve)` | 把轨道内的键索引与原值传给 `resolve`，对返回值沿用轨道的插值规则。原始关键帧不变。 |
+| 定位原始属性 | `@rive.decode_with_offsets(bytes, kind=409)` | 返回文件和指定对象类型的属性位置表。键是从零计数的文件对象序号和属性编号，值是属性值编码起点的字节偏移。重复属性取最后一次，换文件须重新读取。 |
 | 准备播放 | `@player.load(bytes)` | 校验画板、动画和资源引用，返回 `Movie`。 |
 
 原始解码器保留类型已知的属性。对未收录在[属性字典](../../schema.mbt)中的字段，解码器尝试按文件内的类型表读取。如果字符串和字节串共用同一个类型编号，无法按 UTF-8 解析的内容保留为 `Blob`。明确声明为字符串的字段必须是有效的 UTF-8。
@@ -265,7 +266,7 @@
 
 [Canvas 适配器](../../web/canvas.mjs)按绘制指令渲染。[图片模块](../../web/images.mjs)处理 PNG、JPEG、WebP 以及网格变形。[文字模块](../../web/text.mjs)负责浏览器字体加载和测量。字体与图片共用文件级资源编号，二进制内容通过 `font_bytes` 和 `asset_bytes` 单独获取。
 
-[JS 宿主](../../web/runtime.mjs)使用 `new Movie(bytes)` 和 `select(board, clip, machine)`，未指定的索引传 −1。`picture()` 读取，`picture(dt)` 推进，`picture(seconds, true)` 定位。图片准备完成时 `ready()` 返回的 Promise 会结束，`imageIssues()` 提供缺失或解码失败的资源。可通过 `setImage` 提供缺失的图片。替换文件时调用 `dispose()` 释放图片资源，另行释放宿主持有的字体注册。
+[JS 宿主](../../web/runtime.mjs)使用 `new Movie(bytes)` 和 `select(board, clip, machine)`，未指定的索引传 −1。`picture()` 读取，`picture(dt)` 推进，`picture(seconds, true)` 定位。仅需交互结果时，`advance(dt)` 推进相同的时间步，跳过绘制列表的构造与传输。`inputs()` 对应 MoonBit 的 `Player::input_values()`，只读当前输入副本。图片准备完成时 `ready()` 返回的 Promise 会结束，`imageIssues()` 提供缺失或解码失败的资源。可通过 `setImage` 提供缺失的图片。替换文件时调用 `dispose()` 释放图片资源和 Wasm-GC 句柄，不再使用已释放的实例。宿主持有的字体注册须另行释放。
 
 ### 后端选择
 
