@@ -1,0 +1,35 @@
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { parseArgs } from "node:util";
+import { compile } from "../aot/compile.mjs";
+
+const usage = "Usage: node tools/compile.mjs input.riv -o player.mjs [--board N] [--machine N | --clip N]";
+
+async function main() {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      out: { type: "string", short: "o" },
+      board: { type: "string" }, machine: { type: "string" }, clip: { type: "string" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  if (values.help) return console.log(usage);
+  const [input] = positionals;
+  if (positionals.length !== 1 || !values.out) throw Error(usage);
+  const options = {};
+  for (const key of ["board", "machine", "clip"]) {
+    if (values[key] === undefined) continue;
+    if (!/^\d+$/.test(values[key])) throw Error(`invalid ${key} index`);
+    options[key] = Number(values[key]);
+  }
+  const file = await stat(input);
+  if (!file.isFile() || file.size > 1024 * 1024) throw Error("expected a regular file of at most 1 MiB");
+  const { code } = await compile(await readFile(input), options);
+  await writeFile(values.out, code, { flag: "wx" });
+  console.log(`Wrote ${values.out} (${Buffer.byteLength(code)} bytes)`);
+}
+
+main().catch(error => {
+  console.error(error.code === "EEXIST" ? "Output already exists" : error.message);
+  process.exitCode = 1;
+});

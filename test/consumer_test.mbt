@@ -608,3 +608,17 @@ test "an inspector can locate and read a particular wire property without re-enc
   assert_eq(data[width:width + 4].to_owned(), b"\x00\x00\x70\x44")
   assert_eq(offsets.get((2, 13)), None)
 }
+
+///|
+test "neutral vector extraction leaves the live state machine untouched" {
+  let m = @player.load(@hex.decode(light_switch))
+  let lamp = m.play(machine=0)
+  ignore(lamp.pointer_down(150.0, 258.0))
+  lamp.advance(0.1)
+  let before = lamp.picture()
+  let geometry = m.vector_geometry()
+  assert_true(geometry.length() > 0)
+  let after = lamp.picture()
+  assert_eq(after.inputs, before.inputs)
+  assert_eq(after.frames, before.frames)
+}

@@ -12,7 +12,7 @@
     "test:js": "moon check --target js --deny-warn && moon test --target js",
     "test:host": "npm run build && node tools/test-host.mjs",
     "test:native": "node tools/test-native.mjs",
-    "build": "npm run samples && moon build bridge inspection --target js --release && moon build bridge --target wasm-gc --release && node tools/build.mjs",
+    "build": "npm run samples && moon build bridge inspection aot --target js --release && moon build bridge --target wasm-gc --release && node tools/build.mjs",
     "test:upstream": "npm run fixtures && npm run build && node tools/check-upstream.mjs",
     "samples": "node tools/artboards/airship.mjs && node tools/artboards/orbit.mjs && node tools/artboards/signal.mjs && node tools/artboards/radio.mjs && node tools/artboards/koi.mjs",
     "test:corpus": "npm run fixtures && npm run build && node tools/check-corpus.mjs",

@@ -1,0 +1,311 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createCanvas } from "@napi-rs/canvas";
+import { compile, CompileError } from "../aot/compile.mjs";
+import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { drawFrame } from "../web/canvas.mjs";
+import { Movie } from "../web/runtime.mjs";
+import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { compare } from "./reference.mjs";
+import { load, corpus } from "./upstream/snapshot.mjs";
+
+function example(name) {
+  return readFileSync(new URL(`../examples/${name}.riv`, import.meta.url));
+}
+
+async function moduleFor(bytes, options) {
+  const { code, info } = await compile(bytes, options);
+  const esm = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+  assert.deepEqual(esm.info, info);
+  return esm;
+}
+
+function equalFrame(p, ctx, picture, pixels) {
+  const { clips, frames, rates, inputs, contributions } = picture;
+  const before = p.current();
+  assert.deepEqual(before, { clips, frames, rates, inputs, contributions });
+  const { width, height } = ctx.canvas;
+  p.draw(ctx);
+  const actual = ctx.getImageData(0, 0, width, height).data;
+  assert.ok(Buffer.from(actual).equals(Buffer.from(pixels)), `pixel mismatch at frames ${frames}`);
+  assert.deepEqual(p.current(), before);
+}
+
+// Why: the pointer timing, transition boundaries and successive zero-time
+// blends below differ even when two animations have identical first pictures.
+const cases = [
+  ["signal", () => example("signal"), {}, [
+    {}, { click: [480, 300], dt: .16 }, { dt: .16 }, { click: [480, 300], dt: .13 }, { dt: .2 },
+  ]],
+  ["light_switch", () => load("light_switch.riv"), {}, [
+    {}, { click: [150, 258], dt: .1 }, { dt: .1 }, { click: [150, 258], dt: .1 }, { dt: .1 },
+  ]],
+  ["quantize_test", () => load("quantize_test.riv"), { clip: 0 }, [
+    {}, { dt: .1 }, { dt: .4 }, { dt: .5 },
+  ]],
+  ["oneshotblend", () => load("oneshotblend.riv"), {}, [
+    { dt: .5 }, { dt: 1 }, {}, { input: [0, 0], dt: .1 }, { input: [0, 50], dt: .3 }, { input: [0, 100], dt: .8 },
+  ]],
+  ["orbit", () => example("orbit"), { clip: 0 }, [{}, { dt: .11 }, { dt: .5 }, { dt: 7.39 }, { dt: .01 }]],
+  ["airship", () => example("airship"), { machine: 0 }, [
+    {}, { dt: .23 }, { click: [464, 273], dt: .33 }, { dt: .44 }, { input: [0, 0], dt: .17 }, { dt: .54 },
+  ]],
+  ["radio", () => example("radio"), {}, [
+    {}, { input: [0, 88] }, { input: [0, 93] }, {}, { input: [0, 98], dt: .33 },
+    { input: [0, 103], dt: .24 }, { input: [0, 108], dt: 1.29 },
+  ]],
+  ["stroke_name_test", () => load("stroke_name_test.riv"), {}, [
+    { dt: .3 }, { input: [0, 1], dt: .8 }, { input: [0, 1], dt: .45 }, { input: [1, 1], dt: 1.4 },
+  ]],
+  ["artboardclipping", () => load("artboardclipping.riv"), { board: 1 }, [{}]],
+  ["trim", () => load("trim.riv"), {}, [{}]],
+];
+
+test("every compiled upstream asset has an independent renderer comparison", async () => {
+  const covered = new Set(cases.map(([name]) => name + ".riv"));
+  covered.add("semantic/tabtest.riv"); // covered by the enum controls suite
+  for (const suite of corpus()) {
+    for (const name of suite.files) {
+      try {
+        await compile(suite.read(name));
+      } catch (error) {
+        assert.ok(error instanceof CompileError, name + ": " + error);
+        continue;
+      }
+      assert.ok(suite.name === "unit_tests" && covered.has(name),
+        "Add a rendering case for newly accepted asset " + suite.name + "/" + name);
+    }
+  }
+});
+
+for (const [name, bytesFor, options, sequence] of cases) {
+  test(`AOT ${name} matches the player and official renderer`, async () => {
+    const bytes = bytesFor();
+    const { info, createPlayer } = await moduleFor(bytes, options);
+    const p = createPlayer();
+    const canvas = createCanvas(info.width, info.height);
+    const ctx = canvas.getContext("2d");
+    const steps = sequence.map(({ dt = 0, click, input }) => ({
+      dt, input,
+      update(_, movie, state) {
+        if (click) {
+          assert.ok(info.pointer);
+          for (const event of ["pointerDown", "pointerUp"]) {
+            state[event](...click, 0);
+            const fired = movie[event](...click);
+            assert.equal(p[event](...click), fired);
+            assert.equal(fired, event === (name === "light_switch" ? "pointerDown" : "pointerUp"));
+          }
+          state.advanceAndApply(0);
+        }
+        if (input) p.input(...input);
+      },
+      inspect({ picture, pixels }) {
+        p.advance(dt);
+        equalFrame(p, ctx, picture, pixels);
+      },
+    }));
+    const samples = await compare(bytes, { board: info.board, machine: info.machine, clip: info.clip, steps });
+    assertStrictPixels(name, samples);
+    p.dispose();
+  });
+}
+
+test("AOT preserves gesture boundaries, input isolation and disposal", async () => {
+  const { createPlayer, info } = await moduleFor(example("signal"));
+  assert.equal(info.inputs[0].kind, "trigger");
+  const a = createPlayer(), b = createPlayer();
+  assert.equal(a.pointerDown(480, 300), false);
+  assert.equal(a.pointerExit(0, 0), false);
+  assert.equal(a.pointerUp(480, 300), false);
+  assert.equal(a.pointerDown(480, 300, 1), false);
+  assert.equal(a.pointerUp(480, 300, 1), false);
+  assert.equal(a.pointerDown(265, 205), false);
+  assert.equal(a.pointerUp(265, 205), false);
+  assert.deepEqual(a.current(), b.current());
+  a.pointerDown(480, 300);
+  a.pointerMove(481, 300);
+  assert.equal(a.pointerUp(480, 300, 1), false);
+  assert.equal(a.pointerUp(480, 300), true);
+  assert.equal(a.pointerUp(480, 300), false);
+  a.advance(.32);
+  assert.deepEqual(a.current().inputs, [0]);
+  assert.deepEqual(a.current().clips, [1]);
+  assert.deepEqual(b.current().clips, [0]);
+  a.current().clips[0] = 100;
+  assert.deepEqual(a.current().clips, [1]);
+  assert.throws(() => { info.inputs[0].initial = 4; }, TypeError);
+  assert.throws(() => a.input(0, 2), /invalid input/);
+  assert.throws(() => a.input(1, 1), /unknown input/);
+  assert.throws(() => a.input(0, NaN), /invalid input/);
+  for (const dt of [-1, Infinity, NaN, 86401]) assert.throws(() => a.advance(dt), /invalid time/);
+  a.input(0, 1);
+  assert.deepEqual(a.current().clips, [0]);
+  a.dispose();
+  a.dispose();
+  assert.throws(() => a.advance(0), /disposed/);
+  assert.throws(() => a.current(), /disposed/);
+  b.advance(.1);
+  assert.deepEqual(b.current().frames, [6]);
+  b.dispose();
+});
+
+test("AOT point tolerance includes an edge without enlarging the shape", async () => {
+  const { createPlayer } = await moduleFor(load("light_switch.riv"));
+  const p = createPlayer();
+  const left = 75.19921875;
+  assert.equal(p.pointerDown(left - 1e-5, 258), false);
+  assert.equal(p.pointerDown(left, 258), true);
+  assert.deepEqual(p.current().inputs, [0]);
+  p.dispose();
+});
+
+test("AOT follows transformed paths, changing opacity and an independent reverse work area", async () => {
+  const b = new Board("Motion", 320, 90);
+  const group = b.group("Initially hidden", 20, 45, 0, { 18: 0 });
+  const box = b.rect(group, 0, 0, 24, 30, 5, "ef3044");
+  b.clip("Move", 120, [[group, 13, [[0, 20], [120, 300]]], [group, 18, [[0, 1]]]],
+    2, { 58: -1, 60: 12, 61: 90, 62: 1, 376: 1 });
+  b.add(53);
+  b.add(59, { 138: "Toggled" });
+  b.add(57);
+  b.add(61, { 149: 0 });
+  b.add(63);
+  b.add(65, { 151: 0 });
+  b.add(114, { 224: box.id, 225: 2 });
+  b.add(117, { 227: 0, 228: 2 });
+  const bytes = b.bytes();
+  const movie = new Movie(bytes);
+  for (const options of [{ machine: 0 }, { clip: 0 }]) {
+    movie.select(0, options.clip ?? -1, options.machine ?? -1);
+    const { createPlayer, info } = await moduleFor(bytes, options);
+    const p = createPlayer();
+    assert.equal(info.pointer, options.machine === 0);
+    const ctx = createCanvas(257, 251).getContext("2d");
+    const target = createCanvas(257, 251).getContext("2d");
+    for (const dt of [.018, .149, .613, .7, 0, 1.3, 172.45]) {
+      const picture = movie.picture(dt);
+      p.advance(dt);
+      drawFrame(target, movie.board, picture);
+      equalFrame(p, ctx, picture, target.getImageData(0, 0, 257, 251).data);
+      const { x, y } = picture.draws[0].transform;
+      assert.equal(p.pointerDown(x, y), movie.pointerDown(x, y));
+      assert.equal(p.pointerDown(x + 30, y), false);
+      assert.deepEqual(p.current().inputs, movie.picture().inputs);
+    }
+    p.dispose();
+  }
+  movie.dispose();
+});
+
+test("AOT rejects unsupported semantics, malformed records and ambiguous selection before emission", async () => {
+  const signal = example("signal");
+  for (const [bytes, options, pattern] of [
+    [new Uint8Array(1024 * 1024 + 1), {}, /1 MiB/],
+    [signal.subarray(0, 7), {}, /EOF|end|eof/i],
+    [signal, { board: 100 }, /unknown artboard/],
+    [signal, { machine: 3 }, /unknown state machine/],
+    [signal, { clip: 2 }, /unknown timeline/],
+    [signal, { machine: 0, clip: 0 }, /either/],
+    [signal, { board: 2 ** 32 }, /index/],
+    [signal, { clip: -1 }, /index/],
+    [signal, { machne: 0 }, /unknown option/],
+    [example("koi"), {}, /NestedArtboard/],
+  ]) {
+    await assert.rejects(compile(bytes, options), e => e instanceof CompileError && pattern.test(e.message));
+  }
+  const first = new Board("Valid", 160, 100);
+  first.rect(0, 30, 30, 30, 30, 0, "EEEEEE");
+  for (const kind of [529, 972, 1071, 65535]) {
+    const other = new Board("Other", 50, 50);
+    other.add(kind);
+    await assert.rejects(compile(packBoards([first, other])), /unsupported record/);
+  }
+  const unsupported = new Board("Unsupported track", 160, 100);
+  const shape = unsupported.oval(0, 15, 15, 25, 25, "EE4499");
+  unsupported.clip("Morph", 60, [[shape.path, 20, [[0, 10], [60, 40]]]]);
+  await assert.rejects(compile(unsupported.bytes()), /unsupported animated property/);
+  const internal = new Board("Animated internal path", 120, 60);
+  const owner = internal.add(3, { 5: 0 });
+  const local = internal.group("Path", 50, 30, owner);
+  internal.add(4, { 5: local, 20: 25, 21: 25 });
+  internal.paint(owner, "abcdef");
+  internal.clip("Move", 60, [[local, 13, [[0, 20], [60, 90]]]]);
+  await assert.rejects(compile(internal.bytes()), /animated local path group/);
+  const bent = new Board("Animated trim", 120, 60);
+  const stroke = bent.path(0, "00FF00", [[5, 10], [10, 20], [25, 5]], 2);
+  const trim = bent.trim(stroke, 0, 1);
+  bent.clip("Trim", 60, [[trim, 115, [[0, 0], [60, 1]]]]);
+  await assert.rejects(compile(bent.bytes()), /single straight open stroke/);
+  const easing = new Board("Unsupported easing", 160, 100);
+  const target = easing.oval(0, 20, 15, 40, 30, "FF55FF");
+  easing.clip("Ease", 60, [[target.id, 13, [[0, 20, 2], [60, 120]]]]);
+  await assert.rejects(compile(easing.bytes()), /unsupported interpolation/);
+  const complex = new Board("Limit", 10, 10);
+  for (let i = 0; i < 20; i++) complex.add(52, { 125: 512 });
+  await assert.rejects(compile(complex.bytes()), /geometry limit/);
+});
+
+test("AOT treats names as data and the CLI writes a deterministic, standalone module only once", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "rive-aot-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const name = '";globalThis.riveNameRan=true;//</script>\n$' + "{throw Error()}";
+  const board = new Board(name, 120, 60);
+  board.rect(0, 60, 30, 100, 40, 5, "FE1939");
+  const { info } = await moduleFor(board.bytes());
+  assert.equal(info.name, name);
+  assert.equal(globalThis.riveNameRan, undefined);
+  const cli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
+  const input = fileURLToPath(new URL("../examples/signal.riv", import.meta.url));
+  const output = join(dir, "player.mjs");
+  const args = [cli, input, "-o", output, "--machine", "0"];
+  execFileSync(process.execPath, args, { cwd: dir });
+  const { code } = await compile(example("signal"), { machine: 0 });
+  assert.equal(readFileSync(output, "utf8"), code);
+  assert.doesNotMatch(code, /(?:\bimport\b|loadRive|selectRive|WebAssembly|fetch\(|eval\()/);
+  assert.ok(!code.includes(example("signal").toString("base64")));
+  assert.deepEqual(readdirSync(dir), ["player.mjs"]);
+  // Why: the official test renderer installs browser globals in this process.
+  // Start Node with only the one output file and a recording Canvas host.
+  const isolated = execFileSync(process.execPath, ["--input-type=module", "--eval", `
+    import { createPlayer } from "./player.mjs";
+    const p = createPlayer();
+    let x;
+    const ctx = new Proxy({
+      canvas: { width: 480, height: 300 },
+      transform(a, b, c, d, tx) { x = tx; },
+    }, { get: (obj, key) => obj[key] ?? (() => ctx) });
+    p.draw(ctx);
+    const before = x;
+    p.pointerDown(480, 300);
+    p.pointerUp(480, 300);
+    p.advance(.32);
+    p.draw(ctx);
+    console.log(JSON.stringify([before, x, p.current().clips]));
+  `], { cwd: dir, encoding: "utf8" });
+  assert.deepEqual(JSON.parse(isolated), [360, 600, [1]]);
+  const esm = await import(pathToFileURL(output));
+  const p = esm.createPlayer();
+  const ctx = createCanvas(480, 300).getContext("2d");
+  p.draw(ctx);
+  const off = ctx.getImageData(0, 0, 480, 300).data;
+  p.input(0, 1);
+  p.advance(.32);
+  p.draw(ctx);
+  assert.ok(!Buffer.from(off).equals(Buffer.from(ctx.getImageData(0, 0, 480, 300).data)));
+  p.dispose();
+  const repeat = spawnSync(process.execPath, args, { cwd: dir, encoding: "utf8" });
+  assert.equal(repeat.status, 1);
+  assert.match(repeat.stderr, /already exists/);
+  assert.equal(readFileSync(output, "utf8"), code);
+  const bad = join(dir, "bad.riv");
+  writeFileSync(bad, "invalid");
+  const failure = spawnSync(process.execPath, [cli, bad, "-o", join(dir, "bad.mjs")], { cwd: dir });
+  assert.equal(failure.status, 1);
+  assert.deepEqual(readdirSync(dir).sort(), ["bad.riv", "player.mjs"]);
+});

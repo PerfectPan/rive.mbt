@@ -1,0 +1,272 @@
+import { tabMachine, tabPlan } from "./tabs.mjs";
+
+export class CompileError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "CompileError";
+  }
+}
+
+function check(ok, reason) {
+  if (!ok) throw new CompileError(reason);
+}
+
+const owners = new Map([
+  [2, [1, 2, 3]], [3, [1, 2, 3]],
+  ...[4, 7, 8, 16, 51, 52].map(kind => [kind, [2, 3]]),
+  ...[5, 6, 34, 35].map(kind => [kind, [16]]),
+  [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
+  [409, [1, 409]], [420, [1, 409]], [668, [3, 409]],
+  [17, [20, 24]], [18, [20, 24]], [22, [20, 24]], [19, [17, 22]], [47, [24]],
+]);
+const animated = new Map([
+  [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
+  [18, [37]], [19, [38]], [47, [115]], [668, [997]],
+]);
+
+function components(records) {
+  const nodes = [];
+  for (const { kind, props } of records) {
+    if (kind === 31 || kind === 53) break;
+    check(!nodes.length ? kind === 1 : owners.has(kind), `misplaced component ${kind}`);
+    nodes.push({ kind, props, parent: props[5] ?? 0, children: [], slots: new Map() });
+  }
+  for (let i = 1; i < nodes.length; i++) {
+    const { kind, parent, props } = nodes[i];
+    check(owners.get(kind).includes(nodes[parent]?.kind), `unsupported parent of component ${i}`);
+    nodes[parent].children.push(i);
+    if (kind === 420) {
+      check(nodes[parent].props[494] === i, "unmatched layout style");
+    }
+    if (kind === 3) {
+      for (let at = parent; at; at = nodes[at].parent) nodes[at].hasShapes = true;
+    }
+    if (kind === 20 || kind === 24) {
+      check((props[41] ?? true) && (props[50] ?? true) && (props[47] ?? 1) > 0,
+        `unsupported invisible or non-scaling paint ${i}`);
+      check((props[48] ?? 0) <= 2 && (props[49] ?? 0) <= 2, "invalid stroke cap or join");
+    }
+  }
+  return nodes;
+}
+
+// Why: the player already validated references and typed conditions. Keep the
+// order of transitions, including conditional edges out of Entry.
+function readMachine(records, machine, tabs) {
+  check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
+  const controls = tabs && tabMachine(records, check);
+  const layers = [];
+  let layer, state, edge, listener;
+  let actions = 0, inputs = 0;
+  for (const { kind, props: p } of controls?.body ?? records) {
+    if ([56, 58, 59].includes(kind)) {
+      check(!layer && !listener, "misplaced machine input");
+      inputs++;
+    } else if (kind === 57) {
+      layer = { states: [], entry: -1, any: -1 };
+      layers.push(layer);
+      state = edge = listener = undefined;
+    } else if ([61, 62, 63, 64, 76].includes(kind)) {
+      check(layer, "missing machine layer");
+      if (kind === 63 || kind === 62) {
+        const key = kind === 63 ? "entry" : "any";
+        check(layer[key] < 0, `duplicate ${key} state`);
+        layer[key] = layer.states.length;
+      }
+      state = { kind, clip: p[149], speed: p[292] ?? 1, driver: p[167], edges: [], sources: [] };
+      layer.states.push(state);
+      edge = listener = undefined;
+    } else if (kind === 75) {
+      check(state?.kind === 76 && !edge && !listener && p[165] !== undefined, "invalid blend source");
+      const at = p[166] ?? 0;
+      check(!state.sources.length || state.sources.at(-1).at < at, "unsupported unordered blend thresholds");
+      state.sources.push({ clip: p[165], at });
+    } else if (kind === 65) {
+      check(state && !listener && !p[152], "unsupported transition flags or position");
+      edge = { to: p[151], ms: p[158] ?? 0, conditions: [] };
+      state.edges.push(edge);
+    } else if (kind === 482 && tabs) {
+      edge.conditions.push({ kind, value: p[653] ?? 0 });
+    } else if ([68, 70, 71].includes(kind)) {
+      check(edge && !listener, "misplaced condition");
+      check(kind !== 71 || (p[156] ?? 0) <= 1, "invalid boolean comparison");
+      edge.conditions.push({ kind, input: p[155], op: p[156] ?? 0, value: p[157] ?? 0 });
+    } else if (kind === 114) {
+      check([2, 3, 6].includes(p[225]) && p[224] !== undefined, "unsupported pointer listener");
+      listener = true;
+    } else if ([115, 117, 118].includes(kind)) {
+      check(listener && (kind !== 117 || (p[228] ?? 1) <= 2), "unsupported listener action");
+      actions++;
+    } else {
+      throw new CompileError(`misplaced machine record ${kind}`);
+    }
+  }
+  check(layers.length && layers.length <= 32 && layers.length === machine.layers, "invalid layer count");
+  check(actions <= 256, "listener action limit exceeded");
+  check(inputs === machine.inputs.length && actions === machine.listeners.length, "incomplete machine");
+  for (const { states, entry, any } of layers) {
+    check(entry >= 0 && states.length <= 256, "invalid state count or missing entry");
+    const first = states[entry].edges;
+    const once = first.length === 1 && !first[0].ms && !first[0].conditions.length &&
+      !states[first[0].to].edges.length && !states[any]?.edges.length;
+    for (const state of states) {
+      if (state.kind === 76) {
+        check(once && state.sources.length && state.sources.length <= 64 && state.driver !== undefined,
+          "unsupported blend transition, source count or driver");
+      }
+      for (const edge of state.edges) {
+        check([61, 76].includes(states[edge.to].kind), "unsupported transition target");
+      }
+    }
+  }
+  return { ...machine, layers, listeners: controls?.listeners ?? machine.listeners };
+}
+
+function sections(scene, nodes) {
+  const machines = [];
+  let i = nodes.length, clip = 0;
+  while (i < scene.records.length) {
+    const header = scene.records[i++].kind;
+    const start = i;
+    while (i < scene.records.length && ![31, 53].includes(scene.records[i].kind)) i++;
+    const records = scene.records.slice(start, i);
+    if (header === 53) {
+      machines.push(readMachine(records, scene.machines[machines.length], scene.tabs));
+      continue;
+    }
+    const c = scene.clips[clip++];
+    let target, track, count = 0, keys = 0;
+    for (const { kind, props } of records) {
+      if (kind === 25) {
+        target = props[51] ?? 0;
+        track = undefined;
+      } else if (kind === 26) {
+        track = c.tracks[count++];
+        check(track && track.target === target && track.property === props[53], "invalid animation track");
+        check(animated.get(nodes[target]?.kind)?.includes(track.property),
+          `unsupported animated property ${track.property} on component ${target}`);
+        check(track.keys.length && track.keys.every(([f], k) => !k || f > track.keys[k - 1][0]),
+          "empty or duplicate keyframe");
+      } else {
+        check(track && (kind === 30 || kind === 37 || kind === 84), `misplaced animation record ${kind}`);
+        keys++;
+      }
+    }
+    check(c.mode <= 2 && count === c.tracks.length &&
+      keys === c.tracks.reduce((n, t) => n + t.keys.length, 0), "unsupported loop or invalid keys");
+  }
+  check(clip === scene.clips.length && machines.length === scene.machines.length, "incomplete artboard");
+  return machines;
+}
+
+// Why: only values keyed by an active clip need a mutable slot per instance.
+function allocate(nodes, clips) {
+  const initial = [];
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      const { target, property } = track;
+      const { props, slots } = nodes[target];
+      if (!slots.has(property)) {
+        const fallback = { 16: 1, 17: 1, 18: 1, 37: 0xff747474, 38: 0xffffffff };
+        slots.set(property, initial.length);
+        initial.push(props[property] ?? fallback[property] ?? 0);
+      }
+      track.slot = slots.get(property);
+    }
+  }
+  return initial;
+}
+
+function validateDraws(nodes, draws, listeners, clips) {
+  const drawn = new Map(draws.map(d => [d.id, d]));
+  for (const [i, node] of nodes.entries()) {
+    if (node.kind === 409 || node.props[494] !== undefined) {
+      const style = nodes[node.props[494]];
+      check(style?.kind === 420 && style.parent === i, "invalid layout style reference");
+    }
+    if (node.kind === 42) {
+      for (let at = node.props[92]; at; at = nodes[at].parent) {
+        check(!nodes[at].slots.size, "animated clipping source is unsupported");
+      }
+    }
+    if ([4, 7, 8, 16, 51, 52].includes(node.kind)) {
+      let at = node.parent;
+      while (nodes[at].kind === 2) {
+        check(!nodes[at].slots.size, `animated local path group ${at} is unsupported`);
+        at = nodes[at].parent;
+      }
+      check(nodes[at].kind === 3, "path has no shape");
+    }
+    if (node.kind === 20 || node.kind === 24) {
+      const sources = node.children.filter(id => nodes[id].kind !== 47);
+      check(sources.length === 1 && drawn.has(node.parent), `incomplete or hidden paint ${i}`);
+      node.source = sources[0];
+      const trims = node.children.filter(id => nodes[id].kind === 47);
+      if (trims.some(id => nodes[id].slots.size)) {
+        const paths = drawn.get(node.parent).paths;
+        const trim = nodes[trims[0]];
+        check(trims.length === 1 && !trim.props[114] && !trim.props[116] &&
+          paths.length === 1 && !paths[0].closed && paths[0].segments.length === 2 &&
+          paths[0].segments[1].length === 2, "animated trim needs a single straight open stroke");
+        node.trim = trims[0];
+      }
+    }
+  }
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      if (track.property === 115) {
+        const start = nodes[track.target].props[115] ?? 0;
+        check(start >= 0 && start <= 1 && track.keys.every(([, v]) => v >= 0 && v <= 1),
+          "animated trim end outside [0, 1]");
+      }
+    }
+  }
+  for (const d of draws) {
+    check(Object.values(d.transform).every(Number.isFinite), "non-finite transform");
+    d.paintIds = nodes[d.id].children.filter(i => [20, 24].includes(nodes[i].kind));
+    check(d.paintIds.length === d.paints.length && d.masks.length <= 1, "unsupported paint projection");
+  }
+  for (const { target } of listeners) {
+    const shape = drawn.get(target);
+    check([3, 409].includes(nodes[target]?.kind) && !nodes[target].hasShapes && shape &&
+      !shape.masks.length && shape.paints.length === 1 &&
+      !shape.paints[0].width && !shape.paints[0].paths, "listener requires a single filled shape");
+    check(shape.paths.reduce((n, p) => n + p.segments.length, 0) <= 1024, "hit geometry limit exceeded");
+  }
+}
+
+export function plan(scene, { board, machine, clip }) {
+  const nodes = components(scene.records);
+  const machines = sections(scene, nodes);
+  if (machine === undefined && clip === undefined) {
+    if (machines.length) machine = scene.defaultMachine < 0 ? 0 : scene.defaultMachine;
+    else if (scene.clips.length) clip = 0;
+  }
+  check(!scene.tabs || machine === 0, "enum tabs require their state machine");
+  const active = machines[machine];
+  check(machine === undefined || active, "unknown state machine");
+  check(clip === undefined || scene.clips[clip], "unknown timeline");
+  const selected = new Set();
+  if (clip !== undefined) selected.add(clip);
+  for (const { states } of active?.layers ?? []) {
+    for (const state of states) {
+      if (state.clip !== undefined) selected.add(state.clip);
+      for (const source of state.sources) selected.add(source.clip);
+    }
+  }
+  const clips = scene.clips.flatMap((c, id) => selected.has(id) ? [{ ...c, id }] : []);
+  const initial = allocate(nodes, clips);
+  check(initial.length <= 2048, "animated property limit exceeded");
+  const listeners = active?.listeners ?? [];
+  validateDraws(nodes, scene.draws, listeners, clips);
+  const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
+  const info = {
+    width: scene.width, height: scene.height, name: scene.name, board,
+    ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
+    inputs: active?.inputs ?? [], pointer: listeners.length > 0,
+    ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
+  };
+  return {
+    info, nodes, draws: scene.draws, clips, initial, listeners, layers: active?.layers ?? [], tabs,
+  };
+}

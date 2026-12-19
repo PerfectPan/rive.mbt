@@ -1,0 +1,13 @@
+import {
+  "moonbitlang/core/json",
+  "PerfectPan/rive",
+  "PerfectPan/rive/player",
+}
+
+pkgtype(kind: "foreign_library")
+
+supported_targets = "-all+js"
+
+options(
+  link: { "js": { "format": "esm" } },
+)

@@ -213,6 +213,7 @@ pub struct Movie {
 pub fn Movie::asset_bytes(Self, Int32) -> Bytes?
 pub fn Movie::font_bytes(Self, Int32) -> Bytes?
 pub fn Movie::play(Self, board? : Int32, clip? : Int32, machine? : Int32) -> Player raise
+pub fn Movie::vector_geometry(Self, board? : Int32) -> Array[Draw] raise
 
 #derive(@json.ToJson)
 pub struct Paint {
