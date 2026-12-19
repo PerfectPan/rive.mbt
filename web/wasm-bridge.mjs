@@ -1,5 +1,5 @@
 // Adapts the Wasm-GC bridge exports to the function names and argument types
-// of the JS interface in bridge/exports_js.mbt. Handles are opaque objects
+// of the shared exports in bridge/exports.mbt. Handles are opaque objects
 // mapped to table indices; the module table owns the players, and the
 // FinalizationRegistry releases an index once its handle is collected.
 // Maps a handle to the cleanup that releases its table slot. The finalizer

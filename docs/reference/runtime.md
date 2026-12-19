@@ -274,7 +274,7 @@
 
 ### Wasm-GC 桥接接口
 
-[Wasm-GC 接口](../../bridge/exports_wasm.mbt)导出与 [JS 接口](../../bridge/exports_js.mbt)同名的函数，句柄和字节的传递方式不同：
+[Wasm-GC 接口](../../bridge/exports_wasm.mbt)和 [JS 接口](../../bridge/exports_js.mbt)共用[大部分导出](../../bridge/exports.mbt)。下表列出句柄和字节的传递差异。
 
 | 项 | JS 接口 | Wasm-GC 接口 |
 | --- | --- | --- |

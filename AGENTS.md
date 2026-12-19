@@ -44,10 +44,10 @@ ownership, step order and failure boundaries.
 | Letters drift off a curve or leave a decoration behind | [path samples](player/text_follow_path.mbt), [text layout](web/text.mjs), [glyph placement](web/text-path.mjs) | Sampling at the left edge, counting wrapped lines as new paragraphs or rotating a background about the canvas origin |
 | A field edits twice or the caret lands outside its viewport | [text dispatch](player/text_input.mbt), [editor](player/text_input_state.mbt), [field geometry](player/text_input_draw.mbt) | Inferring committed text from key codes or equating a listener's return value with a binding change |
 | Tab traps the user, a paste disappears or the sidebar activates the wrong target | [browser input](web/preview-input.mjs), [semantic panel](web/semantic-panel.mjs), [host fixtures](test/upstream/preview-input.mjs) | Clearing the incoming scene's focus or keeping action keys from the previous selection |
-| A JS call or the offline page behaves differently | [bridge](bridge/bridge.mbt), [JS exports](bridge/exports_js.mbt), [Wasm-GC exports](bridge/exports_wasm.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
+| A JS call or the offline page behaves differently | [bridge](bridge/bridge.mbt), [shared exports](bridge/exports.mbt), [JS bytes](bridge/exports_js.mbt), [Wasm-GC handles](bridge/exports_wasm.mbt), [host](web/runtime.mjs), [preview](web/app.mjs) | Running tests against an old release build of the bridge |
 
-Keep decoding and playback portable across JS, Wasm-GC and Native. The JS-only
-bridge adapts the public player. Canvas drawing, DOM events, image decoding and
+Keep decoding and playback portable across JS, Wasm-GC and Native. The two
+bridge targets adapt the same public player. Canvas drawing, DOM events, image decoding and
 font registration belong to the host. The official runtime is a test dependency.
 
 ## Make a behavior change

@@ -136,6 +136,20 @@ function sameJson(leftText, rightText, label) {
   same(left, right, "");
 }
 
+test("the Wasm-GC module and adapter expose every JS bridge function", {
+  skip: wasmUnsupported,
+}, async () => {
+  const names = Object.keys(jsBridge).sort();
+  const { backend, ...adapter } = await createWasmBridge(wasmBytes);
+  assert.equal(backend, "wasm-gc");
+  assert.deepEqual(Object.keys(adapter).sort(), names);
+  const module = await WebAssembly.compile(wasmBytes);
+  const functions = WebAssembly.Module.exports(module)
+    .filter(({ kind }) => kind === "function")
+    .map(({ name }) => name);
+  assert.deepEqual(functions.sort(), [...names, "reserveRive", "stagedRive", "releaseRive"].sort());
+});
+
 test("both bridge interfaces agree on the 23 fixed reference files", {
   skip: wasmUnsupported,
 }, async () => {
