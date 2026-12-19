@@ -7,6 +7,7 @@
 | 要解决的问题 | 文档 |
 | --- | --- |
 | 怎样验证可替换运行时与按资产编译？ | [交互回放、可替换运行时和按资产编译](plans/0013-runtime-lab.md) |
+| 如何把交互写成测试，或交给 Agent 执行？ | [记录格式与命令行](reference/interaction-records.md) |
 | 如何把固定控件编译成独立的 JS 模块？ | [矢量模块编译与使用范围](reference/compiled-modules.md) |
 | 怎样在缩放和留白的画布中处理指针与滚轮？ | [把宿主输入送到画板](guides/host-input.md) |
 | 怎样载入文件、播放动画、处理输入和绘制一帧？ | [运行时接口与支持范围](reference/runtime.md) |

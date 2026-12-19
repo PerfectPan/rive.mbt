@@ -24,6 +24,7 @@
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
     "@rive-app/canvas-advanced": "2.59.0",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "valibot": "1.6.0"
   }
 }
