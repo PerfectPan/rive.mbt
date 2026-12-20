@@ -22,7 +22,7 @@ npm run lab
 | `_build/lab/sky.html` | 单独运行三档天空控件，试试键盘和点击。旁边的 `sky.mjs` 可独立集成。 |
 | `index.html` | 用完整 MoonBit 播放器看动画、骨骼、布局、数据绑定和事件。 |
 
-[工作台操作与复现页](docs/guides/runtime-lab.md) · [Agent、命令行与记录格式](docs/reference/interaction-records.md) · [比较两版官方 SDK](docs/guides/sdk-upgrade.md) · [AOT 编译范围](docs/reference/compiled-modules.md)
+[工作台操作与复现页](docs/guides/runtime-lab.md) · [Agent、命令行与记录格式](docs/reference/interaction-records.md) · [比较两版官方 SDK](docs/guides/sdk-upgrade.md) · [AOT 编译范围](docs/reference/compiled-modules.md) · [终端绑定与 TUI](docs/guides/terminal-binding.md)
 
 ```sh
 node tools/lab.mjs explore @sky --runtime official
@@ -32,6 +32,18 @@ node tools/compile.mjs examples/koi.riv --machine 0 -o _build/koi.html --html
 ```
 
 完整播放器能打开的文件中，只有受支持的矢量子集能编译。要对照锦鲤画面，在 Rive Lab 选择「锦鲤游弋」，切到 AOT 并勾选「并排对照」，即可同时观察官方与本模块中三条鱼的嵌套时钟和蒙皮变形；也可以运行上面的命令行生成可独立打开的 `_build/koi.html`。脚本、任意数据绑定等仍超出范围的记录会被明确拒绝。运行时观测一致也不代表每个像素相同。对比口径见[验证说明](docs/development/verification.md#交互工作台与独立模块)。
+
+## 搜索差异与终端视图
+
+运行 `npm ci --ignore-scripts && npm run build` 后，可从仓库根目录查看差异或终端帧。完整参数、限制、回放、同文件对照、目标搜索和采样覆盖示例见[记录格式与命令行](docs/reference/interaction-records.md)，终端宿主和按键见[终端绑定与 TUI](docs/guides/terminal-binding.md)。
+
+```sh
+node tools/lab.mjs diff @gate @gate-next --runtime official \
+  --save _build/gate-old.json --save-peer _build/gate-new.json
+node tools/lab.mjs tui @sky --once --cols 64 --rows 20
+```
+
+`diff` 报告差异时退出 1，并创建两条步骤相同、各自绑定对应文件摘要的 v1 记录。差异搜索还可加 `--pixels` 比较固定 160×100 的精确 RGBA 哈希。
 
 ## 打开离线预览
 

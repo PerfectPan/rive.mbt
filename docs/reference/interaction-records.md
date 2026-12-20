@@ -1,6 +1,6 @@
 # 交互记录与命令行
 
-先在仓库根目录运行 `npm ci --ignore-scripts` 和 `npm run build`。以下命令在本机读文件，不上传素材。内置的山湖和信标样本可以直接从终端操作。
+先在仓库根目录运行 `npm ci --ignore-scripts` 和 `npm run build`。以下命令在本机读文件，不上传素材。内置的 `@sky`、`@pulse`、`@gate`、`@gate-next` 等样本可以直接从终端操作。
 
 ## 记录一段可以跨运行时重放的操作
 
@@ -18,22 +18,69 @@ node tools/lab.mjs compare @sky _build/night.json
 
 `--save` 只创建新文件，复跑请改用其他文件名。输出记录可能含完整的文字输入、属性路径和绑定值。仅使用合成输入。分享前检查内容，尤其是带遮蔽显示的文本框。
 
+## 搜索两个素材的差异
+
+`diff` 比较两个素材，默认两边使用同一个 `--runtime`。只有显式传入 `--against` 才会改变右侧运行时，因此素材差异和运行时差异分开。两个保存路径必须指向尚不存在的新文件：
+
+```sh
+node tools/lab.mjs diff @gate @gate-next --runtime official \
+  --save _build/gate-old.json --save-peer _build/gate-new.json
+echo $?   # 1
+node tools/lab.mjs replay @gate _build/gate-old.json --runtime official
+node tools/lab.mjs replay @gate-next _build/gate-new.json --runtime official
+node tools/lab.mjs diff @gate @gate --depth 0
+```
+
+`@gate` 与 `@gate-next` 的 `progress` 阈值分别为 0.75 和 0.90。第一条命令返回退出码 1，报告 `status` 为 `different`，首差字段 `first.field` 为 `events`，左右值为 `[Success]` 和 `[]`。`--save` 与 `--save-peer` 创建步骤相同、各自绑定对应素材摘要的 v1 记录，保存规则见[文件格式](#文件格式)。用错素材回放会因摘要不匹配退出 2。`diff @gate @gate --depth 0` 不生成新历史，只检查给定范围，返回 `status: "no-difference"` 和退出 0。
+
+搜索在 `--depth`（0..8，默认 2）、`--budget`（1..512，默认 64）和 `--grid`（0..16，默认 0）内生成操作历史，`depth` 为 0 时只检查给定记录。候选包括语义动作、指针点击、从两份素材解码的数值条件阈值和混合位置及其相邻 Float32 值、输入范围端点和 0/1，以及可重复的 `--number index:value`（最多 256 个）和 `--wait ms`（1..60000 毫秒，最多 32 个）。探针执行失败可能让命令以 2 结束，不会当作差异或见证。`diff` 要求两个素材的画板尺寸和输入名称、种类、顺序兼容，否则退出 2。
+
+`--pixels` 另外把 Canvas 按固定 160×100 渲染并比较 RGBA 的精确 SHA-256，左右值为哈希。像素是首个差异时 `first.field` 为 `frame`。
+
+状态与退出码：`different` 为 1，`no-difference` 为 0，`inconclusive` 为 2。报告的 `status`、`first`、`attempts`、`attemptsByKind`、`limitedBy`、`boundaries` 和 `coverage` 都在顶层。`no-difference` 只表示在给定深度和候选范围内没有发现差异，不表示全局等价。`limitedBy` 非空或 `inconclusive` 表示搜索被预算、候选数、能力、步数、边界或执行失败截断。比较口径和时序见[能比较什么](#能比较什么)。
+
+## 目标前缀与采样覆盖
+
+`reach <asset> [prefix.json] --goal JSON` 从可选前缀搜索到一条可观察断言。`--goal` 必填，内容是现有的 `expect` 步骤，`op` 可省略，未知字段会被拒绝。字段与下文的 `expect` 相同，支持 `value`、`input`、`selected`、`visible`、`focused`、`event` 和 `focus` 形式。例如：
+
+```sh
+node tools/lab.mjs reach @sky \
+  --goal '{"kind":"selected","target":{"label":"Night"},"equals":true}' \
+  --save _build/night-reach.json
+```
+
+达到时报告 `status` 为 `reached` 并退出 0。保存的 v1 记录只包含前缀和搜索到的步骤，不包含 `--goal` 断言本身。`@sky` 选中 Night 的路径含显式 `advance 0`，可在三个后端重放，但保存的路径仍应针对目标后端验证，不要假定任意记录都能跨运行时重放。`not-found` 退出 1，表示在声明的深度和候选范围内未找到且未被截断。`inconclusive` 退出 2。
+
+`coverage <asset> [prefix.json]` 在同样的有限预算内尝试动作并输出采样报告。例如：
+
+```sh
+node tools/lab.mjs coverage @radio --number 0:93 --depth 1
+```
+
+报告 `status` 为 `sampled`，退出 0。顶层字段 `boundaries`、`attempts`、`attemptsByKind` 和 `limitedBy` 说明边界报告、尝试记录和截断原因，输入值位于嵌套的 `coverage.inputs[].values`。它只表示预算内观察到的输入、可见状态、动作和事件，不是全部输入、时间或内部状态机分支的覆盖证明。
+
+`diff <old> <new> [prefix.json]`、`reach` 和 `coverage` 都接受可选 v1 前缀记录，提供画板或状态机选择、`watch` 和起始步骤。记录带 `sha256` 时必须匹配读入的第一个素材。三个搜索命令都接受 `--depth`、`--budget`、`--grid`、`--number` 和 `--wait`。
+
 ## 命令
 
-`node tools/lab.mjs <命令> <文件或样本> [记录.json] [选项]`。运行 `node tools/lab.mjs --help` 或 `node tools/lab.mjs sweep --help` 查看当前上限、选项和示例。内置名为 `@sky`、`@pulse`、`@signal`、`@airship`、`@radio`、`@orbit` 和 `@koi`。前两个由代码生成，其余样本由构建生成。
+`node tools/lab.mjs <命令> <文件或样本> ... [选项]`。`diff` 在文件后需要第二个素材，其他命令可选传 `<记录.json>`。运行 `node tools/lab.mjs --help` 或 `node tools/lab.mjs sweep --help` 查看当前上限、选项和示例。内置名为 `@sky`、`@pulse`、`@gate`、`@gate-next`、`@signal`、`@airship`、`@radio`、`@orbit` 和 `@koi`。`@gate`、`@gate-next`、`@sky` 和 `@pulse` 由代码生成，其余样本由构建生成。
 
 | 命令 | 用途和主要结果 |
 | --- | --- |
+| `diff` | 搜索两个素材的差异并缩减步骤。默认两边使用同一运行时，`--against` 才更换右侧，可保存两份各自绑定摘要的见证。 |
+| `reach` | 从可选前缀搜索满足 `--goal` expect 断言的路径，可保存前缀和找到的步骤。 |
+| `coverage` | 在给定预算内尝试动作，报告输入值、观察状态、语义动作、事件和 `limitedBy`。 |
+| `tui` | 交互终端视图，`--once` 打印一帧后退出，不需要 TTY。 |
 | `inspect` | 读取画板、时间线、状态机名称、输入、运行时能力和当前快照。未列出语义动作时 `actions` 为 null。 |
 | `session` | 一行请求对应一行响应。发送任意操作或下文的会话命令。结束时可保存 JSON。 |
 | `replay` | 从新实例执行全部操作，`--until N` 只执行前 N 步。输出最终快照和每步返回值，可保存前缀。 |
-| `compare` | 重放到第一处可比差异。`--against` 指定另一方，`--shrink` 在新实例上尝试删减，`--save` 保存缩减记录或首次不同的前缀。 |
-| `explore` | 从指定前缀广度优先尝试语义动作、中心点击、布尔或触发器输入。`--grid N` 另试 N × N 个位置。输出观察到的状态和边，可保存首条有变化的路径。 |
+| `compare` | 在一个素材上比较两个运行时（默认 MoonBit 和官方）重放给定记录，定位首处差异。不生成新操作，`--shrink` 在新实例上尝试缩减，`--save` 保存缩减记录或首次不同的前缀。 |
+| `explore` | 从一个素材的指定前缀广度优先尝试语义动作、中心点击、布尔或触发器输入，寻找首个可见效果路径。不比较两个素材，跳过数值输入，`--grid N` 另试 N × N 个位置，可保存路径。 |
 | `sweep` | 在全新实例上一次推进到每个采样时刻，再用左侧的目标中心坐标点击两边。传 `--via semantic` 可改走语义操作。`--label` 指定标签。输出每个时刻的值、差异和操作，可保存首个分歧。 |
 
-`--runtime` 可选 `moonbit`、`official` 或 `aot`。默认比较 MoonBit 和官方；扫描时默认从官方取坐标，再与 MoonBit 比较。`RIVE_BACKEND=js` 或 `wasm-gc` 只影响 MoonBit 的编译目标。官方工具用安装在本地的 Web SDK，无画布时跳过图片、音频，保留内嵌字体。AOT 在本地从输入文件编译，支持范围见[独立模块](compiled-modules.md)。
+`--runtime` 可选 `moonbit`、`official` 或 `aot`。`diff` 默认两边使用所选后端，`--against` 只覆盖右侧。`compare` 默认 MoonBit 对官方，`sweep` 默认从官方取坐标再与 MoonBit 比较。`RIVE_BACKEND=js` 或 `wasm-gc` 只影响 MoonBit 的编译目标。官方工具只从本机安装的包和本地素材加载，加载前经 [SDK preflight](../../lab/guard.mjs) 拒绝脚本、着色器、未知属性、非有限值和无画板输入。无画布时跳过图片和音频，保留内嵌字体。AOT 在本地从输入文件编译，支持范围见[独立模块](compiled-modules.md)，超过 1 MiB 或子集外输入会失败。
 
-输出为 JSON，诊断写入标准错误。退出 0 表示命令成功，1 表示比较或时序扫描发现差异，2 表示请求或执行失败。扫描如果没有差异但部分时点缺少指定目标，结果为 `equal: null`，退出 2。对外部调用请检查退出码和报告内容。
+除 `tui` 输出终端帧、`session` 输出 JSONL 外，命令输出单个 JSON 对象，诊断写入标准错误。退出 0 表示成功（包括 `diff` 的 `no-difference`、`reach` 的 `reached`、`coverage` 的 `sampled`），1 表示发现差异或 `reach` 返回 `not-found`，2 表示请求或执行失败、`inconclusive` 截断，或扫描缺少指定目标（此时 `equal` 为 null）。对外部调用请检查退出码和报告内容。
 
 ## 文件格式
 
@@ -52,7 +99,7 @@ node tools/lab.mjs compare @sky _build/night.json
 }
 ```
 
-保存时还会写入原始文件的 `sha256`。重放时若带摘要，文件内容必须一致。手写记录允许省略摘要，适合在不同文件上分别执行同一组断言。画板、输入、状态机和时间线编号均从 0 开始。没有记录和显式选择时，命令行依次选择首个状态机、首条时间线、静态画板。手写记录默认画板 0 和状态机 0；指定时间线时省略状态机，两者都传 −1 时表示静态。显式参数覆盖记录中的选择。
+保存时还会写入原始文件的 `sha256`。重放时若带摘要，文件内容必须一致。手写记录允许省略摘要，适合在不同文件上分别执行同一组断言。画板、输入、状态机和时间线编号均从 0 开始。没有记录和显式选择时，命令行依次选择首个状态机、首条时间线、静态画板。手写记录默认画板 0 和状态机 0；指定时间线时省略状态机，两者都传 −1 时表示静态。显式参数覆盖记录中的选择。搜索命令读取的记录若带 `sha256`，必须匹配读入的第一个素材。`diff` 的 `--save` 和 `--save-peer` 必须指向不同且不存在的新文件，分别保存绑定两个素材摘要的 v1 见证。`reach --save` 只写前缀和搜索到的步骤，不写 `--goal` 断言。
 
 `watch` 是要读取的属性，类型可为 `boolean`、`number`、`string`、`enum`。命令行可重复传 `--watch path:kind`，整体替换列表。属性路径从默认绑定实例开始，可包含 `/`。使用[格式定义](../../lab/trace.mjs)检查支持的字段。未知字段、重复监视路径、非有限数、相互冲突的播放模式和超限记录会被拒绝。
 
@@ -79,7 +126,9 @@ node tools/lab.mjs compare @sky _build/night.json
 ## 能比较什么
 
 - 默认在起点、推进、读取、断言和终点比较选中状态、语义树、输入、焦点有无和监视值。事件名在每次操作后按原顺序比较。两边可能在下一步清空它们。事件队列不做去重消费，连续快照存在同一条事件不表示再次触发。
-- 只比较共同可观察的信息。数值按 Float32 精度对齐，其他原始值严格比较。语义边界仅在传入 `--bounds` 时按画板单位的绝对容差比较。触发器当前值不可读时为 null。标签、画面、文字排版以及内部状态机路径没有一一对应关系。命令行行为比较不验证像素。
+- 只比较共同可观察的信息。数值按 Float32 精度对齐，其他原始值严格比较。语义边界仅在传入 `--bounds` 时按画板单位的绝对容差比较。触发器当前值不可读时为 null。标签、画面、文字排版以及内部状态机路径没有一一对应关系。命令行行为比较默认不验证像素，`diff --pixels` 单独比较固定 160×100 的精确 RGBA 哈希。
 - 官方焦点状态没有稳定的控件编号。空语义树中两个输入框可能都报告有焦点。可分别监视它们的绑定值并输入测试文字来确认焦点实际落点。
 - `--shrink` 保留首差的操作类型、观测字段、差异双方和可识别的节点路径。候选必须在全新实例通过重放。无法执行的删减不作为成功。只有在预算内验证过剩余每一步不能单独删除时，`minimal` 才为 true。它不保证全局最短。
 - 探索按观察值合并状态，并用相同步长的无操作实例检查自动播放的影响。不会穷举所有时间、数值输入、遮挡、动画历史或隐藏状态。结合 `limitedBy`、缺失目标和执行错误判断覆盖范围。
+- `diff`、`reach` 与 `coverage` 使用相同的有限候选集合。状态与事件沿用上面的时序规则：官方动作常在下一次推进生效，MoonBit 和 AOT 可立即更新，事件何时出现取决于后端。`diff` 默认比较同一后端上的两个素材，只有 `--against` 才混入运行时差异。
+- 搜索报告只覆盖配置的深度、预算和候选值。`no-difference`、`not-found` 不是全局等价或不可达证明，`coverage` 是采样，不读取内部状态机分支。

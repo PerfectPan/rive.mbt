@@ -11,6 +11,7 @@
 | 验证公开接口 | `npm run test:consumer` | 独立模块能否在三个后端运行 README 示例和外部调用方测试。 |
 | 运行上游的 C++ 单元测试 | `npm run test:upstream-cpp` | 固定版本的参考实现是否健康，本实现引用的上游断言是否成立。 |
 | 验证回放和编译 | `npm run fixtures && npm run lab && node --test test/lab-*.test.mjs test/aot*.test.mjs` | 记录、焦点、输入、跨引擎差异、独立产物、拒绝路径和可访问操作。 |
+| 验证终端绑定与 PTY | `node --test test/lab-terminal.test.mjs test/lab-cli-behavior.test.mjs` 和 `python3 test/terminal_pty.py` | 终端网格、绑定、切换、`--once` 以及 POSIX 交互清理。 |
 | 测量两个后端的导入速度 | `node tools/measure-import.mjs` | Wasm-GC 导入是否不超过 JS 的三分之一。 |
 
 `moon info` 会写入各包的 `pkg.generated.mbti`。[接口检查](../../tools/check-interfaces.mjs)以 Git 暂存区为基准，列出发生变化和新增的接口文件。先检查 `git diff -- '*.mbti'` 和 `git status --short`。预期的接口变化连同源码一起暂存，再重跑验证。意外导出的符号应在源码中修正。
@@ -257,6 +258,12 @@ RIVE_BACKEND=wasm-gc node tools/check-corpus.mjs
 - [指针升级检查](../../test/upgrade-pointer.test.mjs)用故意忽略指针的对照实例校准探测器。[布局检查](../../test/layout-diff.test.mjs)使用只改变一个字段的副本，覆盖多页候选、空白帧、不稳定输出和不完整资源。复验旧版 SDK 的方法见[升级指南](../guides/sdk-upgrade.md)，不要求 CI 下载历史 SDK。
 
 手动验证时，从本地直接打开 `_build/lab/index.html`。切换 Dawn、Day 和 Night，比较直接点击、Tab 后按 Enter 和空格。切换到官方和 AOT 后应保持选中项。回退到一半改动，确认能恢复原分支。再试导入 CLI 保存的记录、保存复现页、关闭并重新打开该页、下载独立模块和控件页。对不支持的文件选择 AOT 后检查原画面和操作记录还在。浏览器的文件下载、真实键盘焦点、字体和高分屏显示不能只靠 Node 测试验证。
+
+### 终端绑定与 PTY 检查
+
+自动检查分三层。[网格测试](../../tui/grid_test.mbt)在 JS、Wasm-GC 和 Native 上用 `moon test` 运行，也可用 `npm run test:native` 或 `node tools/test-native.mjs tui` 单独跑 Native。[终端绑定与 `--once` 测试](../../test/lab-terminal.test.mjs)检查终端行、点击坐标与留白、记录上限、切换失败保留原会话和 `--once` 输出。[CLI 行为测试](../../test/lab-cli-behavior.test.mjs)检查搜索命令的帮助、保存、退出码、像素哈希、`--once` 和非 TTY 报错。`npm run test:consumer` 在独立模块的三个目标上导入 `PerfectPan/rive/tui`。
+
+[POSIX 冒烟脚本](../../test/terminal_pty.py)由 `npm run verify` 在 `test:host` 后以 `python3` 运行，需要 Python 3.9 或更高版本。它用伪终端启动 `tui @gate --runtime official`，检查原始模式、备用屏幕和光标隐藏，发送按键并验证 AOT 切换失败后保留官方运行时、下一次切换回到 MoonBit，然后退出并检查终端恢复。非 POSIX 平台打印跳过信息。其他窗口调整、标签清洗和窄终端场景不在该脚本中，只在 macOS 上手动检查过，Windows 未验证。
 
 ### 覆盖范围
 

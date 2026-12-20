@@ -8,6 +8,8 @@
 | --- | --- |
 | 如何在不同运行时重放、修改和导出交互？ | [Rive Lab 工作台](guides/runtime-lab.md) |
 | 如何把交互写成测试，或交给 Agent 执行？ | [记录格式与命令行](reference/interaction-records.md) |
+| 如何搜索两个素材的差异、到达目标并查看采样覆盖？ | [记录格式与命令行](reference/interaction-records.md) |
+| 如何用宿主 RGBA 生成终端单元并嵌入交互终端？ | [终端绑定与 TUI](guides/terminal-binding.md) |
 | 如何在升级官方 SDK 前定位热区和布局变化？ | [升级检查](guides/sdk-upgrade.md) |
 | 如何把固定控件编译成独立的 JS 模块？ | [矢量模块编译与使用范围](reference/compiled-modules.md) |
 | 怎样在缩放和留白的画布中处理指针与滚轮？ | [把宿主输入送到画板](guides/host-input.md) |
@@ -28,11 +30,10 @@
 | 如何绘制变形的子画板并处理指针？ | [嵌套画板网格](reference/runtime.md#嵌套画板网格)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
 | 怎样在固定版本上运行上游自己的 C++ 单元测试？ | [上游单元测试](development/verification.md#上游单元测试) |
 | 离线预览何时使用 Wasm-GC，如何指定后端？ | [后端选择](reference/runtime.md#后端选择)及[两个宿主后端](development/verification.md#两个宿主后端) |
-| 如何核对行为搜索、覆盖报告与终端接入？ | [工具链实施计划](plans/0013-behavior-toolchain.md) |
 | 如何编写实施计划？ | [计划模板](plans/) |
 
 ## 仓库中的其他入口
 
 - [根 README](../README.md)提供离线预览和可运行的 MoonBit 示例。[独立调用方](../tools/check-consumer.mjs)直接编译其中的示例。
-- [根包](../pkg.generated.mbti)、[播放器](../player/pkg.generated.mbti)和 [JS 桥接层](../bridge/pkg.generated.mbti)的公开签名由 MoonBit 生成。运行 `moon doc --serve` 可在本地查阅带注释的 API 文档。
+- [根包](../pkg.generated.mbti)、[播放器](../player/pkg.generated.mbti)、[JS 桥接层](../bridge/pkg.generated.mbti)和[终端网格](../tui/pkg.generated.mbti)的公开签名由 MoonBit 生成。运行 `moon doc --serve` 可在本地查阅带注释的 API 文档。
 - [贡献指南](../CONTRIBUTING.md)管理协作和交付流程。[仓库指令](../AGENTS.md)说明如何定位改动并选择测试。
