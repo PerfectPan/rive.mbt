@@ -82,6 +82,17 @@ function elasticBoard() {
   return board;
 }
 
+function rootStyleBoard() {
+  const board = new Board("Root style", 173, 97);
+  const style = board.add(420, {
+    5: 0, 613: 1, 614: 1, 615: 1, 616: 1, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
+  });
+  const box = board.rect(0, 14, 20, 40, 36, 6, "4F8CFF");
+  board.records[1][1][494] = style;
+  board.clip("Move", 60, [[box.id, 13, [[0, 14], [60, 110]]]], 1);
+  return board;
+}
+
 // Why: the pointer timing, transition boundaries and successive zero-time
 // blends below differ even when two animations have identical first pictures.
 const cases = [
@@ -136,6 +147,22 @@ const cases = [
     {}, { dt: .05 }, { dt: .1 }, { dt: .15 }, { dt: .2 }, { dt: .25 }, { dt: .3 }, { dt: .45 },
     { dt: .2 }, { dt: .6 },
   ]],
+  ["root_style", () => rootStyleBoard().bytes(), {}, [
+    {}, { dt: .25 }, { dt: .25 }, { dt: .125 }, { dt: .5 }, { dt: .4 },
+  ]],
+  ["settler", () => load("settler.riv"), { machine: 0 }, [
+    {}, { dt: .1 }, { dt: .15 }, { dt: .25 }, { dt: .5 }, { dt: .2 }, { dt: .5 },
+  ]],
+  ["settler_clip", () => load("settler.riv"), { clip: 0 }, [
+    {}, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .15 }, { dt: .4 },
+  ]],
+  ["trim_path", () => load("trim_path.riv"), { board: 0, machine: 0 }, [
+    {}, { dt: 1 }, { dt: 4 }, { dt: 5 }, { dt: .25 }, { dt: .5 },
+  ]],
+  ["trim_path_board1", () => load("trim_path.riv"), { board: 1, clip: 0 }, [
+    {}, { dt: .5 }, { dt: .5 }, { dt: .2 },
+  ]],
+  ["trim_path_static", () => load("trim_path.riv"), { board: 1, static: true }, [{}]],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {
@@ -165,6 +192,7 @@ for (const [name, bytesFor, options, sequence] of cases) {
     const steps = sequence.map(({ dt = 0, click, input }) => ({
       dt, input,
       update(_, movie, state) {
+        if (options.static) movie.selectStatic(info.board);
         if (click) {
           assert.ok(info.pointer);
           for (const event of ["pointerDown", "pointerUp"]) {
@@ -337,6 +365,53 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
   const still = huge.oval(0, 20, 15, 40, 30, "55AAFF");
   huge.clip("Ease", 60, [[still.id, 13, [[0, 20], [0xffffffff, 120]]]]);
   await assert.rejects(compile(huge.bytes()), /out-of-range property value/);
+  const clean = new Board("Clean", 160, 100);
+  clean.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  const late = new Board("Late style", 160, 100);
+  const lateBox = late.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  late.clip("Move", 60, [[lateBox.id, 13, [[0, 10], [60, 80]]]]);
+  const lateStyle = late.add(420, { 5: 0, 613: 1 });
+  late.records[1][1][494] = lateStyle;
+  for (const board of [0, 1]) {
+    await assert.rejects(compile(packBoards([clean, late]), { board }), /misplaced layout style/);
+  }
+  const orphanBoard = new Board("Orphan style", 160, 100);
+  orphanBoard.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  orphanBoard.add(420, { 5: 0, 613: 1 });
+  await assert.rejects(compile(packBoards([clean, orphanBoard]), { board: 0 }), /unmatched layout style/);
+  const wrong = new Board("Wrong style", 160, 100);
+  const wrongShape = wrong.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  wrong.records[1][1][494] = wrongShape.id;
+  await assert.rejects(compile(wrong.bytes()), /invalid layout style reference/);
+  const padded = new Board("Padded root", 160, 100);
+  const paddedStyle = padded.add(420, { 5: 0, 512: 20 });
+  padded.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  padded.records[1][1][494] = paddedStyle;
+  await assert.rejects(compile(padded.bytes()), /unsupported property 512/);
+  const percent = new Board("Percent units", 160, 100);
+  const percentStyle = percent.add(420, { 5: 0, 613: 2 });
+  percent.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  percent.records[1][1][494] = percentStyle;
+  await assert.rejects(compile(percent.bytes()), /unsupported layout style units/);
+  const childStyle = new Board("Child style parent", 160, 100);
+  const childStyleNode = childStyle.add(420, { 5: 1, 613: 1 });
+  childStyle.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  childStyle.records[1][1][494] = childStyleNode;
+  await assert.rejects(compile(childStyle.bytes()), /unsupported layout style parent/);
+  const styled = new Board("Styled", 160, 100);
+  const sharedStyle = styled.add(420, { 5: 0, 613: 1 });
+  styled.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  styled.records[1][1][494] = sharedStyle;
+  const reuse = new Board("Reuse", 160, 100);
+  reuse.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  reuse.records[1][1][494] = sharedStyle;
+  await assert.rejects(compile(packBoards([styled, reuse]), { board: 0 }), /invalid layout style reference/);
+  const afterMachine = new Board("Late after machine", 160, 100);
+  afterMachine.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  afterMachine.add(53, { 55: "SM" });
+  const machineStyle = afterMachine.add(420, { 5: 0, 613: 1 });
+  afterMachine.records[1][1][494] = machineStyle;
+  await assert.rejects(compile(packBoards([clean, afterMachine]), { board: 0 }), /misplaced layout style/);
   const complex = new Board("Limit", 10, 10);
   for (let i = 0; i < 20; i++) complex.add(52, { 125: 512 });
   await assert.rejects(compile(complex.bytes()), /geometry limit/);
