@@ -107,3 +107,16 @@ test("the built replay opens the same trace as the CLI without a server or a pre
     assert.ok(Object.hasOwn(instance.driver.read().values, "lastPressed"));
   } finally { instance.dispose(); }
 });
+
+test("Lab auto playback ignores missing or invalid default machines", async () => {
+  const { playbackFor } = await import("../lab/ui/timeline.mjs");
+  const board = (machines, timelines, default_machine = -1) => ({
+    default_machine, machines: Array(machines), timelines: Array(timelines),
+  });
+  assert.deepEqual(playbackFor(board(0, 1, 0)), { machine: -1, clip: 0 });
+  assert.deepEqual(playbackFor(board(0, 0, 0)), { machine: -1, clip: -1 });
+  assert.deepEqual(playbackFor(board(3, 1, 2)), { machine: 2, clip: -1 });
+  assert.deepEqual(playbackFor(board(2, 3, 5)), { machine: 0, clip: -1 });
+  assert.deepEqual(playbackFor(board(2, 3)), { machine: 0, clip: -1 });
+  assert.deepEqual(playbackFor(board(0, 2, 3)), { machine: -1, clip: 0 });
+});

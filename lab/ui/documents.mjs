@@ -6,6 +6,7 @@ import { Movie } from "../../web/runtime.mjs";
 import { assetDigest, parseTrace } from "../trace.mjs";
 import { compileTarget } from "../runtime/compiled.mjs";
 import { createBackend } from "../session.mjs";
+import { playbackFor } from "./timeline.mjs";
 
 const prelude = LAB_PRELUDE;
 let sdk;
@@ -14,12 +15,6 @@ export const titles = { moonbit: "MoonBit", official: "官方", aot: "AOT" };
 export const examples = LAB_EXAMPLES.map(({ data, ...meta }) => ({
   ...meta, bytes: decodeBase64(data),
 }));
-
-function playback(board) {
-  const machine = board.default_machine >= 0 ? board.default_machine : board.machines.length ? 0 : -1;
-  const clip = machine === -1 && board.timelines.length ? 0 : -1;
-  return { machine, clip };
-}
 
 export async function describeAsset(asset) {
   const { bytes } = asset;
@@ -32,7 +27,7 @@ export async function describeAsset(asset) {
   }
 }
 
-export function selection(asset, board = 0, mode = playback(asset.boards[board])) {
+export function selection(asset, board = 0, mode = playbackFor(asset.boards[board])) {
   const movie = new Movie(asset.bytes);
   try {
     if (mode.clip < 0 && mode.machine < 0) movie.selectStatic(board);

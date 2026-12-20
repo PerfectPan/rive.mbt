@@ -64,6 +64,16 @@ export function dueSteps(steps, position, balance) {
   return { batch: steps.slice(position, end), remaining: balance };
 }
 
+export function playbackFor(board) {
+  // Why: default_machine can be 0 even when the file has no state machine;
+  // only use it when that machine exists, otherwise pick the first available mode.
+  const machine = board.default_machine >= 0 && board.default_machine < board.machines.length
+    ? board.default_machine
+    : board.machines.length ? 0 : -1;
+  const clip = machine === -1 && board.timelines.length ? 0 : -1;
+  return { machine, clip };
+}
+
 export function playback(current, go, send, error) {
   let frame = 0;
   const toggle = $("play");
