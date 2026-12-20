@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createBackend } from "../../lab/session.mjs";
+import { createBackend, playPrefix } from "../../lab/session.mjs";
 import { assetDigest } from "../../lab/trace.mjs";
 import { compileTarget } from "../../lab/runtime/compiled.mjs";
 
@@ -37,15 +37,40 @@ export function withFrames(engine, createCanvas) {
       const canvas = createCanvas(160, 100);
       const ctx = canvas.getContext("2d");
       const driver = await engine.open(trace, canvas);
+      let pixels = null;
       return {
         ...driver,
         read() {
           const snapshot = driver.read();
           driver.draw();
-          const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
-          return { ...snapshot, frame: createHash("sha256").update(rgba).digest("hex") };
+          pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          return { ...snapshot, frame: createHash("sha256").update(pixels).digest("hex") };
+        },
+        framePixels() {
+          if (!pixels) throw Error("Frame has not been read");
+          return { width: canvas.width, height: canvas.height, rgba: pixels };
         },
       };
     },
   };
+}
+
+// Redraw both endpoints from fresh drivers on the exact supplied traces.
+// The two drivers are disposed together on every exit path.
+export async function captureFramePair(left, right, createCanvas, leftTrace, rightTrace) {
+  let a, b;
+  try {
+    a = await withFrames(left, createCanvas).open(leftTrace);
+    b = await withFrames(right, createCanvas).open(rightTrace);
+    playPrefix(a, leftTrace.steps);
+    const first = a.read();
+    playPrefix(b, rightTrace.steps);
+    const second = b.read();
+    return {
+      left: { frame: first.frame, ...a.framePixels() },
+      right: { frame: second.frame, ...b.framePixels() },
+    };
+  } finally {
+    try { b?.dispose(); } finally { a?.dispose(); }
+  }
 }

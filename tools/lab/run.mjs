@@ -1,13 +1,14 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import * as v from "valibot";
-import { backend, withFrames } from "./backend.mjs";
+import { backend, captureFramePair, withFrames } from "./backend.mjs";
+import { pixelDifference } from "../pixels.mjs";
 import { gateBytes } from "../artboards/gate.mjs";
 import { search } from "../../lab/search.mjs";
 import { compare } from "../../lab/compare.mjs";
 import { explore, limit, sweep } from "../../lab/explore.mjs";
 import { replay } from "../../lab/session.mjs";
-import { MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../lab/trace.mjs";
+import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../lab/trace.mjs";
 import { MAX_FILE_BYTES } from "../../web/asset.mjs";
 import { pulseBytes } from "../artboards/pulse.mjs";
 import { skyBytes } from "../artboards/sky.mjs";
@@ -29,6 +30,12 @@ const common = {
   clip: option(number, "Zero-based clip index. Mutually exclusive with --machine."),
   watch: option(v.array(path), "Repeat path:boolean|number|string|enum to replace trace watches. @sky defaults to mode:enum, @pulse to lastPressed:string."),
 };
+function commonFor(command) {
+  if (command !== "mutate") return common;
+  const fields = { ...common };
+  delete fields.clip;
+  return fields;
+}
 const until = option(number, "Play the first N steps before returning or starting the session.");
 const save = option(path, "Create a new trace file. Existing files are never overwritten.");
 const against = option(engine, "Right runtime. Default official for compare and moonbit for sweep.");
@@ -47,7 +54,7 @@ const commands = {
       "save-peer": option(path, "Save the matching trace bound to the second asset."),
       against: option(engine, "Right runtime. Defaults to the left runtime."),
       bounds: option(number, "Include semantic bounds with this absolute tolerance."),
-      pixels: option(v.boolean(), "Also compare exact Canvas RGBA at 160x100."),
+      pixels: option(v.boolean(), "Also compare exact Canvas RGBA at 160x100 and report changed pixels, max channel delta and bounds rectangle."),
     },
     example: "node tools/lab.mjs diff @gate @gate-next --runtime official",
   },
@@ -60,6 +67,19 @@ const commands = {
     summary: "Report observed states, exercised inputs, semantic actions and emitted events within a search budget.",
     options: probeOptions,
     example: "node tools/lab.mjs coverage @radio --number 0:93 --depth 1",
+  },
+  mutate: {
+    summary: "Trial numeric transition threshold changes against supplied recordings.",
+    options: {
+      discover: option(v.boolean(), "Search for a reduced source-bound witness for a missed change."),
+      depth: option(number, "Maximum discovery action depth, 0..8. Default 2."),
+      budget: option(number, "Maximum discovery histories, 1..512. Default 64."),
+      limit: option(number, "Maximum eligible sites to trial, 1..32. Default 8."),
+      pixels: option(v.boolean(), "Compare exact Canvas RGBA frames at 160x100."),
+      save,
+    },
+    example: "node tools/lab.mjs mutate @gate trace.json --discover --pixels --save witness.json",
+    outcomes: { detected: 0, missed: 1, inconclusive: 2, "no-sites": 2 },
   },
   tui: {
     summary: "Open the interactive terminal view, or print one frame with --once.",
@@ -124,18 +144,25 @@ const commands = {
 
 function help(command) {
   const names = command ? [command] : Object.keys(commands);
+  const assets = `<asset.riv|@sky|@pulse|@gate|@gate-next|${samples.join("|")}>`;
+  const usage = command === "mutate"
+    ? `node tools/lab.mjs mutate ${assets} [trace.json ...] [options]`
+    : `node tools/lab.mjs ${names.join("|")} ${assets} <second.riv if diff> [trace.json] [options]`;
   const describe = fields => Object.fromEntries(Object.entries(fields).map(([name, schema]) =>
     ["--" + name, v.getDescription(schema)]));
   return {
-    usage: `node tools/lab.mjs ${names.join("|")} <asset.riv|@sky|@pulse|@gate|@gate-next|${samples.join("|")}> <second.riv if diff> [trace.json] [options]`,
-    common: describe(common),
+    usage,
+    common: describe(commonFor(command)),
     selection: "Without a trace or mode, select the first machine, first clip or static board in that order.",
+    ...(command === undefined || command === "mutate"
+      ? { note: "Every command accepts --clip except mutate, which selects one board and machine." }
+      : {}),
     ...Object.fromEntries(names.map(name => {
       const { options, ...details } = commands[name];
       return [name, { ...details, options: describe(options) }];
     })),
     limits: `16 MiB asset (1 MiB for AOT), 1 MiB trace, ${MAX_STEPS} steps, 30 s per command; interactive tui has no wrapper timeout. Session allows 5 min, 4096 lines and 1 MiB of stdin. Output is limited to 16 MiB.`,
-    exit: { 0: "success", 1: "observed difference or goal not found", 2: "invalid request, inconclusive search or runtime failure" },
+    exit: { 0: "success", 1: "observed difference, goal not found or missed mutation", 2: "invalid request, inconclusive search, no-sites mutation or runtime failure" },
   };
 }
 
@@ -143,7 +170,7 @@ function options() {
   const args = process.argv.slice(2);
   const command = args[0]?.startsWith("-") ? undefined : args.shift();
   if (command !== undefined && !Object.hasOwn(commands, command)) throw Error("Expected a lab command. See --help.");
-  const fields = { ...common, ...commands[command]?.options };
+  const fields = { ...commonFor(command), ...commands[command]?.options };
   const { values, positionals } = parseArgs({
     args, allowPositionals: true,
     options: Object.fromEntries(Object.entries(fields).map(([name, schema]) => [
@@ -154,8 +181,13 @@ function options() {
   if (!command) throw Error("Expected a lab command. See --help.");
   const [asset, ...rest] = positionals;
   const peer = command === "diff" ? rest.shift() : undefined;
+  if (!asset) throw Error("Expected <asset.riv|@sample> [trace.json]. See --help.");
+  if (command === "mutate") {
+    if (rest.length > 8) throw Error("Expected at most 8 traces for mutate. See --help.");
+  } else if (rest.length > 1) {
+    throw Error("Expected <asset.riv|@sample> [trace.json]. See --help.");
+  }
   const [file] = rest;
-  if (!asset || rest.length > 1) throw Error("Expected <asset.riv|@sample> [trace.json]. See --help.");
   if (command === "diff" && !peer) throw Error("Expected two assets for diff");
   const parsed = v.safeParse(v.partial(v.strictObject(fields)), values, { abortEarly: true });
   if (!parsed.success) {
@@ -168,6 +200,10 @@ function options() {
   if (command === "diff" && flags.save && flags.save === flags["save-peer"]) {
     throw Error("--save and --save-peer must name different files");
   }
+  if (command === "mutate" && flags.save && !flags.discover) {
+    throw Error("--save requires --discover");
+  }
+  if (command === "mutate") return { command, asset, files: rest, flags };
   return { command, asset, peer, file, flags };
 }
 
@@ -204,10 +240,7 @@ function field(spec) {
   return { path: spec.slice(0, split), kind: spec.slice(split + 1) };
 }
 
-async function load({ asset, command, file, flags }) {
-  const { bytes, watch } = source(asset);
-  const raw = file === undefined ? { version: 1, steps: [] } :
-    JSON.parse(readBytes(file, MAX_TRACE_BYTES).toString("utf8"));
+function traceInput(raw, watch, flags) {
   const input = { watch, ...raw };
   if (flags.board !== undefined) input.board = flags.board;
   if (flags.watch) input.watch = flags.watch.map(field);
@@ -216,16 +249,38 @@ async function load({ asset, command, file, flags }) {
     input.machine = flags.machine ?? -1;
     input.clip = flags.clip ?? -1;
   }
-  const trace = parseTrace(input);
-  const automatic = file === undefined && !mode;
+  return { input, mode };
+}
+
+async function load({ asset, command, file, files, flags }) {
+  const { bytes, watch } = source(asset);
+  const paths = command === "mutate" ? files ?? [] : file === undefined ? [] : [file];
+  const raws = paths.length ? paths.map(path =>
+    JSON.parse(readBytes(path, MAX_TRACE_BYTES).toString("utf8"))) : [{ version: 1, steps: [] }];
+  const prepared = raws.map(raw => traceInput(raw, watch, flags));
+  const mode = flags.machine !== undefined || flags.clip !== undefined;
+  const traces = prepared.map(({ input }) => parseTrace(input));
+  const automatic = paths.length === 0 && !mode;
   const boards = automatic || command === "inspect" ? await listBoards(bytes) : undefined;
   if (automatic) {
+    const trace = traces[0];
     const board = boards[trace.board];
     if (!board) throw Error("Unknown artboard " + trace.board);
     trace.machine = board.machines.length ? 0 : -1;
     trace.clip = trace.machine < 0 && board.clips.length ? 0 : -1;
   }
-  return { bytes, boards, trace };
+  if (command === "mutate") {
+    const sha256 = await assetDigest(bytes);
+    for (const trace of traces) {
+      if (trace.sha256 && trace.sha256 !== sha256) throw Error("Trace asset SHA-256 mismatch");
+    }
+    const [first] = traces;
+    if (traces.some(t => t.board !== first.board || t.machine !== first.machine || t.clip !== first.clip)) {
+      throw Error("Mutate traces must share the same board, machine and clip");
+    }
+    return { bytes, boards, traces, sha256 };
+  }
+  return { bytes, boards, trace: traces[0] };
 }
 
 function goalStep(spec) {
@@ -276,10 +331,69 @@ function probeFlags(flags) {
   return { depth, budget, grid, numbers, waits, bounds, goal };
 }
 
+function mutateFlags(flags) {
+  const limitCount = flags.limit ?? 8;
+  const depth = flags.depth ?? 2;
+  const budget = flags.budget ?? 64;
+  limit("limit", limitCount, 1, 32);
+  limit("depth", depth, 0, 8);
+  limit("budget", budget, 1, 512);
+  return { discover: Boolean(flags.discover), limit: limitCount, depth, budget };
+}
+
+function mutateExitCode(report) {
+  if (report.status === "detected") {
+    const sites = Array.isArray(report.sites) ? report.sites : [];
+    if (!sites.length) return 2;
+    if (sites.some(site => site?.status === "missed")) return 1;
+    return sites.every(site => site?.status === "detected") ? 0 : 2;
+  }
+  return report.status === "missed" ? 1 : 2;
+}
+
+let nodeCanvasReady = false;
+async function canvasFactory() {
+  if (!nodeCanvasReady) {
+    const { installNodeCanvas } = await import("./node-canvas.mjs");
+    installNodeCanvas({ blobOnly: true });
+    nodeCanvasReady = true;
+  }
+  return (await import("@napi-rs/canvas")).createCanvas;
+}
+
+async function localizeFrame(left, right, canvas, result) {
+  const endpoint = result.reduced?.first;
+  const leftTrace = result.reduced?.trace;
+  const rightTrace = result.peerTrace;
+  if (!endpoint || endpoint.field !== "frame" || !leftTrace || !rightTrace) {
+    throw Error("Reduced frame difference was not confirmed at the reported endpoint");
+  }
+  const captured = await captureFramePair(left, right, canvas, leftTrace, rightTrace);
+  if (captured.left.frame !== result.first.left || captured.right.frame !== result.first.right ||
+      captured.left.frame !== endpoint.left || captured.right.frame !== endpoint.right) {
+    throw Error("Frame difference was not repeatable on fresh instances");
+  }
+  if (captured.left.width !== captured.right.width || captured.left.height !== captured.right.height) {
+    throw Error("Frame dimensions differ");
+  }
+  const diff = pixelDifference(
+    captured.left.rgba, captured.right.rgba, captured.left.width, captured.left.height,
+  );
+  if (!diff.changedPixels) throw Error("Frame hashes differ without a pixel difference");
+  return {
+    width: captured.left.width, height: captured.left.height,
+    changedPixels: diff.changedPixels, maxChannelDelta: diff.maxChannelDelta, bounds: diff.bounds,
+  };
+}
+
 async function runSearch({ command, flags, peer, probe }, left, trace, canvas) {
   const rhs = peer ? await backend(flags.against ?? left.runtime, source(peer).bytes, trace) : undefined;
   const right = canvas && rhs ? withFrames(rhs, canvas) : rhs;
   const result = await search(canvas ? withFrames(left, canvas) : left, trace, { ...probe, right });
+  let pixels;
+  if (command === "diff" && flags.pixels && result.status === "different" && result.first?.field === "frame") {
+    pixels = await localizeFrame(left, rhs, canvas, result);
+  }
   const { steps, ...selection } = trace;
   const witness = result.reduced?.trace ?? result.trace;
   const [saved, savedPeer] = saveTraces([
@@ -288,10 +402,30 @@ async function runSearch({ command, flags, peer, probe }, left, trace, canvas) {
   ]);
   await send({
     ...selection, command, runtime: left.runtime, against: right?.runtime, candidateSha256: right?.sha256,
-    ...result, saved, savedPeer,
+    ...result, ...(pixels ? { pixels } : {}), saved, savedPeer,
   });
   if (result.status === "different" || result.status === "not-found") process.exitCode = 1;
   if (result.status === "inconclusive") process.exitCode = 2;
+}
+
+async function runMutate(request, settings) {
+  const { flags } = request;
+  const runtime = flags.runtime ?? "moonbit";
+  const { bytes, traces, sha256 } = await load(request);
+  const canvas = flags.pixels ? await canvasFactory() : undefined;
+  const { mutate } = await import("../../lab/mutations.mjs");
+  const openBackend = async (candidateBytes, trace) => {
+    const engine = await backend(runtime, candidateBytes, trace);
+    return canvas ? withFrames(engine, canvas) : engine;
+  };
+  const report = await mutate(bytes, traces, {
+    openBackend, discover: settings.discover,
+    limit: settings.limit, depth: settings.depth, budget: settings.budget,
+  });
+  const saved = saveTrace(flags.save, report.witness);
+  const { steps, ...selection } = traces[0];
+  await send({ ...selection, sha256, command: "mutate", runtime, ...report, saved });
+  process.exitCode = mutateExitCode(report);
 }
 
 async function run() {
@@ -302,24 +436,16 @@ async function run() {
     const { name, version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
     return send({ name, version });
   }
+  if (command === "mutate") return runMutate(request, mutateFlags(flags));
   const searchCommand = ["diff", "reach", "coverage"].includes(command);
   if (searchCommand) request.probe = probeFlags(flags);
   const { bytes, boards, trace } = await load(request);
   const runtime = flags.runtime ?? (command === "sweep" ? "official" : "moonbit");
-  let canvas, installedCanvas = false;
-  async function installCanvas() {
-    if (installedCanvas) return;
-    const { installNodeCanvas } = await import("./node-canvas.mjs");
-    installNodeCanvas({ blobOnly: true });
-    installedCanvas = true;
-  }
+  let canvas;
   // Why: the official SDK and text rendering expect a DOM-like host before
   // initialization, including for a TUI with no pixel comparison flag.
-  if (command === "tui") await installCanvas();
-  if (flags.pixels) {
-    await installCanvas();
-    canvas = (await import("@napi-rs/canvas")).createCanvas;
-  }
+  if (command === "tui") await canvasFactory();
+  if (flags.pixels) canvas = await canvasFactory();
   const left = await backend(runtime, bytes, trace);
   if (trace.sha256 && trace.sha256 !== left.sha256) throw Error("Trace asset SHA-256 mismatch");
   trace.sha256 = left.sha256;

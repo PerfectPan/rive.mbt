@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { layoutFields } from "../../lab/guard.mjs";
+import { pixelDifference } from "../pixels.mjs";
 
 function digest(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -8,19 +9,14 @@ function digest(bytes) {
 
 function difference({ base, candidate }) {
   const { width, height } = base.scene;
-  let left = width, top = height, right = -1, bottom = -1, pixels = 0;
-  for (let i = 0; i < base.pixels.length; i++) {
-    if (base.pixels[i] === candidate.pixels[i]) continue;
-    pixels++;
-    const x = i % width, y = Math.floor(i / width);
-    left = Math.min(left, x);
-    top = Math.min(top, y);
-    right = Math.max(right, x);
-    bottom = Math.max(bottom, y);
-  }
+  const left = new Uint8Array(base.pixels.buffer, base.pixels.byteOffset, base.pixels.byteLength);
+  const right = new Uint8Array(
+    candidate.pixels.buffer, candidate.pixels.byteOffset, candidate.pixels.byteLength,
+  );
+  const { changedPixels: pixels, bounds } = pixelDifference(left, right, width, height);
   return {
     pixels,
-    bounds: pixels ? { x: left, y: top, width: right - left + 1, height: bottom - top + 1 } : null,
+    bounds,
     baseRgbaSha256: digest(base.pixels),
     candidateRgbaSha256: digest(candidate.pixels),
   };
