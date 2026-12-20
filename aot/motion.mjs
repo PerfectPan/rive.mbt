@@ -188,3 +188,66 @@ export function layer(pose, states, entry, next) {
     return result;
   };
 }
+export const nestedClock = () => ({ seconds: undefined, direction: 1 });
+
+export function nested(time, dt, clip, speed, playing, target) {
+  if (!clip) return;
+  const fps = f(clip.fps);
+  if (fps > 0 && Number.isFinite(fps)) {
+    const start = f(clip.start), end = f(clip.end);
+    const speedF = f(speed), clipSpeed = f(clip.speed);
+    const forward = clipSpeed >= 0;
+    const step = playing ? f(f(f(dt) * speedF) * clipSpeed) : 0;
+    const previous = time.seconds !== undefined ? time.seconds
+      : f((forward ? start : end) / fps);
+    const delta = time.direction === 1 ? step : -step;
+    if (delta === 0) {
+      time.seconds = previous;
+    } else {
+      const next = f(previous + delta);
+      let frames = f(next * fps);
+      if (!Number.isFinite(frames)) {
+        time.seconds = undefined;
+        time.direction = 1;
+      } else {
+        time.seconds = next;
+        const range = f(end - start);
+        if (range <= 0) {
+          time.seconds = f(start / fps);
+        } else {
+          const increasing = delta > 0;
+          if (clip.mode === 1) {
+            loop(time, frames, increasing, fps, start, end, range);
+          } else if (clip.mode === 2) {
+            bounce(time, frames, increasing, fps, start, end, range);
+          } else if (clip.mode === 0) {
+            if ((increasing && frames > end) || (!increasing && frames < start)) {
+              time.seconds = f((increasing ? end : start) / fps);
+            }
+          } else {
+            time.seconds = f(Math.min(end, Math.max(start, frames)) / fps);
+          }
+        }
+      }
+    }
+  }
+  let seconds, frame;
+  if (time.seconds !== undefined && clip.fps > 0) {
+    let q = time.seconds;
+    if (clip.quantize) q = f(Math.floor(f(q * fps)) / fps);
+    seconds = q;
+    const nearest = Math.round(f(q * fps));
+    frame = f(nearest / fps) === q ? nearest : q * clip.fps;
+  } else {
+    const start = clip.start, end = clip.end, span = end - start;
+    if (span <= 0) {
+      frame = start;
+    } else {
+      const rate = clip.speed * speed;
+      let result = rate < 0 ? end : start;
+      if (clip.quantize) result = Math.floor(result);
+      frame = result;
+    }
+  }
+  clip.sample(frame, seconds, 1, target);
+}

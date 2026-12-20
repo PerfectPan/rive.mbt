@@ -44,6 +44,13 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     75 => [165, 166]
     76 => [167]
     174 => [5, 405, 406, 407]
+    92 =>
+      if tabs {
+        tab_fields(kind)
+      } else {
+        [4, 5, 13, 14, 15, 16, 17, 18, 23, 197]
+      }
+    96 => if tabs { tab_fields(kind) } else { [4, 5, 198, 199, 200, 201] }
     420 =>
       if tabs {
         tab_fields(kind)
@@ -196,6 +203,29 @@ fn check_root_styles(source : @rive.RivFile) -> Unit raise {
 }
 
 ///|
+fn board_records_json(
+  objects : Array[@rive.RivObject],
+  start : Int32,
+  stop : Int32,
+) -> Array[Json] raise {
+  let out : Array[Json] = []
+  for i = start; i < stop; i = i + 1 {
+    let obj = objects[i]
+    let props : Map[String, Json] = Map([])
+    for k, v in obj.props {
+      let no_curve = obj.kind is (30 | 37) &&
+        k == 69 &&
+        v is @rive.Uint(0xFFFF_FFFFU)
+      if k != 588 && !no_curve {
+        props[k.to_string()] = value_json(v)
+      }
+    }
+    out.push({ "kind": obj.kind, "props": @json.to_json(props) })
+  }
+  out
+}
+
+///|
 fn lower(data : Bytes, board : Int32) -> Json raise {
   guard data.length() <= 1048576 else { fail("file exceeds 1 MiB") }
   let source = @rive.decode(data)
@@ -229,6 +259,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         fail("multiple clipping shapes are unsupported")
       }
       mask = Some(obj)
+    }
+    if obj.kind == 92 &&
+      obj.get(197) is Some(@rive.Uint(v)) &&
+      v == 0xFFFF_FFFFU {
+      fail("unassigned nested artboard")
     }
     let props : Map[String, Json] = Map([])
     for k, v in obj.props {
@@ -294,6 +329,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   if mask is Some(m) {
     check_mask(components, m)
   }
+  let all_clips = @rive.animations(source)
+  let edges = check_nested_graph(source.objects, all_clips)
   let movie = @player.load(data)
   guard movie.info.boards.get(board) is Some(b) else {
     fail("unknown artboard")
@@ -301,9 +338,66 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   guard b.width > 0 && b.height > 0 else { fail("empty artboard") }
   guard b.warnings.is_empty() else { fail("unsupported " + b.warnings[0]) }
   let clips : Array[Json] = []
-  for c in @rive.animations(source) {
+  for c in all_clips {
     if c.artboard == board {
       clips.push(lower_clip(c))
+    }
+  }
+  let definitions : Array[Json] = []
+  if !tabs {
+    let starts = board_starts(source.objects)
+    let boards = starts.length()
+    if board >= 0 && board < boards {
+      let seen = Array::makei(boards, fn(_) { false })
+      let queue : Array[Int32] = [board]
+      seen[board] = true
+      let mut cursor = 0
+      while cursor < queue.length() {
+        let at = queue[cursor]
+        cursor += 1
+        for target in edges[at] {
+          if !seen[target] {
+            seen[target] = true
+            queue.push(target)
+          }
+        }
+      }
+      for idx in 0..<boards {
+        if seen[idx] && idx != board {
+          let start = starts[idx]
+          let stop = if idx + 1 < boards {
+            starts[idx + 1]
+          } else {
+            source.objects.length()
+          }
+          guard movie.info.boards.get(idx) is Some(def_board) else {
+            fail("unknown artboard")
+          }
+          guard def_board.width > 0 && def_board.height > 0 else {
+            fail("empty artboard")
+          }
+          guard def_board.warnings.is_empty() else {
+            fail("unsupported " + def_board.warnings[0])
+          }
+          let def_records = board_records_json(source.objects, start, stop)
+          let def_clips : Array[Json] = []
+          for c in all_clips {
+            if c.artboard == idx {
+              def_clips.push(lower_clip(c))
+            }
+          }
+          let def_draws = movie.vector_geometry(board=idx)
+          definitions.push({
+            "index": idx,
+            "name": def_board.name,
+            "width": def_board.width,
+            "height": def_board.height,
+            "records": @json.to_json(def_records),
+            "clips": @json.to_json(def_clips),
+            "draws": @json.to_json(def_draws),
+          })
+        }
+      }
     }
   }
   let model = if tabs { tab_model(movie, defs) } else { Json::null() }
@@ -318,6 +412,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "clips": @json.to_json(clips),
     "machines": @json.to_json(b.machines),
     "draws": @json.to_json(draws),
+    "definitions": @json.to_json(definitions),
   }
 }
 

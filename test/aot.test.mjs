@@ -92,6 +92,40 @@ function rootStyleBoard() {
   board.clip("Move", 60, [[box.id, 13, [[0, 14], [60, 110]]]], 1);
   return board;
 }
+function nestedFixture({ curved = false, rot = 0, mask = false, loop = 1 } = {}) {
+  const scene = new Board("Scene", 317, 208, { 196: true });
+  scene.paint(0, "ECF0FD");
+  scene.oval(0, 89, 94, 24, 30, "AB4576");
+  const chain = scene.group("Chain", 12, 7, 0, { 18: .9, 15: .07, 16: .89 });
+  const first = scene.add(92, {
+    4: "Repeat", 5: chain, 13: 90, 14: 80, 15: rot, 16: 1.05, 17: .93, 18: .65, 197: 1,
+  });
+  scene.add(96, { 5: first, 198: 0, 199: 1.25, 201: true });
+  scene.rect(0, 174, 97, 124, 19, 2, "6F7D96");
+  const second = scene.add(92, {
+    4: "Repeat2", 5: 0, 13: 228, 14: 121, 15: -rot / 2, 16: 1, 17: 1.07, 18: .92, 197: 1,
+  });
+  scene.add(96, { 5: second, 198: 0, 199: .5, 201: true });
+  scene.rect(0, 154, 99, 280, 154, 8, "D3E5F1");
+  scene.clip("Main", 90, [
+    [first, 13, [[0, 90], [34, 120], [90, 90]]],
+    [second, 18, [[0, .71], [78, .24], [90, .71]]],
+    [second, 15, [[0, 0], [42, -.31], [90, 0]]],
+    [chain, 14, [[0, 7], [90, 19]]],
+  ], 1);
+  const leaf = new Board("Leaf", 96, 68, { 11: .5, 12: .5, 196: mask });
+  leaf.paint(0, "F5DEB0");
+  const red = leaf.oval(0, -19, 5, 23, 24, "BD4730");
+  const green = leaf.rect(0, 11, 0, 61, 35, 5, "1B7476");
+  const interpolator = curved ? leaf.add(28, { 63: .22, 64: .5, 65: .62, 66: .94 }) : undefined;
+  leaf.clip("Local", 60, [
+    [red.id, 13, curved
+      ? [[0, -19, 2, interpolator], [40, 29], [60, -19]]
+      : [[0, -19], [40, 29], [60, -19]]],
+    [green.id, 18, [[0, .4], [33, 1], [60, .4]]],
+  ], loop);
+  return packBoards([scene, leaf]);
+}
 
 // Why: the pointer timing, transition boundaries and successive zero-time
 // blends below differ even when two animations have identical first pictures.
@@ -150,6 +184,19 @@ const cases = [
   ["root_style", () => rootStyleBoard().bytes(), {}, [
     {}, { dt: .25 }, { dt: .25 }, { dt: .125 }, { dt: .5 }, { dt: .4 },
   ]],
+  ["nested_artboard_opacity", () => load("nested_artboard_opacity.riv"), {}, [{}]],
+  ["library_export_test", () => load("library_export_test.riv"), {}, [{}]],
+  ["nested_transform_precision", () => nestedFixture({ curved: true, rot: .2, loop: 2 }),
+    { static: true }, [
+    {}, { dt: .03 }, { dt: .12 }, { dt: .0045 }, { dt: .27 }, { dt: 0 }, { dt: .29 },
+    { dt: .46 }, { dt: .318 }, { dt: .425 }, { dt: .07 }, { dt: .093 }, { dt: 1.018 },
+    { dt: .01 }, { dt: .02 }, { dt: .14 }, { dt: 3.22 },
+  ]],
+  ["nested_clip_dynamic", () => nestedFixture({ mask: true }), { clip: 0 }, [
+    {}, { dt: .03 }, { dt: .12 }, { dt: .0045 }, { dt: .27 }, { dt: 0 }, { dt: .29 },
+    { dt: .46 }, { dt: .318 }, { dt: .425 }, { dt: .07 }, { dt: .093 }, { dt: 1.018 },
+    { dt: .01 }, { dt: .02 }, { dt: .14 }, { dt: 3.22 },
+  ]],
   ["settler", () => load("settler.riv"), { machine: 0 }, [
     {}, { dt: .1 }, { dt: .15 }, { dt: .25 }, { dt: .5 }, { dt: .2 }, { dt: .5 },
   ]],
@@ -189,10 +236,10 @@ for (const [name, bytesFor, options, sequence] of cases) {
     const p = createPlayer();
     const canvas = createCanvas(info.width, info.height);
     const ctx = canvas.getContext("2d");
-    const steps = sequence.map(({ dt = 0, click, input }) => ({
+    const steps = sequence.map(({ dt = 0, click, input }, index) => ({
       dt, input,
       update(_, movie, state) {
-        if (options.static) movie.selectStatic(info.board);
+        if (options.static && index === 0) movie.selectStatic(info.board);
         if (click) {
           assert.ok(info.pointer);
           for (const event of ["pointerDown", "pointerUp"]) {
@@ -315,7 +362,7 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
     [signal, { board: 2 ** 32 }, /index/],
     [signal, { clip: -1 }, /index/],
     [signal, { machne: 0 }, /unknown option/],
-    [example("koi"), {}, /NestedArtboard/],
+    [example("koi"), {}, /RootBone/],
   ]) {
     await assert.rejects(compile(bytes, options), e => e instanceof CompileError && pattern.test(e.message));
   }
@@ -367,6 +414,13 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
   await assert.rejects(compile(huge.bytes()), /out-of-range property value/);
   const clean = new Board("Clean", 160, 100);
   clean.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  const overflow = new Board("Overflow target", 160, 100);
+  overflow.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+  overflow.clip("Move", 60, [[0x7fffffff, 13, [[0, 10], [60, 80]]]]);
+  for (const board of [0, 1]) {
+    await assert.rejects(compile(packBoards([clean, overflow]), { board }),
+      e => e instanceof CompileError && /invalid animation target/.test(e.message));
+  }
   const late = new Board("Late style", 160, 100);
   const lateBox = late.rect(0, 10, 10, 20, 20, 2, "88CCFF");
   late.clip("Move", 60, [[lateBox.id, 13, [[0, 10], [60, 80]]]]);
@@ -517,4 +571,121 @@ test("explicit static output skips the default timeline and machine", async () =
     p.dispose();
     m.dispose();
   }
+});
+
+test("AOT validates nested graphs, tracks and expanded budgets", async () => {
+  const leaf = new Board("Leaf", 40, 40);
+  const leafShape = leaf.rect(0, 4, 4, 18, 18, 2, "EE8844");
+  leaf.clip("Idle", 60, [[leafShape.id, 13, [[0, 4], [60, 10]]]], 1);
+  const withHost = (props = {}, extra = []) => {
+    const scene = new Board("Scene", 80, 60);
+    scene.rect(0, 4, 4, 30, 20, 2, "4477EE");
+    const host = scene.add(92, { 4: "Host", 5: 0, 13: 10, 14: 10, 197: 1, ...props });
+    const ids = [];
+    for (const [kind, values] of extra) {
+      ids.push(scene.add(kind, typeof values === "function" ? values(host) : values));
+    }
+    return { scene, host, ids };
+  };
+  const { scene: cycle } = withHost({ 197: 0 });
+  await assert.rejects(compile(cycle.bytes()), /nested artboard cycle/);
+  await assert.rejects(compile(withHost({ 197: 0xffffffff }).scene.bytes()), /unassigned nested artboard/);
+  await assert.rejects(compile(withHost({ 197: 5 }).scene.bytes()), /invalid nested artboard reference/);
+  await assert.rejects(compile(packBoards([withHost({ 23: 1 }).scene, leaf])), /unsupported nested blend mode/);
+  const many = withHost();
+  many.ids.push(many.scene.add(96, { 5: many.host, 198: 0, 201: true }));
+  many.ids.push(many.scene.add(96, { 5: many.host, 198: 0, 201: true }));
+  await assert.rejects(compile(packBoards([many.scene, leaf])), /multiple nested animations/);
+  const mix = withHost({}, [[96, host => ({ 5: host, 198: 0, 200: .5 })]]);
+  await assert.rejects(compile(packBoards([mix.scene, leaf])), /unsupported nested mix/);
+  const noHost = withHost({}, [[96, { 5: 1, 198: 0 }]]);
+  await assert.rejects(compile(packBoards([noHost.scene, leaf])), /nested animation has no host/);
+  const badClip = withHost({}, [[96, host => ({ 5: host, 198: 4 })]]);
+  await assert.rejects(compile(packBoards([badClip.scene, leaf])), /invalid nested animation/);
+  const machineLeaf = new Board("Machine leaf", 40, 40);
+  machineLeaf.rect(0, 4, 4, 18, 18, 2, "EE8844");
+  machineLeaf.add(53, { 55: "SM" });
+  await assert.rejects(compile(packBoards([withHost().scene, machineLeaf])), /nested state machine/);
+  const keyedAnim = withHost();
+  const animation = keyedAnim.scene.add(96, { 5: keyedAnim.host, 198: 0, 201: true });
+  keyedAnim.scene.clip("Bad", 60, [[animation, 199, [[0, 1], [60, 2]]]]);
+  await assert.rejects(compile(packBoards([keyedAnim.scene, leaf])), /unsupported animated property 199/);
+  const keyedHost = withHost();
+  keyedHost.scene.clip("Bad", 60, [[keyedHost.host, 197, [[0, 1], [60, 2]]]]);
+  await assert.rejects(compile(packBoards([keyedHost.scene, leaf])), /unsupported animated property 197/);
+  const trackClean = new Board("Track clean", 40, 40);
+  trackClean.rect(0, 4, 4, 18, 18, 2, "4477EE");
+  const trackLeaf = new Board("Track leaf", 40, 40);
+  const trackShape = trackLeaf.rect(0, 4, 4, 18, 18, 2, "EE8844");
+  trackLeaf.clip("Idle", 60, [[trackShape.id, 13, [[0, 4], [60, 10]]]], 1);
+  for (const property of [197, 199]) {
+    const badTrack = new Board("Bad track " + property, 80, 60);
+    badTrack.rect(0, 4, 4, 30, 20, 2, "4477EE");
+    const host = badTrack.add(92, { 4: "Host", 5: 0, 13: 10, 14: 10, 197: 2 });
+    const target = property === 199
+      ? badTrack.add(96, { 5: host, 198: 0, 201: true })
+      : host;
+    badTrack.clip("Bad", 60, [[target, property, [[0, 1], [60, 2]]]], 1);
+    await assert.rejects(compile(packBoards([trackClean, badTrack, trackLeaf]), { board: 0 }),
+      new RegExp(`unsupported animated property ${property}`));
+  }
+  for (const kind of [95, 98]) {
+    await assert.rejects(compile(withHost({}, [[kind, { 5: 0 }]]).scene.bytes()),
+      new RegExp(`unsupported record ${kind}`));
+  }
+  const clean = new Board("Clean", 40, 40);
+  clean.rect(0, 4, 4, 18, 18, 2, "4477EE");
+  const broken = new Board("Broken", 40, 40);
+  broken.add(92, { 5: 0, 197: 9 });
+  await assert.rejects(compile(packBoards([clean, broken])), /invalid nested artboard reference/);
+  const chain = Array.from({ length: 10 }, (_, i) => {
+    const board = new Board("Chain " + i, 40, 40);
+    if (i < 9) board.add(92, { 5: 0, 197: i + 1 });
+    return board;
+  });
+  await assert.rejects(compile(packBoards(chain)), /nested artboard depth limit exceeded/);
+  const wide = new Board("Wide", 40, 40);
+  for (let i = 0; i < 129; i++) wide.add(92, { 5: 0, 197: 1 });
+  await assert.rejects(compile(packBoards([wide, leaf])), /nested artboard instance limit exceeded/);
+  const dense = new Board("Dense", 40, 40);
+  for (let i = 0; i < 40; i++) dense.rect(0, i, 0, 4, 4, 1, "EE8844");
+  const drawHosts = new Board("Draw hosts", 40, 40);
+  for (let i = 0; i < 103; i++) drawHosts.add(92, { 5: 0, 197: 1 });
+  await assert.rejects(compile(packBoards([drawHosts, dense])), /expanded draw budget exceeded/);
+  const big = new Board("Big path", 40, 40);
+  const points = Array.from({ length: 721 }, (_, i) => [i % 20, i % 17]);
+  big.path(0, "00FF00", points);
+  const geometryHosts = new Board("Geometry hosts", 40, 40);
+  for (let i = 0; i < 60; i++) geometryHosts.add(92, { 5: 0, 197: 1 });
+  await assert.rejects(compile(packBoards([geometryHosts, big])), /geometry limit exceeded/);
+});
+
+test("AOT nested child clocks stay isolated between players", async () => {
+  const fixture = nestedFixture({ curved: true, rot: .2, loop: 2 });
+  const { createPlayer, info } = await moduleFor(fixture, { static: true });
+  const ctx = createCanvas(info.width, info.height).getContext("2d");
+  function snap(player) {
+    player.draw(ctx);
+    return Buffer.from(ctx.getImageData(0, 0, info.width, info.height).data);
+  }
+  const a = createPlayer(), b = createPlayer(), c = createPlayer();
+  const initial = snap(a);
+  assert.ok(initial.equals(snap(b)));
+  a.advance(.37);
+  const moved = snap(a);
+  assert.ok(!moved.equals(initial));
+  assert.ok(initial.equals(snap(c)));
+  const same = createPlayer();
+  same.advance(.37);
+  assert.ok(moved.equals(snap(same)));
+  b.advance(.11);
+  const shifted = snap(b);
+  assert.ok(!shifted.equals(initial));
+  const matched = createPlayer();
+  matched.advance(.11);
+  assert.ok(shifted.equals(snap(matched)));
+  a.dispose();
+  b.advance(.2);
+  assert.ok(!snap(b).equals(shifted));
+  for (const p of [a, b, c, same, matched]) p.dispose();
 });

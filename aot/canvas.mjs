@@ -62,6 +62,19 @@ export function masked(ctx, paths, evenodd, draw) {
   }
 }
 
+export function clipRect(ctx, [a, b, c, d, x, y], left, top, width, height) {
+  const right = left + width, bottom = top + height;
+  const points = [[left, top], [right, top], [right, bottom], [left, bottom]]
+    .map(([u, v]) => [a * u + c * v + x, b * u + d * v + y]);
+  ctx.beginPath();
+  ctx.moveTo(...points[0]);
+  ctx.lineTo(...points[1]);
+  ctx.lineTo(...points[2]);
+  ctx.lineTo(...points[3]);
+  ctx.closePath();
+  ctx.clip();
+}
+
 export function paint(ctx, transform, paths, alpha, brush, stroke, rule, mode) {
   if (!(alpha > 0)) return;
   ctx.save();

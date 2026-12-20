@@ -18,10 +18,11 @@ const owners = new Map([
   [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
   [409, [1, 409]], [420, [1, 409]], [668, [3, 409]],
   [17, [20, 24]], [18, [20, 24]], [22, [20, 24]], [19, [17, 22]], [47, [24]],
+  [92, [1, 2, 3]], [96, [92]],
 ]);
 const animated = new Map([
   [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
-  [18, [37]], [19, [38]], [47, [115]], [668, [997]],
+  [18, [37]], [19, [38]], [47, [115]], [668, [997]], [92, [13, 14, 15, 16, 17, 18]],
 ]);
 
 // Why: interpolator records are inert components. They keep their slot in the
@@ -249,6 +250,230 @@ function validateDraws(nodes, draws, listeners, clips) {
   }
 }
 
+function readHosts(nodes) {
+  const hosts = [];
+  for (let i = 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.kind !== 92) continue;
+    const childIds = node.children.filter(id => nodes[id].kind === 96);
+    check(childIds.length === node.children.length, `unsupported nested host child ${i}`);
+    check(childIds.length <= 1, "multiple nested animations");
+    const target = node.props[197];
+    check(Number.isInteger(target) && target >= 0, "invalid nested artboard reference");
+    let anim = null;
+    if (childIds.length) {
+      const p = nodes[childIds[0]].props;
+      const animation = p[198];
+      const speed = p[199] ?? 1;
+      const mix = p[200] ?? 1;
+      const playing = p[201] === true || p[201] === 1;
+      check(Number.isInteger(animation) && animation >= 0, "invalid nested animation");
+      check(typeof speed === "number" && Number.isFinite(speed), "invalid nested speed");
+      check(mix === 1, "unsupported nested mix");
+      anim = { clip: animation, speed, playing };
+    }
+    hosts.push({ id: i, target, anim, kid: hosts.length });
+  }
+  return hosts;
+}
+
+function shiftContour(contour, dx, dy) {
+  return {
+    ...contour,
+    segments: contour.segments.map(segment =>
+      segment.map((value, index) => index % 2 === 0 ? value - dx : value - dy)),
+  };
+}
+
+function normalizeChildDraws(draws, dx, dy) {
+  if (!dx && !dy) return draws;
+  return draws.map(draw => ({
+    ...draw,
+    transform: { ...draw.transform, x: draw.transform.x - dx, y: draw.transform.y - dy },
+    masks: draw.masks.map(mask => ({
+      ...mask,
+      paths: mask.paths.map(path => shiftContour(path, dx, dy)),
+    })),
+  }));
+}
+
+function collectUsedClips(drafts) {
+  const used = new Map();
+  for (const draft of drafts.values()) {
+    for (const host of draft.hosts) {
+      if (!host.anim) continue;
+      if (!used.has(host.target)) used.set(host.target, new Set());
+      used.get(host.target).add(host.anim.clip);
+    }
+  }
+  return used;
+}
+
+function boardVertices(nodes) {
+  let vertices = 0;
+  for (const { kind, props } of nodes) {
+    if (kind === 51 || kind === 52) {
+      const sides = props[125] ?? 5;
+      vertices += sides * 4;
+    } else if (kind === 4 || kind === 7 || kind === 8) {
+      vertices += 8;
+    } else if (kind === 5 || kind === 6 || kind === 34 || kind === 35) {
+      vertices += 2;
+    }
+  }
+  return vertices;
+}
+
+function measureNesting(root, drafts) {
+  const memo = new Map(), active = new Set();
+  function measure(index, level) {
+    check(level <= 8, "nested artboard depth limit exceeded");
+    if (memo.has(index)) {
+      const cached = memo.get(index);
+      check(level + cached.depth <= 8, "nested artboard depth limit exceeded");
+      return cached;
+    }
+    check(!active.has(index), "nested artboard cycle");
+    active.add(index);
+    const draft = drafts.get(index);
+    let depth = 0, instances = 0;
+    let draws = draft.draws.length, slots = draft.initial.length;
+    let vertices = draft.vertices ?? 0;
+    check(vertices <= 32768, "geometry limit exceeded");
+    for (const host of draft.hosts) {
+      check(level < 8, "nested artboard depth limit exceeded");
+      const target = drafts.get(host.target);
+      check(target, "invalid nested artboard reference");
+      const child = measure(host.target, level + 1);
+      depth = Math.max(depth, 1 + child.depth);
+      instances += 1 + child.instances;
+      draws += child.draws;
+      slots += child.slots;
+      vertices += child.vertices;
+      check(instances <= 128, "nested artboard instance limit exceeded");
+      check(draws <= 4096, "expanded draw budget exceeded");
+      check(slots <= 4096, "expanded pose budget exceeded");
+      check(vertices <= 32768, "geometry limit exceeded");
+      check(depth <= 8, "nested artboard depth limit exceeded");
+    }
+    active.delete(index);
+    const result = { depth, instances, draws, slots, vertices };
+    memo.set(index, result);
+    return result;
+  }
+  measure(root, 0);
+}
+
+function flagValue(value, fallback) {
+  if (value === undefined) return fallback;
+  return value === true || value === 1;
+}
+
+function makeItems(draws, hosts) {
+  const items = [];
+  for (const draw of draws) items.push({ kind: "draw", draw });
+  for (const host of hosts) items.push({ kind: "host", host });
+  const background = items.filter(item => item.kind === "draw" && item.draw.id === 0);
+  const rest = items.filter(item => !(item.kind === "draw" && item.draw.id === 0));
+  rest.sort((a, b) => {
+    if (a.kind === "draw" && b.kind === "draw") return 0;
+    const ai = a.kind === "draw" ? a.draw.id : a.host.id;
+    const bi = b.kind === "draw" ? b.draw.id : b.host.id;
+    return bi - ai;
+  });
+  return [...background, ...rest];
+}
+
+function buildNested(scene, options, root) {
+  const { board } = options;
+  const drafts = new Map();
+  const rootHosts = readHosts(root.nodes);
+  const rootProps = root.nodes[0].props;
+  const rootBoard = {
+    key: board, width: scene.width, height: scene.height,
+    nodes: root.nodes, draws: root.draws, clips: root.clips,
+    initial: root.initial, listeners: root.listeners, hosts: rootHosts,
+    vertices: boardVertices(root.nodes),
+    offset: [
+      (rootProps[11] ?? 0) * scene.width,
+      (rootProps[12] ?? 0) * scene.height,
+    ],
+    clipRect: false, originShift: [0, 0], clipMap: new Map(),
+  };
+  rootBoard.clipMap = new Map(root.clips.map(c => [c.id, c]));
+  drafts.set(board, rootBoard);
+  const childBoards = [];
+  const definitions = [...scene.definitions].sort((a, b) => a.index - b.index);
+  for (const definition of definitions) {
+    check(!drafts.has(definition.index), "duplicate nested artboard");
+    const nodes = components(definition.records);
+    const pseudo = {
+      records: definition.records, clips: definition.clips, machines: [], tabs: false,
+    };
+    sections(pseudo, nodes);
+    const hosts = readHosts(nodes);
+    const props = nodes[0].props;
+    const ox = Number(props[11] ?? 0) || 0;
+    const oy = Number(props[12] ?? 0) || 0;
+    const dx = ox * definition.width, dy = oy * definition.height;
+    const draws = normalizeChildDraws(definition.draws, dx, dy);
+    const entry = {
+      key: definition.index, width: definition.width, height: definition.height,
+      nodes, draws, clips: [], initial: [], listeners: [], hosts,
+      vertices: boardVertices(nodes),
+      offset: [0, 0], clipRect: flagValue(props[196], true),
+      originShift: [dx, dy], allClips: definition.clips, clipMap: new Map(),
+    };
+    drafts.set(definition.index, entry);
+    childBoards.push(entry);
+  }
+  for (const draft of [rootBoard, ...childBoards]) {
+    for (const host of draft.hosts) {
+      const target = drafts.get(host.target);
+      check(target, "invalid nested artboard reference");
+      if (host.anim) {
+        check(host.anim.clip < target.allClips.length, "invalid nested animation");
+      }
+    }
+  }
+  const usedClips = collectUsedClips(drafts);
+  let nextClipId = scene.clips.length;
+  for (const entry of childBoards) {
+    const used = usedClips.get(entry.key) ?? new Set();
+    entry.clips = entry.allClips.flatMap((c, index) => {
+      if (!used.has(index)) return [];
+      const copy = {
+        ...c, id: nextClipId++, original: index,
+        tracks: c.tracks.map(track => ({ ...track })),
+      };
+      entry.clipMap.set(index, copy);
+      return [copy];
+    });
+    entry.initial = allocate(entry.nodes, entry.clips);
+    check(entry.initial.length <= 2048, "animated property limit exceeded");
+    validateDraws(entry.nodes, entry.draws, [], entry.clips);
+    delete entry.allClips;
+  }
+  const boards = [rootBoard, ...childBoards];
+  boards.forEach((entry, code) => { entry.code = code; });
+  const byKey = new Map(boards.map(entry => [entry.key, entry]));
+  for (const entry of boards) {
+    for (const host of entry.hosts) {
+      const target = byKey.get(host.target);
+      check(target, "invalid nested artboard reference");
+      host.targetCode = target.code;
+      if (host.anim) {
+        const planned = target.clipMap.get(host.anim.clip);
+        check(planned, "invalid nested animation");
+        host.anim.clipId = planned.id;
+      }
+    }
+    entry.items = makeItems(entry.draws, entry.hosts);
+  }
+  measureNesting(board, drafts);
+  return { info: root.info, ...root, nested: { boards, rootCode: 0 } };
+}
+
 export function plan(scene, { board, machine, clip, still }) {
   const nodes = components(scene.records);
   const machines = sections(scene, nodes);
@@ -280,7 +505,9 @@ export function plan(scene, { board, machine, clip, still }) {
     inputs: active?.inputs ?? [], pointer: listeners.length > 0,
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
   };
-  return {
+  const result = {
     info, nodes, draws: scene.draws, clips, initial, listeners, layers: active?.layers ?? [], tabs,
   };
+  if (!scene.definitions || scene.definitions.length === 0) return result;
+  return buildNested(scene, { board, machine, clip, still }, result);
 }

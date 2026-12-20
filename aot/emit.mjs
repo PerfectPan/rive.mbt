@@ -2,11 +2,11 @@ import { matrix } from "./canvas.mjs";
 
 const literal = JSON.stringify;
 
-function emitClip({ tracks, name, ...clock }, constant, mixing) {
+function emitClip({ tracks, name, ...clock }, constant, mixing, shared = false) {
   const body = [];
   for (const { keys, slot, property } of tracks) {
     const color = property === 37 || property === 38;
-    const target = `pose[${slot}]`;
+    const target = `${shared ? "target" : "pose"}[${slot}]`;
     if (property === 997) {
       body.push(`${target}=${literal(keys[0][1])};`);
       continue;
@@ -41,7 +41,7 @@ function emitClip({ tracks, name, ...clock }, constant, mixing) {
   }
   const fold = ["", "fold:loop,", "fold:bounce,"][clock.mode];
   const slots = mixing ? `slots:${constant(tracks.map(t => t.slot))},` : "";
-  return `const c${clock.id}={...${literal(clock)},${fold}${slots}sample(frame,seconds,weight){
+  return `const c${clock.id}={...${literal(clock)},${fold}${slots}sample(frame,seconds,weight${shared ? ",target" : ""}){
     ${body.join("\n")}
   }};`;
 }
@@ -121,24 +121,16 @@ function value(node, field, fallback) {
   return node.slots.has(field) ? `pose[${node.slots.get(field)}]` : node.props[field] ?? fallback;
 }
 
-function project(nodes, draw, info, constant, dynamic, hits) {
-  const chain = [];
-  for (let i = draw.id; i; i = nodes[i].parent) chain.push(i);
-  const alpha = [...chain, 0].map(i => value(nodes[i], 18, 1)).filter(a => a !== 1)
-    .map(a => typeof a === "number" ? Math.min(1, Math.max(0, a)) : `clamp(${a})`).join("*") || "1";
-  const { a, b, c, d, x, y } = draw.transform;
-  const fields = [13, 14, 15, 16, 17];
-  if (!chain.some(i => fields.some(k => nodes[i].slots.has(k)))) {
-    return { alpha, transform: constant([a, b, c, d, x, y]) };
-  }
-  const root = nodes[0].props;
+const transformFields = [13, 14, 15, 16, 17];
+
+function localTransform(nodes, ids, constant, dynamic, hits) {
   let transform;
-  for (const id of chain) {
-    const local = fields.map(k => value(nodes[id], k, k >= 16 ? 1 : 0));
+  for (const id of ids) {
+    const local = transformFields.map(k => value(nodes[id], k, k >= 16 ? 1 : 0));
     let m;
     if (local.every(Number.isFinite)) {
-      const [x, y, angle, sx, sy] = local;
-      if (!x && !y && !angle && sx === 1 && sy === 1) continue;
+      const [lx, ly, angle, sx, sy] = local;
+      if (!lx && !ly && !angle && sx === 1 && sy === 1) continue;
       m = constant(matrix(...local));
     } else {
       // Why: every descendant uses the same parent transform in a draw.
@@ -149,11 +141,29 @@ function project(nodes, draw, info, constant, dynamic, hits) {
     }
     transform = transform ? `compose(${m},${transform})` : m;
   }
-  if (root[11] || root[12]) {
-    const offset = constant([1, 0, 0, 1, (root[11] ?? 0) * info.width, (root[12] ?? 0) * info.height]);
-    transform = `compose(${offset},${transform})`;
+  return transform;
+}
+
+function withOffset(transform, offset, constant) {
+  if (!offset || (!offset[0] && !offset[1])) return transform;
+  const card = constant([1, 0, 0, 1, offset[0], offset[1]]);
+  return transform ? `compose(${card},${transform})` : card;
+}
+
+function project(nodes, draw, info, constant, dynamic, hits) {
+  const chain = chainIds(nodes, draw.id);
+  const alpha = alphaExpr(nodes, [...chain, 0]);
+  const { a, b, c, d, x, y } = draw.transform;
+  if (!chain.some(i => transformFields.some(k => nodes[i].slots.has(k)))) {
+    return { alpha, transform: constant([a, b, c, d, x, y]) };
   }
-  return { alpha, transform };
+  const root = nodes[0].props;
+  const offset = [(root[11] ?? 0) * info.width, (root[12] ?? 0) * info.height];
+  return {
+    alpha,
+    transform: withOffset(localTransform(nodes, chain, constant, dynamic, hits), offset, constant) ??
+      constant([a, b, c, d, x, y]),
+  };
 }
 
 function brush(nodes, paint, source) {
@@ -199,6 +209,38 @@ function bounds(paths) {
   return box;
 }
 
+function emitPaints(lines, nodes, d, shape, transform, alpha, constant, contours) {
+  for (const [i, p] of d.paints.entries()) {
+    const { source, trim } = nodes[d.paintIds[i]];
+    const path = trim ? `trim(${shape},${value(nodes[trim], 115, 0)})` : p.paths ? contours(p.paths) : shape;
+    const stroke = p.width ? [p.width, ["butt", "round", "square"][p.cap],
+      ["miter", "round", "bevel"][p.join]] : 0;
+    const args = ["ctx", transform, path, `${alpha}*${p.opacity}`, brush(nodes, p, source)];
+    if (stroke || p.evenodd || modes[p.blend]) args.push(stroke ? constant(stroke) : 0);
+    if (p.evenodd || modes[p.blend]) args.push(p.evenodd ? '"evenodd"' : 0);
+    if (modes[p.blend]) args.push(literal(modes[p.blend]));
+    lines.push(`paint(${args});`);
+  }
+}
+
+function emitPointer(d, actions, shape, transform, targets, pointer) {
+  const id = d.id;
+  targets.push(`const h${id}=flatten(${shape});`);
+  const writes = actions.map(({ input, action, event, value: amount }) => {
+    const slot = action === 487 ? "choice.value" : `inputs[${input}]`;
+    const next = action === 117 && amount === 2 ? `1-${slot}` : amount;
+    const when = event === 6 ? "clicked" : `event===${event}`;
+    return `if(over && button===0 && ${when}){${slot}=${next};fired=true;}`;
+  });
+  pointer.unshift(`{
+    const over=hit(h${id},${transform},x,y,${d.paints[0].evenodd},${literal(bounds(d.paths))});
+    const clicked=event===3 && held[${id}]===button;
+    if(event===2 && over) held[${id}]??=button;
+    else if(held[${id}]===button) held[${id}]=undefined;
+    ${writes.join("\n")}
+  }`);
+}
+
 function emitScene({ nodes, draws, listeners, info }, constant) {
   const targets = [], render = [], pointer = [], dynamic = new Set(), hits = new Set();
   const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
@@ -214,33 +256,8 @@ function emitScene({ nodes, draws, listeners, info }, constant) {
     const actions = listeners.filter(l => l.target === d.id);
     const { alpha, transform } = project(nodes, d, info, constant, dynamic, actions.length ? hits : undefined);
     const shape = contours(d.paths);
-    for (const [i, p] of d.paints.entries()) {
-      const { source, trim } = nodes[d.paintIds[i]];
-      const path = trim ? `trim(${shape},${value(nodes[trim], 115, 0)})` : p.paths ? contours(p.paths) : shape;
-      const stroke = p.width ? [p.width, ["butt", "round", "square"][p.cap],
-        ["miter", "round", "bevel"][p.join]] : 0;
-      const args = ["ctx", transform, path, `${alpha}*${p.opacity}`, brush(nodes, p, source)];
-      if (stroke || p.evenodd || modes[p.blend]) args.push(stroke ? constant(stroke) : 0);
-      if (p.evenodd || modes[p.blend]) args.push(p.evenodd ? '"evenodd"' : 0);
-      if (modes[p.blend]) args.push(literal(modes[p.blend]));
-      render.push(`paint(${args});`);
-    }
-    if (!actions.length) continue;
-    const id = d.id;
-    targets.push(`const h${id}=flatten(${shape});`);
-    const writes = actions.map(({ input, action, event, value }) => {
-      const slot = action === 487 ? "choice.value" : `inputs[${input}]`;
-      const next = action === 117 && value === 2 ? `1-${slot}` : value;
-      const when = event === 6 ? "clicked" : `event===${event}`;
-      return `if(over && button===0 && ${when}){${slot}=${next};fired=true;}`;
-    });
-    pointer.unshift(`{
-      const over=hit(h${id},${transform},x,y,${d.paints[0].evenodd},${literal(bounds(d.paths))});
-      const clicked=event===3 && held[${id}]===button;
-      if(event===2 && over) held[${id}]??=button;
-      else if(held[${id}]===button) held[${id}]=undefined;
-      ${writes.join("\n")}
-    }`);
+    emitPaints(render, nodes, d, shape, transform, alpha, constant, contours);
+    if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer);
   }
   if (mask) render.push("});");
   const dispatch = pointer.length ? `(event,x,y,button)=>{
@@ -253,10 +270,158 @@ function emitScene({ nodes, draws, listeners, info }, constant) {
   return { targets, render: [...dynamic, ...render].join("\n"), dispatch };
 }
 
+function chainIds(nodes, id) {
+  const chain = [];
+  for (let i = id; i; i = nodes[i].parent) chain.push(i);
+  return chain;
+}
+
+function alphaExpr(nodes, ids) {
+  return ids.map(i => value(nodes[i], 18, 1)).filter(a => a !== 1)
+    .map(a => typeof a === "number" ? Math.min(1, Math.max(0, a)) : `clamp(${a})`)
+    .join("*") || "1";
+}
+
+function transformOf(nodes, draw, constant, dynamic, hits, offset) {
+  const chain = chainIds(nodes, draw.id);
+  const { a, b, c, d, x, y } = draw.transform;
+  if (!chain.some(i => transformFields.some(k => nodes[i].slots.has(k)))) {
+    return constant([a, b, c, d, x, y]);
+  }
+  return withOffset(localTransform(nodes, chain, constant, dynamic, hits), offset, constant) ??
+    constant([1, 0, 0, 1, 0, 0]);
+}
+
+function nodeTransform(nodes, id, constant, dynamic, offset) {
+  return withOffset(localTransform(nodes, chainIds(nodes, id), constant, dynamic),
+    offset, constant) ?? constant([1, 0, 0, 1, 0, 0]);
+}
+
+function emitNestedBoard(board, boards, constant, isRoot) {
+  const nodes = board.nodes;
+  const listeners = isRoot ? board.listeners : [];
+  const dynamic = new Set(), render = [], targets = [], pointer = [], hits = new Set();
+  const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
+  for (const item of board.items) {
+    if (item.kind === "host") {
+      const host = item.host;
+      const transform = nodeTransform(nodes, host.id, constant, dynamic, board.offset);
+      const hostAlpha = alphaExpr(nodes, chainIds(nodes, host.id));
+      const alpha = hostAlpha === "1" ? "a" : `a*${hostAlpha}`;
+      const hostWorld = isRoot ? transform : `compose(world,${transform})`;
+      render.push(`{const x=${alpha};if(x>0){const w=${hostWorld};draw${host.targetCode}(ctx,state.hosts[${host.kid}].child,x,w);}}`);
+      continue;
+    }
+    const d = item.draw;
+    const actions = listeners.filter(l => l.target === d.id);
+    const localTransform = transformOf(nodes, d, constant, dynamic,
+      actions.length ? hits : undefined, board.offset);
+    const transform = isRoot ? localTransform : `compose(world,${localTransform})`;
+    const chainAlpha = alphaExpr(nodes, chainIds(nodes, d.id));
+    const drawAlpha = chainAlpha === "1" ? "a" : `a*${chainAlpha}`;
+    const shape = contours(d.paths);
+    const lines = [];
+    emitPaints(lines, nodes, d, shape, transform, drawAlpha, constant, contours);
+    const clip = d.masks[0];
+    if (clip) {
+      render.push(`masked(ctx,${contours(clip.paths)},${clip.evenodd},()=>{${lines.join("\n")}});`);
+    } else {
+      render.push(...lines);
+    }
+    if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer);
+  }
+  const rootAlpha = alphaExpr(nodes, [0]);
+  const alphaLine = rootAlpha === "1" ? "const a=outer;" : `const a=outer*${rootAlpha};`;
+  return {
+    body: [alphaLine, ...dynamic, ...render].join("\n"),
+    targets, hits, pointer,
+  };
+}
+
+function emitNested(plan, prelude) {
+  const { info, clips, layers, nested } = plan;
+  const boards = nested.boards;
+  const ids = new Map();
+  function constant(data) {
+    const key = literal(data);
+    if (!ids.has(key)) ids.set(key, "k" + ids.size);
+    return ids.get(key);
+  }
+  const rendered = boards.map(board => emitNestedBoard(
+    board, boards, constant, board.code === nested.rootCode,
+  ));
+  const root = rendered[nested.rootCode];
+  const mixing = layers.some(l => l.states.some(s => s.edges.some(e => e.ms)));
+  const animations = clips.map(c => emitClip(c, constant, mixing));
+  const childAnimations = [];
+  for (const board of boards) {
+    if (board.code === nested.rootCode) continue;
+    for (const c of board.clips) childAnimations.push(emitClip(c, constant, false, true));
+  }
+  const controls = plan.tabs ? `,tabs(info.enum,${constant(plan.tabs)},choice,pose)` : "";
+  const steps = layers.map((l, i) => emitLayer(l, i));
+  if (info.clip !== undefined) steps.push(emitTimeline(0, { clip: info.clip, speed: 1 }, false));
+  const clear = info.inputs.map((v, i) => v.kind === "trigger" ? `inputs[${i}]=0;` : "");
+  const factories = boards.map(board => {
+    const hosts = board.hosts.map(host => host.anim
+      ? `{child:make${host.targetCode}(),time:nestedClock(),clip:c${host.anim.clipId},speed:${literal(host.anim.speed)},playing:${literal(host.anim.playing)}}`
+      : `{child:make${host.targetCode}()}`).join(",");
+    return `function make${board.code}(){return {pose:${literal(board.initial)},hosts:[${hosts}]};}`;
+  });
+  const dispatch = root.pointer.length ? `(event,x,y,button)=>{
+    if(event===1){held.length=0;return false;}
+    if(event===4)return false;
+    let fired=false;
+    ${[...root.hits, ...root.pointer].join("\n")}
+    return fired;
+  }` : "undefined";
+  const constants = Array.from(ids, ([data, name]) => `const ${name}=${data};`);
+  const draws = rendered.map((result, code) => {
+    const board = boards[code];
+    let body = result.body;
+    if (board.clipRect) {
+      const [dx, dy] = board.originShift;
+      body = `ctx.save();try{clipRect(ctx,world,${-dx},${-dy},${board.width},${board.height});${result.body}}finally{ctx.restore();}`;
+    }
+    return `function draw${code}(ctx,state,outer,world){
+    if(!(outer>0))return;
+    const pose=state.pose;
+    ${body}
+  }`;
+  }).join("\n");
+  return `
+    ${prelude}
+    export const info=describe(${literal(info)});
+    ${plan.tabs ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
+    ${[...constants, ...root.targets].join("\n")}
+    ${draws}
+    export function createPlayer(){
+      const inputs=info.inputs.map(v=>v.initial), held=[];
+      ${animations.join("\n")}
+      ${childAnimations.join("\n")}
+      ${factories.join("\n")}
+      const rootState=make${nested.rootCode}(), pose=rootState.pose;
+      ${plan.tabs ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
+      ${steps.join("\n")}
+      function stepNested(state,dt){
+        for(const h of state.hosts){
+          if(h.clip)nested(h.time,dt,h.clip,h.speed,h.playing,h.child.pose);
+          stepNested(h.child,dt);
+        }
+      }
+      return player(info,inputs,(dt,contributions)=>{
+        const result=[${steps.map((_, i) => `run${i}(dt,contributions)`)}];
+        ${clear.join("\n")}
+        stepNested(rootState,dt);
+        return result;
+      },ctx=>{draw${nested.rootCode}(ctx,rootState,1,0);},${dispatch}${controls});
+    }`;
+}
+
 export const helpers = {
-  motion: "advance, apply, bounce, clamp, clock, color, layer, loop, mix, sample",
+  motion: "advance, apply, bounce, clamp, clock, color, layer, loop, mix, nested, nestedClock, sample",
   curve: "ease",
-  canvas: "compose, gradient, masked, matrix, paint, trim",
+  canvas: "clipRect, compose, gradient, masked, matrix, paint, trim",
   pointer: "flatten, hit",
   player: "describe, player, tabs",
 };
@@ -264,6 +429,7 @@ const imports = Object.entries(helpers).map(([name, symbols]) =>
   `import { ${symbols} } from "./${name}.mjs";`).join("\n");
 
 export function emit(plan, prelude = imports) {
+  if (plan.nested) return emitNested(plan, prelude);
   const { info, clips, layers, initial } = plan;
   const ids = new Map();
   function constant(data) {
