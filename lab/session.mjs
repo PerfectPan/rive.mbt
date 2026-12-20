@@ -28,6 +28,12 @@ export async function createBackend(runtime, bytes, { official, compiled } = {})
   }
   return {
     runtime, sha256,
+    async boundaries({ board, machine }) {
+      const { numericBoundaries } = await import("../_build/js/release/build/inspection/inspection.js");
+      const result = JSON.parse(numericBoundaries(data, board, machine));
+      if (result.error) throw Error(result.error);
+      return result;
+    },
     open(trace, canvas) {
       if (trace.sha256 && trace.sha256 !== sha256) throw Error("Trace asset SHA-256 mismatch");
       const { board, machine, clip, watch } = trace;
@@ -42,7 +48,7 @@ function requiredNode(snapshot, target) {
   return node;
 }
 
-function actual(snapshot, step) {
+export function readExpected(snapshot, step) {
   switch (step.kind) {
     case "value":
       if (!Object.hasOwn(snapshot.values, step.path)) throw Error("Unwatched property " + step.path);
@@ -63,7 +69,7 @@ function actual(snapshot, step) {
 export function applyStep(driver, step) {
   if (step.op === "observe") return null;
   if (step.op === "expect") {
-    const value = actual(driver.read(), step);
+    const value = readExpected(driver.read(), step);
     if (!sameValue(value, step.equals)) {
       throw Error("Expected " + step.kind + " " + JSON.stringify(step.equals) + ", saw " + JSON.stringify(value));
     }
@@ -80,8 +86,19 @@ export function applyStep(driver, step) {
     if (!slot) throw RangeError("Unknown input " + step.index);
     if (slot.kind === "boolean" && step.value !== 0 && step.value !== 1) throw RangeError("Boolean inputs require 0 or 1");
     if (slot.kind === "trigger" && step.value !== 1) throw RangeError("Trigger inputs require 1");
+    if (slot.kind === "number" &&
+      (!Number.isFinite(step.value) || !Number.isFinite(Math.fround(step.value)))) {
+      throw RangeError("Numeric inputs require a finite Float32 value");
+    }
   }
   return driver.do(step);
+}
+
+// Observe and expect are session-level reads; every other operation must be
+// advertised by the driver before dispatch.
+export function supportsOperation(driver, step) {
+  return step.op === "observe" || step.op === "expect" ||
+    driver.capabilities.includes(step.op);
 }
 
 // Keys are local to one instance. Parent positions preserve tree structure

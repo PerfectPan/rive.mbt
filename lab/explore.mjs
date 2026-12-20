@@ -3,7 +3,7 @@ import { locate, operation, operationsFor, selectorFor } from "./selector.mjs";
 import { MAX_STEPS, parseTrace } from "./trace.mjs";
 import { difference } from "./compare.mjs";
 
-function limit(name, value, low, high) {
+export function limit(name, value, low, high) {
   if (!Number.isInteger(value) || value < low || value > high) {
     throw RangeError(name + " must be an integer from " + low + " to " + high);
   }
@@ -21,7 +21,7 @@ export function clickSteps(x, y, hold = 0) {
   ];
 }
 
-function* actions(snapshot, driver, grid) {
+export function* actions(snapshot, driver, grid, numbers) {
   const supports = op => driver.capabilities.includes(op);
   const pointer = supports("pointerDown") && supports("pointerUp") && supports("pointerMove");
   for (const node of snapshot.nodes) {
@@ -37,7 +37,13 @@ function* actions(snapshot, driver, grid) {
     }
   }
   if (supports("input")) for (const [index, input] of driver.inputs.entries()) {
-    if (input.kind === "number") continue;
+    if (input.kind === "number") {
+      for (const value of numbers?.get(index) ?? []) {
+        if (Math.fround(snapshot.inputs[index]) === value) continue;
+        yield { via: "input", name: input.name, steps: [{ op: "input", index, value }, advance(0)] };
+      }
+      continue;
+    }
     const value = input.kind === "trigger" || !snapshot.inputs[index] ? 1 : 0;
     yield { via: "input", name: input.name, steps: [{ op: "input", index, value }, advance(0)] };
   }
@@ -129,11 +135,12 @@ export async function explore(backend, input, {
         continue;
       }
       const clock = action.steps.filter(s => s.op === "advance");
-      if (!controls.has(clock.length)) {
+      const clockKey = JSON.stringify(clock.map(s => s.seconds));
+      if (!controls.has(clockKey)) {
         const control = await branch(backend, trace, current.steps, driver => trial(driver, clock));
-        controls.set(clock.length, control);
+        controls.set(clockKey, control);
       }
-      const baseline = controls.get(clock.length);
+      const baseline = controls.get(clockKey);
       const edge = await branch(backend, trace, current.steps, driver => {
         const effect = trial(driver, action.steps);
         const after = driver.read();

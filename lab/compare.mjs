@@ -52,7 +52,32 @@ export function difference(left, right, { bounds, eventsOnly = false } = {}) {
     }
   }
   const count = delta("nodes.length", left.nodes.length, right.nodes.length);
-  return count && { ...count, targets: targets(Math.min(count.left, count.right)) };
+  if (count) return { ...count, targets: targets(Math.min(count.left, count.right)) };
+  return delta("frame", left.frame, right.frame);
+}
+
+// Why: an input op writes its own slot into the snapshot. That echo is not an
+// interaction effect unless something else observable changed too.
+export function differenceWithoutInputEcho(left, right, step) {
+  if (step?.op !== "input" || !Array.isArray(left.inputs) || !Array.isArray(right.inputs) ||
+    left.inputs.length !== right.inputs.length) {
+    return difference(left, right);
+  }
+  const masked = {
+    ...right,
+    inputs: right.inputs.map((value, index) => index === step.index ? left.inputs[index] : value),
+  };
+  return difference(left, masked);
+}
+
+// The official SDK can defer semantic updates until advance(0), while
+// immediate event reports can disappear at that same step.
+export function checkpoint(x, y, step, last, { bounds, everyStep } = {}) {
+  if (!everyStep && step && !last && !["advance", "observe", "expect"].includes(step.op)) {
+    return difference(x, y, { eventsOnly: true });
+  }
+  const config = { geometry: bounds !== undefined };
+  return difference(observation(x, config), observation(y, config), { bounds });
 }
 
 async function compareOnce(left, right, trace, options) {
@@ -60,8 +85,6 @@ async function compareOnce(left, right, trace, options) {
   let b;
   try {
     b = await right.open(trace);
-    const { bounds, everyStep } = options;
-    const config = { geometry: bounds !== undefined };
     for (let i = 0; i <= trace.steps.length; i++) {
       const step = trace.steps[i - 1];
       if (step) {
@@ -72,13 +95,7 @@ async function compareOnce(left, right, trace, options) {
           }
         }
       }
-      // The official SDK can defer semantic updates until advance(0).
-      // Immediate event reports, on the other hand, can vanish on that step.
-      const settled = everyStep || !step || ["advance", "observe", "expect"].includes(step.op) || i === trace.steps.length;
-      const x = a.read(), y = b.read();
-      const change = settled
-        ? difference(observation(x, config), observation(y, config), { bounds })
-        : difference(x, y, { eventsOnly: true });
+      const change = checkpoint(a.read(), b.read(), step, i === trace.steps.length, options);
       if (change) return { index: i, op: step?.op ?? "initial", ...change };
     }
     return null;
@@ -95,19 +112,26 @@ function signature(diff) {
 
 // Remove chunks, then retry single deletions after each successful edit.
 // Errors (e.g. a control whose parent was never opened) are not witnesses.
-async function reduce(trace, first, probe, budget) {
+export async function reduceTrace(trace, first, probe, budget, { signal } = {}) {
+  if (!Number.isInteger(budget) || budget < 1 || budget > 1024) {
+    throw RangeError("Invalid reduction budget");
+  }
   let steps = trace.steps.slice(0, first.index);
   const target = signature(first);
-  let attempts = 0, minimal = false;
+  let attempts = 0, failed = 0, minimal = false;
+  const abort = () => signal?.throwIfAborted();
   for (let size = Math.ceil(steps.length / 2); size >= 1; size = Math.floor(size / 2)) {
     let i = 0;
     while (i < steps.length && attempts < budget) {
+      abort();
       const candidate = steps.toSpliced(i, size);
       attempts++;
       let diff;
       try {
         diff = await probe({ ...trace, steps: candidate });
-      } catch {
+      } catch (error) {
+        if (signal?.aborted) abort();
+        failed++;
         i += size;
         continue;
       }
@@ -122,11 +146,28 @@ async function reduce(trace, first, probe, budget) {
     if (attempts >= budget) break;
   }
   const reduced = { ...trace, steps };
-  const result = await probe(reduced);
-  if (signature(result) !== target || signature(await probe(reduced)) !== target) {
-    throw Error("The difference was not repeatable on fresh instances");
-  }
-  return { trace: reduced, first: result, attempts, minimal: minimal || !steps.length };
+  const verify = async () => {
+    abort();
+    let result;
+    try {
+      result = await probe(reduced);
+    } catch (error) {
+      if (signal?.aborted) abort();
+      throw new Error("Replay failed while verifying the reduced witness: " + error.message, { cause: error });
+    }
+    if (signature(result) !== target || result?.index !== reduced.steps.length) {
+      throw Error("The difference was not repeatable at the same endpoint on fresh instances");
+    }
+    return result;
+  };
+  // Why: a saved witness must repeat on fresh instances of both assets, not
+  // reuse the instances that discovered the difference.
+  const result = await verify();
+  await verify();
+  return {
+    trace: reduced, first: result, attempts, failed,
+    minimal: minimal || !steps.length,
+  };
 }
 
 export async function compare(left, right, input, options = {}) {
@@ -137,6 +178,8 @@ export async function compare(left, right, input, options = {}) {
   const probe = t => compareOnce(left, right, t, options);
   const first = await probe(trace);
   const report = { left: left.runtime, right: right.runtime, equal: first === null, first };
-  if (first && shrink) report.reduced = await reduce(trace, first, probe, budget);
+  if (first && shrink) {
+    report.reduced = await reduceTrace(trace, first, probe, budget, { signal: options.signal });
+  }
   return report;
 }
