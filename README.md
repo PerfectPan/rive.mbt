@@ -43,7 +43,7 @@ node tools/lab.mjs diff @gate @gate-next --runtime official \
 node tools/lab.mjs tui @sky --once --cols 64 --rows 20
 ```
 
-`diff` 报告差异时退出 1，并创建两条步骤相同、各自绑定对应文件摘要的 v1 记录。差异搜索还可加 `--pixels` 比较固定 160×100 的精确 RGBA 哈希。
+`diff` 报告差异时退出 1，并创建两条步骤相同、各自绑定对应文件摘要的 v1 记录。差异搜索还可加 `--pixels` 比较固定 160×100 的精确 RGBA 哈希，`--hit-edges` 补充形状边缘候选，用法见[命中边缘采样](docs/reference/interaction-records.md#命中边缘采样)。
 
 `mutate` 用现有记录检查数值过渡阈值的一步改动能否被发现，详见[检查记录能否测出阈值改动](docs/reference/interaction-records.md#检查记录能否测出阈值改动)。
 

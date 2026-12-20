@@ -59,7 +59,29 @@ node tools/lab.mjs coverage @radio --number 0:93 --depth 1
 
 报告 `status` 为 `sampled`，退出 0。顶层字段 `boundaries`、`attempts`、`attemptsByKind` 和 `limitedBy` 说明边界报告、尝试记录和截断原因，输入值位于嵌套的 `coverage.inputs[].values`。它只表示预算内观察到的输入、可见状态、动作和事件，不是全部输入、时间或内部状态机分支的覆盖证明。
 
-`diff <old> <new> [prefix.json]`、`reach` 和 `coverage` 都接受可选 v1 前缀记录，提供画板或状态机选择、`watch` 和起始步骤。记录带 `sha256` 时必须匹配读入的第一个素材。三个搜索命令都接受 `--depth`、`--budget`、`--grid`、`--number` 和 `--wait`。
+`diff <old> <new> [prefix.json]`、`reach` 和 `coverage` 都接受可选 v1 前缀记录，提供画板或状态机选择、`watch` 和起始步骤。记录带 `sha256` 时必须匹配读入的第一个素材。三个搜索命令都接受 `--depth`、`--budget`、`--grid`、`--number`、`--wait` 和 `--hit-edges`。
+
+## 命中边缘采样
+
+`diff`、`reach` 和 `coverage` 可加 `--hit-edges`，在原有候选之外加入形状边缘两侧的点击。它默认关闭，只增加候选，不改变记录格式或网格默认值。候选按所选画板或模式初始姿态的变换后闭合矢量轮廓计算，坐标是画板单位，在包围范围的边两侧各偏移 0.5，并取每条边四分之一和四分之三处。包围范围由投影后的路径顶点和控制点近似，不是曲线精确外接框。提示只取初始姿态，不播放动画，采样也不应用记录中的前缀步骤，实际重放仍会先执行前缀再观察候选操作。遮罩绘制项会计入 `masked`，文字、图片和表面会计入 `nonGeometric`，未闭合轮廓计入 `open`。绘制项 `opacity` 不为有限正数、变换或路径几何无效、路径少于两个段，或投影后的包围范围没有正宽高的图形会计入 `degenerate`。这里只检查投影包围范围的宽高，不判断一般图形的数学面积。越出画板或重复的采样点会直接丢弃，不计入 `skipped`。
+
+几何提示用每个素材的临时 MoonBit 初始画面生成，`diff` 合并两份素材的候选。真正的差异、到达和覆盖仍由 `--runtime` 与 `--against` 选中的运行时观察，提示实例不参与比较。两个不同素材也可以使用同一个选项，候选和观察仍分别来自两份输入。候选点击依次送入 `pointerMove`、`pointerDown`、零秒推进、`pointerUp` 和零秒推进，使用主按钮（`button=0`）。
+
+每个素材最多读取 256 个绘制项、512 条轮廓和 4,096 个路径点，合并后最多保留 256 个不重复候选。报告在 `edges` 中给出 `candidates`、`truncated`、`limits`、`skipped`（按 `masked`、`nonGeometric`、`open`、`degenerate` 计数）、`sources` 和 `attempts`。`attemptsByKind.edge` 记录边缘候选的尝试次数。`depth` 为 0 时不做几何工作，也不生成 `edges` 或边缘截断。`depth` 大于 0 但所选运行时缺少指针操作时，搜索报告 `capabilities` 截断且不运行边缘候选。`depth` 大于 0 却没有生成任何可用轮廓候选时，记录 `edges` 限制并在 `coverage.uncovered` 中给出 `reason: "edges"`，并在没有找到差异时使 `diff` 报告 `inconclusive` 并退出 2。预算用尽、候选上限或几何读取截断也会记入 `limitedBy`。采样没有发现差异不代表两个素材等价。
+
+以下示例在固定素材上对比两种候选。先运行 `npm ci --ignore-scripts`、`npm run fixtures` 和 `npm run build`，再在 POSIX shell 中执行：
+
+```sh
+asset=$(node --input-type=module -e 'import {checkout} from "./test/upstream/snapshot.mjs"; console.log(checkout + "/tests/unit_tests/assets/click_event.riv")')
+node tools/lab.mjs diff "$asset" "$asset" --runtime moonbit --against official --depth 1 --grid 16 --budget 512
+node tools/lab.mjs diff "$asset" "$asset" --runtime moonbit --against official --depth 1 --hit-edges --budget 512 \
+  --save _build/click-edge.json --save-peer _build/click-edge-peer.json
+echo $?   # 1
+node tools/lab.mjs replay "$asset" _build/click-edge.json --runtime moonbit
+node tools/lab.mjs replay "$asset" _build/click-edge-peer.json --runtime official
+```
+
+在这个固定版本上，16×16 网格尝试 256 个点后报告 `no-difference`。边缘候选在 12 次尝试后发现可重复的事件差异，报告 `status: "different"` 并以 1 退出，再把操作缩减为 `pointerDown` 和 `pointerUp`。保存的两份 v1 记录都绑定原素材摘要，分别以 MoonBit 和官方运行时回放可重现事件差异。缩减后的记录在 `(150, 300.5)` 按下并松开，松开步骤中 MoonBit 的 `events` 为 `["ev"]`，官方为 `[]`。这是 MoonBit 的描边命中与官方只按轮廓命中的已知区别，不表示已确认的缺陷。具体坐标、候选数和尝试次数只是这次观察，不是接口承诺。
 
 ## 检查记录能否测出阈值改动
 
@@ -142,7 +164,7 @@ node tools/lab.mjs mutate @gate _build/gate-coarse.json _build/gate-witness.json
 | `advance` | `seconds` 在 0 至 86400 之间。恰好一次调用，禁止将多个小步合并成总时长。 |
 | `observe` | 仅读取，保留待处理事件。与 `advance(0)` 不同。 |
 | `act` | `target` 指定语义节点。`action` 为 `tap`、`increase` 或 `decrease`，默认 `tap`。 |
-| `pointerMove`、`pointerDown`、`pointerUp`、`pointerExit` | `x`、`y` 是画板坐标。按下和松开可指定 `button`，0 为主键。 |
+| `pointerMove`、`pointerDown`、`pointerUp`、`pointerExit` | `x`、`y` 是画板坐标。按下和松开可指定 `button`，0 表示主按钮。 |
 | `scroll` | 画板位置 `x`、`y` 和位移 `dx`、`dy`。 |
 | `input` | `index` 和数值 `value`。布尔用 0 或 1，触发器用 1。 |
 | `set` | `path`、`kind`、`value`，使用与 watch 相同的类型。枚举值传名称。 |

@@ -6,7 +6,7 @@
 
 | 要解决的问题 | 文档 |
 | --- | --- |
-| 如何自动找到形状边缘的命中差异并编译受支持的事件？ | [命中边缘与点击编译](plans/0015-hit-edges.md) |
+| 如何自动找到形状边缘的命中差异并编译点击触发的具名事件？ | [命中边缘采样](reference/interaction-records.md#命中边缘采样)及[点击触发的具名事件](reference/compiled-modules.md#点击触发的具名事件) |
 | 如何在不同运行时重放、修改和导出交互？ | [Rive Lab 工作台](guides/runtime-lab.md) |
 | 如何把交互写成测试，或交给 Agent 执行？ | [记录格式与命令行](reference/interaction-records.md) |
 | 如何搜索两个素材的差异、到达目标并查看采样覆盖？ | [记录格式与命令行](reference/interaction-records.md) |
