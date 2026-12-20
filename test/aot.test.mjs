@@ -37,6 +37,16 @@ function equalFrame(p, ctx, picture, pixels) {
   assert.deepEqual(p.current(), before);
 }
 
+function translucentLayers() {
+  const b = new Board("Translucent", 64, 32);
+  for (let i = 0; i < 8; i++) {
+    b.rect(0, 16, 16, 32, 32, 0, "e099eb", { 18: 0.07, 23: 17 });
+  }
+  b.rect(0, 16, 16, 32, 32, 0, "135779");
+  b.rect(0, 48, 16, 32, 32, 0, [-16, 0, 16, 0, "55d7af75", "ffa0b2c4"], { 18: 0.9 });
+  return b;
+}
+
 function linearFallbackBoard() {
   const board = new Board("Fallback", 240, 90);
   const box = board.rect(0, 10, 25, 40, 40, 6, "F4A261");
@@ -226,6 +236,7 @@ const cases = [
     {}, { dt: 7 / 60 }, { dt: 7 / 60 }, { dt: 6 / 60 }, { dt: 13 / 60 }, { dt: 25 / 60 },
     { dt: 2 / 60 }, { dt: 30 / 60 }, { dt: 20 / 60 },
   ]],
+  ["translucent_layers", () => translucentLayers().bytes(), { static: true }, [{}]],
   ["linear_fallback", () => linearFallbackBoard().bytes(), {}, [
     {}, { dt: .17 }, { dt: .15 }, { dt: .22 }, { dt: .3 }, { dt: .35 }, { dt: .2 }, { dt: .5 },
   ]],

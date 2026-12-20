@@ -961,9 +961,8 @@ function drawTextString(ctx, text, x, y, letterSpacing, isStroke) {
 // transform about the center of its own advance, as the upstream runtime does.
 // `once` replaces every visible character's opacity, for a paint that draws
 // the whole chunk alike. A run with its own axes is drawn with them.
-function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once) {
+function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once, select) {
   const letterSpacing = sm.letterSpacing;
-  const alpha = ctx.globalAlpha;
   let start = 0;
   // Whether the font is that of a varied run rather than the chunk's own.
   let varied = false;
@@ -979,6 +978,7 @@ function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once) {
     const own = state === null ? 1 : state.opacity;
     const opacity = once ?? own;
     if (own > 0) {
+      select(Math.min(1, opacity));
       // Why: the axes are set before the run saves its transform, so that a
       // restore brings back a font that agrees with the face again.
       const axes = state?.variation;
@@ -994,7 +994,6 @@ function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once) {
       } else if (state === null || (end - start > 1 && isShift(state))) {
         // Why: a shift alone moves a run of characters alike, so it keeps its shaping.
         ctx.save();
-        ctx.globalAlpha = alpha * Math.min(1, opacity);
         if (state !== null) ctx.translate(state.e, state.f);
         drawTextString(ctx, text, first.x, baseline, letterSpacing, isStroke);
         ctx.restore();
@@ -1002,7 +1001,6 @@ function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once) {
         for (let i = start; i < end; i++) {
           const part = parts[i];
           ctx.save();
-          ctx.globalAlpha = alpha * Math.min(1, opacity);
           ctx.transform(...pivotTransform(state, part.x + part.width / 2, baseline));
           drawTextString(ctx, part.text, part.x, baseline, letterSpacing, isStroke);
           ctx.restore();
@@ -1012,20 +1010,26 @@ function drawModifiedString(ctx, chunk, parts, baseline, sm, isStroke, once) {
     start = end;
   }
   if (varied) applyStyleFont(ctx, sm.fontStr, sm.variation, sm.face);
-  ctx.globalAlpha = alpha;
 }
 
-function drawGlyph(target, chunk, sm, x, baseline, parts, stroke, once) {
-  if (parts) {
-    drawModifiedString(target, chunk, parts, baseline, sm, stroke, once);
-  } else if (once !== undefined && once !== 1) {
-    target.save();
-    target.globalAlpha *= once;
-    drawTextString(target, chunk.text, x, baseline, sm.letterSpacing, stroke);
-    target.restore();
-  } else {
-    drawTextString(target, chunk.text, x, baseline, sm.letterSpacing, stroke);
-  }
+// Why: a glyph modifier contributes to the paint before its alpha is rounded.
+// Keep one brush for adjacent runs at the same opacity, before glyph transforms.
+function glyphPainter(ctx, helpers, paint, alpha, once, mode, coverage) {
+  let current;
+  const select = factor => {
+    if (factor === current) return;
+    helpers.selectPaint(ctx, paint, alpha * factor, mode, coverage);
+    current = factor;
+  };
+  const stroke = paint.width > 0;
+  return (chunk, sm, x, baseline, parts) => {
+    if (parts) {
+      drawModifiedString(ctx, chunk, parts, baseline, sm, stroke, once, select);
+    } else {
+      select(once ?? 1);
+      drawTextString(ctx, chunk.text, x, baseline, sm.letterSpacing, stroke);
+    }
+  };
 }
 
 // Include ink outside a character's advance. Modifiers can put the whole
@@ -1273,8 +1277,8 @@ export function drawText(ctx, shape, helpers, fontMap) {
         for (const paint of style.paints) {
           const once = glyphOnce(paint, chunk.style);
           if (once === 0) continue;
-          helpers.selectPaint(ctx, paint, shape.opacity * paint.opacity);
-          drawGlyph(ctx, chunk, sm, cursorX, line.baseline, parts, paint.width > 0, once);
+          const draw = glyphPainter(ctx, helpers, paint, shape.opacity * paint.opacity, once);
+          draw(chunk, sm, cursorX, line.baseline, parts);
         }
       }
       cursorX += chunk.width;
@@ -1290,10 +1294,10 @@ export function drawText(ctx, shape, helpers, fontMap) {
       const opacity = shape.opacity * paint.opacity;
       const draw = (target, alpha, mode, coverage) => {
         applyStyleFont(target, sm.fontStr, sm.variation, sm.face);
-        helpers.selectPaint(target, paint, alpha, mode, coverage);
+        const drawGlyph = glyphPainter(target, helpers, paint, alpha, once, mode, coverage);
         for (const { chunk, x, baseline, parts, isRtl } of glyphs) {
           target.direction = isRtl ? "rtl" : "ltr";
-          drawGlyph(target, chunk, sm, x, baseline, parts, paint.width > 0, once);
+          drawGlyph(chunk, sm, x, baseline, parts);
         }
       };
       if (paint.feather) {

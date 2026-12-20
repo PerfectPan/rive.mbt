@@ -1,3 +1,4 @@
+import { rgba } from "./paint-color.mjs";
 import { supportsFeather, traceFeather } from "./feather.mjs";
 import { drawText } from "./text.mjs";
 import { drawArtboardSurface, drawImageNode, hitImageNode, resolveStore } from "./images.mjs";
@@ -123,17 +124,13 @@ export function drawBones(ctx, board, bones) {
   ctx.restore();
 }
 
-function rgba(argb) {
-  return "#" + (((argb << 8) | (argb >>> 24)) >>> 0).toString(16).padStart(8, "0");
-}
-
-function brush(ctx, paint) {
-  if (!paint.axis.length) return rgba(paint.stops[0].argb);
+function brush(ctx, paint, opacity) {
+  if (!paint.axis.length) return rgba(paint.stops[0].argb, opacity);
   const [x, y, x2, y2] = paint.axis;
   const gradient = paint.radial
     ? ctx.createRadialGradient(x, y, 0, x, y, Math.hypot(x2 - x, y2 - y))
     : ctx.createLinearGradient(x, y, x2, y2);
-  for (const { offset, argb } of paint.stops) gradient.addColorStop(offset, rgba(argb));
+  for (const { offset, argb } of paint.stops) gradient.addColorStop(offset, rgba(argb, opacity));
   return gradient;
 }
 
@@ -143,8 +140,8 @@ function applyMatrix(ctx, { a, b, c, d, x, y }) {
 
 function selectPaint(ctx, paint, alpha, mode = blendModes[paint.blend] ?? "source-over", coverage = false) {
   ctx.globalCompositeOperation = mode;
-  ctx.globalAlpha = alpha;
-  const style = coverage ? "#000" : brush(ctx, paint);
+  ctx.globalAlpha = coverage ? alpha : 1;
+  const style = coverage ? "#000" : brush(ctx, paint, alpha);
   if (paint.width > 0) {
     ctx.strokeStyle = style;
     strokeOptions(ctx, paint);

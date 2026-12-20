@@ -226,7 +226,7 @@ function brush(nodes, paint, source) {
   const stops = node.children.map(id => nodes[id])
     .map(n => [Math.max(0, Math.min(1, n.props[39] ?? 0)), value(n, 38, 0xffffffff)])
     .sort(([a], [b]) => a - b);
-  return `ctx=>gradient(ctx,${literal(paint.axis)},${paint.radial},[${stops.flat()}])`;
+  return `(ctx,opacity)=>gradient(ctx,opacity,${literal(paint.axis)},${paint.radial},[${stops.flat()}])`;
 }
 
 // Why: the boundary tolerance for a hit cannot extend a shape past its

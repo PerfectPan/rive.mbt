@@ -236,3 +236,14 @@ test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking 
   assert.equal(hit(ctx, p0, new Set([box.id]), 62, 25), -1);
   m.dispose();
 });
+
+test("paint opacity rounds on both sides of a half byte after normalization", async () => {
+  const board = new PaintBoard("Rounding", 64, 32);
+  board.rect(0, 16, 16, 32, 32, 0x19d7af75, 0, { 18: 0.42 });
+  board.rect(0, 48, 16, 32, 32, 0x0ba0b2c4, 0, { 18: 6.5 / 11 });
+  const alphas = data => [16, 48].map(x => data[(16 * 64 + x) * 4 + 3]);
+  await compare(board.bytes(), { steps: [{ inspect({ pixels, referencePixels }) {
+    assert.deepEqual(alphas(referencePixels), [10, 7]);
+    assert.deepEqual(alphas(pixels), alphas(referencePixels));
+  } }] });
+});

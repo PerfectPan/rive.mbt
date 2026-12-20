@@ -1,3 +1,5 @@
+import { rgba } from "../web/paint-color.mjs";
+
 export function matrix(x, y, angle, sx, sy) {
   const c = Math.cos(angle), s = Math.sin(angle);
   return [c * sx, s * sx, -s * sy, c * sy, x, y];
@@ -8,15 +10,11 @@ export function compose([a, b, c, d, x, y], [e, f, g, h, u, v]) {
     a * u + c * v + x, b * u + d * v + y];
 }
 
-function rgba(argb) {
-  return "#" + (((argb << 8) | (argb >>> 24)) >>> 0).toString(16).padStart(8, "0");
-}
-
-export function gradient(ctx, [x, y, u, v], radial, stops) {
+export function gradient(ctx, opacity, [x, y, u, v], radial, stops) {
   const brush = radial
     ? ctx.createRadialGradient(x, y, 0, x, y, Math.hypot(u - x, v - y))
     : ctx.createLinearGradient(x, y, u, v);
-  for (let i = 0; i < stops.length; i += 2) brush.addColorStop(stops[i], rgba(stops[i + 1]));
+  for (let i = 0; i < stops.length; i += 2) brush.addColorStop(stops[i], rgba(stops[i + 1], opacity));
   return brush;
 }
 
@@ -81,9 +79,9 @@ export function paint(ctx, transform, paths, alpha, brush, stroke, rule, mode) {
   try {
     ctx.transform(...transform);
     trace(ctx, paths);
-    ctx.globalAlpha = alpha;
+    ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = mode || "source-over";
-    const style = typeof brush === "number" ? rgba(brush) : brush(ctx);
+    const style = typeof brush === "number" ? rgba(brush, alpha) : brush(ctx, alpha);
     if (stroke) {
       ctx.strokeStyle = style;
       [ctx.lineWidth, ctx.lineCap, ctx.lineJoin] = stroke;

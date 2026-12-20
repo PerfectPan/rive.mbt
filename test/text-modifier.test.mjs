@@ -139,6 +139,17 @@ function coverage(modifiers, texts) {
   return rounded(Array.from({ length: plan.total }, (_, i) => coverageAt(plan, 0, i)));
 }
 
+test("text and character opacity share one final alpha rounding", () => {
+  const img = shot(board("Opacity", {
+    content: "MMMM",
+    text: { 18: 0.1 },
+    group: { 335: 32, 324: 0.75 },
+    range: { 327: 0, 336: 1 },
+  }).bytes());
+  assert.equal(ink(img).peak, 19);
+  img.movie.dispose();
+});
+
 test("an opacity range fades only the characters it selects, and inverts to the rest", () => {
   const plain = open(board("Plain", { group: null }).bytes());
   const base = pixels(plain, plain.picture());
