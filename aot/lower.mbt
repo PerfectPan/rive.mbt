@@ -29,8 +29,9 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     31 => [55, 56, 57, 58, 59, 60, 61, 62, 376]
     25 => [51]
     26 => [53]
-    30 => [67, 68, 70]
-    37 => [67, 68, 88]
+    28 | 138 => [5, 63, 64, 65, 66]
+    30 => [67, 68, 69, 70]
+    37 => [67, 68, 69, 88]
     53 => [55]
     56 => [138, 140]
     57 | 58 => [138]
@@ -42,6 +43,7 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     71 => [155, 156]
     75 => [165, 166]
     76 => [167]
+    174 => [5, 405, 406, 407]
     114 => [224, 225]
     115 => [227]
     117 => [227, 228]
@@ -64,6 +66,33 @@ fn value_json(value : @rive.RivValue) -> Json raise {
 }
 
 ///|
+/// Why: serialize the effective easing, not the raw interpolation enum. The
+/// player ignores an interpolator when interpolation is Hold and maps a
+/// non-zero mode without an interpolator to Linear. A curve is encoded as
+/// [2, x1, y1, x2, y2] for CubicEase, [3, ...] for CubicValue or
+/// [4, easing, amplitude, period] for Elastic; 0 is Hold and 1 is Linear.
+fn key_ease(k : @rive.Key) -> Json {
+  if k.interpolation is @rive.Hold {
+    return @json.to_json(0)
+  }
+  match k.interpolator {
+    Some(@rive.CubicEase(x1~, y1~, x2~, y2~)) =>
+      return @json.to_json([2.0, x1, y1, x2, y2])
+    Some(@rive.CubicValue(x1~, y1~, x2~, y2~)) =>
+      return @json.to_json([3.0, x1, y1, x2, y2])
+    Some(@rive.Elastic(easing~, amplitude~, period~)) =>
+      return @json.to_json([4.0, easing.to_double(), amplitude, period])
+    None => ()
+  }
+  // Why: read_track_key already normalizes a non-zero mode without an
+  // interpolator to Linear, so no default curve can reach this branch.
+  if k.interpolation is @rive.Linear {
+    return @json.to_json(1)
+  }
+  @json.to_json(0)
+}
+
+///|
 fn lower_clip(c : @rive.Clip) -> Json raise {
   let tracks : Array[Json] = []
   for t in c.tracks {
@@ -80,7 +109,7 @@ fn lower_clip(c : @rive.Clip) -> Json raise {
         scale.abs() > 256 {
         fail("scale limit exceeded")
       }
-      keys.push([k.frame, value_json(k.value), k.interpolation is @rive.Linear])
+      keys.push([k.frame, value_json(k.value), key_ease(k)])
     }
     tracks.push({
       "target": t.target,
@@ -140,7 +169,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       guard allowed.contains(k) else {
         fail("unsupported property \{k} on " + @rive.type_name(obj.kind))
       }
-      if k != 588 {
+      let no_curve = obj.kind is (30 | 37) &&
+        k == 69 &&
+        v is @rive.Uint(0xFFFF_FFFFU)
+      if k != 588 && !no_curve {
         props[k.to_string()] = value_json(v)
       }
     }
@@ -149,8 +181,13 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         fail("scale limit exceeded")
       }
     }
-    if obj.kind is (30 | 37) && obj.get(68) is Some(@rive.Uint(v)) && v > 1U {
+    if obj.kind is (30 | 37) && obj.get(68) is Some(@rive.Uint(v)) && v > 4U {
       fail("unsupported interpolation")
+    }
+    if obj.kind is (28 | 138 | 174) &&
+      obj.get(5) is Some(@rive.Uint(v)) &&
+      v != 0U {
+      fail("unsupported interpolator parent")
     }
     if obj.kind is (51 | 52) {
       let sides = match obj.get(125) {
@@ -177,6 +214,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       if tabs {
         components.push(obj)
       }
+      // Why: interpolators occupy object slots and must keep their placeholder
+      // so later component ids still match the player's draw and clip targets.
       records.push({ "kind": obj.kind, "props": @json.to_json(props) })
     }
   }

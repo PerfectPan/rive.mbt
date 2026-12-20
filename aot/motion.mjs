@@ -105,13 +105,14 @@ function find(keys, frame, fps) {
   return left * 3;
 }
 
-export function sample(keys, frame, seconds, fps, interpolate = mix) {
+export function sample(keys, frame, seconds, fps, interpolate = mix, ease, curves, numeric) {
   if (seconds !== undefined) {
     const i = find(keys, seconds, fps);
     if (i < keys.length) {
       const end = f(f(keys[i]) / fps);
       if (end === seconds) return keys[i + 1];
-      if (i && keys[i - 1]) {
+      // Why: only a linear key uses the single-precision seconds path.
+      if (i && keys[i - 1] === 1) {
         const start = f(f(keys[i - 3]) / fps);
         const t = f(f(seconds - start) / f(end - start));
         return f(keys[i - 2] + f(f(keys[i + 1] - keys[i - 2]) * t));
@@ -122,9 +123,13 @@ export function sample(keys, frame, seconds, fps, interpolate = mix) {
   if (frame >= keys[keys.length - 3]) return keys[keys.length - 2];
   const i = find(keys, frame);
   if (frame === keys[i]) return keys[i + 1];
-  if (!keys[i - 1]) return keys[i - 2];
+  const code = keys[i - 1];
+  if (!code) return keys[i - 2];
   const t = (frame - keys[i - 3]) / (keys[i] - keys[i - 3]);
-  return interpolate(keys[i - 2], keys[i + 1], t, true);
+  const from = keys[i - 2], to = keys[i + 1];
+  return code === 1
+    ? interpolate(from, to, t, true)
+    : ease(from, to, t, interpolate, curves[code - 2], numeric);
 }
 
 function spill([clip, speed], elapsed, dt) {

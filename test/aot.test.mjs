@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { compile, CompileError } from "../aot/compile.mjs";
-import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
 import { drawFrame } from "../web/canvas.mjs";
 import { Movie } from "../web/runtime.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
@@ -34,6 +34,52 @@ function equalFrame(p, ctx, picture, pixels) {
   const actual = ctx.getImageData(0, 0, width, height).data;
   assert.ok(Buffer.from(actual).equals(Buffer.from(pixels)), `pixel mismatch at frames ${frames}`);
   assert.deepEqual(p.current(), before);
+}
+
+function linearFallbackBoard() {
+  const board = new Board("Fallback", 240, 90);
+  const box = board.rect(0, 10, 25, 40, 40, 6, "F4A261");
+  board.clip("Fallback", 80, [
+    [box.id, 13, [
+      [0, 10, 2], [20, 70, 3, 0xffffffff], [40, 130, 4], [60, 170, 1, 0xffffffff], [80, 10],
+    ]],
+  ], 1);
+  return board;
+}
+
+function cubicEaseBoard() {
+  const board = new Board("Ease", 240, 120);
+  const curve = board.add(28, { 5: 0, 63: 0.42, 64: 0, 65: 0.58, 66: 1 });
+  const box = board.rect(0, 20, 20, 50, 40, 8, "E0663C");
+  board.clip("Ease", 60, [
+    [box.id, 13, [[0, 20, 1, curve], [15, 180, 1, curve], [30, 120, 0, curve], [45, 60, 1, curve], [60, 20]]],
+    [box.color, 37, [[0, rgb("FF0000"), 1, curve], [30, rgb("00FF00"), 1, curve], [60, rgb("0000FF")]]],
+  ], 2);
+  return board;
+}
+
+function cubicValueBoard() {
+  const board = new Board("Value", 260, 100);
+  const curve = board.add(138, { 5: 0, 63: 0.25, 64: 0.1, 65: 0.25, 66: 1 });
+  const box = board.rect(0, 10, 25, 40, 40, 4, "3B82F6");
+  board.clip("Value", 60, [
+    [box.id, 13, [[0, 10, 2, curve], [60, 210]]],
+    [box.color, 37, [[0, rgb("112233"), 1, curve], [60, rgb("DDEEFF")]]],
+  ], 1);
+  return board;
+}
+
+function elasticBoard() {
+  const board = new Board("Elastic", 300, 120);
+  const easeIn = board.add(174, { 5: 0, 405: 0, 406: 1.2, 407: 0.4 });
+  const easeOut = board.add(174, { 5: 0, 405: 1, 406: 0.8, 407: 0.3 });
+  const easeInOut = board.add(174, { 5: 0, 405: 2, 406: 1, 407: 0 });
+  const box = board.rect(0, 15, 30, 45, 45, 6, "22AA88");
+  board.clip("Elastic", 90, [
+    [box.id, 13, [[0, 15, 1, easeOut], [30, 230, 1, easeInOut], [60, 40, 0, easeIn], [90, 15]]],
+    [box.color, 37, [[0, rgb("FFFFFF"), 1, easeIn], [45, rgb("FF3322"), 1, easeOut], [90, rgb("FFFFFF")]]],
+  ], 0);
+  return board;
 }
 
 // Why: the pointer timing, transition boundaries and successive zero-time
@@ -64,6 +110,32 @@ const cases = [
   ]],
   ["artboardclipping", () => load("artboardclipping.riv"), { board: 1 }, [{}]],
   ["trim", () => load("trim.riv"), {}, [{}]],
+  // Why: cubic_value_test.riv starts at frame 5, so upstream frames 11 and 15
+  // are reached after 6/60 and 10/60 seconds; elastic_easing_test.cpp samples
+  // its clip at frames 7 and 14.
+  ["cubic_value_test", () => load("cubic_value_test.riv"), { clip: 0 }, [
+    {}, { dt: 6 / 60 }, { dt: 4 / 60 }, { dt: 6 / 60 }, { dt: 12 / 60 }, { dt: 12 / 60 },
+    { dt: 8 / 60 }, { dt: 10 / 60 }, { dt: 18 / 60 },
+  ]],
+  ["test_elastic", () => load("test_elastic.riv"), { clip: 0 }, [
+    {}, { dt: 7 / 60 }, { dt: 7 / 60 }, { dt: 6 / 60 }, { dt: 13 / 60 }, { dt: 25 / 60 },
+    { dt: 2 / 60 }, { dt: 30 / 60 }, { dt: 20 / 60 },
+  ]],
+  ["linear_fallback", () => linearFallbackBoard().bytes(), {}, [
+    {}, { dt: .17 }, { dt: .15 }, { dt: .22 }, { dt: .3 }, { dt: .35 }, { dt: .2 }, { dt: .5 },
+  ]],
+  ["cubic_ease", () => cubicEaseBoard().bytes(), {}, [
+    {}, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .125 }, { dt: .375 },
+    { dt: .25 }, { dt: .5 }, { dt: .2 },
+  ]],
+  ["cubic_value", () => cubicValueBoard().bytes(), {}, [
+    {}, { dt: .12 }, { dt: .2 }, { dt: .3 }, { dt: .18 }, { dt: .35 }, { dt: .4 }, { dt: .25 },
+    { dt: .2 }, { dt: .01 },
+  ]],
+  ["elastic", () => elasticBoard().bytes(), {}, [
+    {}, { dt: .05 }, { dt: .1 }, { dt: .15 }, { dt: .2 }, { dt: .25 }, { dt: .3 }, { dt: .45 },
+    { dt: .2 }, { dt: .6 },
+  ]],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {
@@ -221,7 +293,7 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
   }
   const first = new Board("Valid", 160, 100);
   first.rect(0, 30, 30, 30, 30, 0, "EEEEEE");
-  for (const kind of [529, 972, 1071, 65535]) {
+  for (const kind of [529, 972, 1071, 163, 65535]) {
     const other = new Board("Other", 50, 50);
     other.add(kind);
     await assert.rejects(compile(packBoards([first, other])), /unsupported record/);
@@ -244,8 +316,27 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
   await assert.rejects(compile(bent.bytes()), /single straight open stroke/);
   const easing = new Board("Unsupported easing", 160, 100);
   const target = easing.oval(0, 20, 15, 40, 30, "FF55FF");
-  easing.clip("Ease", 60, [[target.id, 13, [[0, 20, 2], [60, 120]]]]);
+  easing.clip("Ease", 60, [[target.id, 13, [[0, 20, 5], [60, 120]]]]);
   await assert.rejects(compile(easing.bytes()), /unsupported interpolation/);
+  const parent = new Board("Bad parent", 160, 100);
+  const unattached = parent.add(28, { 5: 1, 63: 0.42, 64: 0, 65: 0.58, 66: 1 });
+  const moving = parent.oval(0, 20, 15, 40, 30, "FF55FF");
+  parent.clip("Ease", 60, [[moving.id, 13, [[0, 20, 1, unattached], [60, 120]]]]);
+  await assert.rejects(compile(parent.bytes()), /unsupported interpolator parent/);
+  const extra = new Board("Interpolator property", 160, 100);
+  extra.add(28, { 5: 0, 60: 1, 63: 0.42, 64: 0, 65: 0.58, 66: 1 });
+  extra.oval(0, 20, 15, 40, 30, "55FF55");
+  await assert.rejects(compile(extra.bytes()), /unsupported property 60/);
+  for (const reference of ["shape", 99]) {
+    const bad = new Board("Bad reference", 160, 100);
+    const moving = bad.oval(0, 20, 15, 40, 30, "FF55FF");
+    bad.clip("Ease", 60, [[moving.id, 13, [[0, 20, 1, reference === "shape" ? moving.id : reference], [60, 120]]]]);
+    await assert.rejects(compile(bad.bytes()), /invalid animation track/);
+  }
+  const huge = new Board("Frame sentinel", 160, 100);
+  const still = huge.oval(0, 20, 15, 40, 30, "55AAFF");
+  huge.clip("Ease", 60, [[still.id, 13, [[0, 20], [0xffffffff, 120]]]]);
+  await assert.rejects(compile(huge.bytes()), /out-of-range property value/);
   const complex = new Board("Limit", 10, 10);
   for (let i = 0; i < 20; i++) complex.add(52, { 125: 512 });
   await assert.rejects(compile(complex.bytes()), /geometry limit/);

@@ -24,15 +24,23 @@ const animated = new Map([
   [18, [37]], [19, [38]], [47, [115]], [668, [997]],
 ]);
 
+// Why: interpolator records are inert components. They keep their slot in the
+// artboard object table so draw ids and animation targets remain aligned.
+const inert = new Set([28, 138, 174]);
+
 function components(records) {
   const nodes = [];
   for (const { kind, props } of records) {
     if (kind === 31 || kind === 53) break;
-    check(!nodes.length ? kind === 1 : owners.has(kind), `misplaced component ${kind}`);
-    nodes.push({ kind, props, parent: props[5] ?? 0, children: [], slots: new Map() });
+    check(!nodes.length ? kind === 1 : inert.has(kind) || owners.has(kind),
+      `misplaced component ${kind}`);
+    nodes.push({
+      kind, props, parent: inert.has(kind) ? 0 : props[5] ?? 0, children: [], slots: new Map(),
+    });
   }
   for (let i = 1; i < nodes.length; i++) {
     const { kind, parent, props } = nodes[i];
+    if (inert.has(kind)) continue;
     check(owners.get(kind).includes(nodes[parent]?.kind), `unsupported parent of component ${i}`);
     nodes[parent].children.push(i);
     if (kind === 420) {
@@ -147,6 +155,12 @@ function sections(scene, nodes) {
           `unsupported animated property ${track.property} on component ${target}`);
         check(track.keys.length && track.keys.every(([f], k) => !k || f > track.keys[k - 1][0]),
           "empty or duplicate keyframe");
+        check(track.keys.every((key) => {
+          const ease = key[2];
+          if (ease === 0 || ease === 1) return true;
+          return Array.isArray(ease) && [2, 3, 4].includes(ease[0]) &&
+            ease.length === (ease[0] === 4 ? 4 : 5) && ease.every(Number.isFinite);
+        }), "invalid keyframe easing");
       } else {
         check(track && (kind === 30 || kind === 37 || kind === 84), `misplaced animation record ${kind}`);
         keys++;

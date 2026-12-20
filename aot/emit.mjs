@@ -13,8 +13,29 @@ function emitClip({ tracks, name, ...clock }, constant, mixing) {
     }
     let sample = literal(keys[0][1]);
     if (keys.length > 1) {
-      const data = constant(keys.flatMap(([at, v, linear]) => [at, v, Number(linear)]));
-      sample = `sample(${data},frame,${color ? "undefined,0,color" : `seconds,${clock.fps}`})`;
+      const curved = keys.some(([, , ease]) => typeof ease !== "number");
+      if (!curved) {
+        const data = constant(keys.flatMap(([at, v, ease]) => [at, v, Number(ease)]));
+        sample = `sample(${data},frame,${color ? "undefined,0,color" : `seconds,${clock.fps}`})`;
+      } else {
+        const curves = [], lookup = new Map(), flat = [];
+        for (const [at, value, ease] of keys) {
+          let code = ease;
+          if (typeof ease !== "number") {
+            const key = literal(ease);
+            if (!lookup.has(key)) {
+              lookup.set(key, curves.length);
+              curves.push(ease);
+            }
+            code = 2 + lookup.get(key);
+          }
+          flat.push(at, value, code);
+        }
+        const data = constant(flat), table = constant(curves);
+        sample = color
+          ? `sample(${data},frame,undefined,0,color,ease,${table},0)`
+          : `sample(${data},frame,seconds,${clock.fps},mix,ease,${table},1)`;
+      }
     }
     body.push(`${target}=${color ? "color" : "mix"}(${target},${sample},weight);`);
   }
@@ -234,6 +255,7 @@ function emitScene({ nodes, draws, listeners, info }, constant) {
 
 export const helpers = {
   motion: "advance, apply, bounce, clamp, clock, color, layer, loop, mix, sample",
+  curve: "ease",
   canvas: "compose, gradient, masked, matrix, paint, trim",
   pointer: "flatten, hit",
   player: "describe, player, tabs",
