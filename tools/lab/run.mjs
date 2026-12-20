@@ -1,19 +1,22 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import * as v from "valibot";
-import { compileTarget } from "../../lab/runtime/compiled.mjs";
+import { backend, withFrames } from "./backend.mjs";
+import { gateBytes } from "../artboards/gate.mjs";
+import { search } from "../../lab/search.mjs";
 import { compare } from "../../lab/compare.mjs";
-import { explore, sweep } from "../../lab/explore.mjs";
-import { createBackend, replay } from "../../lab/session.mjs";
-import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseTrace } from "../../lab/trace.mjs";
+import { explore, limit, sweep } from "../../lab/explore.mjs";
+import { replay } from "../../lab/session.mjs";
+import { MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../lab/trace.mjs";
 import { MAX_FILE_BYTES } from "../../web/asset.mjs";
 import { pulseBytes } from "../artboards/pulse.mjs";
 import { skyBytes } from "../artboards/sky.mjs";
 import { session } from "./agent.mjs";
-import { failure, readBytes, saveTrace, send } from "./io.mjs";
+import { failure, readBytes, saveTrace, saveTraces, send } from "./io.mjs";
 
 const engine = v.picklist(["moonbit", "official", "aot"]);
 const number = v.pipe(v.string(), v.decimal(), v.transform(Number));
+const integer = (low, high) => v.pipe(number, v.integer(), v.minValue(low), v.maxValue(high));
 const path = v.pipe(v.string(), v.nonEmpty());
 const samples = ["@signal", "@orbit", "@airship", "@radio", "@koi"];
 const option = (schema, text) => v.pipe(schema, v.description(text));
@@ -29,7 +32,45 @@ const common = {
 const until = option(number, "Play the first N steps before returning or starting the session.");
 const save = option(path, "Create a new trace file. Existing files are never overwritten.");
 const against = option(engine, "Right runtime. Default official for compare and moonbit for sweep.");
+const probeOptions = {
+  depth: option(number, "Maximum action depth, 0..8. Default 2. Use 0 to check a supplied trace only."),
+  budget: option(number, "Maximum generated histories, 1..512. Default 64."),
+  grid: option(number, "Extra clicks per axis, 0..16. Default 0."),
+  number: option(v.array(path), "Extra numeric input as index:value, repeatable, up to 256."),
+  wait: option(v.array(number), "Additional wait action in ms (1..60000), repeatable, up to 32."),
+};
 const commands = {
+  diff: {
+    summary: "Search two assets for a repeatable difference and shrink the steps. The second positional argument is the new asset.",
+    options: {
+      ...probeOptions, save,
+      "save-peer": option(path, "Save the matching trace bound to the second asset."),
+      against: option(engine, "Right runtime. Defaults to the left runtime."),
+      bounds: option(number, "Include semantic bounds with this absolute tolerance."),
+      pixels: option(v.boolean(), "Also compare exact Canvas RGBA at 160x100."),
+    },
+    example: "node tools/lab.mjs diff @gate @gate-next --runtime official",
+  },
+  reach: {
+    summary: "Find a repeatable trace to an observable goal.",
+    options: { ...probeOptions, save, goal: option(path, "Required JSON expect step. The op key can be omitted.") },
+    example: `node tools/lab.mjs reach @sky --goal '{"kind":"selected","target":{"label":"Night"},"equals":true}'`,
+  },
+  coverage: {
+    summary: "Report observed states, exercised inputs, semantic actions and emitted events within a search budget.",
+    options: probeOptions,
+    example: "node tools/lab.mjs coverage @radio --number 0:93 --depth 1",
+  },
+  tui: {
+    summary: "Open the interactive terminal view, or print one frame with --once.",
+    options: {
+      once: option(v.boolean(), "Print one frame and exit without needing a TTY."),
+      cols: option(integer(1, 512), "Content columns, 1..512. Default 80."),
+      rows: option(integer(1, 256), "Content rows, 1..256. Default 20."),
+      save: option(path, "Create a new trace file. Existing files are never overwritten."),
+    },
+    example: "node tools/lab.mjs tui @sky --once --cols 64 --rows 20",
+  },
   inspect: {
     summary: "List boards, selected inputs, capabilities and a snapshot.",
     options: {},
@@ -86,15 +127,15 @@ function help(command) {
   const describe = fields => Object.fromEntries(Object.entries(fields).map(([name, schema]) =>
     ["--" + name, v.getDescription(schema)]));
   return {
-    usage: `node tools/lab.mjs ${names.join("|")} <asset.riv|@sky|@pulse|${samples.join("|")}> [trace.json] [options]`,
+    usage: `node tools/lab.mjs ${names.join("|")} <asset.riv|@sky|@pulse|@gate|@gate-next|${samples.join("|")}> <second.riv if diff> [trace.json] [options]`,
     common: describe(common),
     selection: "Without a trace or mode, select the first machine, first clip or static board in that order.",
     ...Object.fromEntries(names.map(name => {
       const { options, ...details } = commands[name];
       return [name, { ...details, options: describe(options) }];
     })),
-    limits: `16 MiB asset (1 MiB for AOT), 1 MiB trace, ${MAX_STEPS} steps, 30 s per command. Session allows 5 min, 4096 lines and 1 MiB of stdin. Output is limited to 16 MiB.`,
-    exit: { 0: "success", 1: "observed difference", 2: "invalid request, incomplete sweep or runtime failure" },
+    limits: `16 MiB asset (1 MiB for AOT), 1 MiB trace, ${MAX_STEPS} steps, 30 s per command; interactive tui has no wrapper timeout. Session allows 5 min, 4096 lines and 1 MiB of stdin. Output is limited to 16 MiB.`,
+    exit: { 0: "success", 1: "observed difference or goal not found", 2: "invalid request, inconclusive search or runtime failure" },
   };
 }
 
@@ -111,8 +152,11 @@ function options() {
   });
   if (values.help || values.version) return { command, flags: values };
   if (!command) throw Error("Expected a lab command. See --help.");
-  const [asset, file] = positionals;
-  if (!asset || positionals.length > 2) throw Error("Expected <asset.riv|@sample> [trace.json]. See --help.");
+  const [asset, ...rest] = positionals;
+  const peer = command === "diff" ? rest.shift() : undefined;
+  const [file] = rest;
+  if (!asset || rest.length > 1) throw Error("Expected <asset.riv|@sample> [trace.json]. See --help.");
+  if (command === "diff" && !peer) throw Error("Expected two assets for diff");
   const parsed = v.safeParse(v.partial(v.strictObject(fields)), values, { abortEarly: true });
   if (!parsed.success) {
     const [issue] = parsed.issues;
@@ -120,10 +164,17 @@ function options() {
   }
   const flags = parsed.output;
   if (flags.machine !== undefined && flags.clip !== undefined) throw Error("Choose --machine or --clip");
-  return { command, asset, file, flags };
+  if (command === "reach" && !flags.goal) throw Error("Missing --goal");
+  if (command === "diff" && flags.save && flags.save === flags["save-peer"]) {
+    throw Error("--save and --save-peer must name different files");
+  }
+  return { command, asset, peer, file, flags };
 }
 
 function source(asset) {
+  if (asset === "@gate" || asset === "@gate-next") {
+    return { bytes: gateBytes(asset === "@gate" ? 0.75 : 0.9), watch: [] };
+  }
   if (asset === "@sky") return { bytes: skyBytes(), watch: [{ path: "mode", kind: "enum" }] };
   if (asset === "@pulse") return { bytes: pulseBytes(), watch: [{ path: "lastPressed", kind: "string" }] };
   if (samples.includes(asset)) {
@@ -177,23 +228,70 @@ async function load({ asset, command, file, flags }) {
   return { bytes, boards, trace };
 }
 
-async function backend(runtime, bytes, { board, machine, clip }) {
-  if (runtime === "official") {
-    // The Web SDK reads navigator.platform for keyboard shortcuts. Keep
-    // the Node 20 fallback in the CLI child, outside the adapter library.
-    if (!("navigator" in globalThis)) {
-      globalThis.navigator = { platform: process.platform === "win32" ? "Win32" : "" };
+function goalStep(spec) {
+  if (!spec) return undefined;
+  let raw;
+  try { raw = JSON.parse(spec); } catch { throw Error("Expected --goal to be valid JSON"); }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw Error("Expected --goal to be a JSON object");
+  }
+  if (raw.op !== undefined && raw.op !== "expect") throw Error("Expected --goal op expect");
+  const value = raw.op === "expect" ? raw : { op: "expect", ...raw };
+  try { return parseStep(value); } catch (error) {
+    throw new Error("Invalid --goal: " + error.message, { cause: error });
+  }
+}
+
+function numberSamples(flags) {
+  return (flags.number ?? []).map(spec => {
+    const [index, value, ...rest] = spec.split(":");
+    if (rest.length || !/^\d+$/.test(index) || !value?.trim() ||
+      !Number.isSafeInteger(Number(index)) || Number(index) > 0x7fffffff ||
+      !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(value)) {
+      throw Error("Expected --number index:value");
     }
-    const { nodeOfficial } = await import("./official.mjs");
-    return createBackend(runtime, bytes, { official: await nodeOfficial() });
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || !Number.isFinite(Math.fround(parsed))) {
+      throw Error("Expected --number to be a finite Float32 value");
+    }
+    return { index: Number(index), value: parsed };
+  });
+}
+
+function probeFlags(flags) {
+  const depth = flags.depth ?? 2, budget = flags.budget ?? 64, grid = flags.grid ?? 0;
+  const numbers = numberSamples(flags);
+  const waits = flags.wait ?? [];
+  const bounds = flags.bounds;
+  const goal = goalStep(flags.goal);
+  limit("depth", depth, 0, 8);
+  limit("budget", budget, 1, 512);
+  limit("grid", grid, 0, 16);
+  limit("number samples", numbers.length, 0, 256);
+  limit("wait samples", waits.length, 0, 32);
+  for (const ms of waits) limit("wait", ms, 1, 60000);
+  if (bounds !== undefined && (!Number.isFinite(bounds) || bounds < 0)) {
+    throw RangeError("Invalid bounds tolerance");
   }
-  if (runtime === "aot") {
-    const { compile } = await import("../../aot/compile.mjs");
-    const { code } = await compile(bytes, compileTarget({ board, machine, clip }));
-    const module = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
-    return createBackend(runtime, bytes, { compiled: { sha256: await assetDigest(bytes), module } });
-  }
-  return createBackend(runtime, bytes);
+  return { depth, budget, grid, numbers, waits, bounds, goal };
+}
+
+async function runSearch({ command, flags, peer, probe }, left, trace, canvas) {
+  const rhs = peer ? await backend(flags.against ?? left.runtime, source(peer).bytes, trace) : undefined;
+  const right = canvas && rhs ? withFrames(rhs, canvas) : rhs;
+  const result = await search(canvas ? withFrames(left, canvas) : left, trace, { ...probe, right });
+  const { steps, ...selection } = trace;
+  const witness = result.reduced?.trace ?? result.trace;
+  const [saved, savedPeer] = saveTraces([
+    { path: flags.save, trace: witness },
+    { path: flags["save-peer"], trace: result.peerTrace },
+  ]);
+  await send({
+    ...selection, command, runtime: left.runtime, against: right?.runtime, candidateSha256: right?.sha256,
+    ...result, saved, savedPeer,
+  });
+  if (result.status === "different" || result.status === "not-found") process.exitCode = 1;
+  if (result.status === "inconclusive") process.exitCode = 2;
 }
 
 async function run() {
@@ -204,12 +302,44 @@ async function run() {
     const { name, version } = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
     return send({ name, version });
   }
+  const searchCommand = ["diff", "reach", "coverage"].includes(command);
+  if (searchCommand) request.probe = probeFlags(flags);
   const { bytes, boards, trace } = await load(request);
   const runtime = flags.runtime ?? (command === "sweep" ? "official" : "moonbit");
+  let canvas, installedCanvas = false;
+  async function installCanvas() {
+    if (installedCanvas) return;
+    const { installNodeCanvas } = await import("./node-canvas.mjs");
+    installNodeCanvas({ blobOnly: true });
+    installedCanvas = true;
+  }
+  // Why: the official SDK and text rendering expect a DOM-like host before
+  // initialization, including for a TUI with no pixel comparison flag.
+  if (command === "tui") await installCanvas();
+  if (flags.pixels) {
+    await installCanvas();
+    canvas = (await import("@napi-rs/canvas")).createCanvas;
+  }
   const left = await backend(runtime, bytes, trace);
-  trace.sha256 ??= left.sha256;
+  if (trace.sha256 && trace.sha256 !== left.sha256) throw Error("Trace asset SHA-256 mismatch");
+  trace.sha256 = left.sha256;
   const { steps, ...selection } = trace;
   if (command === "session") return session(left, trace, flags);
+  if (command === "tui") {
+    const { runTerminal } = await import("./terminal.mjs");
+    const backends = new Map([[runtime, Promise.resolve(left)]]);
+    const openBackend = runtime => {
+      if (!backends.has(runtime)) {
+        const pending = backend(runtime, bytes, trace);
+        backends.set(runtime, pending);
+        pending.catch(() => { if (backends.get(runtime) === pending) backends.delete(runtime); });
+      }
+      return backends.get(runtime);
+    };
+    await runTerminal({ left, trace, flags, openBackend });
+    return;
+  }
+  if (searchCommand) return runSearch(request, left, trace, canvas);
 
   let report, witness;
   if (command === "inspect" || command === "replay") {
