@@ -6,6 +6,8 @@ pub fn check_official(Bytes) -> String
 
 pub fn layout_properties(Bytes) -> String
 
+pub fn mutable_sites(Bytes, Int32, Int32) -> String
+
 pub fn numeric_boundaries(Bytes, Int32, Int32) -> String
 
 // Errors

@@ -246,3 +246,110 @@ test "numeric boundaries cap their output and report truncation" {
   assert_eq(entries[0].1, 0.0)
   assert_eq(entries[511].1, 511.0)
 }
+
+///|
+fn pb_condition_no_value(buf : Array[Byte], input : UInt32) -> Unit {
+  pb_object(buf, 70)
+  pb_varuint(buf, 155U)
+  pb_varuint(buf, input)
+  pb_varuint(buf, 156U)
+  pb_varuint(buf, 3U)
+  pb_end(buf)
+}
+
+///|
+fn pb_condition_duplicate(
+  buf : Array[Byte],
+  input : UInt32,
+  first : Double,
+  last : Double,
+) -> Unit {
+  pb_object(buf, 70)
+  pb_varuint(buf, 155U)
+  pb_varuint(buf, input)
+  pb_varuint(buf, 157U)
+  pb_f32(buf, first)
+  pb_varuint(buf, 157U)
+  pb_f32(buf, last)
+  pb_end(buf)
+}
+
+///|
+fn pb_site_entries(json : Json) -> Array[(Int32, Int32, Int32, Double)] raise {
+  guard json is { "entries": Array(entries), .. } else {
+    fail("missing entries in " + json.stringify())
+  }
+  let out : Array[(Int32, Int32, Int32, Double)] = []
+  for entry in entries {
+    guard entry
+      is {
+        "object": Number(object, ..),
+        "input": Number(input, ..),
+        "offset": Number(offset, ..),
+        "value": Number(value, ..),
+        ..
+      } else {
+      fail("invalid mutable site " + entry.stringify())
+    }
+    out.push((object.to_int(), input.to_int(), offset.to_int(), value))
+  }
+  out
+}
+
+///|
+fn pb_omitted(json : Json, key : String) -> Int32 raise {
+  guard json is { "omitted": Object(fields), .. } else {
+    fail("missing omitted counts in " + json.stringify())
+  }
+  match fields.get(key) {
+    Some(Number(count, ..)) => count.to_int()
+    _ => fail("missing omission " + key)
+  }
+}
+
+///|
+test "mutable sites require encoded numeric condition values and keep effective offsets" {
+  let buf = pb_header()
+  pb_artboard(buf)
+  pb_machine(buf)
+  pb_condition(buf, 0U, 0.75)
+  pb_condition_duplicate(buf, 0U, 1.5, 2.25)
+  pb_condition_no_value(buf, 0U)
+  pb_condition(buf, 1U, 0.5)
+  pb_condition_missing(buf, 0xFFFF_FFFFU)
+  pb_machine(buf)
+  pb_condition(buf, 0U, 0.125)
+  let data = Bytes::from_array(buf)
+  let json = pb_parse(mutable_sites(data, 0, 0))
+  assert_eq(pb_omitted(json, "implicitDefault"), 1)
+  assert_eq(pb_omitted(json, "invalidInput"), 2)
+  assert_eq(pb_omitted(json, "truncated"), 0)
+  let entries = pb_site_entries(json)
+  assert_eq(entries.length(), 2)
+  assert_eq(entries[0].1, 0)
+  assert_eq(entries[0].3, 0.75)
+  assert_eq(entries[1].3, 2.25)
+  assert_true(entries[0].2 < entries[1].2)
+  let (_, offsets) = @rive.decode_with_offsets(data, kind=70)
+  assert_eq(offsets.get((entries[0].0, 157)), Some(entries[0].2))
+  assert_eq(offsets.get((entries[1].0, 157)), Some(entries[1].2))
+  let second = pb_site_entries(pb_parse(mutable_sites(data, 0, 1)))
+  assert_eq(second.length(), 1)
+  assert_eq(second[0].3, 0.125)
+  assert_eq(pb_site_entries(pb_parse(mutable_sites(data, 0, -1))).length(), 0)
+  assert_eq(pb_site_entries(pb_parse(mutable_sites(data, 9, 0))).length(), 0)
+}
+
+///|
+test "mutable sites cap eligible sites and report the remainder" {
+  let buf = pb_header()
+  pb_artboard(buf)
+  pb_machine(buf)
+  for i in 0..<513 {
+    pb_condition(buf, 0U, i.to_double())
+  }
+  let json = pb_parse(mutable_sites(Bytes::from_array(buf), 0, 0))
+  assert_eq(pb_omitted(json, "truncated"), 1)
+  assert_true(json is { "truncated": True, .. })
+  assert_eq(pb_site_entries(json).length(), 512)
+}

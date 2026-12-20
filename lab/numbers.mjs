@@ -1,11 +1,11 @@
-function finiteFloat(value) {
+export function finiteFloat(value) {
   return typeof value === "number" && Number.isFinite(value) &&
     Number.isFinite(Math.fround(value));
 }
 
 // Why: condition constants and blend thresholds are Float32. A fixed epsilon
 // can cross another boundary, or round straight back to the same number.
-function adjacent(value, direction) {
+export function adjacent(value, direction) {
   const float = new Float32Array([Math.fround(value)]);
   const bits = new Uint32Array(float.buffer);
   if (value === 0) return direction * 2 ** -149;
