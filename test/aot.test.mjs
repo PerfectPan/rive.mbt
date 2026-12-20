@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { compile, CompileError } from "../aot/compile.mjs";
 import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
+import { gateBytes } from "../tools/artboards/gate.mjs";
 import { drawFrame } from "../web/canvas.mjs";
 import { Movie } from "../web/runtime.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
@@ -978,4 +979,343 @@ test("AOT koi modules run without external files in an isolated directory", asyn
   const [clips, drew] = JSON.parse(isolated.trim());
   assert.deepEqual(clips, [0, 0]);
   assert.equal(drew, true);
+});
+
+function entryEventBoard(names, { mixed = false } = {}) {
+  const b = new Board("Entry events", 160, 80);
+  const box = b.rect(0, 10, 10, 60, 40, 0, "3366CC");
+  const other = b.group("Other", 110, 50);
+  b.rect(other, 0, 0, 20, 20, 0, "CC6633");
+  const events = names.map(name => b.add(128, { 4: name, 5: 0 }));
+  b.clip("Idle", 60, [[box.id, 13, [[0, 10]]]], 0);
+  if (mixed) b.clip("Still", 60, [[other, 13, [[0, 110], [30, 120]]]], 1);
+  b.add(53, { 55: "SM" });
+  b.add(58, { 138: "next" });
+  b.add(58, { 138: "back" });
+  b.add(57);
+  b.add(61, { 149: 0 });
+  b.add(65, { 151: 1 });
+  b.add(68, { 155: 0 });
+  b.add(61, { 149: 0 });
+  for (const id of events) b.add(169, { 392: id, 393: 0 });
+  b.add(65, { 151: 0 });
+  b.add(68, { 155: 1 });
+  b.add(63);
+  b.add(65, { 151: 0 });
+  if (mixed) {
+    b.add(57);
+    b.add(61, { 149: 1 });
+    b.add(65, { 151: 1 });
+    b.add(68, { 155: 0 });
+    b.add(61, { 149: 1 });
+    b.add(63);
+    b.add(65, { 151: 0 });
+  }
+  return b;
+}
+
+function eventMachineBoard(mutate) {
+  const b = new Board("Event case", 120, 60);
+  const shape = b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+  const event = b.add(128, { 4: "Hit", 5: 0 });
+  b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
+  b.add(53, { 55: "SM" });
+  b.add(58, { 138: "go" });
+  b.add(57);
+  b.add(61, { 149: 0 });
+  b.add(65, { 151: 1 });
+  b.add(68, { 155: 0 });
+  b.add(61, { 149: 0 });
+  mutate(b, event, shape);
+  b.add(63);
+  b.add(65, { 151: 0 });
+  return b;
+}
+
+test("AOT compiles the gate event, endpoints, repeated reads and fresh instances", async () => {
+  for (const [threshold, below] of [[0.75, 0.749], [0.9, 0.899]]) {
+    const bytes = gateBytes(threshold);
+    const { code } = await compile(bytes, { machine: 0 });
+    assert.doesNotMatch(code, /(?:\bimport\b|loadRive|WebAssembly|fetch\(|eval\()/);
+    assert.ok(!code.includes(bytes.toString("base64")));
+    const { createPlayer, info } = await moduleFor(bytes, { machine: 0 });
+    const a = createPlayer(), b = createPlayer();
+    const ctx = createCanvas(info.width, info.height).getContext("2d");
+    assert.deepEqual(a.current().events, []);
+    assert.deepEqual(a.current().contributions, []);
+    a.draw(ctx);
+    a.draw(ctx);
+    assert.deepEqual(a.current().events, []);
+    a.input(0, below);
+    a.input(1, 1);
+    assert.deepEqual(a.current().events, []);
+    a.advance(0);
+    a.input(0, threshold);
+    assert.deepEqual(a.current().events, []);
+    a.input(1, 1);
+    assert.deepEqual(a.current().events, ["Success"]);
+    assert.deepEqual(a.current().contributions, []);
+    assert.deepEqual(b.current().events, []);
+    const copied = a.current().events;
+    copied.push("Mutated");
+    assert.deepEqual(a.current().events, ["Success"]);
+    a.draw(ctx);
+    assert.deepEqual(a.current().events, ["Success"]);
+    a.advance(0);
+    assert.deepEqual(a.current().events, []);
+    b.input(0, threshold);
+    b.input(1, 1);
+    assert.deepEqual(b.current().events, ["Success"]);
+    assert.deepEqual(a.current().events, []);
+    a.dispose();
+    b.dispose();
+  }
+});
+
+test("AOT gate click matches trigger input and MoonBit immediate timing", async () => {
+  const bytes = gateBytes(0.75);
+  const { createPlayer } = await moduleFor(bytes, { machine: 0 });
+  const click = createPlayer();
+  click.input(0, 0.75);
+  assert.equal(click.pointerDown(160, 80), false);
+  assert.equal(click.pointerUp(160, 80), true);
+  assert.deepEqual(click.current().events, ["Success"]);
+  assert.deepEqual(click.current().contributions, []);
+  click.advance(0);
+  assert.deepEqual(click.current().events, []);
+  click.dispose();
+  const low = createPlayer();
+  low.input(0, 0.5);
+  assert.equal(low.pointerDown(160, 80), false);
+  assert.equal(low.pointerUp(160, 80), true);
+  assert.deepEqual(low.current().events, []);
+  low.dispose();
+  const movie = new Movie(bytes);
+  movie.select(0, -1, 0);
+  const p = createPlayer();
+  movie.input(0, 0.75);
+  p.input(0, 0.75);
+  assert.deepEqual(movie.events().map(event => event.name), []);
+  assert.deepEqual(p.current().events, []);
+  movie.input(1, 1);
+  p.input(1, 1);
+  assert.deepEqual(p.current().events, ["Success"]);
+  assert.deepEqual(p.current().events, movie.events().map(event => event.name));
+  p.advance(0);
+  movie.advance(0);
+  assert.deepEqual(p.current().events, []);
+  assert.deepEqual(movie.events().map(event => event.name), []);
+  p.dispose();
+  movie.dispose();
+});
+
+test("AOT reports authored entry events with untrusted Unicode names on repeated entries", async () => {
+  const names = ['";globalThis.riveEventRan=true;//</script> 成功', "第二次 \"quoted\""];
+  const bytes = entryEventBoard(names).bytes();
+  const { createPlayer } = await moduleFor(bytes, { machine: 0 });
+  assert.equal(globalThis.riveEventRan, undefined);
+  const p = createPlayer();
+  assert.deepEqual(p.current().events, []);
+  p.input(0, 1);
+  assert.deepEqual(p.current().events, names);
+  assert.deepEqual(p.current().contributions, []);
+  p.input(1, 1);
+  assert.deepEqual(p.current().events, []);
+  p.input(0, 1);
+  assert.deepEqual(p.current().events, names);
+  p.dispose();
+  assert.equal(globalThis.riveEventRan, undefined);
+});
+
+test("AOT event layers keep plain layers and contribution arrays separate", async () => {
+  const names = ["First", "Second"];
+  const bytes = entryEventBoard(names, { mixed: true }).bytes();
+  const { createPlayer } = await moduleFor(bytes, { machine: 0 });
+  const p = createPlayer();
+  assert.deepEqual(p.current().events, []);
+  assert.deepEqual(p.current().contributions, []);
+  assert.deepEqual(p.current().clips, [0, 1]);
+  p.input(0, 1);
+  assert.deepEqual(p.current().events, names);
+  assert.deepEqual(p.current().contributions, []);
+  assert.deepEqual(p.current().clips, [0, 1]);
+  p.advance(0.5);
+  assert.deepEqual(p.current().events, []);
+  assert.deepEqual(p.current().contributions, []);
+  p.input(1, 1);
+  assert.deepEqual(p.current().events, []);
+  assert.deepEqual(p.current().contributions, []);
+  p.input(0, 1);
+  assert.deepEqual(p.current().events, names);
+  p.dispose();
+});
+
+test("eventless AOT plans keep the old current shape", async () => {
+  const b = new Board("Plain", 40, 40);
+  b.rect(0, 5, 5, 20, 20, 0, "EEAA33");
+  const bytes = b.bytes();
+  const { createPlayer } = await moduleFor(bytes, { static: true });
+  const p = createPlayer();
+  assert.deepEqual(Object.keys(p.current()).sort(),
+    ["clips", "contributions", "frames", "inputs", "rates"]);
+  p.dispose();
+});
+
+test("AOT caps reported entry events at the player queue bound", async () => {
+  const names = Array.from({ length: 257 }, (_, i) => `Event ${i}`);
+  const bytes = entryEventBoard(names).bytes();
+  const { createPlayer } = await moduleFor(bytes, { machine: 0 });
+  const a = createPlayer(), b = createPlayer();
+  assert.deepEqual(a.current().events, []);
+  a.input(0, 1);
+  assert.equal(a.current().events.length, 256);
+  assert.deepEqual(a.current().events, names.slice(0, 256));
+  assert.deepEqual(a.current().contributions, []);
+  assert.deepEqual(b.current().events, []);
+  b.input(0, 1);
+  assert.equal(b.current().events.length, 256);
+  assert.deepEqual(b.current().events, names.slice(0, 256));
+  a.dispose();
+  b.dispose();
+});
+
+test("AOT rejects unsupported event records, scopes and firing rules", async () => {
+  for (const kind of [131, 407]) {
+    const b = new Board("Other event", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    b.add(kind, { 4: "Other", 5: 0 });
+    await assert.rejects(compile(b.bytes()), new RegExp(`unsupported record ${kind}`));
+  }
+  for (const kind of [127, 129, 130, 592, 613, 616]) {
+    const b = new Board("Payload", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    const event = b.add(128, { 4: "Payload", 5: 0 });
+    b.add(kind, { 4: "p", 5: event });
+    await assert.rejects(compile(b.bytes()), new RegExp(`unsupported record ${kind}`));
+  }
+  {
+    const b = new Board("Listener fire", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    b.add(128, { 4: "Hit", 5: 0 });
+    b.add(168, { 389: 0 });
+    await assert.rejects(compile(b.bytes()), /unsupported record 168/);
+  }
+  {
+    const b = new Board("Parent", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    const group = b.group("Group", 0, 0);
+    b.add(128, { 4: "Hit", 5: group });
+    await assert.rejects(compile(b.bytes()), /unsupported event parent/);
+  }
+  {
+    const b = new Board("Empty name", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    b.add(128, { 4: "", 5: 0 });
+    await assert.rejects(compile(b.bytes()), /invalid event name/);
+  }
+  {
+    const b = new Board("Long name", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    b.add(128, { 4: "x".repeat(4097), 5: 0 });
+    await assert.rejects(compile(b.bytes()), /out-of-range property value/);
+  }
+  {
+    const b = new Board("Extra prop", 120, 60);
+    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    b.add(128, { 4: "Hit", 5: 0, 13: 1 });
+    await assert.rejects(compile(b.bytes()), /unsupported property 13/);
+  }
+  {
+    const b = eventMachineBoard((board, event) => board.add(169, { 392: event, 393: 1 }));
+    await assert.rejects(compile(b.bytes()), /unsupported exit fire event/);
+  }
+  {
+    const b = eventMachineBoard((board, event) => {
+      board.add(65, { 151: 0 });
+      board.add(68, { 155: 0 });
+      board.add(169, { 392: event, 393: 0 });
+    });
+    await assert.rejects(compile(b.bytes()), /unsupported transition fire event/);
+  }
+  {
+    const b = eventMachineBoard((board, event, shape) => board.add(169, { 392: shape.id, 393: 0 }));
+    await assert.rejects(compile(b.bytes()), /invalid event reference/);
+  }
+  for (const id of [0, 999]) {
+    const b = eventMachineBoard(board => board.add(169, { 392: id, 393: 0 }));
+    await assert.rejects(compile(b.bytes()), /invalid event reference/);
+  }
+  {
+    const b = eventMachineBoard(board => board.add(169, { 393: 0 }));
+    await assert.rejects(compile(b.bytes()), /invalid event reference/);
+  }
+  {
+    const b = eventMachineBoard((board, event, shape) => {
+      board.add(114, { 224: shape.id, 225: 6 });
+      board.add(169, { 392: event, 393: 0 });
+    });
+    await assert.rejects(compile(b.bytes()), /unsupported listener fire event/);
+  }
+  {
+    const b = eventMachineBoard((board, event, shape) => {
+      board.add(114, { 224: shape.id, 225: 5 });
+      board.add(169, { 392: event, 393: 0 });
+    });
+    await assert.rejects(compile(b.bytes()), /unsupported pointer listener/);
+  }
+  for (const kind of [62, 63]) {
+    const b = new Board("Target state", 120, 60);
+    const shape = b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    const event = b.add(128, { 4: "Hit", 5: 0 });
+    b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
+    b.add(53, { 55: "SM" });
+    b.add(57);
+    b.add(61, { 149: 0 });
+    b.add(kind);
+    b.add(169, { 392: event, 393: 0 });
+    if (kind !== 63) b.add(63);
+    b.add(65, { 151: 0 });
+    await assert.rejects(compile(b.bytes()), /unsupported event target state/);
+  }
+  const plain = new Board("Plain", 60, 40);
+  plain.rect(0, 5, 5, 20, 20, 0, "EEAA33");
+  const child = new Board("Child event", 40, 40);
+  child.rect(0, 5, 5, 20, 20, 0, "3366CC");
+  child.add(128, { 4: "Nested", 5: 0 });
+  await assert.rejects(compile(packBoards([plain, child])),
+    /unsupported event outside selected artboard/);
+  const root = new Board("Root host", 80, 60);
+  root.rect(0, 5, 5, 20, 20, 0, "EEAA33");
+  root.add(92, { 5: 0, 197: 1 });
+  await assert.rejects(compile(packBoards([root, child]), { board: 0 }),
+    /unsupported event outside selected artboard/);
+  {
+    const b = new Board("Machines", 120, 60);
+    const shape = b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+    const event = b.add(128, { 4: "Hit", 5: 0 });
+    b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
+    b.add(53, { 55: "First" });
+    b.add(57);
+    b.add(61, { 149: 0 });
+    b.add(63);
+    b.add(65, { 151: 0 });
+    b.add(53, { 55: "Second" });
+    b.add(57);
+    b.add(61, { 149: 0 });
+    b.add(169, { 392: event, 393: 0 });
+    b.add(63);
+    b.add(65, { 151: 0 });
+    await assert.rejects(compile(b.bytes(), { machine: 0 }),
+      /unsupported event outside selected machine/);
+  }
+  const childFire = new Board("Child fire", 40, 40);
+  childFire.rect(0, 5, 5, 20, 20, 0, "3366CC");
+  childFire.add(53, { 55: "SM" });
+  childFire.add(57);
+  childFire.add(61, { 149: 0 });
+  childFire.add(63);
+  childFire.add(65, { 151: 0 });
+  childFire.add(169, { 392: 0, 393: 0 });
+  await assert.rejects(compile(packBoards([plain, childFire])),
+    /unsupported event outside selected artboard/);
 });

@@ -20,91 +20,110 @@ MAX_OUTPUT = 8 * 1024 * 1024
 DEADLINE = 20
 
 
-def main():
-    root = Path(__file__).resolve().parent.parent
-    master = slave = proc = None
-    data = bytearray()
-    deadline = time.monotonic() + DEADLINE
+class Terminal:
+    """Bounded PTY session around the interactive Lab view."""
 
-    def read_until(token, start=0):
+    def __init__(self, root, asset, saved_path=None):
+        self.data = bytearray()
+        self.deadline = time.monotonic() + DEADLINE
+        self.master, self.slave = pty.openpty()
+        fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
+        self.initial = termios.tcgetattr(self.slave)
+        args = ["node", "tools/lab.mjs", "tui", asset, "--runtime", "official"]
+        if saved_path is not None:
+            args += ["--save", str(saved_path)]
+        self.proc = subprocess.Popen(
+            args,
+            cwd=str(root), stdin=self.slave, stdout=self.slave, stderr=self.slave,
+            close_fds=True, env={**os.environ, "TERM": "xterm-256color"},
+        )
+        os.set_blocking(self.master, False)
+
+    def read_until(self, token, start=0):
         while True:
-            found = data.find(token, start)
+            found = self.data.find(token, start)
             if found != -1:
                 return found + len(token)
-            remaining = deadline - time.monotonic()
+            remaining = self.deadline - time.monotonic()
             if remaining <= 0:
-                raise AssertionError("timed out waiting for %r; tail=%r" % (token, bytes(data[-400:])))
-            exited = proc.poll() is not None
+                raise AssertionError(
+                    "timed out waiting for %r; tail=%r" % (token, bytes(self.data[-400:]))
+                )
+            exited = self.proc.poll() is not None
             wait = 0 if exited else min(remaining, 0.1)
-            if select.select([master], [], [], wait)[0]:
-                chunk = os.read(master, 4096)
+            if select.select([self.master], [], [], wait)[0]:
+                chunk = os.read(self.master, 4096)
                 if chunk:
-                    data.extend(chunk)
-                    if len(data) > MAX_OUTPUT:
+                    self.data.extend(chunk)
+                    if len(self.data) > MAX_OUTPUT:
                         raise AssertionError("PTY output exceeded the buffered data cap")
                 continue
             if exited:
                 raise AssertionError(
                     "child exited (%s) before %r; tail=%r"
-                    % (proc.returncode, token, bytes(data[-400:]))
+                    % (self.proc.returncode, token, bytes(self.data[-400:]))
                 )
 
-    def press(key, token):
-        start = len(data)
-        written = os.write(master, key)
+    def press(self, key, token):
+        start = len(self.data)
+        written = os.write(self.master, key)
         assert written == len(key), "short PTY key write"
-        return start, read_until(token, start)
+        return start, self.read_until(token, start)
 
-    try:
-        master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
-        initial = termios.tcgetattr(slave)
-        with tempfile.TemporaryDirectory(prefix="rive-terminal-pty-") as temp_dir:
-            saved_path = Path(temp_dir) / "trace.json"
-            proc = subprocess.Popen(
-                ["node", "tools/lab.mjs", "tui", "@gate",
-                 "--runtime", "official", "--save", str(saved_path)],
-                cwd=str(root), stdin=slave, stdout=slave, stderr=slave,
-                close_fds=True, env={**os.environ, "TERM": "xterm-256color"},
-            )
-            os.set_blocking(master, False)
+    def startup(self, progress=False):
+        ready = self.read_until(b"RIVE.MBT")
+        self.read_until(b"official", ready)
+        if progress:
+            self.read_until(b"progress", ready)
+        live = termios.tcgetattr(self.slave)[3]
+        assert (live & (termios.ECHO | termios.ICANON)) == 0, "terminal did not enter raw mode"
+        assert self.data.find(b"\x1b[?1049h") != -1, "alternate screen was not entered"
+        assert self.data.find(b"\x1b[?25l") != -1, "cursor was not hidden"
 
-            ready = read_until(b"RIVE.MBT")
-            read_until(b"official", ready)
-            read_until(b"progress", ready)
-            live = termios.tcgetattr(slave)[3]
-            assert (live & (termios.ECHO | termios.ICANON)) == 0, "terminal did not enter raw mode"
-            assert data.find(b"\x1b[?1049h") != -1, "alternate screen was not entered"
-            assert data.find(b"\x1b[?25l") != -1, "cursor was not hidden"
+    def quit_and_restore(self):
+        self.press(b"q", b"\x1b[?1049l")
+        code = self.proc.wait(timeout=max(0.1, self.deadline - time.monotonic()))
+        assert code == 0, "terminal exited with %s" % code
+        payload = bytes(self.data)
+        assert payload.rfind(b"\x1b[?1049h") < payload.rfind(b"\x1b[?1049l"), (
+            "alternate screen was not restored"
+        )
+        assert payload.rfind(b"\x1b[?25l") < payload.rfind(b"\x1b[?25h"), (
+            "cursor was not restored"
+        )
+        after = termios.tcgetattr(self.slave)
+        mask = termios.ECHO | termios.ICANON | termios.ISIG
+        assert (after[3] & mask) == (self.initial[3] & mask), "terminal flags were not restored"
+        assert (after[3] & termios.ECHO) != 0, "terminal echo was not restored"
+        assert after[6][termios.VMIN] == self.initial[6][termios.VMIN], "VMIN was not restored"
+        assert after[6][termios.VTIME] == self.initial[6][termios.VTIME], "VTIME was not restored"
 
-            press(b" ", b"PAUSED")
-            press(b"\x1b[C", b"progress=1")
-            press(b"\t", b"submit")
-            press(b"\r", b"\x1b[2J")
+    def close(self):
+        if self.proc is not None and self.proc.poll() is None:
+            self.proc.kill()
+            self.proc.wait()
+        for fd in (self.master, self.slave):
+            if fd is not None:
+                os.close(fd)
 
-            start, _ = press(b"b", b"Unable to switch")
-            read_until(b"aot", start)
-            assert b"official" in data[start:], "failed switch did not keep the old runtime"
-            assert proc.poll() is None, "failed switch terminated the terminal"
-            press(b"b", b"Switched to moonbit")
 
-            press(b"q", b"\x1b[?1049l")
-            code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
-            assert code == 0, "terminal exited with %s" % code
-
-            payload = bytes(data)
-            assert payload.rfind(b"\x1b[?1049h") < payload.rfind(b"\x1b[?1049l"), (
-                "alternate screen was not restored"
-            )
-            assert payload.rfind(b"\x1b[?25l") < payload.rfind(b"\x1b[?25h"), (
-                "cursor was not restored"
-            )
-            after = termios.tcgetattr(slave)
-            mask = termios.ECHO | termios.ICANON | termios.ISIG
-            assert (after[3] & mask) == (initial[3] & mask), "terminal flags were not restored"
-            assert (after[3] & termios.ECHO) != 0, "terminal echo was not restored"
-            assert after[6][termios.VMIN] == initial[6][termios.VMIN], "VMIN was not restored"
-            assert after[6][termios.VTIME] == initial[6][termios.VTIME], "VTIME was not restored"
+def main():
+    root = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory(prefix="rive-terminal-pty-") as temp_dir:
+        saved_path = Path(temp_dir) / "trace.json"
+        gate = None
+        pulse = None
+        try:
+            gate = Terminal(root, "@gate", saved_path)
+            gate.startup(progress=True)
+            gate.press(b" ", b"PAUSED")
+            gate.press(b"\x1b[C", b"progress=1")
+            gate.press(b"\t", b"submit")
+            gate.press(b"\r", b"\x1b[2J")
+            start, _ = gate.press(b"b", b"Switched to aot")
+            assert b"aot" in gate.data[start:], "gate did not switch to AOT"
+            assert gate.proc.poll() is None, "supported switch terminated the terminal"
+            gate.quit_and_restore()
 
             saved = json.loads(saved_path.read_text(encoding="utf-8"))
             assert saved.get("version") == 1, "saved trace is not version 1"
@@ -115,13 +134,21 @@ def main():
                 if isinstance(step, dict) and step.get("op") == "input"
             ]
             assert inputs == [(0, 1), (1, 1)], inputs
-    finally:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-            proc.wait()
-        for fd in (master, slave):
-            if fd is not None:
-                os.close(fd)
+
+            pulse = Terminal(root, "@pulse")
+            pulse.startup()
+            pulse.press(b" ", b"PAUSED")
+            start, _ = pulse.press(b"b", b"Unable to switch")
+            pulse.read_until(b"aot", start)
+            assert b"official" in pulse.data[start:], "failed switch did not keep the old runtime"
+            assert pulse.proc.poll() is None, "failed switch terminated the terminal"
+            pulse.press(b"b", b"Switched to moonbit")
+            pulse.quit_and_restore()
+        finally:
+            if gate is not None:
+                gate.close()
+            if pulse is not None:
+                pulse.close()
 
     print("terminal PTY test passed")
 

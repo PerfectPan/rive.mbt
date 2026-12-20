@@ -146,6 +146,8 @@ function spill([clip, speed], elapsed, dt) {
   return total % span / (clip.mode === 2 ? 1 : Math.abs(clip.speed));
 }
 
+// Why: the player's EventQueue keeps the first 256 reports per evaluation.
+const MAX_EVENT_QUEUE = 256;
 // Why: the departing animation continues to advance until the mix completes.
 export function layer(pose, states, entry, next) {
   let selected = entry, time = clock(), previous, duration, weight = 1, saved;
@@ -157,7 +159,7 @@ export function layer(pose, states, entry, next) {
     const [clip, speed] = states[selected];
     return apply(clip, time, weight, speed);
   }
-  return dt => {
+  return (dt, contributions, events) => {
     const state = states[selected];
     let carry = spill(state, time.elapsed, dt);
     advance(time, dt, ...state);
@@ -174,6 +176,12 @@ export function layer(pose, states, entry, next) {
       const [clip, speed] = states[selected];
       selected = edge[0];
       const target = states[selected];
+      if (target[2] && events) {
+        for (const name of target[2]) {
+          if (events.length >= MAX_EVENT_QUEUE) break;
+          events.push(name);
+        }
+      }
       if (edge[1]) {
         duration = f(f(edge[1]) / 1000);
         weight = 0;

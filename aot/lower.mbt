@@ -49,6 +49,8 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     75 => [165, 166]
     76 => [167]
     174 => [5, 405, 406, 407]
+    128 => if tabs { tab_fields(kind) } else { [4, 5] }
+    169 => if tabs { tab_fields(kind) } else { [392, 393] }
     92 =>
       if tabs {
         tab_fields(kind)
@@ -249,6 +251,9 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let records : Array[Json] = []
   for i, obj in source.objects {
     let allowed = fields(obj.kind, tabs)
+    if obj.kind is (128 | 169) && current != board {
+      fail("unsupported event outside selected artboard")
+    }
     let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432)
     if obj.kind == 1 {
       current += 1

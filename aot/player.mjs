@@ -9,7 +9,7 @@ export function describe(info) {
   return Object.freeze(info);
 }
 
-export function player(info, inputs, tick, render, pointer, controls) {
+export function player(info, inputs, tick, render, pointer, controls, events) {
   let state, contributions, disposed = false;
   function check() {
     if (disposed) throw Error("player disposed");
@@ -18,6 +18,7 @@ export function player(info, inputs, tick, render, pointer, controls) {
     check();
     if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400) throw RangeError("invalid time step");
     contributions = [];
+    if (events) events.length = 0;
     state = tick(seconds, contributions);
   }
   function dispatch(event, x, y, button = 0) {
@@ -51,6 +52,7 @@ export function player(info, inputs, tick, render, pointer, controls) {
       return {
         clips: state.map(s => s[0]), frames: state.map(s => s[1]), rates: state.map(s => s[2]),
         inputs: inputs.slice(), contributions: contributions.map(c => ({ ...c })),
+        ...(events ? { events: events.slice() } : {}),
       };
     },
     draw(ctx) {

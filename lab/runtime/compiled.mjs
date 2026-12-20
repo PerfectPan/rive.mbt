@@ -39,7 +39,8 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
     read() {
       const current = player.current();
       return {
-        nodes: player.semanticNodes?.() ?? [], focus: false, events: [],
+        nodes: player.semanticNodes?.() ?? [], focus: false,
+        events: current.events ?? [],
         values: Object.fromEntries(watch.map(w => [w.path, player.vmGet(w.path)])),
         inputs: current.inputs.map((v, i) => info.inputs[i].kind === "trigger" ? null : v),
       };

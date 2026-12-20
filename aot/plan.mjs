@@ -34,19 +34,30 @@ const animated = new Map([
 // artboard object table so draw ids and animation targets remain aligned.
 const inert = new Set([28, 138, 174]);
 
-function components(records) {
+function components(records, allowEvents = false) {
   const nodes = [];
   for (const { kind, props } of records) {
     if (kind === 31 || kind === 53) break;
-    check(!nodes.length ? kind === 1 : inert.has(kind) || owners.has(kind),
+    if (kind === 128) {
+      check(allowEvents, "unsupported event scope");
+      check(props[5] === undefined || (Number.isInteger(props[5]) && props[5] === 0),
+        "unsupported event parent");
+      check(typeof props[4] === "string" && props[4].length > 0 && props[4].length <= 4096,
+        "invalid event name");
+      for (const key of Object.keys(props)) {
+        check(key === "4" || key === "5", `unsupported event property ${key}`);
+      }
+    }
+    check(!nodes.length ? kind === 1 : inert.has(kind) || kind === 128 || owners.has(kind),
       `misplaced component ${kind}`);
     nodes.push({
-      kind, props, parent: inert.has(kind) ? 0 : props[5] ?? 0, children: [], slots: new Map(),
+      kind, props, parent: inert.has(kind) || kind === 128 ? 0 : props[5] ?? 0,
+      children: [], slots: new Map(),
     });
   }
   for (let i = 1; i < nodes.length; i++) {
     const { kind, parent, props } = nodes[i];
-    if (inert.has(kind)) continue;
+    if (inert.has(kind) || kind === 128) continue;
     check(owners.get(kind).includes(nodes[parent]?.kind), `unsupported parent of component ${i}`);
     nodes[parent].children.push(i);
     if (kind === 420) {
@@ -66,7 +77,8 @@ function components(records) {
 
 // Why: the player already validated references and typed conditions. Keep the
 // order of transitions, including conditional edges out of Entry.
-function readMachine(records, machine, tabs) {
+function readMachine(records, machine, tabs, nodes) {
+  check(machine, "unsupported machine");
   check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
   const controls = tabs && tabMachine(records, check);
   const layers = [];
@@ -87,7 +99,7 @@ function readMachine(records, machine, tabs) {
         check(layer[key] < 0, `duplicate ${key} state`);
         layer[key] = layer.states.length;
       }
-      state = { kind, clip: p[149], speed: p[292] ?? 1, driver: p[167], edges: [], sources: [] };
+      state = { kind, clip: p[149], speed: p[292] ?? 1, driver: p[167], edges: [], sources: [], enters: [] };
       layer.states.push(state);
       edge = listener = undefined;
     } else if (kind === 75) {
@@ -99,6 +111,16 @@ function readMachine(records, machine, tabs) {
       check(state && !listener && !p[152], "unsupported transition flags or position");
       edge = { to: p[151], ms: p[158] ?? 0, conditions: [] };
       state.edges.push(edge);
+    } else if (kind === 169) {
+      check(state, "misplaced fire event");
+      check(!listener, "unsupported listener fire event");
+      check(!edge, "unsupported transition fire event");
+      check(state.kind === 61, "unsupported event target state");
+      check((p[393] ?? 0) === 0, "unsupported exit fire event");
+      const id = p[392];
+      check(Number.isInteger(id) && id >= 0 && id < nodes.length &&
+        nodes[id]?.kind === 128, "invalid event reference");
+      state.enters.push(nodes[id].props[4]);
     } else if (kind === 482 && tabs) {
       edge.conditions.push({ kind, value: p[653] ?? 0 });
     } else if ([68, 70, 71].includes(kind)) {
@@ -145,7 +167,7 @@ function sections(scene, nodes) {
     while (i < scene.records.length && ![31, 53].includes(scene.records[i].kind)) i++;
     const records = scene.records.slice(start, i);
     if (header === 53) {
-      machines.push(readMachine(records, scene.machines[machines.length], scene.tabs));
+      machines.push(readMachine(records, scene.machines[machines.length], scene.tabs, nodes));
       continue;
     }
     const c = scene.clips[clip++];
@@ -619,7 +641,8 @@ function buildNested(scene, options, root) {
   const definitions = [...scene.definitions].sort((a, b) => a.index - b.index);
   for (const definition of definitions) {
     check(!drafts.has(definition.index), "duplicate nested artboard");
-    const nodes = components(definition.records);
+    const nodes = components(definition.records, false);
+    check(!definition.records.some(record => record.kind === 169), "unsupported nested event");
     const pseudo = {
       records: definition.records, clips: definition.clips, machines: [], tabs: false,
     };
@@ -689,8 +712,11 @@ function buildNested(scene, options, root) {
 }
 
 export function plan(scene, { board, machine, clip, still }) {
-  const nodes = components(scene.records);
+  const nodes = components(scene.records, true);
+  check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
   const machines = sections(scene, nodes);
+  const firing = machines.map(candidate => candidate.layers.some(layer =>
+    layer.states.some(state => state.enters.length > 0)));
   if (!still && machine === undefined && clip === undefined) {
     if (machines.length) machine = scene.defaultMachine < 0 ? 0 : scene.defaultMachine;
     else if (scene.clips.length) clip = 0;
@@ -698,6 +724,8 @@ export function plan(scene, { board, machine, clip, still }) {
   check(!scene.tabs || machine === 0, "enum tabs require their state machine");
   const active = machines[machine];
   check(machine === undefined || active, "unknown state machine");
+  firing.forEach((fires, index) =>
+    check(index === machine || !fires, "unsupported event outside selected machine"));
   check(clip === undefined || scene.clips[clip], "unknown timeline");
   const selected = new Set();
   if (clip !== undefined) selected.add(clip);
@@ -720,8 +748,10 @@ export function plan(scene, { board, machine, clip, still }) {
     inputs: active?.inputs ?? [], pointer: listeners.length > 0,
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
   };
+  const layers = active?.layers ?? [];
+  const eventful = Boolean(firing[machine]);
   const result = {
-    info, nodes, draws: scene.draws, clips, initial, listeners, layers: active?.layers ?? [], tabs,
+    info, nodes, draws: scene.draws, clips, initial, listeners, layers, tabs, eventful,
     ...(rig ? { rig } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;

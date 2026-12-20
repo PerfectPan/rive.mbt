@@ -97,11 +97,12 @@ function emitLayer({ states, entry, any }, index) {
   const first = states[entry].edges;
   const target = states[first[0]?.to];
   if (first.length === 1 && !first[0].ms && !first[0].conditions.length &&
-    !target.edges.length && !states[any]?.edges.length) {
+    !target.edges.length && !states[any]?.edges.length && !target.enters.length) {
     if (target.kind === 76) return emitBlend(target, index);
     return emitTimeline(index, target, true);
   }
-  const table = states.map(s => `[${s.clip === undefined ? "null" : "c" + s.clip},${s.speed}]`);
+  const table = states.map(s =>
+    `[${s.clip === undefined ? "null" : "c" + s.clip},${s.speed}${s.enters.length ? "," + literal(s.enters) : ""}]`);
   const cases = states.map((state, i) => state.edges.length && i !== any
     ? `case ${i}: ${emitEdges(state)} break;` : "");
   return `const run${index}=layer(pose,[${table}],${entry},(id,used)=>{
@@ -413,6 +414,7 @@ function emitNestedBoard(board, boards, constant, isRoot) {
 
 function emitNested(plan, prelude) {
   const { info, clips, layers, nested } = plan;
+  const eventful = plan.eventful;
   const boards = nested.boards;
   const ids = new Map();
   function constant(data) {
@@ -470,6 +472,7 @@ function emitNested(plan, prelude) {
     ${draws}
     export function createPlayer(){
       const inputs=info.inputs.map(v=>v.initial), held=[];
+      ${eventful ? "const events=[];" : ""}
       ${animations.join("\n")}
       ${childAnimations.join("\n")}
       ${factories.join("\n")}
@@ -483,11 +486,11 @@ function emitNested(plan, prelude) {
         }
       }
       return player(info,inputs,(dt,contributions)=>{
-        const result=[${steps.map((_, i) => `run${i}(dt,contributions)`)}];
+        const result=[${steps.map((_, i) => `run${i}(dt,contributions${eventful ? ",events" : ""})`)}];
         ${clear.join("\n")}
         stepNested(rootState,dt);
         return result;
-      },ctx=>{draw${nested.rootCode}(ctx,rootState,1,0);},${dispatch}${controls});
+      },ctx=>{draw${nested.rootCode}(ctx,rootState,1,0);},${dispatch}${controls}${eventful ? ",undefined,events" : ""});
     }`;
 }
 
@@ -505,6 +508,7 @@ const imports = Object.entries(helpers).map(([name, symbols]) =>
 export function emit(plan, prelude = imports) {
   if (plan.nested) return emitNested(plan, prelude);
   const { info, clips, layers, initial } = plan;
+  const eventful = plan.eventful;
   const ids = new Map();
   function constant(data) {
     const key = literal(data);
@@ -528,13 +532,14 @@ export function emit(plan, prelude = imports) {
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[];
+      ${eventful ? "const events=[];" : ""}
       ${plan.tabs ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
       ${animations.join("\n")}
       ${steps.join("\n")}
       return player(info,inputs,(dt,contributions)=>{
-        const result=[${steps.map((_, i) => `run${i}(dt,contributions)`)}];
+        const result=[${steps.map((_, i) => `run${i}(dt,contributions${eventful ? ",events" : ""})`)}];
         ${clear.join("\n")}
         return result;
-      },ctx=>{${render}},${dispatch}${controls});
+      },ctx=>{${render}},${dispatch}${controls}${eventful ? ",undefined,events" : ""});
     }`;
 }
