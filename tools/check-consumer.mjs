@@ -43,6 +43,7 @@ import {
   writeFileSync(join(client, "moon.pkg"), `import {
   "PerfectPan/rive",
   "PerfectPan/rive/player",
+  "PerfectPan/rive/tui",
   "moonbitlang/core/encoding/hex",
 } for "test"
 `);

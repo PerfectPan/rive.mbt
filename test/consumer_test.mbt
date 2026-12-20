@@ -646,3 +646,19 @@ test "neutral vector extraction leaves the live state machine untouched" {
   assert_eq(after.inputs, before.inputs)
   assert_eq(after.frames, before.frames)
 }
+
+///|
+test "a terminal host reads RGB cells without emitting escape codes" {
+  let rgba : Bytes = [255, 0, 0, 255, 0, 0, 0, 0]
+  let frame = @tui.Grid::new(rgba, 1, 1, background=0x112233).unwrap()
+  assert_eq(frame.cell(0, 0), Some((0xFF0000, 0x112233)))
+  assert_eq(frame.cell(1, 0), None)
+  assert_eq(frame.lines(), [
+    "\u001b[48;2;17;34;51m\u001b[38;2;255;0;0m▀\u001b[0m",
+  ])
+  assert_eq(
+    @tui.ansi_frame(rgba, 1, 1, 0x112233),
+    frame.lines().join("\n"),
+  )
+  assert_true(@tui.Grid::new(rgba, 2, 1, background=0x112233) is None)
+}

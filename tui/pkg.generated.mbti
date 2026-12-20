@@ -1,0 +1,21 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "PerfectPan/rive/tui"
+
+// Values
+pub fn ansi_frame(Bytes, Int32, Int32, Int32) -> String
+
+// Errors
+
+// Types and methods
+pub struct Grid {
+  columns : Int32
+  rows : Int32
+  // private fields
+}
+pub fn Grid::cell(Self, Int32, Int32) -> (Int32, Int32)?
+pub fn Grid::lines(Self) -> Array[String]
+pub fn Grid::new(Bytes, Int32, Int32, background? : Int32) -> Self?
+
+// Type aliases
+
+// Traits
