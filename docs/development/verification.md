@@ -256,6 +256,7 @@ RIVE_BACKEND=wasm-gc node tools/check-corpus.mjs
 - [探索与时序](../../test/lab-explore.test.mjs)分别以控件操作和指针点击访问山湖天色的三种状态。脉冲信标的每个时间点都从新实例推进，两个运行时使用同一坐标。回归测试检查指针与语义路径的区别以及同版本对照，不要求某个引擎一直存在差异。
 - [可访问操作](../../test/lab-controls.test.mjs)和[复现页](../../test/lab-report.test.mjs)检查禁用状态、控件复用、时间预算、按键、坐标换算、画面差异阈值和记录封装。CLI 用[独立子进程](../../test/lab-cli.test.mjs)检查 JSONL、文件写入、错误退出、分支和保存后重放。
 - [指针升级检查](../../test/upgrade-pointer.test.mjs)用故意忽略指针的对照实例校准探测器。[布局检查](../../test/layout-diff.test.mjs)使用只改变一个字段的副本，覆盖多页候选、空白帧、不稳定输出和不完整资源。复验旧版 SDK 的方法见[升级指南](../guides/sdk-upgrade.md)，不要求 CI 下载历史 SDK。
+- [记录灵敏度与像素定位](../../test/lab-cli-sensitivity.test.mjs)检查阈值改动只落在内存副本、结果区分和受限计数、`--discover` 只保存绑定原素材的新记录，以及 `diff --pixels` 的变化像素数、最大通道差和包围矩形。
 
 手动验证时，从本地直接打开 `_build/lab/index.html`。切换 Dawn、Day 和 Night，比较直接点击、Tab 后按 Enter 和空格。切换到官方和 AOT 后应保持选中项。回退到一半改动，确认能恢复原分支。再试导入 CLI 保存的记录、保存复现页、关闭并重新打开该页、下载独立模块和控件页。对不支持的文件选择 AOT 后检查原画面和操作记录还在。浏览器的文件下载、真实键盘焦点、字体和高分屏显示不能只靠 Node 测试验证。
 
@@ -263,7 +264,7 @@ RIVE_BACKEND=wasm-gc node tools/check-corpus.mjs
 
 自动检查分三层。[网格测试](../../tui/grid_test.mbt)在 JS、Wasm-GC 和 Native 上用 `moon test` 运行，也可用 `npm run test:native` 或 `node tools/test-native.mjs tui` 单独跑 Native。[终端绑定与 `--once` 测试](../../test/lab-terminal.test.mjs)检查终端行、点击坐标与留白、记录上限、切换失败保留原会话和 `--once` 输出。[CLI 行为测试](../../test/lab-cli-behavior.test.mjs)检查搜索命令的帮助、保存、退出码、像素哈希、`--once` 和非 TTY 报错。`npm run test:consumer` 在独立模块的三个目标上导入 `PerfectPan/rive/tui`。
 
-[POSIX 冒烟脚本](../../test/terminal_pty.py)由 `npm run verify` 在 `test:host` 后以 `python3` 运行，需要 Python 3.9 或更高版本。它用伪终端启动 `tui @gate --runtime official`，检查原始模式、备用屏幕和光标隐藏，发送按键并验证 AOT 切换失败后保留官方运行时、下一次切换回到 MoonBit，然后退出并检查终端恢复。非 POSIX 平台打印跳过信息。其他窗口调整、标签清洗和窄终端场景不在该脚本中，只在 macOS 上手动检查过，Windows 未验证。
+[POSIX 冒烟脚本](../../test/terminal_pty.py)由 `npm run verify` 在 `test:host` 后以 `python3` 运行，需要 Python 3.9 或更高版本。它分别以 `--runtime official` 启动 `@gate` 和 `@pulse` 的伪终端 TUI，检查原始模式、备用屏幕和光标隐藏。`@gate` 发送实际输入后按 `B` 切到 AOT，`@pulse` 按 `B` 时报告无法切换并保留官方运行时，下一次 `B` 切到 `moonbit`。两次退出后都检查终端恢复。非 POSIX 平台打印跳过信息。其他窗口调整、标签清洗和窄终端场景不在该脚本中，只在 macOS 上手动检查过，Windows 未验证。
 
 ### 覆盖范围
 

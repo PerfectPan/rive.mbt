@@ -12,7 +12,7 @@
 | 如何用宿主 RGBA 生成终端单元并嵌入交互终端？ | [终端绑定与 TUI](guides/terminal-binding.md) |
 | 如何在升级官方 SDK 前定位热区和布局变化？ | [升级检查](guides/sdk-upgrade.md) |
 | 如何把固定控件编译成独立的 JS 模块？ | [矢量模块编译与使用范围](reference/compiled-modules.md) |
-| 如何检查现有记录能否测出阈值改动、定位像素差异并编译状态事件？ | [记录灵敏度与状态事件计划](plans/0014-recording-sensitivity.md) |
+| 如何检查现有记录能否测出阈值改动，并定位画面变化区域？ | [记录灵敏度与像素定位](reference/interaction-records.md#检查记录能否测出阈值改动) |
 | 怎样在缩放和留白的画布中处理指针与滚轮？ | [把宿主输入送到画板](guides/host-input.md) |
 | 怎样载入文件、播放动画、处理输入和绘制一帧？ | [运行时接口与支持范围](reference/runtime.md) |
 | 文件编号、播放器状态、绘制和命中测试如何关联？ | [从文件到交互画面](architecture/overview.md) |

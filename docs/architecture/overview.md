@@ -194,12 +194,12 @@
 
 - [MoonBit 适配器](../../lab/runtime/moonbit.mjs)直接使用播放器，纯状态检查走 `advance` 和 `input_values`，只有绘制时才请求完整帧。按语义键聚焦时用节点所属实例的焦点作用域和组件编号查找，列表换序不会把焦点误给新占据同一行的组件。
 - [官方适配器](../../lab/runtime/official.mjs)加载本机 SDK。关闭 CDN 不能阻止加载器自动运行脚本，因而在加载前先复制字节并[解码检查](../../inspection/check.mbt)。它在动作或推进后合并语义增量，保留多个根，并在移除时注销本次节点的键。导出操作用[可重建的目标](../../lab/selector.mjs)，运行时专属 ID 不参与比较。
-- [AOT 适配器](../../lab/runtime/compiled.mjs)只接收与文件摘要和播放模式匹配的本地编译产物。编译期由 [MoonBit](../../aot/lower.mbt)读取记录和独立几何，检查完整文件和预算，再[解析依赖](../../aot/plan.mjs)，将求值、过渡条件和绘图写入[专用代码](../../aot/emit.mjs)。浏览器预置辅助函数；Node 构建还会裁剪未使用的函数。拒绝不支持的结构，保持调用方对回退策略的控制。
+- [AOT 适配器](../../lab/runtime/compiled.mjs)只接收与文件摘要和播放模式匹配的本地编译产物。编译期由 [MoonBit](../../aot/lower.mbt)读取记录和独立几何，检查完整文件和预算，再[解析依赖](../../aot/plan.mjs)，将求值、过渡条件和绘图写入[专用代码](../../aot/emit.mjs)，并让每个实例保存最近一次求值的状态进入事件名称供 `current().events` 读取。浏览器预置辅助函数；Node 构建还会裁剪未使用的函数。拒绝不支持的结构，保持调用方对回退策略的控制。
 
 [自动探索](../../lab/explore.mjs)以可观察状态为顶点，尝试操作后与同样时间步的无操作实例比较。两份快照相同不能证明隐藏时钟相同。扫描时每个时刻独立重放，物理点击要给两端同一个点。[差异定位](../../lab/compare.mjs)会在推进前保留即时事件，避免下一次推进清空它。删减候选时，字段、目标路径、双方观测值和差异所在的操作类型都必须保留。几何容差和无障碍动作的能力边界见[比较范围](../reference/interaction-records.md#能比较什么)。
 
 ## 行为搜索与终端视图
 
-[搜索](../../lab/search.mjs)复用[记录读取](../../lab/trace.mjs)、[派发与观察](../../lab/session.mjs)和[差异缩减](../../lab/compare.mjs)。`diff` 把同一操作序列送入两个素材的全新实例，默认两边使用同一运行时，`--against` 才更换右侧。`reach` 与 `coverage` 在单个素材上从可选前缀扩展候选。数值候选由[检查工具](../../inspection/probes.mbt)从字节中读取条件阈值和混合位置，再由[数值样本](../../lab/numbers.mjs)补上相邻 Float32 值、范围端点和 0/1。搜索只产生 v1 记录和报告，不新增记录格式，也不读取内部状态机分支。固定 160×100 画布的 `--pixels` 通过[后端包装](../../tools/lab/backend.mjs)在读取快照时附带 RGBA 哈希。逐项行为和限制见[记录格式与命令行](../reference/interaction-records.md#搜索两个素材的差异)。
+[搜索](../../lab/search.mjs)复用[记录读取](../../lab/trace.mjs)、[派发与观察](../../lab/session.mjs)和[差异缩减](../../lab/compare.mjs)。`diff` 把同一操作序列送入两个素材的全新实例，默认两边使用同一运行时，`--against` 才更换右侧。`reach` 与 `coverage` 在单个素材上从可选前缀扩展候选。数值候选由[检查工具](../../inspection/probes.mbt)从字节中读取条件阈值和混合位置，再由[数值样本](../../lab/numbers.mjs)补上相邻 Float32 值、范围端点和 0/1。搜索只产生 v1 记录和报告，不新增记录格式，也不读取内部状态机分支。固定 160×100 画布的 `--pixels` 通过[后端包装](../../tools/lab/backend.mjs)在读取快照时附带 RGBA 哈希。[像素差异](../../tools/pixels.mjs)只在 `diff --pixels` 确认整帧哈希不同后，用两侧 RGBA 计算变化像素数、最大通道差和包围矩形，`mutate --pixels` 只比较整帧哈希。[阈值变异](../../lab/mutations.mjs)复用记录、搜索和比较路径，每次只在内存副本中把一个显式编码的过渡条件阈值（属性 157）改为相邻有限 Float32，先验证原记录和断言，再在同一运行时比较原素材与变体的共同观察，报告检测结果和省略计数，不修改源文件或把载入、重放与枚举失败当作漏检。逐项行为和限制见[记录格式与命令行](../reference/interaction-records.md#搜索两个素材的差异)及[阈值改动检查](../reference/interaction-records.md#检查记录能否测出阈值改动)。
 
 终端链路把宿主提供的 RGBA8 和播放分开。[网格](../../tui/grid.mbt)是纯 MoonBit 转换，把上下两行源像素合成一个字符单元，处理直通 alpha 混合并输出 truecolor 行，不负责缩放、文字或终端控制。[绑定](../../lab/terminal.mjs)负责重放、记录、从宿主画布读取帧、尺寸调整、点击坐标换算和后端切换，不接触标准输入输出或终端模式。[TUI 适配器](../../tools/lab/terminal.mjs)独占键盘、终端尺寸、备用屏幕、信号和清理，并清洗标签文本。官方后端在加载前经过预检，AOT 只加载编译子集。用法见[终端绑定与 TUI](../guides/terminal-binding.md)。

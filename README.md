@@ -45,6 +45,8 @@ node tools/lab.mjs tui @sky --once --cols 64 --rows 20
 
 `diff` 报告差异时退出 1，并创建两条步骤相同、各自绑定对应文件摘要的 v1 记录。差异搜索还可加 `--pixels` 比较固定 160×100 的精确 RGBA 哈希。
 
+`mutate` 用现有记录检查数值过渡阈值的一步改动能否被发现，详见[检查记录能否测出阈值改动](docs/reference/interaction-records.md#检查记录能否测出阈值改动)。
+
 ## 打开离线预览
 
 只需要原有播放器时，安装依赖后运行 `npm run build` 即可。普通预览不内置官方 SDK。

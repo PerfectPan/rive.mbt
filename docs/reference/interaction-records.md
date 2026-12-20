@@ -35,7 +35,7 @@ node tools/lab.mjs diff @gate @gate --depth 0
 
 搜索在 `--depth`（0..8，默认 2）、`--budget`（1..512，默认 64）和 `--grid`（0..16，默认 0）内生成操作历史，`depth` 为 0 时只检查给定记录。候选包括语义动作、指针点击、从两份素材解码的数值条件阈值和混合位置及其相邻 Float32 值、输入范围端点和 0/1，以及可重复的 `--number index:value`（最多 256 个）和 `--wait ms`（1..60000 毫秒，最多 32 个）。探针执行失败可能让命令以 2 结束，不会当作差异或见证。`diff` 要求两个素材的画板尺寸和输入名称、种类、顺序兼容，否则退出 2。
 
-`--pixels` 另外把 Canvas 按固定 160×100 渲染并比较 RGBA 的精确 SHA-256，左右值为哈希。像素是首个差异时 `first.field` 为 `frame`。
+`--pixels` 另外把 Canvas 按固定 160×100 渲染并比较 RGBA 的精确 SHA-256，左右值为哈希。像素是首个差异时 `first.field` 为 `frame`，并在顶层加入 `pixels`：`width`、`height`、`changedPixels`、`maxChannelDelta` 和 `bounds`（`x`、`y`、`width`、`height` 组成的变化像素包围矩形）。`pixels` 只由确认的帧差异计算两侧 RGBA 得到，说明变化区域，不说明原因。首差不是帧差异、未确认或未启用 `--pixels` 时不报告 `pixels`。`mutate --pixels` 只比较整帧哈希，不添加该字段。
 
 状态与退出码：`different` 为 1，`no-difference` 为 0，`inconclusive` 为 2。报告的 `status`、`first`、`attempts`、`attemptsByKind`、`limitedBy`、`boundaries` 和 `coverage` 都在顶层。`no-difference` 只表示在给定深度和候选范围内没有发现差异，不表示全局等价。`limitedBy` 非空或 `inconclusive` 表示搜索被预算、候选数、能力、步数、边界或执行失败截断。比较口径和时序见[能比较什么](#能比较什么)。
 
@@ -61,13 +61,47 @@ node tools/lab.mjs coverage @radio --number 0:93 --depth 1
 
 `diff <old> <new> [prefix.json]`、`reach` 和 `coverage` 都接受可选 v1 前缀记录，提供画板或状态机选择、`watch` 和起始步骤。记录带 `sha256` 时必须匹配读入的第一个素材。三个搜索命令都接受 `--depth`、`--budget`、`--grid`、`--number` 和 `--wait`。
 
+## 检查记录能否测出阈值改动
+
+`mutate` 每次只在内存副本中改动一个显式编码的数值过渡条件阈值（属性 `157`），检验给定记录能否观察到差异。阈值改为一个相邻的有限 Float32 值：优先向正无穷方向，已经到最大有限值时向下。只考虑选中画板状态机中显式编码的这类阈值。隐式默认值、无效值、不可观察的输入以及缺失或越界的属性偏移计入 `omitted`。混合位置不属于这项枚举，既不参与试验，也不计入 `omitted`。源素材和变体都不会写入文件。原素材和变体使用同一个 `--runtime`，避免把运行时的事件或输入时序差异当成阈值改动的效果。
+
+命令行最多接受 8 条记录，均须选择同一画板、状态机和片段。省略记录时使用通常选择的空记录，只检查初始观察。`--board`、`--machine` 和 `--watch` 的覆盖规则与 `--help` 一致，带 `sha256` 的记录必须匹配原素材摘要。每条记录先在原素材上完成载入、重放并满足其中的断言，再比较原素材与变体共同可观察的状态、事件、输入、焦点和监视值。验证原记录后，原素材和内存变体各自使用自己的摘要核对，调用方的记录和保存的见证仍绑定原素材，SHA 校验不放松。载入、预检、运行时或重放失败以及断言失败记为 `inconclusive`，不会当成检测到或未检测到。`mutate --pixels` 按固定 160×100 比较整帧 RGBA 的精确 SHA-256，不定位像素。
+
+示例先保存一条较粗的操作序列，再让 `--discover` 为漏掉的改动寻找并保存一条新记录：
+
+```sh
+printf '%s\n' \
+  '{"op":"input","index":0,"value":1}' \
+  '{"op":"input","index":1,"value":1}' \
+  '{"op":"advance","seconds":0}' |
+  node tools/lab.mjs session @gate --runtime official --save _build/gate-coarse.json
+node tools/lab.mjs mutate @gate _build/gate-coarse.json --discover --save _build/gate-witness.json --runtime official
+node tools/lab.mjs mutate @gate _build/gate-coarse.json _build/gate-witness.json --runtime official
+```
+
+第一条 `mutate` 报告 `missed` 并退出 1，即使已找到建议也保持 `missed`。`--save` 只创建新文件，写出的 v1 记录绑定原素材摘要，不包含源记录的改动。第二条把该记录与原记录一起送入，报告 `detected` 并退出 0。
+
+顶层状态与退出码：
+
+| `status` | 含义 | 退出码 |
+| --- | --- | ---: |
+| `detected` | 每个候选阈值改动都被至少一条记录观察到 | 0 |
+| `missed` | 至少一个阈值改动没有被记录观察到 | 1 |
+| `inconclusive` | 因 `--limit` 或枚举上限截断候选，或比较、载入、预检、重放、断言失败，优先于其他结果 | 2 |
+| `no-sites` | 没有可改的显式阈值，不代表通过 | 2 |
+
+`sites` 每项包含 `object`、`input`、`from`、`to` 和 `status`。候选数超过 `--limit`（1..32，默认 8）或枚举被截断时，以 `counts`、`omitted` 和 `limits` 报告省略数量，不逐条展开未运行的候选。`failures` 保留失败位置和原因。
+
+`--discover` 在 `--depth`（0..8，默认 2）和 `--budget`（1..512，默认 64）内复用差异搜索和缩减。它按 `sites` 顺序处理 `missed` 阈值，找到第一条在全新实例上重复且未与现有记录重复的生成记录后停止。`discovery` 汇总尝试和缩减次数、`found` 和 `cases`，`cases` 列出每个被尝试阈值的结果、尝试次数和 `limitedBy`。发现受预算截断时，对应位置在 `cases` 中标记 `limited`，顶层仍保持原来的 `missed`，不改为 `inconclusive`。预算耗尽只表示范围内未找到，不表示改动等价。报告还包含 `runtime`、`sha256`、`selection`，以及发现时的 `witness`、`witnessSite` 和 `saved`。
+
 ## 命令
 
-`node tools/lab.mjs <命令> <文件或样本> ... [选项]`。`diff` 在文件后需要第二个素材，其他命令可选传 `<记录.json>`。运行 `node tools/lab.mjs --help` 或 `node tools/lab.mjs sweep --help` 查看当前上限、选项和示例。内置名为 `@sky`、`@pulse`、`@gate`、`@gate-next`、`@signal`、`@airship`、`@radio`、`@orbit` 和 `@koi`。`@gate`、`@gate-next`、`@sky` 和 `@pulse` 由代码生成，其余样本由构建生成。
+`node tools/lab.mjs <命令> <文件或样本> ... [选项]`。`diff` 在文件后需要第二个素材，`mutate` 可在素材后接受多个记录，其他命令可选传一个 `<记录.json>`。运行 `node tools/lab.mjs --help` 或 `node tools/lab.mjs sweep --help` 查看当前上限、选项和示例。内置名为 `@sky`、`@pulse`、`@gate`、`@gate-next`、`@signal`、`@airship`、`@radio`、`@orbit` 和 `@koi`。`@gate`、`@gate-next`、`@sky` 和 `@pulse` 由代码生成，其余样本由构建生成。
 
 | 命令 | 用途和主要结果 |
 | --- | --- |
 | `diff` | 搜索两个素材的差异并缩减步骤。默认两边使用同一运行时，`--against` 才更换右侧，可保存两份各自绑定摘要的见证。 |
+| `mutate` | 用现有记录检验数值过渡阈值的一步改动，报告检测结果，可在有遗漏时搜索并保存新的 v1 见证。 |
 | `reach` | 从可选前缀搜索满足 `--goal` expect 断言的路径，可保存前缀和找到的步骤。 |
 | `coverage` | 在给定预算内尝试动作，报告输入值、观察状态、语义动作、事件和 `limitedBy`。 |
 | `tui` | 交互终端视图，`--once` 打印一帧后退出，不需要 TTY。 |
@@ -80,7 +114,7 @@ node tools/lab.mjs coverage @radio --number 0:93 --depth 1
 
 `--runtime` 可选 `moonbit`、`official` 或 `aot`。`diff` 默认两边使用所选后端，`--against` 只覆盖右侧。`compare` 默认 MoonBit 对官方，`sweep` 默认从官方取坐标再与 MoonBit 比较。`RIVE_BACKEND=js` 或 `wasm-gc` 只影响 MoonBit 的编译目标。官方工具只从本机安装的包和本地素材加载，加载前经 [SDK preflight](../../lab/guard.mjs) 拒绝脚本、着色器、未知属性、非有限值和无画板输入。无画布时跳过图片和音频，保留内嵌字体。AOT 在本地从输入文件编译，支持范围见[独立模块](compiled-modules.md)，超过 1 MiB 或子集外输入会失败。
 
-除 `tui` 输出终端帧、`session` 输出 JSONL 外，命令输出单个 JSON 对象，诊断写入标准错误。退出 0 表示成功（包括 `diff` 的 `no-difference`、`reach` 的 `reached`、`coverage` 的 `sampled`），1 表示发现差异或 `reach` 返回 `not-found`，2 表示请求或执行失败、`inconclusive` 截断，或扫描缺少指定目标（此时 `equal` 为 null）。对外部调用请检查退出码和报告内容。
+除 `tui` 输出终端帧、`session` 输出 JSONL 外，命令输出单个 JSON 对象，诊断写入标准错误。退出 0 表示成功（包括 `diff` 的 `no-difference`、`reach` 的 `reached`、`coverage` 的 `sampled`、`mutate` 的 `detected`），1 表示发现差异、`reach` 返回 `not-found` 或 `mutate` 返回 `missed`，2 表示请求或执行失败、`inconclusive` 截断、`mutate` 返回 `inconclusive` 或 `no-sites`，或扫描缺少指定目标（此时 `equal` 为 null）。对外部调用请检查退出码和报告内容。
 
 ## 文件格式
 
