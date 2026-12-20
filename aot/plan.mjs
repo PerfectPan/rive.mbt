@@ -1,4 +1,6 @@
 import { tabMachine, tabPlan } from "./tabs.mjs";
+import { compose, matrix } from "./canvas.mjs";
+import { invert, skinned } from "./rig.mjs";
 
 export class CompileError extends Error {
   constructor(message) {
@@ -12,7 +14,9 @@ function check(ok, reason) {
 }
 
 const owners = new Map([
-  [2, [1, 2, 3]], [3, [1, 2, 3]],
+  [2, [1, 2, 3, 40, 41]], [3, [1, 2, 3, 40, 41]],
+  [40, [1, 2, 40, 41]], [41, [1, 2, 40, 41]],
+  [43, [16]], [44, [43]], [46, [6]],
   ...[4, 7, 8, 16, 51, 52].map(kind => [kind, [2, 3]]),
   ...[5, 6, 34, 35].map(kind => [kind, [16]]),
   [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
@@ -23,6 +27,7 @@ const owners = new Map([
 const animated = new Map([
   [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
   [18, [37]], [19, [38]], [47, [115]], [668, [997]], [92, [13, 14, 15, 16, 17, 18]],
+  [40, [15]], [41, [15, 91]],
 ]);
 
 // Why: interpolator records are inert components. They keep their slot in the
@@ -384,6 +389,213 @@ function makeItems(draws, hosts) {
   return [...background, ...rest];
 }
 
+const identityMatrix = [1, 0, 0, 1, 0, 0];
+
+function rigNumber(props, key, fallback, reason) {
+  const value = props[key];
+  if (value === undefined) return fallback;
+  check(typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e6, reason);
+  return value;
+}
+
+function rigUint32(props, key, fallback) {
+  const value = props[key];
+  if (value === undefined) return fallback;
+  check(Number.isInteger(value) && value >= 0 && value <= 0xffffffff, "invalid cubic weight");
+  return value;
+}
+
+function rigInverse(m, reason) {
+  const det = m[0] * m[3] - m[1] * m[2];
+  check(Number.isFinite(det) && det !== 0 && Number.isFinite(1 / det), reason);
+  return invert(m);
+}
+
+function rigLocal(nodes, id) {
+  const node = nodes[id], p = node.props;
+  let x = p[13] ?? 0, y = p[14] ?? 0, angle = p[15] ?? 0, sx = p[16] ?? 1, sy = p[17] ?? 1;
+  if (node.kind === 41) {
+    x = p[90] ?? 0;
+    y = p[91] ?? 0;
+  } else if (node.kind === 40) {
+    const parent = nodes[node.parent];
+    x = parent && (parent.kind === 40 || parent.kind === 41) ? parent.props[89] ?? 0 : 0;
+    y = 0;
+  }
+  return matrix(x, y, angle, sx, sy);
+}
+
+function rigStaticWorld(nodes, id) {
+  let result;
+  for (let at = id; at; at = nodes[at].parent) {
+    const local = rigLocal(nodes, at);
+    result = result ? compose(local, result) : local;
+  }
+  return result ?? identityMatrix;
+}
+
+function rigTransformSlots(nodes, id) {
+  for (let at = id; at; at = nodes[at].parent) {
+    const node = nodes[at];
+    if (node.kind === 40 || node.kind === 41) {
+      const keys = node.kind === 41 ? [15, 16, 17, 90, 91] : [15, 16, 17];
+      if (keys.some(k => node.slots.has(k))) return true;
+    } else if ([13, 14, 15, 16, 17].some(k => node.slots.has(k))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rigMatrix(props, xx, xy, yx, yy, tx, ty, reason) {
+  return [
+    rigNumber(props, xx, 1, reason),
+    rigNumber(props, xy, 0, reason),
+    rigNumber(props, yx, 0, reason),
+    rigNumber(props, yy, 1, reason),
+    rigNumber(props, tx, 0, reason),
+    rigNumber(props, ty, 0, reason),
+  ];
+}
+
+// Why: structure and bounds are validated once over the whole file in
+// aot/rig.mbt. This stage extracts reachable skins, folds static bone worlds
+// and bind inverses, and keeps only keyed bone matrices and affected vertices.
+function planRig(nodes, draws, listeners) {
+  let hasRig = false;
+  for (let i = 1; i < nodes.length; i++) {
+    if ([40, 41, 43, 44, 46].includes(nodes[i].kind)) hasRig = true;
+  }
+  if (!hasRig) return null;
+  const skinByPath = new Map();
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i].kind === 43) skinByPath.set(nodes[i].parent, i);
+  }
+  const shapeSkinned = new Map();
+  for (const pathId of skinByPath.keys()) {
+    const shapeId = nodes[pathId]?.parent;
+    check(nodes[shapeId]?.kind === 3, "skinned path requires a shape");
+    if (!shapeSkinned.has(shapeId)) shapeSkinned.set(shapeId, []);
+  }
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i].kind !== 16 || !skinByPath.has(i)) continue;
+    const shapeId = nodes[i].parent;
+    if (shapeSkinned.has(shapeId)) shapeSkinned.get(shapeId).push(i);
+  }
+  const rig = { dynamicBones: [], draws: new Map() };
+  const boneIndex = new Map();
+  function dynamicBone(id) {
+    if (!boneIndex.has(id)) {
+      boneIndex.set(id, rig.dynamicBones.length);
+      rig.dynamicBones.push(id);
+    }
+    return boneIndex.get(id);
+  }
+  function buildPath(shapeId, pathId) {
+    const path = nodes[pathId];
+    const skinId = skinByPath.get(pathId);
+    const skin = nodes[skinId];
+    const skinWorld = rigMatrix(skin.props, 104, 106, 105, 107, 108, 109, "invalid skin transform");
+    const tendons = nodes[skinId].children.filter(id => nodes[id].kind === 44);
+    const dynamicSlots = [];
+    const slots = [{ m: skinWorld }];
+    for (const tendonId of tendons) {
+      const tendon = nodes[tendonId];
+      const boneId = tendon.props[95];
+      const bind = rigMatrix(tendon.props, 96, 98, 97, 99, 100, 101, "invalid tendon bind");
+      const invBind = rigInverse(bind, "singular tendon bind");
+      if (rigTransformSlots(nodes, boneId)) {
+        const index = dynamicBone(boneId);
+        const slot = dynamicSlots.length;
+        dynamicSlots.push([index, compose(invBind, skinWorld)]);
+        slots.push({ d: slot });
+      } else {
+        const world = rigStaticWorld(nodes, boneId);
+        slots.push({ m: compose(compose(world, invBind), skinWorld) });
+      }
+    }
+    const closed = flagValue(path.props[32], false) ? 1 : 0;
+    const flatPoints = [];
+    for (const vertexId of nodes[pathId].children) {
+      const vertex = nodes[vertexId];
+      if (vertex.kind !== 6) continue;
+      const p = vertex.props;
+      const vx = rigNumber(p, 24, 0, "invalid vertex");
+      const vy = rigNumber(p, 25, 0, "invalid vertex");
+      const inAngle = rigNumber(p, 84, 0, "invalid vertex");
+      const inDist = rigNumber(p, 85, 0, "invalid vertex");
+      const outAngle = rigNumber(p, 86, 0, "invalid vertex");
+      const outDist = rigNumber(p, 87, 0, "invalid vertex");
+      const raw = [
+        [vx, vy],
+        [vx + Math.cos(inAngle) * inDist, vy + Math.sin(inAngle) * inDist],
+        [vx + Math.cos(outAngle) * outDist, vy + Math.sin(outAngle) * outDist],
+      ];
+      const weightId = nodes[vertexId].children.find(id => nodes[id].kind === 46);
+      const wp = nodes[weightId].props;
+      for (const [pointIndex, [valuesKey, indicesKey, valuesDefault, indicesDefault]] of [
+        [102, 103, 255, 1], [110, 111, 255, 1], [112, 113, 255, 1],
+      ].entries()) {
+        const values = rigUint32(wp, valuesKey, valuesDefault);
+        const indices = rigUint32(wp, indicesKey, indicesDefault);
+        const base = [0, 0, 0, 0, 0, 0];
+        const lanes = [];
+        for (let lane = 0; lane < 4; lane++) {
+          const shift = lane * 8;
+          const w = (values >>> shift) & 255;
+          if (!w) continue;
+          const idx = (indices >>> shift) & 255;
+          const slot = slots[idx];
+          const scale = w / 255;
+          if (slot.m) {
+            for (let k = 0; k < 6; k++) base[k] += slot.m[k] * scale;
+          } else {
+            lanes.push(slot.d, w);
+          }
+        }
+        const rp = raw[pointIndex];
+        if (!lanes.length) {
+          flatPoints.push([
+            base[0] * rp[0] + base[2] * rp[1] + base[4],
+            base[1] * rp[0] + base[3] * rp[1] + base[5],
+          ]);
+        } else {
+          flatPoints.push([rp[0], rp[1], ...base, ...lanes]);
+        }
+      }
+    }
+    const usesDynamic = flatPoints.some(p => p.length !== 2);
+    const shapeDynamic = rigTransformSlots(nodes, shapeId);
+    if (!usesDynamic && !shapeDynamic) {
+      const inv = invert(rigStaticWorld(nodes, shapeId));
+      return { contour: skinned([closed, [], flatPoints], [], inv) };
+    }
+    let invShape;
+    if (shapeDynamic) invShape = "dynamic";
+    else {
+      const inv = invert(rigStaticWorld(nodes, shapeId));
+      invShape = inv.every((v, i) => v === identityMatrix[i]) ? null : inv;
+    }
+    return {
+      spec: [closed, usesDynamic ? dynamicSlots : [], flatPoints],
+      invShape,
+    };
+  }
+  const drawn = new Map(draws.map(d => [d.id, d]));
+  for (const [shapeId, pathIds] of shapeSkinned) {
+    const paths = pathIds.map(pathId => buildPath(shapeId, pathId));
+    const draw = drawn.get(shapeId);
+    if (draw) {
+      check(draw.paths.length === paths.length, "skinned draw geometry mismatch");
+      check(!draw.masks.length, "skinned mask is unsupported");
+      check(!draw.paints.some(p => p.paths), "unsupported skinned paint paths");
+      check(!listeners.some(l => l.target === shapeId), "skinned listener is unsupported");
+    }
+    rig.draws.set(shapeId, { paths });
+  }
+  return rig;
+}
+
 function buildNested(scene, options, root) {
   const { board } = options;
   const drafts = new Map();
@@ -393,6 +605,7 @@ function buildNested(scene, options, root) {
     key: board, width: scene.width, height: scene.height,
     nodes: root.nodes, draws: root.draws, clips: root.clips,
     initial: root.initial, listeners: root.listeners, hosts: rootHosts,
+    rig: root.rig,
     vertices: boardVertices(root.nodes),
     offset: [
       (rootProps[11] ?? 0) * scene.width,
@@ -452,6 +665,7 @@ function buildNested(scene, options, root) {
     entry.initial = allocate(entry.nodes, entry.clips);
     check(entry.initial.length <= 2048, "animated property limit exceeded");
     validateDraws(entry.nodes, entry.draws, [], entry.clips);
+    entry.rig = planRig(entry.nodes, entry.draws, []);
     delete entry.allClips;
   }
   const boards = [rootBoard, ...childBoards];
@@ -499,6 +713,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const listeners = active?.listeners ?? [];
   validateDraws(nodes, scene.draws, listeners, clips);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
+  const rig = planRig(nodes, scene.draws, listeners);
   const info = {
     width: scene.width, height: scene.height, name: scene.name, board,
     ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
@@ -507,6 +722,7 @@ export function plan(scene, { board, machine, clip, still }) {
   };
   const result = {
     info, nodes, draws: scene.draws, clips, initial, listeners, layers: active?.layers ?? [], tabs,
+    ...(rig ? { rig } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;
   return buildNested(scene, { board, machine, clip, still }, result);

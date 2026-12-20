@@ -45,6 +45,14 @@ const samples = {
     { ms: 2000, probe: [766, 300, "fff9ebff"] },
     { ms: 2000, probe: [527, 539, "fff9ebff"] },
   ],
+  koi: [
+    { probe: [363, 465, "e3a444ff"] },
+    { ms: 370, probe: [387, 345, "e54625ff"] },
+    { ms: 890, probe: [375, 321, "d93721ff"] },
+    { ms: 1940, probe: [363, 501, "e4a747ff"] },
+    { ms: 2310, probe: [372, 303, "e14124ff"] },
+    { ms: 3790, probe: [384, 345, "e44424ff"] },
+  ],
 };
 
 function size(data) {
@@ -165,7 +173,7 @@ async function main() {
       "Probe [x,y,rgbaHex] must match every engine. Pixel differences are measured against AOT.",
     assets: {}, unsupported: {},
   };
-  for (const name of [...Object.keys(samples), "koi"]) {
+  for (const name of Object.keys(samples)) {
     const bytes = readFileSync(new URL(`../examples/${name}.riv`, import.meta.url));
     const mode = name === "orbit" ? { clip: 0 } : { machine: 0 };
     let output;
@@ -174,14 +182,10 @@ async function main() {
     } catch (error) {
       if (!(error instanceof CompileError)) throw error;
       report.unsupported[name] = { riv: size(bytes), reason: error.message };
-      if (samples[name]) process.exitCode = 1;
+      process.exitCode = 1;
       continue;
     }
     const js = Buffer.from(output.code);
-    if (!samples[name]) {
-      report.unsupported[name] = { riv: size(bytes), aot: size(js), reason: "No interaction probes defined" };
-      continue;
-    }
     const module = await loadModule(js);
     const config = { board: 0, clip: -1, machine: -1, ...mode, watch: [] };
     const aot = canvas => openCompiled(module, { ...config, canvas });

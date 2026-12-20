@@ -11,6 +11,7 @@ import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
 import { drawFrame } from "../web/canvas.mjs";
 import { Movie } from "../web/runtime.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 import { compare } from "./reference.mjs";
 import { load, corpus } from "./upstream/snapshot.mjs";
 
@@ -92,6 +93,65 @@ function rootStyleBoard() {
   board.clip("Move", 60, [[box.id, 13, [[0, 14], [60, 110]]]], 1);
   return board;
 }
+function boneChainBoard() {
+  const b = new Board("BoneChain", 260, 200);
+  const group = b.group("Rig", 18, 12, 0, { 15: 0.1 });
+  const mGroup = mat(18, 12, 0.1);
+  const root = b.add(41, { 4: "Root", 5: group, 90: 20, 91: 30, 89: 50, 15: -0.2 });
+  const mRoot = mul(mGroup, mat(20, 30, -0.2));
+  const mid = b.add(40, { 5: root, 89: 45, 15: 0.35 });
+  const mMid = mul(mRoot, mat(50, 0, 0.35));
+  const tip = b.add(40, { 5: mid, 89: 40, 15: -0.25 });
+  const mTip = mul(mMid, mat(45, 0, -0.25));
+  const root2 = b.add(41, { 5: 0, 90: 180, 91: 90, 89: 40, 15: 0.4 });
+  const mRoot2 = mat(180, 90, 0.4);
+  const child2 = b.add(40, { 5: root2, 89: 35, 15: -0.5 });
+  const mChild2 = mul(mRoot2, mat(40, 0, -0.5));
+  function skinPath(shape, skinMatrix, bones, closed) {
+    const path = b.add(16, { 5: shape, 32: closed ? 1 : 0 });
+    const skin = b.add(43, skinProps(path, skinMatrix));
+    for (const [bone, world] of bones) b.add(44, tendonProps(skin, bone, world));
+    return path;
+  }
+  function vertex(path, x, y, inA, inD, outA, outD, pv, pi, iv, ii, ov, oi) {
+    const id = b.add(6, { 5: path, 24: x, 25: y, 84: inA, 85: inD, 86: outA, 87: outD });
+    b.add(46, { 5: id, 102: pv, 103: pi, 110: iv, 111: ii, 112: ov, 113: oi });
+  }
+  const shape1 = b.add(3, { 5: 0, 13: 30, 14: -8, 15: 0.25, 16: 1.1, 17: 0.9, 18: 0.85 });
+  const path1 = skinPath(shape1, mat(55, 85, 0.15, 1.05, 0.95), [
+    [root, mRoot], [mid, mMid], [tip, mTip],
+  ], true);
+  vertex(path1, 30, 85, 0, 0, 0.4, 14,
+    pack(255), pack(1), pack(120, 135), pack(1, 2), pack(40, 215), pack(2, 3));
+  vertex(path1, 95, 55, 2.6, 16, 5.2, 13,
+    pack(25, 45, 55, 130), pack(0, 1, 2, 3), pack(200, 55), pack(2, 3), pack(255), pack(3));
+  vertex(path1, 120, 110, 1, 12, 3.4, 15,
+    pack(128, 127), pack(3, 1), pack(30, 110, 115), pack(0, 1, 2), pack(80, 175), pack(2, 3));
+  b.paint(shape1, [30, 40, 120, 130, "FFE08A", "F4A261"]);
+  b.paint(shape1, "1B3A57", 3);
+  const shape2 = b.add(3, { 5: 0, 13: 12, 14: 10, 15: -0.15 });
+  const path2 = skinPath(shape2, mat(3, -4, 0.05), [
+    [root2, mRoot2], [child2, mChild2],
+  ], false);
+  vertex(path2, 180, 90, 0, 0, 0.2, 18,
+    pack(255), pack(1), pack(180, 75), pack(1, 2), pack(60, 195), pack(2, 1));
+  vertex(path2, 245, 120, 3.1, 20, 0, 0,
+    pack(100, 155), pack(2, 1), pack(255), pack(2), pack(90, 165), pack(1, 2));
+  b.paint(shape2, "E76F51", 4);
+  b.clip("Wave", 60, [
+    [group, 15, [[0, 0.1], [30, -0.12], [60, 0.1]]],
+    [root, 15, [[0, -0.2], [30, 0.35], [60, -0.2]]],
+    [root, 91, [[0, 30], [30, 38], [60, 30]]],
+    [mid, 15, [[0, 0.35], [30, -0.55], [60, 0.35]]],
+    [tip, 15, [[0, -0.25], [30, 0.45], [60, -0.25]]],
+    [root2, 15, [[0, 0.4], [30, -0.3], [60, 0.4]]],
+    [child2, 15, [[0, -0.5], [30, 0.25], [60, -0.5]]],
+    [shape1, 13, [[0, 30], [30, 44], [60, 30]]],
+    [shape1, 15, [[0, 0.25], [30, 0.55], [60, 0.25]]],
+  ], 1);
+  return b;
+}
+
 function nestedFixture({ curved = false, rot = 0, mask = false, loop = 1 } = {}) {
   const scene = new Board("Scene", 317, 208, { 196: true });
   scene.paint(0, "ECF0FD");
@@ -197,6 +257,28 @@ const cases = [
     { dt: .46 }, { dt: .318 }, { dt: .425 }, { dt: .07 }, { dt: .093 }, { dt: 1.018 },
     { dt: .01 }, { dt: .02 }, { dt: .14 }, { dt: 3.22 },
   ]],
+  ["bone_chain", () => boneChainBoard().bytes(), { clip: 0 }, [
+    {}, { dt: .16 }, { dt: .24 }, { dt: .35 }, { dt: 1.2 }, { dt: .05 },
+  ]],
+  ["bone_chain_static", () => boneChainBoard().bytes(), { static: true }, [{}]],
+  ["koi_pond", () => example("koi"), { machine: 0 }, [
+    {}, { dt: .37 }, { dt: .52 }, { dt: 1.05 }, { dt: .37 }, { dt: 1.48 },
+    { dt: .16 }, { dt: 2.7 }, { dt: 6.3 },
+  ]],
+  ["koi_pond_clip", () => example("koi"), { clip: 0 }, [
+    {}, { dt: .37 }, { dt: .52 }, { dt: 1.05 }, { dt: .37 }, { dt: 1.48 }, { dt: 3.8 },
+  ]],
+  ["koi_pond_static", () => example("koi"), { static: true }, [
+    {}, { dt: .37 }, { dt: 2.8 }, { dt: 6.4 },
+  ]],
+  ["koi_red", () => example("koi"), { board: 1, clip: 0 }, [
+    {}, { dt: .73 }, { dt: 1.49 }, { dt: 1.15 }, { dt: 3.2 },
+  ]],
+  ["koi_red_static", () => example("koi"), { board: 1, static: true }, [{}]],
+  ["koi_gold", () => example("koi"), { board: 2, clip: 0 }, [
+    {}, { dt: .73 }, { dt: 1.49 }, { dt: 1.15 }, { dt: 3.2 },
+  ]],
+  ["koi_gold_static", () => example("koi"), { board: 2, static: true }, [{}]],
   ["settler", () => load("settler.riv"), { machine: 0 }, [
     {}, { dt: .1 }, { dt: .15 }, { dt: .25 }, { dt: .5 }, { dt: .2 }, { dt: .5 },
   ]],
@@ -362,7 +444,6 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
     [signal, { board: 2 ** 32 }, /index/],
     [signal, { clip: -1 }, /index/],
     [signal, { machne: 0 }, /unknown option/],
-    [example("koi"), {}, /RootBone/],
   ]) {
     await assert.rejects(compile(bytes, options), e => e instanceof CompileError && pattern.test(e.message));
   }
@@ -652,6 +733,21 @@ test("AOT validates nested graphs, tracks and expanded budgets", async () => {
   const drawHosts = new Board("Draw hosts", 40, 40);
   for (let i = 0; i < 103; i++) drawHosts.add(92, { 5: 0, 197: 1 });
   await assert.rejects(compile(packBoards([drawHosts, dense])), /expanded draw budget exceeded/);
+  const poseLeaf = new Board("Pose leaf", 40, 40);
+  const poseTracks = [];
+  for (let i = 0; i < 36; i++) {
+    const box = poseLeaf.rect(0, 4 + i % 6 * 4, 4 + Math.floor(i / 6) * 4, 3, 3, 1, "EE8844");
+    poseTracks.push([box.id, 13, [[0, 4 + i % 6 * 4], [60, 6 + i % 6 * 4]]]);
+    poseTracks.push([box.id, 14, [[0, 4 + Math.floor(i / 6) * 4], [60, 6 + Math.floor(i / 6) * 4]]]);
+    poseTracks.push([box.id, 15, [[0, 0], [60, 0.2]]]);
+  }
+  poseLeaf.clip("Move", 60, poseTracks, 1);
+  const poseHosts = new Board("Pose hosts", 40, 40);
+  for (let i = 0; i < 40; i++) {
+    const host = poseHosts.add(92, { 5: 0, 13: 0, 14: 0, 197: 1 });
+    poseHosts.add(96, { 5: host, 198: 0, 201: true });
+  }
+  await assert.rejects(compile(packBoards([poseHosts, poseLeaf])), /expanded pose budget exceeded/);
   const big = new Board("Big path", 40, 40);
   const points = Array.from({ length: 721 }, (_, i) => [i % 20, i % 17]);
   big.path(0, "00FF00", points);
@@ -688,4 +784,187 @@ test("AOT nested child clocks stay isolated between players", async () => {
   b.advance(.2);
   assert.ok(!snap(b).equals(shifted));
   for (const p of [a, b, c, same, matched]) p.dispose();
+});
+
+test("AOT validates bone graphs, bindings, weights and budgets across boards", async () => {
+  function rigBoard(extra) {
+    const b = new Board("Rig", 120, 90);
+    const root = b.add(41, { 5: 0, 90: 30, 91: 45, 89: 40, 15: 0 });
+    const bone = b.add(40, { 5: root, 89: 30, 15: 0 });
+    const shape = b.add(3, { 5: 0 });
+    const path = b.add(16, { 5: shape, 32: 1 });
+    const skin = b.add(43, skinProps(path, mat(2, 3, 0)));
+    const t1 = b.add(44, tendonProps(skin, root, mat(30, 45, 0)));
+    const t2 = b.add(44, tendonProps(skin, bone, mat(70, 45, 0)));
+    const v1 = b.add(6, { 5: path, 24: 30, 25: 45, 84: 0, 85: 0, 86: 0, 87: 0 });
+    const w1 = b.add(46, { 5: v1, 102: pack(255), 103: pack(1) });
+    const v2 = b.add(6, { 5: path, 24: 50, 25: 45, 84: 0, 85: 0, 86: 0, 87: 0 });
+    const w2 = b.add(46, { 5: v2, 102: pack(255), 103: pack(2) });
+    b.paint(shape, "2D9CDB");
+    if (extra) extra({ b, root, bone, shape, path, skin, t1, t2, v1, v2, w1, w2 });
+    return b;
+  }
+  async function rejectsRig(build, pattern) {
+    await assert.rejects(compile(build().bytes()),
+      e => e instanceof CompileError && pattern.test(e.message));
+  }
+  const valid = rigBoard();
+  const { createPlayer, info } = await moduleFor(valid.bytes(), { static: true });
+  const player = createPlayer();
+  player.draw(createCanvas(info.width, info.height).getContext("2d"));
+  player.dispose();
+  await rejectsRig(() => {
+    const b = new Board("Bad bone parent", 80, 60);
+    b.add(40, { 5: 0, 89: 10, 15: 0 });
+    return b;
+  }, /invalid bone parent/);
+  await rejectsRig(() => {
+    const b = new Board("Branch", 80, 60);
+    const root = b.add(41, { 5: 0, 89: 20, 15: 0 });
+    b.add(40, { 5: root, 89: 10, 15: 0 });
+    b.add(40, { 5: root, 89: 10, 15: 0 });
+    return b;
+  }, /branching bone hierarchy/);
+  await rejectsRig(() => {
+    const b = new Board("Cycle", 80, 60);
+    b.add(41, { 5: 2, 89: 20, 15: 0 });
+    b.add(40, { 5: 1, 89: 10, 15: 0 });
+    return b;
+  }, /bone cycle/);
+  await rejectsRig(() => {
+    const b = new Board("Long chain", 80, 60);
+    let parent = 0;
+    for (let i = 0; i < 17; i++) {
+      parent = b.add(i ? 40 : 41, i ? { 5: parent, 89: 10, 15: 0 } : { 5: 0, 89: 10, 15: 0 });
+    }
+    return b;
+  }, /bone chain limit exceeded/);
+  await rejectsRig(() => {
+    const b = new Board("Too many bones", 80, 60);
+    for (let i = 0; i < 129; i++) b.add(41, { 5: 0, 89: 10, 15: 0 });
+    return b;
+  }, /bone limit exceeded/);
+  await rejectsRig(() => {
+    const b = new Board("Too many tendons", 80, 60);
+    const root = b.add(41, { 5: 0, 89: 10, 15: 0 });
+    const shape = b.add(3, { 5: 0 });
+    const path = b.add(16, { 5: shape, 32: 1 });
+    const skin = b.add(43, skinProps(path, mat(0, 0, 0)));
+    for (let i = 0; i < 65; i++) b.add(44, tendonProps(skin, root, mat(0, 0, 0)));
+    return b;
+  }, /tendon limit exceeded/);
+  await rejectsRig(() => rigBoard(({ b, path, skin }) => {
+    b.records[skin + 1][1] = { 5: path, 104: 0, 105: 0, 106: 0, 107: 0, 108: 0, 109: 0 };
+  }), /singular skin transform/);
+  await rejectsRig(() => rigBoard(({ b, t1 }) => {
+    const p = b.records[t1 + 1][1];
+    b.records[t1 + 1][1] = { 5: p[5], 95: p[95], 96: 0, 97: 0, 98: 0, 99: 0, 100: 0, 101: 0 };
+  }), /singular tendon bind/);
+  await rejectsRig(() => rigBoard(({ b, t1 }) => {
+    b.records[t1 + 1][1][95] = 999;
+  }), /invalid tendon bone/);
+  await rejectsRig(() => rigBoard(({ b, w1 }) => {
+    b.records[w1 + 1][1][103] = pack(3);
+  }), /weight index out of range/);
+  await rejectsRig(() => rigBoard(({ b, v1 }) => {
+    b.add(46, { 5: v1, 102: pack(255), 103: pack(1) });
+  }), /multiple weights on vertex/);
+  await rejectsRig(() => rigBoard(({ b, path }) => {
+    b.add(6, { 5: path, 24: 80, 25: 45, 84: 0, 85: 0, 86: 0, 87: 0 });
+  }), /unweighted skinned vertex/);
+  await rejectsRig(() => rigBoard(({ b, path }) => {
+    b.add(5, { 5: path, 24: 80, 25: 45 });
+  }), /unsupported skinned vertex/);
+  await rejectsRig(() => rigBoard(({ b, path }) => {
+    b.add(43, skinProps(path, mat(0, 0, 0)));
+  }), /multiple skins on path/);
+  await rejectsRig(() => rigBoard(({ b, shape }) => {
+    b.add(4, { 5: shape, 20: 10, 21: 10 });
+  }), /unsupported skinned shape/);
+  await rejectsRig(() => rigBoard(({ b, v1 }) => {
+    b.add(45, { 5: v1, 102: pack(255), 103: pack(1) });
+  }), /unsupported record 45/);
+  await rejectsRig(() => rigBoard(({ b, path }) => {
+    const vertex = b.add(5, { 5: path, 24: 80, 25: 45 });
+    b.add(46, { 5: vertex, 102: pack(255), 103: pack(1) });
+  }), /unsupported cubic weight parent/);
+  await rejectsRig(() => rigBoard(({ b, root }) => {
+    b.clip("Bad", 60, [[root, 89, [[0, 40], [60, 50]]]]);
+  }), /unsupported animated property 89/);
+  await rejectsRig(() => rigBoard(({ b, bone }) => {
+    b.clip("Bad", 60, [[bone, 91, [[0, 40], [60, 50]]]]);
+  }), /unsupported animated property 91/);
+  const clean = new Board("Clean", 40, 40);
+  clean.rect(0, 4, 4, 18, 18, 2, "4477EE");
+  const broken = new Board("Broken rig", 40, 40);
+  broken.add(40, { 5: 0, 89: 10, 15: 0 });
+  await assert.rejects(compile(packBoards([clean, broken]), { board: 0 }),
+    e => e instanceof CompileError && /invalid bone parent/.test(e.message));
+  const ik = new Board("IK", 80, 60);
+  const ikBone = ik.add(41, { 5: 0, 89: 20, 15: 0 });
+  ik.add(81, { 5: ikBone, 173: 0 });
+  await assert.rejects(compile(ik.bytes()), /unsupported record 81/);
+});
+
+test("AOT skinned contours stay isolated between players", async () => {
+  const fixture = boneChainBoard().bytes();
+  const { createPlayer, info } = await moduleFor(fixture, { clip: 0 });
+  const ctx = createCanvas(info.width, info.height).getContext("2d");
+  function snap(p) {
+    p.draw(ctx);
+    return Buffer.from(ctx.getImageData(0, 0, info.width, info.height).data);
+  }
+  const a = createPlayer(), b = createPlayer();
+  const initial = snap(a);
+  assert.ok(initial.equals(snap(b)));
+  a.advance(.31);
+  const moved = snap(a);
+  assert.ok(!moved.equals(initial));
+  assert.ok(initial.equals(snap(b)));
+  const c = createPlayer();
+  c.advance(.31);
+  assert.ok(moved.equals(snap(c)));
+  b.advance(.18);
+  assert.ok(!snap(b).equals(initial));
+  a.dispose();
+  b.advance(.2);
+  const after = snap(b);
+  b.advance(.0);
+  assert.ok(after.equals(snap(b)));
+  for (const p of [a, b, c]) p.dispose();
+});
+
+test("AOT koi modules run without external files in an isolated directory", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "rive-koi-"));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const cli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
+  const input = fileURLToPath(new URL("../examples/koi.riv", import.meta.url));
+  for (const [name, args] of [
+    ["pond.mjs", ["--machine", "0"]],
+    ["red.mjs", ["--board", "1", "--clip", "0"]],
+  ]) {
+    execFileSync(process.execPath, [cli, input, "-o", name, ...args], { cwd: dir });
+  }
+  assert.deepEqual(readdirSync(dir).sort(), ["pond.mjs", "red.mjs"]);
+  const isolated = execFileSync(process.execPath, ["--input-type=module", "--eval", `
+    import { createPlayer as pond } from "./pond.mjs";
+    import { createPlayer as red } from "./red.mjs";
+    let transforms = 0;
+    const make = () => {
+      const ctx = new Proxy({
+        canvas: { width: 960, height: 600 },
+        transform() { transforms++; },
+      }, { get: (obj, key) => obj[key] ?? (() => ctx) });
+      return ctx;
+    };
+    const p = pond(), q = red();
+    p.advance(.89); p.draw(make());
+    q.advance(.73); q.draw(make());
+    const clips = [p.current().clips[0], q.current().clips[0]];
+    p.dispose(); q.dispose();
+    console.log(JSON.stringify([clips, transforms > 0]));
+  `], { cwd: dir, encoding: "utf8" });
+  const [clips, drew] = JSON.parse(isolated.trim());
+  assert.deepEqual(clips, [0, 0]);
+  assert.equal(drew, true);
 });

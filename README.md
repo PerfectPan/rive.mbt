@@ -28,9 +28,10 @@ npm run lab
 node tools/lab.mjs explore @sky --runtime official
 node tools/lab.mjs replay @pulse _build/lab/pulse.json
 node tools/compile.mjs examples/signal.riv -o _build/switch.mjs
+node tools/compile.mjs examples/koi.riv --machine 0 -o _build/koi.html --html
 ```
 
-完整播放器能打开的文件中，只有受支持的矢量子集能编译。嵌套骨骼、脚本或任意数据绑定超出范围时，编译器会明确拒绝。运行时观测一致也不代表每个像素相同。对比口径见[验证说明](docs/development/verification.md#交互工作台与独立模块)。
+完整播放器能打开的文件中，只有受支持的矢量子集能编译。要对照锦鲤画面，在 Rive Lab 选择「锦鲤游弋」，切到 AOT 并勾选「并排对照」，即可同时观察官方与本模块中三条鱼的嵌套时钟和蒙皮变形；也可以运行上面的命令行生成可独立打开的 `_build/koi.html`。脚本、任意数据绑定等仍超出范围的记录会被明确拒绝。运行时观测一致也不代表每个像素相同。对比口径见[验证说明](docs/development/verification.md#交互工作台与独立模块)。
 
 ## 打开离线预览
 

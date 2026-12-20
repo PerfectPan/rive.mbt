@@ -123,10 +123,28 @@ function value(node, field, fallback) {
 
 const transformFields = [13, 14, 15, 16, 17];
 
+function localValues(nodes, id) {
+  const node = nodes[id];
+  if (node.kind === 40 || node.kind === 41) {
+    let x = 0, y = 0;
+    if (node.kind === 41) {
+      x = value(node, 90, 0);
+      y = value(node, 91, 0);
+    } else {
+      const parent = nodes[node.parent];
+      if (parent && (parent.kind === 40 || parent.kind === 41)) {
+        x = value(parent, 89, 0);
+      }
+    }
+    return [x, y, value(node, 15, 0), value(node, 16, 1), value(node, 17, 1)];
+  }
+  return transformFields.map(k => value(node, k, k >= 16 ? 1 : 0));
+}
+
 function localTransform(nodes, ids, constant, dynamic, hits) {
   let transform;
   for (const id of ids) {
-    const local = transformFields.map(k => value(nodes[id], k, k >= 16 ? 1 : 0));
+    const local = localValues(nodes, id);
     let m;
     if (local.every(Number.isFinite)) {
       const [lx, ly, angle, sx, sy] = local;
@@ -150,11 +168,47 @@ function withOffset(transform, offset, constant) {
   return transform ? `compose(${card},${transform})` : card;
 }
 
+function rigBonesSetup(nodes, rig, constant, dynamic) {
+  if (!rig || !rig.dynamicBones.length) return { lines: [], expr: "0" };
+  const lines = [], names = [];
+  for (const id of rig.dynamicBones) {
+    const matrix = localTransform(nodes, chainIds(nodes, id), constant, dynamic) ??
+      constant([1, 0, 0, 1, 0, 0]);
+    const name = `bw${id}`;
+    lines.push(`const ${name}=${matrix};`);
+    names.push(name);
+  }
+  lines.push(`const rb=[${names.join(",")}];`);
+  return { lines, expr: "rb" };
+}
+
+function rigShape(render, dynamic, hits, nodes, drawId, rigDraw, constant, bones) {
+  if (!rigDraw.paths.some(path => !path.contour)) {
+    return constant(rigDraw.paths.map(path => path.contour));
+  }
+  let invName;
+  if (rigDraw.paths.some(path => path.invShape === "dynamic")) {
+    const world = localTransform(nodes, chainIds(nodes, drawId), constant, dynamic, hits) ??
+      constant([1, 0, 0, 1, 0, 0]);
+    invName = `inv${drawId}`;
+    render.push(`const ${invName}=invert(${world});`);
+  }
+  const exprs = rigDraw.paths.map(path => {
+    if (path.contour) return constant(path.contour);
+    const inv = path.invShape === "dynamic" ? invName
+      : path.invShape ? constant(path.invShape) : "0";
+    return `skinned(${constant(path.spec)},${bones},${inv})`;
+  });
+  const shape = `sh${drawId}`;
+  render.push(`const ${shape}=[${exprs.join(",")}];`);
+  return shape;
+}
+
 function project(nodes, draw, info, constant, dynamic, hits) {
   const chain = chainIds(nodes, draw.id);
   const alpha = alphaExpr(nodes, [...chain, 0]);
   const { a, b, c, d, x, y } = draw.transform;
-  if (!chain.some(i => transformFields.some(k => nodes[i].slots.has(k)))) {
+  if (!chain.some(i => nodeHasTransformSlot(nodes, i))) {
     return { alpha, transform: constant([a, b, c, d, x, y]) };
   }
   const root = nodes[0].props;
@@ -241,9 +295,10 @@ function emitPointer(d, actions, shape, transform, targets, pointer) {
   }`);
 }
 
-function emitScene({ nodes, draws, listeners, info }, constant) {
+function emitScene({ nodes, draws, listeners, info, rig }, constant) {
   const targets = [], render = [], pointer = [], dynamic = new Set(), hits = new Set();
   const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
+  const bones = rigBonesSetup(nodes, rig, constant, dynamic);
   let mask;
   for (const d of draws) {
     const clip = d.masks[0];
@@ -255,7 +310,11 @@ function emitScene({ nodes, draws, listeners, info }, constant) {
     }
     const actions = listeners.filter(l => l.target === d.id);
     const { alpha, transform } = project(nodes, d, info, constant, dynamic, actions.length ? hits : undefined);
-    const shape = contours(d.paths);
+    const rigDraw = rig?.draws.get(d.id);
+    const shape = rigDraw
+      ? rigShape(render, dynamic, actions.length ? hits : undefined, nodes, d.id,
+        rigDraw, constant, bones.expr)
+      : contours(d.paths);
     emitPaints(render, nodes, d, shape, transform, alpha, constant, contours);
     if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer);
   }
@@ -267,7 +326,7 @@ function emitScene({ nodes, draws, listeners, info }, constant) {
     ${[...hits, ...pointer].join("\n")}
     return fired;
   }` : "undefined";
-  return { targets, render: [...dynamic, ...render].join("\n"), dispatch };
+  return { targets, render: [...dynamic, ...bones.lines, ...render].join("\n"), dispatch };
 }
 
 function chainIds(nodes, id) {
@@ -282,10 +341,19 @@ function alphaExpr(nodes, ids) {
     .join("*") || "1";
 }
 
+function nodeHasTransformSlot(nodes, id) {
+  const node = nodes[id];
+  if (node.kind === 40 || node.kind === 41) {
+    const keys = node.kind === 41 ? [15, 16, 17, 90, 91] : [15, 16, 17];
+    return keys.some(k => node.slots.has(k));
+  }
+  return transformFields.some(k => node.slots.has(k));
+}
+
 function transformOf(nodes, draw, constant, dynamic, hits, offset) {
   const chain = chainIds(nodes, draw.id);
   const { a, b, c, d, x, y } = draw.transform;
-  if (!chain.some(i => transformFields.some(k => nodes[i].slots.has(k)))) {
+  if (!chain.some(i => nodeHasTransformSlot(nodes, i))) {
     return constant([a, b, c, d, x, y]);
   }
   return withOffset(localTransform(nodes, chain, constant, dynamic, hits), offset, constant) ??
@@ -302,6 +370,7 @@ function emitNestedBoard(board, boards, constant, isRoot) {
   const listeners = isRoot ? board.listeners : [];
   const dynamic = new Set(), render = [], targets = [], pointer = [], hits = new Set();
   const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
+  const bones = rigBonesSetup(nodes, board.rig, constant, dynamic);
   for (const item of board.items) {
     if (item.kind === "host") {
       const host = item.host;
@@ -319,7 +388,11 @@ function emitNestedBoard(board, boards, constant, isRoot) {
     const transform = isRoot ? localTransform : `compose(world,${localTransform})`;
     const chainAlpha = alphaExpr(nodes, chainIds(nodes, d.id));
     const drawAlpha = chainAlpha === "1" ? "a" : `a*${chainAlpha}`;
-    const shape = contours(d.paths);
+    const rigDraw = board.rig?.draws.get(d.id);
+    const shape = rigDraw
+      ? rigShape(render, dynamic, actions.length ? hits : undefined, nodes, d.id,
+        rigDraw, constant, bones.expr)
+      : contours(d.paths);
     const lines = [];
     emitPaints(lines, nodes, d, shape, transform, drawAlpha, constant, contours);
     const clip = d.masks[0];
@@ -333,7 +406,7 @@ function emitNestedBoard(board, boards, constant, isRoot) {
   const rootAlpha = alphaExpr(nodes, [0]);
   const alphaLine = rootAlpha === "1" ? "const a=outer;" : `const a=outer*${rootAlpha};`;
   return {
-    body: [alphaLine, ...dynamic, ...render].join("\n"),
+    body: [alphaLine, ...dynamic, ...bones.lines, ...render].join("\n"),
     targets, hits, pointer,
   };
 }
@@ -422,6 +495,7 @@ export const helpers = {
   motion: "advance, apply, bounce, clamp, clock, color, layer, loop, mix, nested, nestedClock, sample",
   curve: "ease",
   canvas: "clipRect, compose, gradient, masked, matrix, paint, trim",
+  rig: "invert, skinned",
   pointer: "flatten, hit",
   player: "describe, player, tabs",
 };

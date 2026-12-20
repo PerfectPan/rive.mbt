@@ -16,6 +16,11 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     7 => [4, 5, 13, 14, 15, 16, 17, 20, 21, 31, 123, 124, 161, 162, 163, 164]
     51 | 52 => [4, 5, 13, 14, 15, 16, 17, 20, 21, 123, 124, 125, 126, 127]
     16 => [4, 5, 13, 14, 15, 16, 17, 32]
+    40 => [4, 5, 15, 16, 17, 18, 89]
+    41 => [4, 5, 15, 16, 17, 18, 89, 90, 91]
+    43 => [4, 5, 104, 105, 106, 107, 108, 109]
+    44 => [4, 5, 95, 96, 97, 98, 99, 100, 101]
+    46 => [5, 102, 103, 110, 111, 112, 113]
     5 => [4, 5, 24, 25, 26]
     6 => [4, 5, 24, 25, 84, 85, 86, 87]
     34 => [4, 5, 24, 25, 79, 80, 81]
@@ -217,7 +222,11 @@ fn board_records_json(
         k == 69 &&
         v is @rive.Uint(0xFFFF_FFFFU)
       if k != 588 && !no_curve {
-        props[k.to_string()] = value_json(v)
+        props[k.to_string()] = if rig_weight_field(obj.kind, k) {
+          rig_weight_json(v)
+        } else {
+          value_json(v)
+        }
       }
     }
     out.push({ "kind": obj.kind, "props": @json.to_json(props) })
@@ -274,7 +283,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         k == 69 &&
         v is @rive.Uint(0xFFFF_FFFFU)
       if k != 588 && !no_curve {
-        props[k.to_string()] = value_json(v)
+        props[k.to_string()] = if rig_weight_field(obj.kind, k) {
+          rig_weight_json(v)
+        } else {
+          value_json(v)
+        }
       }
     }
     for field in [16, 17] {
@@ -331,6 +344,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   }
   let all_clips = @rive.animations(source)
   let edges = check_nested_graph(source.objects, all_clips)
+  check_rig_graph(source.objects, all_clips)
   let movie = @player.load(data)
   guard movie.info.boards.get(board) is Some(b) else {
     fail("unknown artboard")
