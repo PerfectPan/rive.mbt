@@ -7,6 +7,7 @@ import { gateBytes } from "../artboards/gate.mjs";
 import { search } from "../../lab/search.mjs";
 import { compare } from "../../lab/compare.mjs";
 import { explore, limit, sweep } from "../../lab/explore.mjs";
+import { collectEdgeHints } from "../../lab/edges.mjs";
 import { replay } from "../../lab/session.mjs";
 import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../lab/trace.mjs";
 import { MAX_FILE_BYTES } from "../../web/asset.mjs";
@@ -43,6 +44,7 @@ const probeOptions = {
   depth: option(number, "Maximum action depth, 0..8. Default 2. Use 0 to check a supplied trace only."),
   budget: option(number, "Maximum generated histories, 1..512. Default 64."),
   grid: option(number, "Extra clicks per axis, 0..16. Default 0."),
+  "hit-edges": option(v.boolean(), "Add bounded pointer clicks just inside and outside transformed closed vector outline bounds from the initial pose. Heuristic only; skips masks, non-vector content and degenerate geometry."),
   number: option(v.array(path), "Extra numeric input as index:value, repeatable, up to 256."),
   wait: option(v.array(number), "Additional wait action in ms (1..60000), repeatable, up to 32."),
 };
@@ -328,7 +330,7 @@ function probeFlags(flags) {
   if (bounds !== undefined && (!Number.isFinite(bounds) || bounds < 0)) {
     throw RangeError("Invalid bounds tolerance");
   }
-  return { depth, budget, grid, numbers, waits, bounds, goal };
+  return { depth, budget, grid, numbers, waits, bounds, goal, hitEdges: Boolean(flags["hit-edges"]) };
 }
 
 function mutateFlags(flags) {
@@ -386,10 +388,20 @@ async function localizeFrame(left, right, canvas, result) {
   };
 }
 
-async function runSearch({ command, flags, peer, probe }, left, trace, canvas) {
-  const rhs = peer ? await backend(flags.against ?? left.runtime, source(peer).bytes, trace) : undefined;
+async function runSearch({ command, flags, peer, probe }, left, trace, canvas, bytes) {
+  const peerBytes = peer ? source(peer).bytes : undefined;
+  const rhs = peer ? await backend(flags.against ?? left.runtime, peerBytes, trace) : undefined;
   const right = canvas && rhs ? withFrames(rhs, canvas) : rhs;
-  const result = await search(canvas ? withFrames(left, canvas) : left, trace, { ...probe, right });
+  const { hitEdges: requested, ...options } = probe;
+  let hitEdges;
+  if (requested && options.depth > 0) {
+    const sources = [{ bytes, sha256: left.sha256 }];
+    if (peerBytes) sources.push({ bytes: peerBytes, sha256: rhs.sha256 });
+    hitEdges = await collectEdgeHints(sources, trace);
+  }
+  const result = await search(canvas ? withFrames(left, canvas) : left, trace, {
+    ...options, right, ...(hitEdges ? { hitEdges } : {}),
+  });
   let pixels;
   if (command === "diff" && flags.pixels && result.status === "different" && result.first?.field === "frame") {
     pixels = await localizeFrame(left, rhs, canvas, result);
@@ -465,7 +477,7 @@ async function run() {
     await runTerminal({ left, trace, flags, openBackend });
     return;
   }
-  if (searchCommand) return runSearch(request, left, trace, canvas);
+  if (searchCommand) return runSearch(request, left, trace, canvas, bytes);
 
   let report, witness;
   if (command === "inspect" || command === "replay") {

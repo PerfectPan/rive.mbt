@@ -21,7 +21,7 @@ export function clickSteps(x, y, hold = 0) {
   ];
 }
 
-export function* actions(snapshot, driver, grid, numbers) {
+export function* actions(snapshot, driver, grid, numbers, edges = []) {
   const supports = op => driver.capabilities.includes(op);
   const pointer = supports("pointerDown") && supports("pointerUp") && supports("pointerMove");
   for (const node of snapshot.nodes) {
@@ -47,9 +47,14 @@ export function* actions(snapshot, driver, grid, numbers) {
     const value = input.kind === "trigger" || !snapshot.inputs[index] ? 1 : 0;
     yield { via: "input", name: input.name, steps: [{ op: "input", index, value }, advance(0)] };
   }
-  if (pointer) for (let y = 0; y < grid; y++) for (let x = 0; x < grid; x++) {
-    const steps = clickSteps(driver.width * (x + 0.5) / grid, driver.height * (y + 0.5) / grid);
-    yield { via: "grid", steps };
+  if (pointer) {
+    for (const point of edges) {
+      yield { via: "edge", x: point.x, y: point.y, steps: clickSteps(point.x, point.y) };
+    }
+    for (let y = 0; y < grid; y++) for (let x = 0; x < grid; x++) {
+      const steps = clickSteps(driver.width * (x + 0.5) / grid, driver.height * (y + 0.5) / grid);
+      yield { via: "grid", steps };
+    }
   }
 }
 

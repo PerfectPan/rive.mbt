@@ -3,6 +3,7 @@ import { MAX_STEPS, parseStep, parseTrace, sameValue } from "./trace.mjs";
 import { checkpoint, differenceWithoutInputEcho, reduceTrace } from "./compare.mjs";
 import { actions, limit } from "./explore.mjs";
 import { numericProbes } from "./numbers.mjs";
+import { parseEdgeHint } from "./edges.mjs";
 import { locate } from "./selector.mjs";
 
 const MAX_COVERAGE_ITEMS = 128;
@@ -17,6 +18,10 @@ function actionInfo(action) {
   if (first?.op === "input") {
     info.index = first.index;
     info.value = first.value;
+  }
+  if (action.x !== undefined && action.y !== undefined) {
+    info.x = action.x;
+    info.y = action.y;
   }
   info.steps = action.steps.map(step => step.op);
   return info;
@@ -61,8 +66,14 @@ function checkPair(a, b) {
   }
 }
 
-function* choices(snapshot, driver, grid, numbers, waits) {
-  yield* actions(snapshot, driver, grid, numbers);
+const POINTER_OPS = ["pointerMove", "pointerDown", "pointerUp"];
+
+function hasPointer(driver) {
+  return POINTER_OPS.every(op => driver.capabilities.includes(op));
+}
+
+function* choices(snapshot, driver, grid, numbers, waits, edges = []) {
+  yield* actions(snapshot, driver, grid, numbers, edges);
   for (const ms of waits) {
     yield { via: "wait", steps: [{ op: "advance", seconds: ms / 1000 }] };
   }
@@ -167,7 +178,7 @@ function coverage(inputs, cuts) {
 
 export async function search(left, input, {
   right, goal: rawGoal, depth = 2, budget = 64, grid = 0, numbers = [], waits = [],
-  bounds, signal, reduceBudget = 128,
+  bounds, signal, reduceBudget = 128, hitEdges,
 } = {}) {
   limit("depth", depth, 0, 8);
   limit("budget", budget, 1, 512);
@@ -190,6 +201,13 @@ export async function search(left, input, {
   if (bounds !== undefined && (!Number.isFinite(bounds) || bounds < 0)) {
     throw RangeError("Invalid bounds tolerance");
   }
+  let edgeRequested = false, edgePoints = [], edgeReport = null;
+  if (hitEdges !== undefined && hitEdges !== false && hitEdges !== null) {
+    const normalized = parseEdgeHint(hitEdges);
+    edgeRequested = true;
+    edgePoints = normalized.points;
+    edgeReport = normalized.report;
+  }
   const parsedGoal = rawGoal === undefined ? null : (
     rawGoal && typeof rawGoal === "object" && !Object.hasOwn(rawGoal, "op")
       ? { op: "expect", ...rawGoal } : rawGoal
@@ -203,14 +221,17 @@ export async function search(left, input, {
   const queue = [{ steps: [], level: 0, initial: true }];
   const cuts = new Set();
   const failures = [];
-  let probes, seen, attempts = 0, gridChecked = false;
+  let probes, seen, attempts = 0, pointerChecked = false;
   const byKind = new Map();
+  if (edgeRequested) byKind.set("edge", 0);
   const baseLength = trace.steps.length;
 
   function enqueue(a, b, snapshot, path) {
     if (path.level >= depth) return;
+    const edgeActions = edgePoints.length && hasPointer(a) && (!b || hasPointer(b))
+      ? edgePoints : [];
     let scanned = 0;
-    for (const action of choices(snapshot, a, grid, probes.numbers, waits)) {
+    for (const action of choices(snapshot, a, grid, probes.numbers, waits, edgeActions)) {
       if (++scanned > MAX_CHOICES_PER_PATH) {
         cuts.add("choices");
         seen.uncovered("choices", action);
@@ -254,19 +275,38 @@ export async function search(left, input, {
         probes = await numericProbes(right ? [left, right] : [left], trace, a.inputs, numbers);
         seen = coverage(a.inputs, cuts);
         if (probes.hints.some(source => source.truncated)) cuts.add("boundaries");
+        if (depth > 0 && edgeReport?.truncated) cuts.add("edges");
       }
-      if (!gridChecked) {
-        gridChecked = true;
-        if (depth > 0 && grid > 0) {
-          const pointer = ["pointerMove", "pointerDown", "pointerUp"];
-          const missing = pointer.some(op => !supportsOperation(a, { op })) ||
-            (b && pointer.some(op => !supportsOperation(b, { op })));
-          if (missing) {
-            cuts.add("capabilities");
+      if (!pointerChecked) {
+        pointerChecked = true;
+        if (depth > 0) {
+          if (edgeRequested || grid > 0) {
+            const missing = POINTER_OPS.some(op => !supportsOperation(a, { op })) ||
+              (b && POINTER_OPS.some(op => !supportsOperation(b, { op })));
+            if (missing) {
+              cuts.add("capabilities");
+              if (edgeRequested) {
+                seen.uncovered(
+                  "capabilities",
+                  { via: "edge", steps: POINTER_OPS.map(op => ({ op })) },
+                  "edge sampling requires pointerMove, pointerDown and pointerUp",
+                );
+              }
+              if (grid > 0) {
+                seen.uncovered(
+                  "capabilities",
+                  { via: "grid", steps: POINTER_OPS.map(op => ({ op })) },
+                  "pointer grid requires pointerMove, pointerDown and pointerUp",
+                );
+              }
+            }
+          }
+          if (edgeRequested && edgePoints.length === 0) {
+            cuts.add("edges");
             seen.uncovered(
-              "capabilities",
-              { via: "grid", steps: pointer.map(op => ({ op })) },
-              "pointer grid requires pointerMove, pointerDown and pointerUp",
+              "edges",
+              { via: "edge", steps: [] },
+              "edge sampling found no usable closed vector outlines",
             );
           }
         }
@@ -317,6 +357,7 @@ export async function search(left, input, {
     depth, budget, attempts, attemptsByKind: Object.fromEntries(byKind),
     limitedBy: [...cuts], coverage: seen.summary(probes.numbers),
     boundaries: probes.hints, failures,
+    ...(edgeRequested ? { edges: { ...edgeReport, attempts: byKind.get("edge") ?? 0 } } : {}),
   });
 
   for (const path of queue) {
