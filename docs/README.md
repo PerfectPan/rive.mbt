@@ -28,6 +28,7 @@
 | 如何绘制变形的子画板并处理指针？ | [嵌套画板网格](reference/runtime.md#嵌套画板网格)及[绘制与命中共用坐标](architecture/overview.md#绘制与命中共用坐标) |
 | 怎样在固定版本上运行上游自己的 C++ 单元测试？ | [上游单元测试](development/verification.md#上游单元测试) |
 | 离线预览何时使用 Wasm-GC，如何指定后端？ | [后端选择](reference/runtime.md#后端选择)及[两个宿主后端](development/verification.md#两个宿主后端) |
+| 如何核对行为搜索、覆盖报告与终端接入？ | [工具链实施计划](plans/0013-behavior-toolchain.md) |
 | 如何编写实施计划？ | [计划模板](plans/) |
 
 ## 仓库中的其他入口
