@@ -6,6 +6,14 @@ start. Use the [runtime reference](docs/reference/runtime.md) for caller-visible
 behavior and the [architecture overview](docs/architecture/overview.md) for
 ownership, step order and failure boundaries.
 
+## Working rules
+
+- Keep each change scoped to the request and nearby code, and prefer existing
+  project patterns over new abstractions. Add a shared abstraction only when it
+  removes real duplication, clarifies a boundary or matches an existing pattern.
+- When a file mixes responsibilities or layers, split it by responsibility
+  rather than by arbitrary size.
+
 ## Choose the change boundary
 
 | Symptom | Start here | Guard against |
@@ -56,7 +64,10 @@ user-supplied files with [the SDK preflight](lab/guard.mjs) before SDK loading.
 
 ## Make a behavior change
 
-1. Check the [Change Design Gate](CONTRIBUTING.md#change-design-gate). For a
+1. Check the [Change Design Gate](CONTRIBUTING.md#change-design-gate). When it
+   requires a [Plan](docs/plans/), follow the
+   [plan lifecycle](CONTRIBUTING.md#plan-lifecycle-and-retirement): an
+   unresolved Plan may be drafted as blocked, but implementation waits. For a
    localized fix, reproduce the failure first. Record the file or constructed
    input, board, playback mode, input sequence and time steps that matter.
 2. Pick the smallest test that observes the failure. Use adjacent
@@ -74,8 +85,9 @@ user-supplied files with [the SDK preflight](lab/guard.mjs) before SDK loading.
 
 ## Run the relevant checks
 
-See [setup](CONTRIBUTING.md#development-setup) for tool versions and local hooks.
-Run `npm ci --ignore-scripts` before building or testing the host.
+Follow [setup](CONTRIBUTING.md#development-setup) for tool versions, install the
+local Git hooks for the checkout, and run `npm ci --ignore-scripts` before
+building or testing the host.
 
 | Goal | Command |
 | --- | --- |
@@ -102,11 +114,14 @@ build outputs and reports out of Git.
 
 - Read [docs/AGENTS.md](docs/AGENTS.md) before changing documentation, deciding
   between a document and a `Why:` comment, or retiring a Plan. Update the
-  [index](docs/README.md#index) and affected user or maintainer guidance in
-  the same change.
-- Preserve other contributors' work. Inspect `git status --short --branch`,
-  the staged diff and any new files for secrets, machine paths and artifacts.
-  Run `gh repo-checks repository` and the full suite before delivery.
+  [index](docs/README.md#index) and affected guidance in the same change, and
+  retire an active Plan when its code scope completes per
+  [`docs/AGENTS.md` §4](docs/AGENTS.md#4-retiring-a-plan).
+- Preserve other contributors' work and do not rewrite or discard existing user
+  changes unless explicitly requested. Inspect `git status --short --branch`,
+  the staged diff and any new files for secrets, private tokens, internal
+  hostnames, private repository names, machine paths and artifacts. Run
+  `gh repo-checks repository` and the full suite before delivery.
 - Follow [Contribution Flow](CONTRIBUTING.md#contribution-flow) for focused
   signed commits, pushing and remote verification. For a review branch,
   create or update the PR using the [review checks](CONTRIBUTING.md#pull-request-expectations).
