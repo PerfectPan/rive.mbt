@@ -14,19 +14,24 @@ export function player(info, inputs, tick, render, pointer, controls, events) {
   function check() {
     if (disposed) throw Error("player disposed");
   }
-  function advance(seconds) {
+  function step(seconds, preserveEvents) {
     check();
     if (!Number.isFinite(seconds) || seconds < 0 || seconds > 86400) throw RangeError("invalid time step");
     contributions = [];
-    if (events) events.length = 0;
+    if (events && !preserveEvents) events.length = 0;
     state = tick(seconds, contributions);
+  }
+  function advance(seconds) {
+    step(seconds, false);
   }
   function dispatch(event, x, y, button = 0) {
     check();
     if (!pointer || !Number.isFinite(x) || !Number.isFinite(y) ||
       !Number.isInteger(button) || button < 0 || button > 2) return false;
+    // Why: the pointer callback records click events and clears stale reports
+    // before this zero-time tick, so that tick must not erase them again.
     if (!pointer(event, x, y, button)) return false;
-    advance(0);
+    step(0, true);
     return true;
   }
   advance(0);

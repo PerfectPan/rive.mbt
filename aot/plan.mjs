@@ -49,7 +49,7 @@ function components(records, allowEvents = false) {
       }
     }
     check(!nodes.length ? kind === 1 : inert.has(kind) || kind === 128 || owners.has(kind),
-      `misplaced component ${kind}`);
+      kind === 168 ? "unsupported record 168" : `misplaced component ${kind}`);
     nodes.push({
       kind, props, parent: inert.has(kind) || kind === 128 ? 0 : props[5] ?? 0,
       children: [], slots: new Map(),
@@ -83,7 +83,8 @@ function readMachine(records, machine, tabs, nodes) {
   const controls = tabs && tabMachine(records, check);
   const layers = [];
   let layer, state, edge, listener;
-  let actions = 0, inputs = 0;
+  let actions = 0, eventActions = 0, inputs = 0;
+  const rawListeners = [];
   for (const { kind, props: p } of controls?.body ?? records) {
     if ([56, 58, 59].includes(kind)) {
       check(!layer && !listener, "misplaced machine input");
@@ -129,16 +130,26 @@ function readMachine(records, machine, tabs, nodes) {
       edge.conditions.push({ kind, input: p[155], op: p[156] ?? 0, value: p[157] ?? 0 });
     } else if (kind === 114) {
       check([2, 3, 6].includes(p[225]) && p[224] !== undefined, "unsupported pointer listener");
-      listener = true;
+      listener = { target: p[224], kind: p[225], writes: 0, events: [] };
+      rawListeners.push(listener);
     } else if ([115, 117, 118].includes(kind)) {
       check(listener && (kind !== 117 || (p[228] ?? 1) <= 2), "unsupported listener action");
+      listener.writes++;
       actions++;
+    } else if (kind === 168) {
+      check(listener, "unsupported record 168");
+      check(listener.kind === 6, "unsupported listener event type");
+      const id = p[389];
+      check(Number.isInteger(id) && id >= 0 && id < nodes.length &&
+        nodes[id]?.kind === 128, "invalid event reference");
+      listener.events.push(nodes[id].props[4]);
+      eventActions++;
     } else {
       throw new CompileError(`misplaced machine record ${kind}`);
     }
   }
   check(layers.length && layers.length <= 32 && layers.length === machine.layers, "invalid layer count");
-  check(actions <= 256, "listener action limit exceeded");
+  check(actions + eventActions <= 256, "listener action limit exceeded");
   check(inputs === machine.inputs.length && actions === machine.listeners.length, "incomplete machine");
   for (const { states, entry, any } of layers) {
     check(entry >= 0 && states.length <= 256, "invalid state count or missing entry");
@@ -155,7 +166,14 @@ function readMachine(records, machine, tabs, nodes) {
       }
     }
   }
-  return { ...machine, layers, listeners: controls?.listeners ?? machine.listeners };
+  const clickListeners = [];
+  for (const listener of rawListeners) {
+    if (!listener.events.length) continue;
+    check(!listener.writes, "unsupported mixed listener actions");
+    clickListeners.push({ target: listener.target, events: listener.events });
+  }
+  check(!clickListeners.length || actions === 0, "unsupported mixed listener scopes");
+  return { ...machine, layers, listeners: controls?.listeners ?? machine.listeners, clickListeners };
 }
 
 function sections(scene, nodes) {
@@ -275,6 +293,97 @@ function validateDraws(nodes, draws, listeners, clips) {
       !shape.paints[0].width && !shape.paints[0].paths, "listener requires a single filled shape");
     check(shape.paths.reduce((n, p) => n + p.segments.length, 0) <= 1024, "hit geometry limit exceeded");
   }
+}
+
+function simpleEventGeometry(paths) {
+  check(paths.length > 0, "degenerate event listener geometry");
+  let segments = 0;
+  const points = [];
+  for (const path of paths) {
+    check(Array.isArray(path.segments) && path.segments.length >= 2,
+      "degenerate event listener geometry");
+    for (const segment of path.segments) {
+      check(Array.isArray(segment) && (segment.length === 2 || segment.length === 6),
+        "degenerate event listener geometry");
+      for (let i = 0; i < segment.length; i += 2) {
+        const x = segment[i], y = segment[i + 1];
+        check(Number.isFinite(x) && Number.isFinite(y),
+          "degenerate event listener geometry");
+        points.push([x, y]);
+      }
+      segments++;
+    }
+  }
+  const [x0, y0] = points[0];
+  const second = points.find(([x, y]) => x !== x0 || y !== y0);
+  check(second, "degenerate event listener geometry");
+  const ax = second[0] - x0, ay = second[1] - y0;
+  check(points.some(([x, y]) => Math.abs(ax * (y - y0) - ay * (x - x0)) > 1e-9),
+    "degenerate event listener geometry");
+  return segments;
+}
+
+// Why: named pointer events hit the union of the target's filled outlines, not
+// the stroke or the bounding box. Reject unsupported geometry before emission.
+function planClicks(nodes, draws, clickListeners) {
+  const clicks = [], shapeIds = new Set();
+  if (!clickListeners.length) return { clicks, shapeIds };
+  const drawn = new Map(draws.map(d => [d.id, d]));
+  function eligible(id) {
+    const node = nodes[id];
+    check(node?.kind === 3 && !node.hasShapes, "event listener requires simple filled shapes");
+    const shape = drawn.get(id);
+    check(shape && !shape.masks.length, "unsupported clipped or masked event listener geometry");
+    const fills = shape.paints.filter(paint => paint.width === 0);
+    check(fills.length === 1 && shape.paints.every(paint => !paint.paths),
+      "event listener requires a single simple filled shape");
+    const segments = simpleEventGeometry(shape.paths);
+    return { id, evenodd: Boolean(fills[0].evenodd), segments };
+  }
+  function collect(target) {
+    const shapes = [];
+    function visit(id, depth) {
+      check(depth <= 8, "event listener hierarchy limit exceeded");
+      for (const child of nodes[id].children) {
+        const kind = nodes[child].kind;
+        if (kind === 2) visit(child, depth + 1);
+        else if (kind === 3) shapes.push(child);
+        else throw new CompileError(`unsupported event listener child ${kind}`);
+      }
+    }
+    visit(target, 0);
+    check(shapes.length > 0, "event listener requires simple filled shapes");
+    return shapes;
+  }
+  let totalHits = 0;
+  function nestedScope(a, b) {
+    for (let at = nodes[a].parent; at; at = nodes[at].parent) {
+      if (at === b) return true;
+    }
+    return false;
+  }
+  for (const { target, events } of clickListeners) {
+    const node = Number.isInteger(target) && target >= 0 ? nodes[target] : undefined;
+    check(node && (node.kind === 2 || node.kind === 3), "invalid event listener target");
+    for (const previous of clicks) {
+      check(previous.target === target ||
+        (!nestedScope(previous.target, target) && !nestedScope(target, previous.target)),
+        "unsupported mixed listener scopes");
+    }
+    const ids = node.kind === 2 ? collect(target) : [target];
+    totalHits += ids.length;
+    check(totalHits <= 256, "event listener expansion limit exceeded");
+    let segments = 0;
+    const shapes = ids.map(id => {
+      const shape = eligible(id);
+      segments += shape.segments;
+      shapeIds.add(id);
+      return { id: shape.id, evenodd: shape.evenodd };
+    });
+    check(segments <= 1024, "hit geometry limit exceeded");
+    clicks.push({ target, shapes, events: events.slice() });
+  }
+  return { clicks, shapeIds };
 }
 
 function readHosts(nodes) {
@@ -483,7 +592,7 @@ function rigMatrix(props, xx, xy, yx, yy, tx, ty, reason) {
 // Why: structure and bounds are validated once over the whole file in
 // aot/rig.mbt. This stage extracts reachable skins, folds static bone worlds
 // and bind inverses, and keeps only keyed bone matrices and affected vertices.
-function planRig(nodes, draws, listeners) {
+function planRig(nodes, draws, listeners, eventShapes = new Set()) {
   let hasRig = false;
   for (let i = 1; i < nodes.length; i++) {
     if ([40, 41, 43, 44, 46].includes(nodes[i].kind)) hasRig = true;
@@ -611,7 +720,8 @@ function planRig(nodes, draws, listeners) {
       check(draw.paths.length === paths.length, "skinned draw geometry mismatch");
       check(!draw.masks.length, "skinned mask is unsupported");
       check(!draw.paints.some(p => p.paths), "unsupported skinned paint paths");
-      check(!listeners.some(l => l.target === shapeId), "skinned listener is unsupported");
+      check(!listeners.some(l => l.target === shapeId) && !eventShapes.has(shapeId),
+        "skinned listener is unsupported");
     }
     rig.draws.set(shapeId, { paths });
   }
@@ -626,7 +736,7 @@ function buildNested(scene, options, root) {
   const rootBoard = {
     key: board, width: scene.width, height: scene.height,
     nodes: root.nodes, draws: root.draws, clips: root.clips,
-    initial: root.initial, listeners: root.listeners, hosts: rootHosts,
+    initial: root.initial, listeners: root.listeners, clicks: root.clicks ?? [], hosts: rootHosts,
     rig: root.rig,
     vertices: boardVertices(root.nodes),
     offset: [
@@ -655,7 +765,7 @@ function buildNested(scene, options, root) {
     const draws = normalizeChildDraws(definition.draws, dx, dy);
     const entry = {
       key: definition.index, width: definition.width, height: definition.height,
-      nodes, draws, clips: [], initial: [], listeners: [], hosts,
+      nodes, draws, clips: [], initial: [], listeners: [], clicks: [], hosts,
       vertices: boardVertices(nodes),
       offset: [0, 0], clipRect: flagValue(props[196], true),
       originShift: [dx, dy], allClips: definition.clips, clipMap: new Map(),
@@ -716,7 +826,7 @@ export function plan(scene, { board, machine, clip, still }) {
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
   const machines = sections(scene, nodes);
   const firing = machines.map(candidate => candidate.layers.some(layer =>
-    layer.states.some(state => state.enters.length > 0)));
+    layer.states.some(state => state.enters.length > 0)) || candidate.clickListeners.length > 0);
   if (!still && machine === undefined && clip === undefined) {
     if (machines.length) machine = scene.defaultMachine < 0 ? 0 : scene.defaultMachine;
     else if (scene.clips.length) clip = 0;
@@ -740,18 +850,19 @@ export function plan(scene, { board, machine, clip, still }) {
   check(initial.length <= 2048, "animated property limit exceeded");
   const listeners = active?.listeners ?? [];
   validateDraws(nodes, scene.draws, listeners, clips);
+  const { clicks, shapeIds } = planClicks(nodes, scene.draws, active?.clickListeners ?? []);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
-  const rig = planRig(nodes, scene.draws, listeners);
+  const rig = planRig(nodes, scene.draws, listeners, shapeIds);
   const info = {
     width: scene.width, height: scene.height, name: scene.name, board,
     ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
-    inputs: active?.inputs ?? [], pointer: listeners.length > 0,
+    inputs: active?.inputs ?? [], pointer: listeners.length > 0 || clicks.length > 0,
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
   };
   const layers = active?.layers ?? [];
-  const eventful = Boolean(firing[machine]);
+  const eventful = Boolean(firing[machine]) || clicks.length > 0;
   const result = {
-    info, nodes, draws: scene.draws, clips, initial, listeners, layers, tabs, eventful,
+    info, nodes, draws: scene.draws, clips, initial, listeners, clicks, layers, tabs, eventful,
     ...(rig ? { rig } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;

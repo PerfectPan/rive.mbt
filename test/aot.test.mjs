@@ -27,10 +27,12 @@ async function moduleFor(bytes, options) {
   return esm;
 }
 
-function equalFrame(p, ctx, picture, pixels) {
+function equalFrame(p, ctx, picture, pixels, events) {
   const { clips, frames, rates, inputs, contributions } = picture;
   const before = p.current();
-  assert.deepEqual(before, { clips, frames, rates, inputs, contributions });
+  const expected = { clips, frames, rates, inputs, contributions };
+  if (events !== undefined) expected.events = events;
+  assert.deepEqual(before, expected);
   const { width, height } = ctx.canvas;
   p.draw(ctx);
   const actual = ctx.getImageData(0, 0, width, height).data;
@@ -207,6 +209,9 @@ const cases = [
   ["light_switch", () => load("light_switch.riv"), {}, [
     {}, { click: [150, 258], dt: .1 }, { dt: .1 }, { click: [150, 258], dt: .1 }, { dt: .1 },
   ]],
+  ["click_event", () => load("click_event.riv"), { machine: 0 }, [
+    {}, { click: [75, 75] }, { click: [150, 150] }, { click: [275, 275] }, { dt: .1 },
+  ], []],
   ["quantize_test", () => load("quantize_test.riv"), { clip: 0 }, [
     {}, { dt: .1 }, { dt: .4 }, { dt: .5 },
   ]],
@@ -323,7 +328,7 @@ test("every compiled upstream asset has an independent renderer comparison", asy
   }
 });
 
-for (const [name, bytesFor, options, sequence] of cases) {
+for (const [name, bytesFor, options, sequence, events] of cases) {
   test(`AOT ${name} matches the player and official renderer`, async () => {
     const bytes = bytesFor();
     const { info, createPlayer } = await moduleFor(bytes, options);
@@ -348,7 +353,7 @@ for (const [name, bytesFor, options, sequence] of cases) {
       },
       inspect({ picture, pixels }) {
         p.advance(dt);
-        equalFrame(p, ctx, picture, pixels);
+        equalFrame(p, ctx, picture, pixels, events);
       },
     }));
     const samples = await compare(bytes, { board: info.board, machine: info.machine, clip: info.clip, steps });
@@ -1198,7 +1203,7 @@ test("AOT rejects unsupported event records, scopes and firing rules", async () 
     b.rect(0, 10, 10, 80, 30, 0, "3366CC");
     b.add(128, { 4: "Hit", 5: 0 });
     b.add(168, { 389: 0 });
-    await assert.rejects(compile(b.bytes()), /unsupported record 168/);
+    await assert.rejects(compile(b.bytes()), /unsupported\b.*\bListenerFireEvent\b/);
   }
   {
     const b = new Board("Parent", 120, 60);

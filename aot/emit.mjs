@@ -278,9 +278,15 @@ function emitPaints(lines, nodes, d, shape, transform, alpha, constant, contours
   }
 }
 
-function emitPointer(d, actions, shape, transform, targets, pointer) {
+function ensureHit(d, shape, targets, declared) {
+  if (declared.has(d.id)) return;
+  declared.add(d.id);
+  targets.push(`const h${d.id}=flatten(${shape});`);
+}
+
+function emitPointer(d, actions, shape, transform, targets, pointer, declared) {
   const id = d.id;
-  targets.push(`const h${id}=flatten(${shape});`);
+  ensureHit(d, shape, targets, declared);
   const writes = actions.map(({ input, action, event, value: amount }) => {
     const slot = action === 487 ? "choice.value" : `inputs[${input}]`;
     const next = action === 117 && amount === 2 ? `1-${slot}` : amount;
@@ -296,8 +302,48 @@ function emitPointer(d, actions, shape, transform, targets, pointer) {
   }`);
 }
 
-function emitScene({ nodes, draws, listeners, info, rig }, constant) {
+function emitClickGroup(group, index, members, targets, pointer, declared) {
+  const tests = group.shapes.map(({ id, evenodd }) => {
+    const member = members.get(id);
+    ensureHit({ id }, member.shape, targets, declared);
+    return `hit(h${id},${member.transform},x,y,${evenodd ? "true" : "false"},${literal(member.bounds)})`;
+  });
+  const pushes = group.events.map(name =>
+    `if(pending.length<256)pending.push(${literal(name)});`).join("");
+  const over = `over${index}`;
+  pointer.push(`{
+    const ${over}=${tests.join("||")};
+    if(event===2 && button===0 && ${over}) capture[${index}]??=1;
+    else if(event===3 && button===0) {
+      const clicked=${over} && capture[${index}]===1;
+      capture[${index}]=undefined;
+      if(clicked){fired=true;${pushes}}
+    }
+  }`);
+}
+
+function emitDispatch(hits, pointer, clicks, eventful) {
+  if (!pointer.length) return "undefined";
+  const hasClicks = clicks.length > 0;
+  const preserve = hasClicks
+    ? "if(fired){events.length=0;for(const name of pending){if(events.length>=256)break;events.push(name);}}"
+    : "if(fired)events.length=0;";
+  return `(event,x,y,button)=>{
+    if(event===1){held.length=0;${hasClicks ? "capture.length=0;" : ""}return false;}
+    if(event===4)return false;
+    let fired=false;
+    ${hasClicks ? "const pending=[];" : ""}
+    ${[...hits, ...pointer].join("\n")}
+    ${eventful ? preserve : ""}
+    return fired;
+  }`;
+}
+
+function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful = false }, constant) {
   const targets = [], render = [], pointer = [], dynamic = new Set(), hits = new Set();
+  const declared = new Set(), members = new Map();
+  const memberIds = new Set(clicks.flatMap(group => group.shapes.map(shape => shape.id)));
+  const targetIds = new Set([...listeners.map(listener => listener.target), ...memberIds]);
   const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
   const bones = rigBonesSetup(nodes, rig, constant, dynamic);
   let mask;
@@ -310,23 +356,21 @@ function emitScene({ nodes, draws, listeners, info, rig }, constant) {
       mask = nextMask;
     }
     const actions = listeners.filter(l => l.target === d.id);
-    const { alpha, transform } = project(nodes, d, info, constant, dynamic, actions.length ? hits : undefined);
+    const needsHit = targetIds.has(d.id);
+    const { alpha, transform } = project(nodes, d, info, constant, dynamic, needsHit ? hits : undefined);
     const rigDraw = rig?.draws.get(d.id);
     const shape = rigDraw
-      ? rigShape(render, dynamic, actions.length ? hits : undefined, nodes, d.id,
+      ? rigShape(render, dynamic, needsHit ? hits : undefined, nodes, d.id,
         rigDraw, constant, bones.expr)
       : contours(d.paths);
     emitPaints(render, nodes, d, shape, transform, alpha, constant, contours);
-    if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer);
+    if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer, declared);
+    if (memberIds.has(d.id)) members.set(d.id, { transform, shape, bounds: bounds(d.paths) });
   }
   if (mask) render.push("});");
-  const dispatch = pointer.length ? `(event,x,y,button)=>{
-    if(event===1){held.length=0;return false;}
-    if(event===4)return false;
-    let fired=false;
-    ${[...hits, ...pointer].join("\n")}
-    return fired;
-  }` : "undefined";
+  clicks.forEach((group, index) =>
+    emitClickGroup(group, index, members, targets, pointer, declared));
+  const dispatch = emitDispatch(hits, pointer, clicks, eventful);
   return { targets, render: [...dynamic, ...bones.lines, ...render].join("\n"), dispatch };
 }
 
@@ -369,7 +413,11 @@ function nodeTransform(nodes, id, constant, dynamic, offset) {
 function emitNestedBoard(board, boards, constant, isRoot) {
   const nodes = board.nodes;
   const listeners = isRoot ? board.listeners : [];
+  const clicks = isRoot ? board.clicks ?? [] : [];
   const dynamic = new Set(), render = [], targets = [], pointer = [], hits = new Set();
+  const declared = new Set(), members = new Map();
+  const memberIds = new Set(clicks.flatMap(group => group.shapes.map(shape => shape.id)));
+  const targetIds = new Set([...listeners.map(listener => listener.target), ...memberIds]);
   const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
   const bones = rigBonesSetup(nodes, board.rig, constant, dynamic);
   for (const item of board.items) {
@@ -384,14 +432,15 @@ function emitNestedBoard(board, boards, constant, isRoot) {
     }
     const d = item.draw;
     const actions = listeners.filter(l => l.target === d.id);
+    const needsHit = targetIds.has(d.id);
     const localTransform = transformOf(nodes, d, constant, dynamic,
-      actions.length ? hits : undefined, board.offset);
+      needsHit ? hits : undefined, board.offset);
     const transform = isRoot ? localTransform : `compose(world,${localTransform})`;
     const chainAlpha = alphaExpr(nodes, chainIds(nodes, d.id));
     const drawAlpha = chainAlpha === "1" ? "a" : `a*${chainAlpha}`;
     const rigDraw = board.rig?.draws.get(d.id);
     const shape = rigDraw
-      ? rigShape(render, dynamic, actions.length ? hits : undefined, nodes, d.id,
+      ? rigShape(render, dynamic, needsHit ? hits : undefined, nodes, d.id,
         rigDraw, constant, bones.expr)
       : contours(d.paths);
     const lines = [];
@@ -402,8 +451,13 @@ function emitNestedBoard(board, boards, constant, isRoot) {
     } else {
       render.push(...lines);
     }
-    if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer);
+    if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer, declared);
+    if (memberIds.has(d.id)) {
+      members.set(d.id, { transform: isRoot ? localTransform : transform, shape, bounds: bounds(d.paths) });
+    }
   }
+  clicks.forEach((group, index) =>
+    emitClickGroup(group, index, members, targets, pointer, declared));
   const rootAlpha = alphaExpr(nodes, [0]);
   const alphaLine = rootAlpha === "1" ? "const a=outer;" : `const a=outer*${rootAlpha};`;
   return {
@@ -415,6 +469,7 @@ function emitNestedBoard(board, boards, constant, isRoot) {
 function emitNested(plan, prelude) {
   const { info, clips, layers, nested } = plan;
   const eventful = plan.eventful;
+  const clicks = plan.clicks ?? [];
   const boards = nested.boards;
   const ids = new Map();
   function constant(data) {
@@ -443,13 +498,7 @@ function emitNested(plan, prelude) {
       : `{child:make${host.targetCode}()}`).join(",");
     return `function make${board.code}(){return {pose:${literal(board.initial)},hosts:[${hosts}]};}`;
   });
-  const dispatch = root.pointer.length ? `(event,x,y,button)=>{
-    if(event===1){held.length=0;return false;}
-    if(event===4)return false;
-    let fired=false;
-    ${[...root.hits, ...root.pointer].join("\n")}
-    return fired;
-  }` : "undefined";
+  const dispatch = emitDispatch(root.hits, root.pointer, clicks, eventful);
   const constants = Array.from(ids, ([data, name]) => `const ${name}=${data};`);
   const draws = rendered.map((result, code) => {
     const board = boards[code];
@@ -472,6 +521,7 @@ function emitNested(plan, prelude) {
     ${draws}
     export function createPlayer(){
       const inputs=info.inputs.map(v=>v.initial), held=[];
+      ${clicks.length ? "const capture=[];" : ""}
       ${eventful ? "const events=[];" : ""}
       ${animations.join("\n")}
       ${childAnimations.join("\n")}
@@ -509,13 +559,14 @@ export function emit(plan, prelude = imports) {
   if (plan.nested) return emitNested(plan, prelude);
   const { info, clips, layers, initial } = plan;
   const eventful = plan.eventful;
+  const clicks = plan.clicks ?? [];
   const ids = new Map();
   function constant(data) {
     const key = literal(data);
     if (!ids.has(key)) ids.set(key, "k" + ids.size);
     return ids.get(key);
   }
-  const { targets, render, dispatch } = emitScene(plan, constant);
+  const { targets, render, dispatch } = emitScene({ ...plan, clicks, eventful }, constant);
   const mixing = layers.some(l => l.states.some(s => s.edges.some(e => e.ms)));
   const animations = clips.map(c => emitClip(c, constant, mixing));
   const controls = plan.tabs ? `,tabs(info.enum,${constant(plan.tabs)},choice,pose)` : "";
@@ -532,6 +583,7 @@ export function emit(plan, prelude = imports) {
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[];
+      ${clicks.length ? "const capture=[];" : ""}
       ${eventful ? "const events=[];" : ""}
       ${plan.tabs ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
       ${animations.join("\n")}
