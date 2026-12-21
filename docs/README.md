@@ -1,6 +1,6 @@
 # 文档索引
 
-[文档规范](AGENTS.md)说明知识放在哪里、如何编写以及何时退役计划。[贡献指南](../CONTRIBUTING.md#change-design-gate)说明哪些改动需要先写计划。
+[文档规范](AGENTS.md)说明知识放在哪里、如何编写以及何时退役计划。[贡献指南](../CONTRIBUTING.md#change-design-gate)说明哪些改动需要先写计划。当前实施计划：[双语文档与源码分层](plans/0016-bilingual-workspace.md)。
 
 ## Index
 
