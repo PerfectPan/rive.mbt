@@ -1,5 +1,5 @@
 import { createPointerBridge, wheelToBoardScroll } from "../../packages/host/preview-logic.mjs";
-import { domEventToRiveKey, domEventToRiveModifiers, isBrowserShortcut } from "../preview/preview-input.mjs";
+import { domEventToRiveKey, domEventToRiveModifiers, isBrowserShortcut } from "../../packages/host/keyboard.mjs";
 
 const zero = { op: "advance", seconds: 0 };
 

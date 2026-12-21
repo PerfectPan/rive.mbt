@@ -2,8 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   boardBoundsToStageRect, collectSemanticActionItems, createSceneInputController,
-  domEventToRiveKey, domEventToRiveModifiers, isBrowserShortcut, resolveGlobalShortcut,
+  resolveGlobalShortcut,
 } from "../app/preview/preview-input.mjs";
+import {
+  domEventToRiveKey, domEventToRiveModifiers, isBrowserShortcut,
+} from "../packages/host/keyboard.mjs";
 
 test("physical keys, shifted punctuation and left/right modifiers use Rive codes", () => {
   for (const [code, key, id] of [
