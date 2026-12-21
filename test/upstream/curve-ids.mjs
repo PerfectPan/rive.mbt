@@ -2,7 +2,7 @@
 // interpolator by #350) across 6 real upstream .riv assets, without swallowing
 // unsupported records such as ScriptedInterpolator.
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 function boardByName(movie, name) {
   const idx = movie.info.boards.findIndex((b) => b.name === name);

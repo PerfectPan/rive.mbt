@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { load } from "./upstream/snapshot.mjs";
 
 test("advancing without drawing preserves zero-time delivery and the observable frame", () => {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const gray = 0xff747474, red = 0xffb20000, blue = 0xff2b00b2;
 

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { layoutFields } from "../../lab/guard.mjs";
+import { layoutFields } from "../../packages/lab/guard.mjs";
 import { pixelDifference } from "../pixels.mjs";
 
 function digest(bytes) {

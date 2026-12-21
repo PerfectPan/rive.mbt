@@ -2,8 +2,8 @@
 // (including library_asset_test.cpp expectations for LA Rocket / SM Rocket).
 
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
-import { drawBones, drawFrame, hit } from "../../web/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
+import { drawBones, drawFrame, hit } from "../../packages/host/canvas.mjs";
 import { official } from "../reference.mjs";
 
 function makeCanvas(width, height) {

@@ -14,7 +14,7 @@
 // - view_model_change_window_test.cpp:
 //   - nested_trigger_relay.riv (lines 346-374)
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const approx = (a, b, eps = 1e-3) =>
   assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (±${eps})`);

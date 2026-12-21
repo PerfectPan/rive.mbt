@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 function checkRows(m, firstY, focused) {
   const rows = m.semanticNodes().filter(n => n.role === 11);

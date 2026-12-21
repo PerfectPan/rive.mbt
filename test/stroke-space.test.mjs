@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { drawFrame, hit } from "../web/canvas.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { drawFrame, hit } from "../packages/host/canvas.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 

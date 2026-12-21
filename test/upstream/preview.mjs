@@ -4,7 +4,7 @@
 // Event capture/dedup.
 
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import {
   EventLog,
   applyViewModelEdit,
@@ -15,7 +15,7 @@ import {
   dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
-} from "../../web/preview-logic.mjs";
+} from "../../packages/host/preview-logic.mjs";
 
 // Current root text run values as the "文字内容" inputs read them.
 const runTexts = (movie) => movie.textRunsByIds(movie.board.text_runs.map((r) => r.id));

@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkedBytes, layoutFields } from "../lab/guard.mjs";
+import { checkedBytes, layoutFields } from "../packages/lab/guard.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compareLayout } from "../tools/upgrade/compare.mjs";
 import { render } from "../tools/upgrade/render.mjs";

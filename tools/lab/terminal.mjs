@@ -1,9 +1,9 @@
 import { once } from "node:events";
 import { emitKeypressEvents } from "node:readline";
 import { createCanvas } from "@napi-rs/canvas";
-import { createTerminal } from "../../lab/terminal.mjs";
-import { operation, operationsFor, selectorFor } from "../../lab/selector.mjs";
-import { MAX_STEPS } from "../../lab/trace.mjs";
+import { createTerminal } from "../../packages/lab/terminal.mjs";
+import { operation, operationsFor, selectorFor } from "../../packages/lab/selector.mjs";
+import { MAX_STEPS } from "../../packages/lab/trace.mjs";
 import { saveTrace } from "./io.mjs";
 
 const BACKGROUND = 0x101822;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 // The pinned data_binding_images_test.cpp records image corners in draw order.
 // Here the listener and stateful tests substitute a different file slot for

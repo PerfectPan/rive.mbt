@@ -1,7 +1,7 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { compile } from "../aot/compile.mjs";
-import { standalonePage } from "../aot/page.mjs";
+import { compile } from "../packages/aot/compile.mjs";
+import { standalonePage } from "../packages/aot/page.mjs";
 
 const usage = "Usage: node tools/compile.mjs input.riv -o player.mjs [--html] [--board N] [--machine N | --clip N | --static]";
 

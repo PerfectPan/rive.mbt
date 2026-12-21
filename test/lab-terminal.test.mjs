@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
-import { createBackend } from "../lab/session.mjs";
-import { createTerminal } from "../lab/terminal.mjs";
-import { MAX_STEPS } from "../lab/trace.mjs";
+import { createBackend } from "../packages/lab/session.mjs";
+import { createTerminal } from "../packages/lab/terminal.mjs";
+import { MAX_STEPS } from "../packages/lab/trace.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 
 function deferred() {
@@ -251,7 +251,7 @@ test("--once emits one truecolor frame without cursor movement and refuses to ov
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const saved = join(dir, "once.json");
   const script = `
-    import { createBackend } from ${JSON.stringify(new URL("../lab/session.mjs", import.meta.url).href)};
+    import { createBackend } from ${JSON.stringify(new URL("../packages/lab/session.mjs", import.meta.url).href)};
     import { skyBytes } from ${JSON.stringify(new URL("../tools/artboards/sky.mjs", import.meta.url).href)};
     import { runTerminal } from ${JSON.stringify(new URL("../tools/lab/terminal.mjs", import.meta.url).href)};
     const bytes = skyBytes();

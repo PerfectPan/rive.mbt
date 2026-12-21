@@ -12,10 +12,10 @@
 
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../../web/runtime.mjs";
-import { drawFrame } from "../../web/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
 import { assertTextPlacement } from "../text-ink.mjs";
-import { coverage as coverageAt, prepareTextModifiers } from "../../web/text-modifier.mjs";
+import { coverage as coverageAt, prepareTextModifiers } from "../../packages/host/text-modifier.mjs";
 import { compare } from "../reference.mjs";
 
 const FRAME = 0.03125;

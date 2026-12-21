@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "../test/upstream/snapshot.mjs";
 import { compare, official } from "../test/reference.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 
 const hash = JSON.parse(readFileSync(new URL("../test/upstream-hashes.json", import.meta.url)));
 const dir = process.argv[2];

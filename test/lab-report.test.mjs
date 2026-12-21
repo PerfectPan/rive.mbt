@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { packPage, unpackPage } from "../lab/ui/reproduction.mjs";
-import { highlight } from "../lab/ui/pixels.mjs";
-import { createBackend, replay } from "../lab/session.mjs";
+import { packPage, unpackPage } from "../app/lab/reproduction.mjs";
+import { highlight } from "../app/lab/pixels.mjs";
+import { createBackend, replay } from "../packages/lab/session.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 
 test("an offline report preserves its trace and bytes and treats all input as data", async () => {
@@ -41,7 +41,7 @@ test("the pixel inspector includes alpha and uses a strict greater-than-eight th
 });
 
 test("playback batches untimed operations but observes explicit time and a frame work limit", async () => {
-  const { dueSteps } = await import("../lab/ui/timeline.mjs");
+  const { dueSteps } = await import("../app/lab/timeline.mjs");
   const zero = { op: "advance", seconds: 0 };
   const entries = [...Array(120).fill(zero), { op: "advance", seconds: .125 }, { op: "observe" }];
   const first = dueSteps(entries, 0, .0625);
@@ -52,7 +52,7 @@ test("playback batches untimed operations but observes explicit time and a frame
 });
 
 test("the stage records hover, exit, captured drag and physical keys only in the active frame", async () => {
-  const { connect } = await import("../lab/ui/input-events.mjs");
+  const { connect } = await import("../app/lab/input-events.mjs");
   const actions = [];
   const surface = {
     getBoundingClientRect: () => ({ width: 500, height: 250, left: 5, top: 25 }),
@@ -109,7 +109,7 @@ test("the built replay opens the same trace as the CLI without a server or a pre
 });
 
 test("Lab auto playback ignores missing or invalid default machines", async () => {
-  const { playbackFor } = await import("../lab/ui/timeline.mjs");
+  const { playbackFor } = await import("../app/lab/timeline.mjs");
   const board = (machines, timelines, default_machine = -1) => ({
     default_machine, machines: Array(machines), timelines: Array(timelines),
   });

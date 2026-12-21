@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { validPixels } from "./rig-helpers.mjs";
 

@@ -1,0 +1,870 @@
+import { tabMachine, tabPlan } from "./tabs.mjs";
+import { compose, matrix } from "./canvas.mjs";
+import { invert, skinned } from "./rig.mjs";
+
+export class CompileError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "CompileError";
+  }
+}
+
+function check(ok, reason) {
+  if (!ok) throw new CompileError(reason);
+}
+
+const owners = new Map([
+  [2, [1, 2, 3, 40, 41]], [3, [1, 2, 3, 40, 41]],
+  [40, [1, 2, 40, 41]], [41, [1, 2, 40, 41]],
+  [43, [16]], [44, [43]], [46, [6]],
+  ...[4, 7, 8, 16, 51, 52].map(kind => [kind, [2, 3]]),
+  ...[5, 6, 34, 35].map(kind => [kind, [16]]),
+  [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
+  [409, [1, 409]], [420, [1, 409]], [668, [3, 409]],
+  [17, [20, 24]], [18, [20, 24]], [22, [20, 24]], [19, [17, 22]], [47, [24]],
+  [92, [1, 2, 3]], [96, [92]],
+]);
+const animated = new Map([
+  [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
+  [18, [37]], [19, [38]], [47, [115]], [668, [997]], [92, [13, 14, 15, 16, 17, 18]],
+  [40, [15]], [41, [15, 91]],
+]);
+
+// Why: interpolator records are inert components. They keep their slot in the
+// artboard object table so draw ids and animation targets remain aligned.
+const inert = new Set([28, 138, 174]);
+
+function components(records, allowEvents = false) {
+  const nodes = [];
+  for (const { kind, props } of records) {
+    if (kind === 31 || kind === 53) break;
+    if (kind === 128) {
+      check(allowEvents, "unsupported event scope");
+      check(props[5] === undefined || (Number.isInteger(props[5]) && props[5] === 0),
+        "unsupported event parent");
+      check(typeof props[4] === "string" && props[4].length > 0 && props[4].length <= 4096,
+        "invalid event name");
+      for (const key of Object.keys(props)) {
+        check(key === "4" || key === "5", `unsupported event property ${key}`);
+      }
+    }
+    check(!nodes.length ? kind === 1 : inert.has(kind) || kind === 128 || owners.has(kind),
+      kind === 168 ? "unsupported record 168" : `misplaced component ${kind}`);
+    nodes.push({
+      kind, props, parent: inert.has(kind) || kind === 128 ? 0 : props[5] ?? 0,
+      children: [], slots: new Map(),
+    });
+  }
+  for (let i = 1; i < nodes.length; i++) {
+    const { kind, parent, props } = nodes[i];
+    if (inert.has(kind) || kind === 128) continue;
+    check(owners.get(kind).includes(nodes[parent]?.kind), `unsupported parent of component ${i}`);
+    nodes[parent].children.push(i);
+    if (kind === 420) {
+      check(nodes[parent].props[494] === i, "unmatched layout style");
+    }
+    if (kind === 3) {
+      for (let at = parent; at; at = nodes[at].parent) nodes[at].hasShapes = true;
+    }
+    if (kind === 20 || kind === 24) {
+      check((props[41] ?? true) && (props[50] ?? true) && (props[47] ?? 1) > 0,
+        `unsupported invisible or non-scaling paint ${i}`);
+      check((props[48] ?? 0) <= 2 && (props[49] ?? 0) <= 2, "invalid stroke cap or join");
+    }
+  }
+  return nodes;
+}
+
+// Why: the player already validated references and typed conditions. Keep the
+// order of transitions, including conditional edges out of Entry.
+function readMachine(records, machine, tabs, nodes) {
+  check(machine, "unsupported machine");
+  check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
+  const controls = tabs && tabMachine(records, check);
+  const layers = [];
+  let layer, state, edge, listener;
+  let actions = 0, eventActions = 0, inputs = 0;
+  const rawListeners = [];
+  for (const { kind, props: p } of controls?.body ?? records) {
+    if ([56, 58, 59].includes(kind)) {
+      check(!layer && !listener, "misplaced machine input");
+      inputs++;
+    } else if (kind === 57) {
+      layer = { states: [], entry: -1, any: -1 };
+      layers.push(layer);
+      state = edge = listener = undefined;
+    } else if ([61, 62, 63, 64, 76].includes(kind)) {
+      check(layer, "missing machine layer");
+      if (kind === 63 || kind === 62) {
+        const key = kind === 63 ? "entry" : "any";
+        check(layer[key] < 0, `duplicate ${key} state`);
+        layer[key] = layer.states.length;
+      }
+      state = { kind, clip: p[149], speed: p[292] ?? 1, driver: p[167], edges: [], sources: [], enters: [] };
+      layer.states.push(state);
+      edge = listener = undefined;
+    } else if (kind === 75) {
+      check(state?.kind === 76 && !edge && !listener && p[165] !== undefined, "invalid blend source");
+      const at = p[166] ?? 0;
+      check(!state.sources.length || state.sources.at(-1).at < at, "unsupported unordered blend thresholds");
+      state.sources.push({ clip: p[165], at });
+    } else if (kind === 65) {
+      check(state && !listener && !p[152], "unsupported transition flags or position");
+      edge = { to: p[151], ms: p[158] ?? 0, conditions: [] };
+      state.edges.push(edge);
+    } else if (kind === 169) {
+      check(state, "misplaced fire event");
+      check(!listener, "unsupported listener fire event");
+      check(!edge, "unsupported transition fire event");
+      check(state.kind === 61, "unsupported event target state");
+      check((p[393] ?? 0) === 0, "unsupported exit fire event");
+      const id = p[392];
+      check(Number.isInteger(id) && id >= 0 && id < nodes.length &&
+        nodes[id]?.kind === 128, "invalid event reference");
+      state.enters.push(nodes[id].props[4]);
+    } else if (kind === 482 && tabs) {
+      edge.conditions.push({ kind, value: p[653] ?? 0 });
+    } else if ([68, 70, 71].includes(kind)) {
+      check(edge && !listener, "misplaced condition");
+      check(kind !== 71 || (p[156] ?? 0) <= 1, "invalid boolean comparison");
+      edge.conditions.push({ kind, input: p[155], op: p[156] ?? 0, value: p[157] ?? 0 });
+    } else if (kind === 114) {
+      check([2, 3, 6].includes(p[225]) && p[224] !== undefined, "unsupported pointer listener");
+      listener = { target: p[224], kind: p[225], writes: 0, events: [] };
+      rawListeners.push(listener);
+    } else if ([115, 117, 118].includes(kind)) {
+      check(listener && (kind !== 117 || (p[228] ?? 1) <= 2), "unsupported listener action");
+      listener.writes++;
+      actions++;
+    } else if (kind === 168) {
+      check(listener, "unsupported record 168");
+      check(listener.kind === 6, "unsupported listener event type");
+      const id = p[389];
+      check(Number.isInteger(id) && id >= 0 && id < nodes.length &&
+        nodes[id]?.kind === 128, "invalid event reference");
+      listener.events.push(nodes[id].props[4]);
+      eventActions++;
+    } else {
+      throw new CompileError(`misplaced machine record ${kind}`);
+    }
+  }
+  check(layers.length && layers.length <= 32 && layers.length === machine.layers, "invalid layer count");
+  check(actions + eventActions <= 256, "listener action limit exceeded");
+  check(inputs === machine.inputs.length && actions === machine.listeners.length, "incomplete machine");
+  for (const { states, entry, any } of layers) {
+    check(entry >= 0 && states.length <= 256, "invalid state count or missing entry");
+    const first = states[entry].edges;
+    const once = first.length === 1 && !first[0].ms && !first[0].conditions.length &&
+      !states[first[0].to].edges.length && !states[any]?.edges.length;
+    for (const state of states) {
+      if (state.kind === 76) {
+        check(once && state.sources.length && state.sources.length <= 64 && state.driver !== undefined,
+          "unsupported blend transition, source count or driver");
+      }
+      for (const edge of state.edges) {
+        check([61, 76].includes(states[edge.to].kind), "unsupported transition target");
+      }
+    }
+  }
+  const clickListeners = [];
+  for (const listener of rawListeners) {
+    if (!listener.events.length) continue;
+    check(!listener.writes, "unsupported mixed listener actions");
+    clickListeners.push({ target: listener.target, events: listener.events });
+  }
+  check(!clickListeners.length || actions === 0, "unsupported mixed listener scopes");
+  return { ...machine, layers, listeners: controls?.listeners ?? machine.listeners, clickListeners };
+}
+
+function sections(scene, nodes) {
+  const machines = [];
+  let i = nodes.length, clip = 0;
+  while (i < scene.records.length) {
+    const header = scene.records[i++].kind;
+    const start = i;
+    while (i < scene.records.length && ![31, 53].includes(scene.records[i].kind)) i++;
+    const records = scene.records.slice(start, i);
+    if (header === 53) {
+      machines.push(readMachine(records, scene.machines[machines.length], scene.tabs, nodes));
+      continue;
+    }
+    const c = scene.clips[clip++];
+    let target, track, count = 0, keys = 0;
+    for (const { kind, props } of records) {
+      if (kind === 25) {
+        target = props[51] ?? 0;
+        track = undefined;
+      } else if (kind === 26) {
+        track = c.tracks[count++];
+        check(track && track.target === target && track.property === props[53], "invalid animation track");
+        check(animated.get(nodes[target]?.kind)?.includes(track.property),
+          `unsupported animated property ${track.property} on component ${target}`);
+        check(track.keys.length && track.keys.every(([f], k) => !k || f > track.keys[k - 1][0]),
+          "empty or duplicate keyframe");
+        check(track.keys.every((key) => {
+          const ease = key[2];
+          if (ease === 0 || ease === 1) return true;
+          return Array.isArray(ease) && [2, 3, 4].includes(ease[0]) &&
+            ease.length === (ease[0] === 4 ? 4 : 5) && ease.every(Number.isFinite);
+        }), "invalid keyframe easing");
+      } else {
+        check(track && (kind === 30 || kind === 37 || kind === 84), `misplaced animation record ${kind}`);
+        keys++;
+      }
+    }
+    check(c.mode <= 2 && count === c.tracks.length &&
+      keys === c.tracks.reduce((n, t) => n + t.keys.length, 0), "unsupported loop or invalid keys");
+  }
+  check(clip === scene.clips.length && machines.length === scene.machines.length, "incomplete artboard");
+  return machines;
+}
+
+// Why: only values keyed by an active clip need a mutable slot per instance.
+function allocate(nodes, clips) {
+  const initial = [];
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      const { target, property } = track;
+      const { props, slots } = nodes[target];
+      if (!slots.has(property)) {
+        const fallback = { 16: 1, 17: 1, 18: 1, 37: 0xff747474, 38: 0xffffffff };
+        slots.set(property, initial.length);
+        initial.push(props[property] ?? fallback[property] ?? 0);
+      }
+      track.slot = slots.get(property);
+    }
+  }
+  return initial;
+}
+
+function validateDraws(nodes, draws, listeners, clips) {
+  const drawn = new Map(draws.map(d => [d.id, d]));
+  for (const [i, node] of nodes.entries()) {
+    if (node.kind === 409 || node.props[494] !== undefined) {
+      const style = nodes[node.props[494]];
+      check(style?.kind === 420 && style.parent === i, "invalid layout style reference");
+    }
+    if (node.kind === 42) {
+      for (let at = node.props[92]; at; at = nodes[at].parent) {
+        check(!nodes[at].slots.size, "animated clipping source is unsupported");
+      }
+    }
+    if ([4, 7, 8, 16, 51, 52].includes(node.kind)) {
+      let at = node.parent;
+      while (nodes[at].kind === 2) {
+        check(!nodes[at].slots.size, `animated local path group ${at} is unsupported`);
+        at = nodes[at].parent;
+      }
+      check(nodes[at].kind === 3, "path has no shape");
+    }
+    if (node.kind === 20 || node.kind === 24) {
+      const sources = node.children.filter(id => nodes[id].kind !== 47);
+      check(sources.length === 1 && drawn.has(node.parent), `incomplete or hidden paint ${i}`);
+      node.source = sources[0];
+      const trims = node.children.filter(id => nodes[id].kind === 47);
+      if (trims.some(id => nodes[id].slots.size)) {
+        const paths = drawn.get(node.parent).paths;
+        const trim = nodes[trims[0]];
+        check(trims.length === 1 && !trim.props[114] && !trim.props[116] &&
+          paths.length === 1 && !paths[0].closed && paths[0].segments.length === 2 &&
+          paths[0].segments[1].length === 2, "animated trim needs a single straight open stroke");
+        node.trim = trims[0];
+      }
+    }
+  }
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      if (track.property === 115) {
+        const start = nodes[track.target].props[115] ?? 0;
+        check(start >= 0 && start <= 1 && track.keys.every(([, v]) => v >= 0 && v <= 1),
+          "animated trim end outside [0, 1]");
+      }
+    }
+  }
+  for (const d of draws) {
+    check(Object.values(d.transform).every(Number.isFinite), "non-finite transform");
+    d.paintIds = nodes[d.id].children.filter(i => [20, 24].includes(nodes[i].kind));
+    check(d.paintIds.length === d.paints.length && d.masks.length <= 1, "unsupported paint projection");
+  }
+  for (const { target } of listeners) {
+    const shape = drawn.get(target);
+    check([3, 409].includes(nodes[target]?.kind) && !nodes[target].hasShapes && shape &&
+      !shape.masks.length && shape.paints.length === 1 &&
+      !shape.paints[0].width && !shape.paints[0].paths, "listener requires a single filled shape");
+    check(shape.paths.reduce((n, p) => n + p.segments.length, 0) <= 1024, "hit geometry limit exceeded");
+  }
+}
+
+function simpleEventGeometry(paths) {
+  check(paths.length > 0, "degenerate event listener geometry");
+  let segments = 0;
+  const points = [];
+  for (const path of paths) {
+    check(Array.isArray(path.segments) && path.segments.length >= 2,
+      "degenerate event listener geometry");
+    for (const segment of path.segments) {
+      check(Array.isArray(segment) && (segment.length === 2 || segment.length === 6),
+        "degenerate event listener geometry");
+      for (let i = 0; i < segment.length; i += 2) {
+        const x = segment[i], y = segment[i + 1];
+        check(Number.isFinite(x) && Number.isFinite(y),
+          "degenerate event listener geometry");
+        points.push([x, y]);
+      }
+      segments++;
+    }
+  }
+  const [x0, y0] = points[0];
+  const second = points.find(([x, y]) => x !== x0 || y !== y0);
+  check(second, "degenerate event listener geometry");
+  const ax = second[0] - x0, ay = second[1] - y0;
+  check(points.some(([x, y]) => Math.abs(ax * (y - y0) - ay * (x - x0)) > 1e-9),
+    "degenerate event listener geometry");
+  return segments;
+}
+
+// Why: named pointer events hit the union of the target's filled outlines, not
+// the stroke or the bounding box. Reject unsupported geometry before emission.
+function planClicks(nodes, draws, clickListeners) {
+  const clicks = [], shapeIds = new Set();
+  if (!clickListeners.length) return { clicks, shapeIds };
+  const drawn = new Map(draws.map(d => [d.id, d]));
+  function eligible(id) {
+    const node = nodes[id];
+    check(node?.kind === 3 && !node.hasShapes, "event listener requires simple filled shapes");
+    const shape = drawn.get(id);
+    check(shape && !shape.masks.length, "unsupported clipped or masked event listener geometry");
+    const fills = shape.paints.filter(paint => paint.width === 0);
+    check(fills.length === 1 && shape.paints.every(paint => !paint.paths),
+      "event listener requires a single simple filled shape");
+    const segments = simpleEventGeometry(shape.paths);
+    return { id, evenodd: Boolean(fills[0].evenodd), segments };
+  }
+  function collect(target) {
+    const shapes = [];
+    function visit(id, depth) {
+      check(depth <= 8, "event listener hierarchy limit exceeded");
+      for (const child of nodes[id].children) {
+        const kind = nodes[child].kind;
+        if (kind === 2) visit(child, depth + 1);
+        else if (kind === 3) shapes.push(child);
+        else throw new CompileError(`unsupported event listener child ${kind}`);
+      }
+    }
+    visit(target, 0);
+    check(shapes.length > 0, "event listener requires simple filled shapes");
+    return shapes;
+  }
+  let totalHits = 0;
+  function nestedScope(a, b) {
+    for (let at = nodes[a].parent; at; at = nodes[at].parent) {
+      if (at === b) return true;
+    }
+    return false;
+  }
+  for (const { target, events } of clickListeners) {
+    const node = Number.isInteger(target) && target >= 0 ? nodes[target] : undefined;
+    check(node && (node.kind === 2 || node.kind === 3), "invalid event listener target");
+    for (const previous of clicks) {
+      check(previous.target === target ||
+        (!nestedScope(previous.target, target) && !nestedScope(target, previous.target)),
+        "unsupported mixed listener scopes");
+    }
+    const ids = node.kind === 2 ? collect(target) : [target];
+    totalHits += ids.length;
+    check(totalHits <= 256, "event listener expansion limit exceeded");
+    let segments = 0;
+    const shapes = ids.map(id => {
+      const shape = eligible(id);
+      segments += shape.segments;
+      shapeIds.add(id);
+      return { id: shape.id, evenodd: shape.evenodd };
+    });
+    check(segments <= 1024, "hit geometry limit exceeded");
+    clicks.push({ target, shapes, events: events.slice() });
+  }
+  return { clicks, shapeIds };
+}
+
+function readHosts(nodes) {
+  const hosts = [];
+  for (let i = 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.kind !== 92) continue;
+    const childIds = node.children.filter(id => nodes[id].kind === 96);
+    check(childIds.length === node.children.length, `unsupported nested host child ${i}`);
+    check(childIds.length <= 1, "multiple nested animations");
+    const target = node.props[197];
+    check(Number.isInteger(target) && target >= 0, "invalid nested artboard reference");
+    let anim = null;
+    if (childIds.length) {
+      const p = nodes[childIds[0]].props;
+      const animation = p[198];
+      const speed = p[199] ?? 1;
+      const mix = p[200] ?? 1;
+      const playing = p[201] === true || p[201] === 1;
+      check(Number.isInteger(animation) && animation >= 0, "invalid nested animation");
+      check(typeof speed === "number" && Number.isFinite(speed), "invalid nested speed");
+      check(mix === 1, "unsupported nested mix");
+      anim = { clip: animation, speed, playing };
+    }
+    hosts.push({ id: i, target, anim, kid: hosts.length });
+  }
+  return hosts;
+}
+
+function shiftContour(contour, dx, dy) {
+  return {
+    ...contour,
+    segments: contour.segments.map(segment =>
+      segment.map((value, index) => index % 2 === 0 ? value - dx : value - dy)),
+  };
+}
+
+function normalizeChildDraws(draws, dx, dy) {
+  if (!dx && !dy) return draws;
+  return draws.map(draw => ({
+    ...draw,
+    transform: { ...draw.transform, x: draw.transform.x - dx, y: draw.transform.y - dy },
+    masks: draw.masks.map(mask => ({
+      ...mask,
+      paths: mask.paths.map(path => shiftContour(path, dx, dy)),
+    })),
+  }));
+}
+
+function collectUsedClips(drafts) {
+  const used = new Map();
+  for (const draft of drafts.values()) {
+    for (const host of draft.hosts) {
+      if (!host.anim) continue;
+      if (!used.has(host.target)) used.set(host.target, new Set());
+      used.get(host.target).add(host.anim.clip);
+    }
+  }
+  return used;
+}
+
+function boardVertices(nodes) {
+  let vertices = 0;
+  for (const { kind, props } of nodes) {
+    if (kind === 51 || kind === 52) {
+      const sides = props[125] ?? 5;
+      vertices += sides * 4;
+    } else if (kind === 4 || kind === 7 || kind === 8) {
+      vertices += 8;
+    } else if (kind === 5 || kind === 6 || kind === 34 || kind === 35) {
+      vertices += 2;
+    }
+  }
+  return vertices;
+}
+
+function measureNesting(root, drafts) {
+  const memo = new Map(), active = new Set();
+  function measure(index, level) {
+    check(level <= 8, "nested artboard depth limit exceeded");
+    if (memo.has(index)) {
+      const cached = memo.get(index);
+      check(level + cached.depth <= 8, "nested artboard depth limit exceeded");
+      return cached;
+    }
+    check(!active.has(index), "nested artboard cycle");
+    active.add(index);
+    const draft = drafts.get(index);
+    let depth = 0, instances = 0;
+    let draws = draft.draws.length, slots = draft.initial.length;
+    let vertices = draft.vertices ?? 0;
+    check(vertices <= 32768, "geometry limit exceeded");
+    for (const host of draft.hosts) {
+      check(level < 8, "nested artboard depth limit exceeded");
+      const target = drafts.get(host.target);
+      check(target, "invalid nested artboard reference");
+      const child = measure(host.target, level + 1);
+      depth = Math.max(depth, 1 + child.depth);
+      instances += 1 + child.instances;
+      draws += child.draws;
+      slots += child.slots;
+      vertices += child.vertices;
+      check(instances <= 128, "nested artboard instance limit exceeded");
+      check(draws <= 4096, "expanded draw budget exceeded");
+      check(slots <= 4096, "expanded pose budget exceeded");
+      check(vertices <= 32768, "geometry limit exceeded");
+      check(depth <= 8, "nested artboard depth limit exceeded");
+    }
+    active.delete(index);
+    const result = { depth, instances, draws, slots, vertices };
+    memo.set(index, result);
+    return result;
+  }
+  measure(root, 0);
+}
+
+function flagValue(value, fallback) {
+  if (value === undefined) return fallback;
+  return value === true || value === 1;
+}
+
+function makeItems(draws, hosts) {
+  const items = [];
+  for (const draw of draws) items.push({ kind: "draw", draw });
+  for (const host of hosts) items.push({ kind: "host", host });
+  const background = items.filter(item => item.kind === "draw" && item.draw.id === 0);
+  const rest = items.filter(item => !(item.kind === "draw" && item.draw.id === 0));
+  rest.sort((a, b) => {
+    if (a.kind === "draw" && b.kind === "draw") return 0;
+    const ai = a.kind === "draw" ? a.draw.id : a.host.id;
+    const bi = b.kind === "draw" ? b.draw.id : b.host.id;
+    return bi - ai;
+  });
+  return [...background, ...rest];
+}
+
+const identityMatrix = [1, 0, 0, 1, 0, 0];
+
+function rigNumber(props, key, fallback, reason) {
+  const value = props[key];
+  if (value === undefined) return fallback;
+  check(typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e6, reason);
+  return value;
+}
+
+function rigUint32(props, key, fallback) {
+  const value = props[key];
+  if (value === undefined) return fallback;
+  check(Number.isInteger(value) && value >= 0 && value <= 0xffffffff, "invalid cubic weight");
+  return value;
+}
+
+function rigInverse(m, reason) {
+  const det = m[0] * m[3] - m[1] * m[2];
+  check(Number.isFinite(det) && det !== 0 && Number.isFinite(1 / det), reason);
+  return invert(m);
+}
+
+function rigLocal(nodes, id) {
+  const node = nodes[id], p = node.props;
+  let x = p[13] ?? 0, y = p[14] ?? 0, angle = p[15] ?? 0, sx = p[16] ?? 1, sy = p[17] ?? 1;
+  if (node.kind === 41) {
+    x = p[90] ?? 0;
+    y = p[91] ?? 0;
+  } else if (node.kind === 40) {
+    const parent = nodes[node.parent];
+    x = parent && (parent.kind === 40 || parent.kind === 41) ? parent.props[89] ?? 0 : 0;
+    y = 0;
+  }
+  return matrix(x, y, angle, sx, sy);
+}
+
+function rigStaticWorld(nodes, id) {
+  let result;
+  for (let at = id; at; at = nodes[at].parent) {
+    const local = rigLocal(nodes, at);
+    result = result ? compose(local, result) : local;
+  }
+  return result ?? identityMatrix;
+}
+
+function rigTransformSlots(nodes, id) {
+  for (let at = id; at; at = nodes[at].parent) {
+    const node = nodes[at];
+    if (node.kind === 40 || node.kind === 41) {
+      const keys = node.kind === 41 ? [15, 16, 17, 90, 91] : [15, 16, 17];
+      if (keys.some(k => node.slots.has(k))) return true;
+    } else if ([13, 14, 15, 16, 17].some(k => node.slots.has(k))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function rigMatrix(props, xx, xy, yx, yy, tx, ty, reason) {
+  return [
+    rigNumber(props, xx, 1, reason),
+    rigNumber(props, xy, 0, reason),
+    rigNumber(props, yx, 0, reason),
+    rigNumber(props, yy, 1, reason),
+    rigNumber(props, tx, 0, reason),
+    rigNumber(props, ty, 0, reason),
+  ];
+}
+
+// Why: structure and bounds are validated once over the whole file in
+// rive/aot/rig.mbt. This stage extracts reachable skins, folds static bone worlds
+// and bind inverses, and keeps only keyed bone matrices and affected vertices.
+function planRig(nodes, draws, listeners, eventShapes = new Set()) {
+  let hasRig = false;
+  for (let i = 1; i < nodes.length; i++) {
+    if ([40, 41, 43, 44, 46].includes(nodes[i].kind)) hasRig = true;
+  }
+  if (!hasRig) return null;
+  const skinByPath = new Map();
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i].kind === 43) skinByPath.set(nodes[i].parent, i);
+  }
+  const shapeSkinned = new Map();
+  for (const pathId of skinByPath.keys()) {
+    const shapeId = nodes[pathId]?.parent;
+    check(nodes[shapeId]?.kind === 3, "skinned path requires a shape");
+    if (!shapeSkinned.has(shapeId)) shapeSkinned.set(shapeId, []);
+  }
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i].kind !== 16 || !skinByPath.has(i)) continue;
+    const shapeId = nodes[i].parent;
+    if (shapeSkinned.has(shapeId)) shapeSkinned.get(shapeId).push(i);
+  }
+  const rig = { dynamicBones: [], draws: new Map() };
+  const boneIndex = new Map();
+  function dynamicBone(id) {
+    if (!boneIndex.has(id)) {
+      boneIndex.set(id, rig.dynamicBones.length);
+      rig.dynamicBones.push(id);
+    }
+    return boneIndex.get(id);
+  }
+  function buildPath(shapeId, pathId) {
+    const path = nodes[pathId];
+    const skinId = skinByPath.get(pathId);
+    const skin = nodes[skinId];
+    const skinWorld = rigMatrix(skin.props, 104, 106, 105, 107, 108, 109, "invalid skin transform");
+    const tendons = nodes[skinId].children.filter(id => nodes[id].kind === 44);
+    const dynamicSlots = [];
+    const slots = [{ m: skinWorld }];
+    for (const tendonId of tendons) {
+      const tendon = nodes[tendonId];
+      const boneId = tendon.props[95];
+      const bind = rigMatrix(tendon.props, 96, 98, 97, 99, 100, 101, "invalid tendon bind");
+      const invBind = rigInverse(bind, "singular tendon bind");
+      if (rigTransformSlots(nodes, boneId)) {
+        const index = dynamicBone(boneId);
+        const slot = dynamicSlots.length;
+        dynamicSlots.push([index, compose(invBind, skinWorld)]);
+        slots.push({ d: slot });
+      } else {
+        const world = rigStaticWorld(nodes, boneId);
+        slots.push({ m: compose(compose(world, invBind), skinWorld) });
+      }
+    }
+    const closed = flagValue(path.props[32], false) ? 1 : 0;
+    const flatPoints = [];
+    for (const vertexId of nodes[pathId].children) {
+      const vertex = nodes[vertexId];
+      if (vertex.kind !== 6) continue;
+      const p = vertex.props;
+      const vx = rigNumber(p, 24, 0, "invalid vertex");
+      const vy = rigNumber(p, 25, 0, "invalid vertex");
+      const inAngle = rigNumber(p, 84, 0, "invalid vertex");
+      const inDist = rigNumber(p, 85, 0, "invalid vertex");
+      const outAngle = rigNumber(p, 86, 0, "invalid vertex");
+      const outDist = rigNumber(p, 87, 0, "invalid vertex");
+      const raw = [
+        [vx, vy],
+        [vx + Math.cos(inAngle) * inDist, vy + Math.sin(inAngle) * inDist],
+        [vx + Math.cos(outAngle) * outDist, vy + Math.sin(outAngle) * outDist],
+      ];
+      const weightId = nodes[vertexId].children.find(id => nodes[id].kind === 46);
+      const wp = nodes[weightId].props;
+      for (const [pointIndex, [valuesKey, indicesKey, valuesDefault, indicesDefault]] of [
+        [102, 103, 255, 1], [110, 111, 255, 1], [112, 113, 255, 1],
+      ].entries()) {
+        const values = rigUint32(wp, valuesKey, valuesDefault);
+        const indices = rigUint32(wp, indicesKey, indicesDefault);
+        const base = [0, 0, 0, 0, 0, 0];
+        const lanes = [];
+        for (let lane = 0; lane < 4; lane++) {
+          const shift = lane * 8;
+          const w = (values >>> shift) & 255;
+          if (!w) continue;
+          const idx = (indices >>> shift) & 255;
+          const slot = slots[idx];
+          const scale = w / 255;
+          if (slot.m) {
+            for (let k = 0; k < 6; k++) base[k] += slot.m[k] * scale;
+          } else {
+            lanes.push(slot.d, w);
+          }
+        }
+        const rp = raw[pointIndex];
+        if (!lanes.length) {
+          flatPoints.push([
+            base[0] * rp[0] + base[2] * rp[1] + base[4],
+            base[1] * rp[0] + base[3] * rp[1] + base[5],
+          ]);
+        } else {
+          flatPoints.push([rp[0], rp[1], ...base, ...lanes]);
+        }
+      }
+    }
+    const usesDynamic = flatPoints.some(p => p.length !== 2);
+    const shapeDynamic = rigTransformSlots(nodes, shapeId);
+    if (!usesDynamic && !shapeDynamic) {
+      const inv = invert(rigStaticWorld(nodes, shapeId));
+      return { contour: skinned([closed, [], flatPoints], [], inv) };
+    }
+    let invShape;
+    if (shapeDynamic) invShape = "dynamic";
+    else {
+      const inv = invert(rigStaticWorld(nodes, shapeId));
+      invShape = inv.every((v, i) => v === identityMatrix[i]) ? null : inv;
+    }
+    return {
+      spec: [closed, usesDynamic ? dynamicSlots : [], flatPoints],
+      invShape,
+    };
+  }
+  const drawn = new Map(draws.map(d => [d.id, d]));
+  for (const [shapeId, pathIds] of shapeSkinned) {
+    const paths = pathIds.map(pathId => buildPath(shapeId, pathId));
+    const draw = drawn.get(shapeId);
+    if (draw) {
+      check(draw.paths.length === paths.length, "skinned draw geometry mismatch");
+      check(!draw.masks.length, "skinned mask is unsupported");
+      check(!draw.paints.some(p => p.paths), "unsupported skinned paint paths");
+      check(!listeners.some(l => l.target === shapeId) && !eventShapes.has(shapeId),
+        "skinned listener is unsupported");
+    }
+    rig.draws.set(shapeId, { paths });
+  }
+  return rig;
+}
+
+function buildNested(scene, options, root) {
+  const { board } = options;
+  const drafts = new Map();
+  const rootHosts = readHosts(root.nodes);
+  const rootProps = root.nodes[0].props;
+  const rootBoard = {
+    key: board, width: scene.width, height: scene.height,
+    nodes: root.nodes, draws: root.draws, clips: root.clips,
+    initial: root.initial, listeners: root.listeners, clicks: root.clicks ?? [], hosts: rootHosts,
+    rig: root.rig,
+    vertices: boardVertices(root.nodes),
+    offset: [
+      (rootProps[11] ?? 0) * scene.width,
+      (rootProps[12] ?? 0) * scene.height,
+    ],
+    clipRect: false, originShift: [0, 0], clipMap: new Map(),
+  };
+  rootBoard.clipMap = new Map(root.clips.map(c => [c.id, c]));
+  drafts.set(board, rootBoard);
+  const childBoards = [];
+  const definitions = [...scene.definitions].sort((a, b) => a.index - b.index);
+  for (const definition of definitions) {
+    check(!drafts.has(definition.index), "duplicate nested artboard");
+    const nodes = components(definition.records, false);
+    check(!definition.records.some(record => record.kind === 169), "unsupported nested event");
+    const pseudo = {
+      records: definition.records, clips: definition.clips, machines: [], tabs: false,
+    };
+    sections(pseudo, nodes);
+    const hosts = readHosts(nodes);
+    const props = nodes[0].props;
+    const ox = Number(props[11] ?? 0) || 0;
+    const oy = Number(props[12] ?? 0) || 0;
+    const dx = ox * definition.width, dy = oy * definition.height;
+    const draws = normalizeChildDraws(definition.draws, dx, dy);
+    const entry = {
+      key: definition.index, width: definition.width, height: definition.height,
+      nodes, draws, clips: [], initial: [], listeners: [], clicks: [], hosts,
+      vertices: boardVertices(nodes),
+      offset: [0, 0], clipRect: flagValue(props[196], true),
+      originShift: [dx, dy], allClips: definition.clips, clipMap: new Map(),
+    };
+    drafts.set(definition.index, entry);
+    childBoards.push(entry);
+  }
+  for (const draft of [rootBoard, ...childBoards]) {
+    for (const host of draft.hosts) {
+      const target = drafts.get(host.target);
+      check(target, "invalid nested artboard reference");
+      if (host.anim) {
+        check(host.anim.clip < target.allClips.length, "invalid nested animation");
+      }
+    }
+  }
+  const usedClips = collectUsedClips(drafts);
+  let nextClipId = scene.clips.length;
+  for (const entry of childBoards) {
+    const used = usedClips.get(entry.key) ?? new Set();
+    entry.clips = entry.allClips.flatMap((c, index) => {
+      if (!used.has(index)) return [];
+      const copy = {
+        ...c, id: nextClipId++, original: index,
+        tracks: c.tracks.map(track => ({ ...track })),
+      };
+      entry.clipMap.set(index, copy);
+      return [copy];
+    });
+    entry.initial = allocate(entry.nodes, entry.clips);
+    check(entry.initial.length <= 2048, "animated property limit exceeded");
+    validateDraws(entry.nodes, entry.draws, [], entry.clips);
+    entry.rig = planRig(entry.nodes, entry.draws, []);
+    delete entry.allClips;
+  }
+  const boards = [rootBoard, ...childBoards];
+  boards.forEach((entry, code) => { entry.code = code; });
+  const byKey = new Map(boards.map(entry => [entry.key, entry]));
+  for (const entry of boards) {
+    for (const host of entry.hosts) {
+      const target = byKey.get(host.target);
+      check(target, "invalid nested artboard reference");
+      host.targetCode = target.code;
+      if (host.anim) {
+        const planned = target.clipMap.get(host.anim.clip);
+        check(planned, "invalid nested animation");
+        host.anim.clipId = planned.id;
+      }
+    }
+    entry.items = makeItems(entry.draws, entry.hosts);
+  }
+  measureNesting(board, drafts);
+  return { info: root.info, ...root, nested: { boards, rootCode: 0 } };
+}
+
+export function plan(scene, { board, machine, clip, still }) {
+  const nodes = components(scene.records, true);
+  check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
+  const machines = sections(scene, nodes);
+  const firing = machines.map(candidate => candidate.layers.some(layer =>
+    layer.states.some(state => state.enters.length > 0)) || candidate.clickListeners.length > 0);
+  if (!still && machine === undefined && clip === undefined) {
+    if (machines.length) machine = scene.defaultMachine < 0 ? 0 : scene.defaultMachine;
+    else if (scene.clips.length) clip = 0;
+  }
+  check(!scene.tabs || machine === 0, "enum tabs require their state machine");
+  const active = machines[machine];
+  check(machine === undefined || active, "unknown state machine");
+  firing.forEach((fires, index) =>
+    check(index === machine || !fires, "unsupported event outside selected machine"));
+  check(clip === undefined || scene.clips[clip], "unknown timeline");
+  const selected = new Set();
+  if (clip !== undefined) selected.add(clip);
+  for (const { states } of active?.layers ?? []) {
+    for (const state of states) {
+      if (state.clip !== undefined) selected.add(state.clip);
+      for (const source of state.sources) selected.add(source.clip);
+    }
+  }
+  const clips = scene.clips.flatMap((c, id) => selected.has(id) ? [{ ...c, id }] : []);
+  const initial = allocate(nodes, clips);
+  check(initial.length <= 2048, "animated property limit exceeded");
+  const listeners = active?.listeners ?? [];
+  validateDraws(nodes, scene.draws, listeners, clips);
+  const { clicks, shapeIds } = planClicks(nodes, scene.draws, active?.clickListeners ?? []);
+  const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
+  const rig = planRig(nodes, scene.draws, listeners, shapeIds);
+  const info = {
+    width: scene.width, height: scene.height, name: scene.name, board,
+    ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
+    inputs: active?.inputs ?? [], pointer: listeners.length > 0 || clicks.length > 0,
+    ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
+  };
+  const layers = active?.layers ?? [];
+  const eventful = Boolean(firing[machine]) || clicks.length > 0;
+  const result = {
+    info, nodes, draws: scene.draws, clips, initial, listeners, clicks, layers, tabs, eventful,
+    ...(rig ? { rig } : {}),
+  };
+  if (!scene.definitions || scene.definitions.length === 0) return result;
+  return buildNested(scene, { board, machine, clip, still }, result);
+}

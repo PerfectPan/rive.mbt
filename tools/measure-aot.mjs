@@ -6,9 +6,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
 import { createCanvas } from "@napi-rs/canvas";
-import { compile, CompileError } from "../aot/compile.mjs";
-import { openCompiled } from "../lab/runtime/compiled.mjs";
-import { withOfficialFile } from "../lab/runtime/official.mjs";
+import { compile, CompileError } from "../packages/aot/compile.mjs";
+import { openCompiled } from "../packages/lab/runtime/compiled.mjs";
+import { withOfficialFile } from "../packages/lab/runtime/official.mjs";
 import { installNodeCanvas } from "./lab/node-canvas.mjs";
 
 const { values: { lite, timings, help } } = parseArgs({

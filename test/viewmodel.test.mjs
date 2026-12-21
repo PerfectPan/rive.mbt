@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 
 const STR_PROPS = new Set([4, 55, 138, 246, 248, 268, 557, 561, 572, 578, 579, 635, 654, 744, 766]);

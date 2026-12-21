@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import {
   createSceneInputController, createSemanticActionBridge, resolveGlobalShortcut,
-} from "../../web/preview-input.mjs";
+} from "../../app/preview/preview-input.mjs";
 
 function withScene(bytes, index, check) {
   const movie = new Movie(bytes);

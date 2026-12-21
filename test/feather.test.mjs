@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame, hit } from "../web/canvas.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame, hit } from "../packages/host/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, x: 0, y: 0 };

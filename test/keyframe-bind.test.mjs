@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 
 test("a discarded target, interleaved machine and duplicate out-of-order keys do not redirect a binding", () => {
   const b = new Board("Host", 200, 120, { 583: 0 });

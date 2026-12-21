@@ -2,7 +2,7 @@
 // data_binding_converters_test.cpp, data_binding_test.cpp, quiet_rows_test.cpp
 // and state_change_reuse_test.cpp. Check positions in board coordinates.
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 

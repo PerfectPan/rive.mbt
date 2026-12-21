@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const RED_TOP_BOT = 0xffac0000;
 const GREEN_TOP_BOT = 0xff24ac00;

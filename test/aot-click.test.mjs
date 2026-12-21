@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
-import { compile } from "../aot/compile.mjs";
+import { compile } from "../packages/aot/compile.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-import { Movie } from "../web/runtime.mjs";
-import { openOfficial } from "../lab/runtime/official.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { openOfficial } from "../packages/lab/runtime/official.mjs";
 import { official } from "./official-runtime.mjs";
 import { load } from "./upstream/snapshot.mjs";
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { drawFrame } from "../../web/canvas.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
 import { compare } from "../reference.mjs";
 
 function close(actual, expected, tolerance = 0.5) {

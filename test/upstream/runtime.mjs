@@ -2,8 +2,8 @@
 // The original assertions and license are in the pinned external checkout.
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../../web/runtime.mjs";
-import { hit } from "../../web/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
+import { hit } from "../../packages/host/canvas.mjs";
 
 function near(actual, expected) {
   assert.ok(Math.abs(actual - expected) < 0.001, JSON.stringify({ actual, expected }));

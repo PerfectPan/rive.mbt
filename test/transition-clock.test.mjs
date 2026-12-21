@@ -3,7 +3,7 @@ import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 
 function chain({ gate = false, exit = 100, speed = 1, loop = 0 } = {}) {
   const b = new Board("Timing", 450, 90);

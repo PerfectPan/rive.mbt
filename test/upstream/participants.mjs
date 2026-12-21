@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { loadLayoutExpect } from "./snapshot.mjs";
 
 const dimensions = box => [box.x, box.y, box.width, box.height];

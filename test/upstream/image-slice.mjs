@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../../web/runtime.mjs";
-import { drawFrame } from "../../web/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
 import { official } from "../reference.mjs";
 
 const targets = ["Direct", "Group", "Meshed", "Sliced", "Hidden", "Transparent"];

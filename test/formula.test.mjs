@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 
 const value = (x) => [543, { 777: x }];

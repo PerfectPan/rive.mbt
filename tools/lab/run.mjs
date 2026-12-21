@@ -4,13 +4,13 @@ import * as v from "valibot";
 import { backend, captureFramePair, withFrames } from "./backend.mjs";
 import { pixelDifference } from "../pixels.mjs";
 import { gateBytes } from "../artboards/gate.mjs";
-import { search } from "../../lab/search.mjs";
-import { compare } from "../../lab/compare.mjs";
-import { explore, limit, sweep } from "../../lab/explore.mjs";
-import { collectEdgeHints } from "../../lab/edges.mjs";
-import { replay } from "../../lab/session.mjs";
-import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../lab/trace.mjs";
-import { MAX_FILE_BYTES } from "../../web/asset.mjs";
+import { search } from "../../packages/lab/search.mjs";
+import { compare } from "../../packages/lab/compare.mjs";
+import { explore, limit, sweep } from "../../packages/lab/explore.mjs";
+import { collectEdgeHints } from "../../packages/lab/edges.mjs";
+import { replay } from "../../packages/lab/session.mjs";
+import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../packages/lab/trace.mjs";
+import { MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
 import { pulseBytes } from "../artboards/pulse.mjs";
 import { skyBytes } from "../artboards/sky.mjs";
 import { session } from "./agent.mjs";
@@ -224,7 +224,7 @@ function source(asset) {
 }
 
 async function listBoards(bytes) {
-  const { Movie } = await import("../../web/runtime.mjs");
+  const { Movie } = await import("../../packages/host/runtime.mjs");
   const movie = new Movie(bytes);
   try {
     return movie.info.boards.map(b => ({
@@ -425,7 +425,7 @@ async function runMutate(request, settings) {
   const runtime = flags.runtime ?? "moonbit";
   const { bytes, traces, sha256 } = await load(request);
   const canvas = flags.pixels ? await canvasFactory() : undefined;
-  const { mutate } = await import("../../lab/mutations.mjs");
+  const { mutate } = await import("../../packages/lab/mutations.mjs");
   const openBackend = async (candidateBytes, trace) => {
     const engine = await backend(runtime, candidateBytes, trace);
     return canvas ? withFrames(engine, canvas) : engine;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 
 // A v2 connect for device 0 followed by a single change to button 0.

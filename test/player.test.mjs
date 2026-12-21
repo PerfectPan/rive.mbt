@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawBones, drawFrame, hit } from "../web/canvas.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawBones, drawFrame, hit } from "../packages/host/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 

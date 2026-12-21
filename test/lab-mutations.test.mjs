@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mutate } from "../lab/mutations.mjs";
+import { mutate } from "../packages/lab/mutations.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { backend as engine } from "../tools/lab/backend.mjs";

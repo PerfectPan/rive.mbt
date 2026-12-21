@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkedBytes, layoutFields } from "../lab/guard.mjs";
+import { checkedBytes, layoutFields } from "../packages/lab/guard.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { load } from "./upstream/snapshot.mjs";
 

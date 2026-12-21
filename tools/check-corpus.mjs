@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { corpus, revision } from "../test/upstream/snapshot.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 
 const reference = JSON.parse(readFileSync(new URL("../test/upstream/native-catalog.json", import.meta.url)));
 assert.equal(reference.revision, revision, "Reference and fixtures must use the same revision");

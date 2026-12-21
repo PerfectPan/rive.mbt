@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 

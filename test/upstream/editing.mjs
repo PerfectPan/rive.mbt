@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { official } from "../reference.mjs";
 
 const next = ["focusNext"], previous = ["focusPrevious"], clear = ["clearFocus"];

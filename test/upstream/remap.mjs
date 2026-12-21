@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 function open(load, name, machine = 0) {
   const movie = new Movie(load("nested_remap_time_lag.riv"));

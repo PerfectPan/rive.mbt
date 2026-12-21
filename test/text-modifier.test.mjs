@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame } from "../web/canvas.mjs";
-import { coverage as coverageAt, glyphState, modifierParts, prepareTextModifiers } from "../web/text-modifier.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame } from "../packages/host/canvas.mjs";
+import { coverage as coverageAt, glyphState, modifierParts, prepareTextModifiers } from "../packages/host/text-modifier.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 
 function pixels(movie, picture) {

@@ -31,7 +31,7 @@ const dir = mkdtempSync(join(tmpdir(), "rive-consumer-"));
 const client = join(dir, "client");
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: dir, stdio: "inherit" });
 try {
-  symlinkSync(root, join(dir, "rive.mbt"), process.platform === "win32" ? "junction" : "dir");
+  symlinkSync(join(root, "rive"), join(dir, "rive.mbt"), process.platform === "win32" ? "junction" : "dir");
   mkdirSync(client);
   writeFileSync(join(dir, "moon.work"), 'members = ["./rive.mbt", "./client"]\n');
   writeFileSync(join(client, "moon.mod"), `name = "downstream/check"

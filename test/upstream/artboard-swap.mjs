@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const labels = picture => picture.draws.filter(d => d.text).map(d => d.text.paragraphs
   .flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));

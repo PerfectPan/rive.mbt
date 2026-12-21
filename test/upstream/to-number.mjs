@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 // data_binding_test.cpp "Convert to number" sends five custom properties
 // through a number converter and a string converter in the same group.

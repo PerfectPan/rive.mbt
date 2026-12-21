@@ -1,7 +1,7 @@
 // Mirrors tests/unit_tests/runtime/malformed_file_import_test.cpp, lines 179–218.
 import assert from 'node:assert/strict';
 import {Board} from '../../tools/artboards/format.mjs';
-import {Movie} from '../../web/runtime.mjs';
+import {Movie} from '../../packages/host/runtime.mjs';
 
 export function verify(load){
   const original = load("nested_artboard_cycle.riv");

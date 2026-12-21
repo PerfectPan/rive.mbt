@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const labels = p => p.draws.filter(d => d.text).map(d => d.text.paragraphs
   .flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));

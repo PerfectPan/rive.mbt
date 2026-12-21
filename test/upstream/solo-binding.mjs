@@ -7,7 +7,7 @@
 //   (solo_index_test.riv)
 // - data_bind_solo.riv: string/number <-> Solo in both directions
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 
 const approx = (a, b, eps = 1e-2) =>

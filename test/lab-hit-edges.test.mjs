@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { collectEdgeHints, edgePictureCandidates, MAX_EDGE_CANDIDATES } from "../lab/edges.mjs";
+import { collectEdgeHints, edgePictureCandidates, MAX_EDGE_CANDIDATES } from "../packages/lab/edges.mjs";
 import { load } from "./upstream/snapshot.mjs";
 
 const cli = fileURLToPath(new URL("../tools/lab.mjs", import.meta.url));

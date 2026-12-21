@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   boardBoundsToStageRect, collectSemanticActionItems, createSceneInputController,
   domEventToRiveKey, domEventToRiveModifiers, isBrowserShortcut, resolveGlobalShortcut,
-} from "../web/preview-input.mjs";
+} from "../app/preview/preview-input.mjs";
 
 test("physical keys, shifted punctuation and left/right modifiers use Rive codes", () => {
   for (const [code, key, id] of [

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { createBackend, playPrefix } from "../../lab/session.mjs";
-import { assetDigest } from "../../lab/trace.mjs";
-import { compileTarget } from "../../lab/runtime/compiled.mjs";
+import { createBackend, playPrefix } from "../../packages/lab/session.mjs";
+import { assetDigest } from "../../packages/lab/trace.mjs";
+import { compileTarget } from "../../packages/lab/runtime/compiled.mjs";
 
 let sdk;
 
@@ -20,7 +20,7 @@ export async function backend(runtime, bytes, trace) {
     return createBackend(runtime, bytes, { official: await sdk });
   }
   if (runtime === "aot") {
-    const { compile } = await import("../../aot/compile.mjs");
+    const { compile } = await import("../../packages/aot/compile.mjs");
     const { code } = await compile(bytes, compileTarget(trace));
     const module = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
     return createBackend(runtime, bytes, { compiled: { sha256: await assetDigest(bytes), module } });

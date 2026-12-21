@@ -4,8 +4,8 @@ import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { probeGrid } from "../tools/upgrade/pointer.mjs";
-import { parseTrace } from "../lab/trace.mjs";
-import { createBackend } from "../lab/session.mjs";
+import { parseTrace } from "../packages/lab/trace.mjs";
+import { createBackend } from "../packages/lab/session.mjs";
 import { checkout, load } from "./upstream/snapshot.mjs";
 
 test("a lost listener is localized against a no-input control and exported as a short witness", async () => {

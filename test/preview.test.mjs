@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import {
   EventLog,
   MAX_ARTBOARD_CHOICES,
@@ -21,7 +21,7 @@ import {
   syncTextRunControls,
   usesFeather,
   wheelToBoardScroll,
-} from "../web/preview-logic.mjs";
+} from "../packages/host/preview-logic.mjs";
 
 function example(id) {
   return new Uint8Array(readFileSync(new URL("../examples/" + id + ".riv", import.meta.url)));

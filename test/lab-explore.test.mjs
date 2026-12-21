@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBackend, replay } from "../lab/session.mjs";
-import { explore, sweep } from "../lab/explore.mjs";
+import { createBackend, replay } from "../packages/lab/session.mjs";
+import { explore, sweep } from "../packages/lab/explore.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { pulseBytes } from "../tools/artboards/pulse.mjs";
 import { nodeOfficial } from "../tools/lab/official.mjs";

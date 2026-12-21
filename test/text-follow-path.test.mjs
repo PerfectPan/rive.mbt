@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../web/runtime.mjs";
-import { glyphState, modifierParts, peakOpacity, prepareTextModifiers } from "../web/text-modifier.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { glyphState, modifierParts, peakOpacity, prepareTextModifiers } from "../packages/host/text-modifier.mjs";
 import { compare } from "./reference.mjs";
 import { assertTextPlacement } from "./text-ink.mjs";
 import { load } from "./upstream/snapshot.mjs";

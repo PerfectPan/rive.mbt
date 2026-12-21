@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createBackend, replay } from "../lab/session.mjs";
-import { compare } from "../lab/compare.mjs";
-import { locate, selectorFor } from "../lab/selector.mjs";
-import { MAX_STEPS, parseTrace } from "../lab/trace.mjs";
+import { createBackend, replay } from "../packages/lab/session.mjs";
+import { compare } from "../packages/lab/compare.mjs";
+import { locate, selectorFor } from "../packages/lab/selector.mjs";
+import { MAX_STEPS, parseTrace } from "../packages/lab/trace.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { nodeOfficial } from "../tools/lab/official.mjs";
 import { load } from "./upstream/snapshot.mjs";

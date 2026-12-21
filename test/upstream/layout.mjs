@@ -3,7 +3,7 @@
 // plus pixel verification against the pinned official renderer.
 
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 
 const PIXEL_MEAN_LIMIT = 0.12;

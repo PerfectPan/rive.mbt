@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mountControls } from "../lab/controls.mjs";
-import { createBackend, replay } from "../lab/session.mjs";
+import { mountControls } from "../packages/lab/controls.mjs";
+import { createBackend, replay } from "../packages/lab/session.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { nodeOfficial } from "../tools/lab/official.mjs";
 import { load } from "./upstream/snapshot.mjs";

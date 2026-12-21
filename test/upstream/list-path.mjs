@@ -3,7 +3,7 @@
 // license are in the pinned external checkout. The steps after the animation
 // are the same edits applied to the reference runtime.
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const straight = (x, y) => [x, y, x, y, x, y];
 const rad = (degrees) => degrees * Math.PI / 180;

@@ -1,6 +1,6 @@
 import { once } from "node:events";
 import { closeSync, openSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { MAX_TRACE_BYTES, parseTrace } from "../../lab/trace.mjs";
+import { MAX_TRACE_BYTES, parseTrace } from "../../packages/lab/trace.mjs";
 
 export function readBytes(file, limit) {
   const stat = statSync(file);

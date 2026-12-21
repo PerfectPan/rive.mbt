@@ -2,7 +2,7 @@
 // follow_path_constraint_test.cpp, "Text follow path modifier" (MIT). The
 // original assertions and license are in the pinned external checkout.
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 // World-space lengths from the default instance of the reference runtime.
 const lengths = [221.64993286, 524.53442383, 221.64996338];

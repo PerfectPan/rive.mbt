@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const ITEM_TRIGGER = "property of ItemVM/ItemTrigger";
 

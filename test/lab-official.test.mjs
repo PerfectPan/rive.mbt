@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
-import { openOfficial } from "../lab/runtime/official.mjs";
+import { openOfficial } from "../packages/lab/runtime/official.mjs";
 import { nodeOfficial } from "../tools/lab/official.mjs";
 import { official } from "./official-runtime.mjs";
 import { load } from "./upstream/snapshot.mjs";

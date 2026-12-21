@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame } from "../web/canvas.mjs";
-import { prepareFonts, getFontState } from "../web/text.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame } from "../packages/host/canvas.mjs";
+import { prepareFonts, getFontState } from "../packages/host/text.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 
 function renderAndMeasure(movie, width, height, fonts, dt = 0) {

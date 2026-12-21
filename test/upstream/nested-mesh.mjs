@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { drawFrame } from "../../web/canvas.mjs";
-import { Movie } from "../../web/runtime.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const follower = { X: 13, Y: 14 };
 const paths = { Deep: "Card/Deep" };

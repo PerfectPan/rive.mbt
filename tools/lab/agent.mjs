@@ -1,6 +1,6 @@
 import * as v from "valibot";
-import { replay } from "../../lab/session.mjs";
-import { MAX_TRACE_BYTES } from "../../lab/trace.mjs";
+import { replay } from "../../packages/lab/session.mjs";
+import { MAX_TRACE_BYTES } from "../../packages/lab/trace.mjs";
 import { failure, saveTrace, send } from "./io.mjs";
 
 const queries = ["snapshot", "trace", "dispose"];

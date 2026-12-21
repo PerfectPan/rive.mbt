@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { compare } from "../reference.mjs";
 

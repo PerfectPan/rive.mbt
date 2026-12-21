@@ -1,13 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame } from "../web/canvas.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame } from "../packages/host/canvas.mjs";
 import {
   mergeRectsToContours,
   readDecorationMetrics,
   traceRoundedContours,
-} from "../web/text-adornment.mjs";
+} from "../packages/host/text-adornment.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { load } from "./upstream/snapshot.mjs";
 

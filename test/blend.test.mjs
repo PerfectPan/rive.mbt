@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Movie, seekSeconds } from "../web/runtime.mjs";
+import { Movie, seekSeconds } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 

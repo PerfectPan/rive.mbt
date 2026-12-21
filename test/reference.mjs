@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame } from "../web/canvas.mjs";
-import { prepareFonts } from "../web/text.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame } from "../packages/host/canvas.mjs";
+import { prepareFonts } from "../packages/host/text.mjs";
 import { official, flushOfficialImages } from "./official-runtime.mjs";
 
 export { official };

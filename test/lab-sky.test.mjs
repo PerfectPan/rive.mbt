@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkedBytes } from "../lab/guard.mjs";
+import { checkedBytes } from "../packages/lab/guard.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { compare } from "./reference.mjs";
 import { validPixels } from "./rig-helpers.mjs";

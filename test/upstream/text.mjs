@@ -12,9 +12,9 @@
 //   than claiming exact glyph-outline identity with the official renderer.
 
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
-import { drawFrame } from "../../web/canvas.mjs";
-import { prepareFonts } from "../../web/text.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
+import { prepareFonts } from "../../packages/host/text.mjs";
 import { compare, official } from "../reference.mjs";
 
 export async function verifyEmbeddedFonts(load) {

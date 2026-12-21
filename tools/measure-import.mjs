@@ -24,7 +24,7 @@ async function worker(backend, rounds) {
     await Promise.all([
       import("../_build/js/release/build/bridge/bridge.js"),
       import("../_build/wasm-gc/bridge.wasm.js"),
-      import("../web/wasm-bridge.mjs"),
+      import("../packages/host/wasm-bridge.mjs"),
       import("../test/upstream/snapshot.mjs"),
     ]);
   const bridge = backend === "js"

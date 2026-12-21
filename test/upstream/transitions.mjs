@@ -10,7 +10,7 @@
 // - joel_signed.riv (Character direct data binding driven by aim/walk/full)
 // - virtualize_blendmode.riv (child direct data binding driven by blending)
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 

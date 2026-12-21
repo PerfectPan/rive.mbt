@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { mat, mul, pack, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";

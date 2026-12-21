@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
-import { drawFrame } from "../../web/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
 import { compare, official } from "../reference.mjs";
 
 function makeCanvas(w, h) {

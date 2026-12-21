@@ -12,12 +12,12 @@ await writeFile(
   `export default ${JSON.stringify(wasm.toString("base64"))};\n`,
 );
 const [source, css, notices, bundled] = await Promise.all([
-  readFile(new URL("web/index.html", base), "utf8"),
-  readFile(new URL("web/style.css", base), "utf8"),
+  readFile(new URL("app/preview/index.html", base), "utf8"),
+  readFile(new URL("app/preview/style.css", base), "utf8"),
   readFile(new URL("THIRD_PARTY_NOTICES.md", base), "utf8"),
   build({
     absWorkingDir: fileURLToPath(base),
-    entryPoints: ["web/app.mjs"],
+    entryPoints: ["app/preview/app.mjs"],
     bundle: true,
     format: "esm",
     write: false,
@@ -38,7 +38,7 @@ for (const [marker, location] of [
   ["</body>", /<\/body>/],
 ]) {
   if (!location.test(source) || source.indexOf(marker) !== source.lastIndexOf(marker)) {
-    throw Error(`Expected exactly one correctly placed ${marker} in web/index.html`);
+    throw Error(`Expected exactly one correctly placed ${marker} in app/preview/index.html`);
   }
 }
 const js = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");

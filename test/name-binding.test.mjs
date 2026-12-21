@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board } from "../tools/artboards/format.mjs";
-import { Movie } from "../web/runtime.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 
 function boundSquare(manifest, path) {
   const b = new Board("Board", 140, 80, { 583: 0 });

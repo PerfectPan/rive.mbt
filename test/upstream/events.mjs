@@ -5,7 +5,7 @@
 // - pointer_button_test.cpp (21-57, 451-485)
 // - nested_input_test.cpp (14-150)
 import assert from "node:assert/strict";
-import { Movie } from "../../web/runtime.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 export async function verify(load) {
   // 1. event_on_listener.riv (state_machine_event_test.cpp:130-193)

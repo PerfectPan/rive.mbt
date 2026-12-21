@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createSemanticPanel } from "../web/semantic-panel.mjs";
+import { createSemanticPanel } from "../app/preview/semantic-panel.mjs";
 
 function node() {
   const attrs = new Map();

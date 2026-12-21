@@ -1,8 +1,8 @@
 import { isDeepStrictEqual } from "node:util";
-import { withOfficialFile } from "../../lab/runtime/official.mjs";
-import { compare, difference } from "../../lab/compare.mjs";
-import { applyStep, playPrefix } from "../../lab/session.mjs";
-import { assetDigest, parseTrace } from "../../lab/trace.mjs";
+import { withOfficialFile } from "../../packages/lab/runtime/official.mjs";
+import { compare, difference } from "../../packages/lab/compare.mjs";
+import { applyStep, playPrefix } from "../../packages/lab/session.mjs";
+import { assetDigest, parseTrace } from "../../packages/lab/trace.mjs";
 
 // Older Web runtimes predate semantic nodes, keyboard focus and bindings.
 // Compare the observations exposed by both SDKs for a pointer gesture.

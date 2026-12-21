@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
-import { drawFrame } from "../../web/canvas.mjs";
-import { Movie } from "../../web/runtime.mjs";
+import { drawFrame } from "../../packages/host/canvas.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 import { prepareTestFonts } from "../reference.mjs";
 
 // Why: the official Canvas renderer can omit feathered paths without WebGL.

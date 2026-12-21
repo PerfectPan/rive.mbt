@@ -111,7 +111,7 @@ if __name__ == "__main__":
         raise SystemExit("The upstream generated headers have local changes")
 
     types, fields = dictionary(args.checkout)
-    target = ROOT / "schema.mbt"
+    target = ROOT / "rive" / "schema.mbt"
     generated = generate(types, fields, revision).encode()
     if args.check:
         if target.read_bytes() != generated:

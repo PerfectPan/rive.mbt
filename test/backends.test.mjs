@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import * as jsBridge from "../_build/js/release/build/bridge/bridge.js";
 import wasmSource from "../_build/wasm-gc/bridge.wasm.js";
-import { createWasmBridge, releaseHandle } from "../web/wasm-bridge.mjs";
+import { createWasmBridge, releaseHandle } from "../packages/host/wasm-bridge.mjs";
 import { load } from "./upstream/snapshot.mjs";
 import { wasmUnsupported } from "../tools/host-capabilities.mjs";
 
@@ -26,7 +26,7 @@ function scenario(code, env = {}) {
 
 function selected(backend) {
   const result = scenario(
-    'console.log((await import("./web/runtime.mjs")).backend);',
+    'console.log((await import("./packages/host/runtime.mjs")).backend);',
     backend === undefined ? {} : { RIVE_BACKEND: backend },
   );
   assert.equal(result.status, 0, result.stderr);
@@ -37,14 +37,14 @@ test("the runtime selects the requested backend and rejects unknown ones", () =>
   assert.equal(selected("js"), "js");
   assert.equal(selected("auto"), wasmUnsupported ? "js" : "wasm-gc");
   if (wasmUnsupported) {
-    const forced = scenario('await import("./web/runtime.mjs");', { RIVE_BACKEND: "wasm-gc" });
+    const forced = scenario('await import("./packages/host/runtime.mjs");', { RIVE_BACKEND: "wasm-gc" });
     assert.notEqual(forced.status, 0);
     assert.match(forced.stderr, /Wasm-GC backend is unavailable/);
   } else {
     assert.equal(selected("wasm-gc"), "wasm-gc");
   }
   const unknown = scenario(
-    'await import("./web/runtime.mjs");',
+    'await import("./packages/host/runtime.mjs");',
     { RIVE_BACKEND: "bogus" },
   );
   assert.notEqual(unknown.status, 0);
@@ -56,7 +56,7 @@ test("automatic selection falls back to JS when Wasm-GC cannot start", () => {
     `WebAssembly.compile = async () => {
        throw TypeError("no js-string builtins");
      };
-     console.log((await import("./web/runtime.mjs")).backend);`,
+     console.log((await import("./packages/host/runtime.mjs")).backend);`,
   );
   assert.equal(fallback.status, 0, fallback.stderr);
   assert.equal(fallback.stdout.trim(), "js");
@@ -65,7 +65,7 @@ test("automatic selection falls back to JS when Wasm-GC cannot start", () => {
        throw TypeError("no js-string builtins");
      };
      try {
-       await import("./web/runtime.mjs");
+       await import("./packages/host/runtime.mjs");
        console.log("loaded");
      } catch (error) {
        console.log(error.message + "|" + (error.cause?.message ?? ""));
@@ -82,13 +82,13 @@ test("automatic selection falls back to JS when Wasm-GC cannot start", () => {
 test("the page reads the backend from its query string", () => {
   const result = scenario(
     `globalThis.location = { search: "?backend=js" };
-     console.log((await import("./web/runtime.mjs")).backend);`,
+     console.log((await import("./packages/host/runtime.mjs")).backend);`,
   );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), "js");
   const automatic = scenario(
     `globalThis.location = { search: "" };
-     console.log((await import("./web/runtime.mjs")).backend);`,
+     console.log((await import("./packages/host/runtime.mjs")).backend);`,
   );
   assert.equal(automatic.status, 0, automatic.stderr);
   assert.equal(automatic.stdout.trim(), wasmUnsupported ? "js" : "wasm-gc");

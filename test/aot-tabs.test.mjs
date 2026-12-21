@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
-import { compile, CompileError } from "../aot/compile.mjs";
+import { compile, CompileError } from "../packages/aot/compile.mjs";
 import { Board, rgb } from "../tools/artboards/format.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";

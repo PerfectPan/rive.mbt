@@ -1,6 +1,6 @@
 import { createCanvas } from "@napi-rs/canvas";
-import { checkedBytes } from "../../lab/guard.mjs";
-import { inspectImageBytes } from "../../web/images.mjs";
+import { checkedBytes } from "../../packages/lab/guard.mjs";
+import { inspectImageBytes } from "../../packages/host/images.mjs";
 import { flushOfficialImages } from "../lab/node-canvas.mjs";
 
 function checkSize(width, height) {
@@ -35,7 +35,7 @@ function assetLoader(R) {
 async function checkLegacyModels(bytes) {
   let movie;
   try {
-    const { Movie } = await import("../../web/runtime.mjs");
+    const { Movie } = await import("../../packages/host/runtime.mjs");
     movie = new Movie(bytes, { images: async () => null });
     if (movie.info.view_models.length) return "File contains view models but this SDK cannot bind them";
   } catch (error) {

@@ -5,8 +5,8 @@ import {
   collectViewModelFields,
   dropdownChoices,
   dropdownValue,
-} from "../../web/preview-logic.mjs";
-import { Movie } from "../../web/runtime.mjs";
+} from "../../packages/host/preview-logic.mjs";
+import { Movie } from "../../packages/host/runtime.mjs";
 
 const BLACK = 0xff000000;
 const WHITE = 0xffffffff;

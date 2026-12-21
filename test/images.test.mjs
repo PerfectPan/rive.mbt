@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame, hit } from "../web/canvas.mjs";
-import { ImageStore, inspectImageBytes } from "../web/images.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame, hit } from "../packages/host/canvas.mjs";
+import { ImageStore, inspectImageBytes } from "../packages/host/images.mjs";
 import { compare, official } from "./reference.mjs";
 import { mat, mul, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
 

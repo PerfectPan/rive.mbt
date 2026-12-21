@@ -2,15 +2,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { build } from "esbuild";
-import { compile } from "../aot/compile.mjs";
-import { standalonePage } from "../aot/page.mjs";
-import { createBackend } from "../lab/session.mjs";
-import { sweep } from "../lab/explore.mjs";
+import { compile } from "../packages/aot/compile.mjs";
+import { standalonePage } from "../packages/aot/page.mjs";
+import { createBackend } from "../packages/lab/session.mjs";
+import { sweep } from "../packages/lab/explore.mjs";
 import { nodeOfficial } from "./lab/official.mjs";
-import { packPage } from "../lab/ui/reproduction.mjs";
-import { helpers } from "../aot/emit.mjs";
-import { Movie } from "../web/runtime.mjs";
-import { drawFrame } from "../web/canvas.mjs";
+import { packPage } from "../app/lab/reproduction.mjs";
+import { helpers } from "../packages/aot/emit.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
+import { drawFrame } from "../packages/host/canvas.mjs";
 import { skyBytes } from "./artboards/sky.mjs";
 import { pulseBytes } from "./artboards/pulse.mjs";
 
@@ -50,13 +50,13 @@ for (const [id, name, topic, embedded] of assets) {
 const exports = Object.entries(helpers).map(([mod, symbols]) =>
   'export { ' + symbols + ' } from "./' + mod + '.mjs";').join("\n");
 const { outputFiles } = await build({
-  stdin: { contents: exports, resolveDir: root + "aot" },
+  stdin: { contents: exports, resolveDir: root + "packages/aot" },
   format: "iife", globalName: "support", platform: "neutral",
   minify: true, bundle: true, write: false, target: "es2020",
 });
 const header = outputFiles[0].text + "\nconst {" + Object.values(helpers).join(",") + "}=support;\n";
 const [template, css, notices, validation, license] = await Promise.all([
-  file("lab/ui/index.html", "utf8"), file("lab/ui/style.css", "utf8"),
+  file("app/lab/index.html", "utf8"), file("app/lab/style.css", "utf8"),
   file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
   file("LICENSE", "utf8"),
 ]);
@@ -64,7 +64,7 @@ const shell = template.replace("/* STYLE */", () => css)
   .replace("</body>", () => "<!--\n" + [license, notices, "Valibot", validation].join("\n") + "\n-->\n</body>");
 const bundle = await build({
   absWorkingDir: root,
-  entryPoints: ["lab/ui/app.mjs"], bundle: true, minify: true, write: false,
+  entryPoints: ["app/lab/app.mjs"], bundle: true, minify: true, write: false,
   format: "esm", target: "es2022", platform: "browser",
   define: { LAB_SHELL: JSON.stringify(shell), LAB_EXAMPLES: JSON.stringify(catalog), LAB_PRELUDE: JSON.stringify("/*!\n" + license + "\n*/\n" + header) },
   loader: { ".wasm": "binary" },
