@@ -1,50 +1,52 @@
-# 在 Rive Lab 里重放交互
+# Replay interactions in Rive Lab
 
-先在仓库根目录运行一次构建。需要 [README](../../README.md) 中的 MoonBit 和 Node.js 环境。
+English | [简体中文](runtime-lab.zh-CN.md)
+
+Build once at the repository root with the MoonBit and Node.js requirements from [README](../../README.md).
 
 ```sh
 npm ci --ignore-scripts
 npm run lab
 ```
 
-双击 `_build/lab/index.html`。工作台内置原创示例、MoonBit 播放器、可选的官方 Web SDK 和本地编译器。生成后可以断网使用。原有的 `index.html` 仍是只带 MoonBit 播放器的离线预览。
+Open `_build/lab/index.html` directly. The workbench includes built-in examples, the MoonBit player, optional official Web SDK and local compiler, and works offline after building. The root `index.html` remains the MoonBit-only offline preview. The Lab interface is Chinese, so quoted labels below are the visible controls.
 
-## 在三个运行时里验证同一条路径
+## Verify one path across three runtimes
 
-1. 打开「山湖天色」，点日出、白天或夜晚图标。也可以用 Tab 移到右侧的 Dawn、Day、Night 按钮并按 Enter 或空格。观察 `mode` 和操作记录。
-2. 选择「官方」或「AOT」。工作台创建新实例，重放到当前步骤。勾选「并排对照」会把之后的操作同时交给两边。AOT 和 MoonBit 分别与官方对照，选中官方时则与 MoonBit 对照。
-3. 选择「探索路径」。应用从起点派发语义动作和指针点击。三个起点和三个目标共有九种组合，每种走两条路径。格子里的对勾表示两条路径结束后都选中了目标。点击格子即可重放指针路径。起点已经选中目标时，单凭最终选中值无法证明发生了点击。
-4. 选择「像素差异」查看当前画面。橙色标出任一 RGBA 通道相差超过 8 的像素。测量使用当前画布分辨率。抗锯齿、字体和运行环境都可能产生少量差异。
+1. Open sample `山湖天色` (mountain-lake sky) and click the Dawn, Day or Night icon, or Tab to Dawn, Day and Night and press Enter or Space. Watch `mode` and the operation record.
+2. Choose `官方` (Official) or `AOT`. The workbench creates a new instance and replays to the current step. Check `并排对照` (compare side by side) to send later operations to both sides. AOT and MoonBit compare against `官方`, while `官方` compares against MoonBit.
+3. Click `探索路径` (Explore paths). From the start it dispatches semantic actions and pointer clicks. Three starts and three targets give nine combinations with two paths each. A check means both paths end on the target. Click a cell to replay its pointer path. If the start already selected the target, final selection alone cannot prove a click occurred.
+4. Click `像素差异` (Pixel diff) to inspect the current frame. Orange marks pixels where any RGBA channel differs by more than 8 at the current canvas resolution. Antialiasing, fonts and environment may cause small differences.
 
-![工作台用独立模块播放山湖天色，右侧显示三个起点到三个目标的探索结果](../reference/lab.webp)
+![The workbench playing the sky example with one standalone module and exploration results for three starts to three targets](../reference/lab.webp)
 
-运行时和编译目标可以独立选择。「MoonBit」使用现有 JS 或 Wasm-GC 桥。「官方」使用本地 `@rive-app/canvas-advanced`。「AOT」从当前文件及模式生成独立模块。如果编译失败，当前画面和记录仍可用。输入、文字、语义操作不一定在同一时刻生效。默认在明确的推进或读取步骤对齐状态；要看中间差异，勾选「定位时也比较输入后的瞬时状态」。
+Runtime and compile target are independent. `MoonBit` uses the existing JS or Wasm-GC bridge, `官方` uses local `@rive-app/canvas-advanced`, and `AOT` generates a standalone module for the current file and mode. Failed compilation keeps the current frame and record usable. Inputs, text and semantic actions may apply at different times. By default state aligns at explicit advances and reads. To see intermediate differences, check `定位时也比较输入后的瞬时状态` (also compare immediate state after inputs when locating).
 
-## 找到只在一瞬间出现的问题
+## Find a one-frame problem
 
-选择「脉冲信标」，点击「扫描时序」。工作台在每个时点重新创建两个实例，根据同一个语义目标确定画板坐标，再把同一对坐标交给两边。可以改为按住 16 毫秒或者直接触发语义动作，比较命中区域和时序的影响。
+Choose sample `脉冲信标` (pulse beacon) and click `扫描时序` (Scan timing). At each time the workbench creates two fresh instances, derives artboard coordinates from one semantic target and sends the same pair to both sides. Use `指针点击` (pointer click), `按住 16 ms` (hold 16 ms) or `语义点击` (semantic click) to compare hit areas and timing. Set `起点 ms`, `终点 ms` and `间隔 ms`, then click `重新扫描` (rescan).
 
-点击橙色时点或「重放首差」载入对应记录。选择「定位分歧」查看第一个不同的字段，点击「载入缩减记录」检查哪些步骤必须保留。工具保留可观察的差异，不判断哪个运行时正确。如果没有找到分歧，请检查扫描区间、间隔和监视的字段。
+Click an orange time or `重放首差` (Replay first difference, labeled with its time) to load its record. `定位分歧` (Locate divergence) shows the first differing field, and `载入缩减记录` (Load shrunk record) shows which steps are required. The tool preserves observable differences without deciding which runtime is correct. If it finds none, check the scan range, interval and watched fields.
 
-也可直接打开构建生成的 `_build/lab/pulse-replay.html`，它已带有一次扫描得到的记录。相同输入保存在 `_build/lab/pulse.json`。命令行可用如下方式复查，有差异时退出 1。
+You can open the generated `_build/lab/pulse-replay.html`, which already contains one scan record. The same input is saved in `_build/lab/pulse.json`, and the CLI check below exits 1 on a difference:
 
 ```sh
 node tools/lab.mjs compare @pulse _build/lab/pulse.json --shrink
 ```
 
-## 回到中间，试另一种操作
+## Step back and try another input
 
-选择历史步骤或拖动进度条，从起点重放到当前位置。按播放会按记录中的逻辑时间消费后续操作。位于末尾时继续播放会录入新的时间步。回退后改动输入会建立新分支，「切回原分支」可恢复上一条记录。导出只保存当前前缀。
+Select a history step or drag the timeline to replay from the start to that point. Play consumes later actions using recorded logical time, and at the end adds new time steps. Editing an input after stepping back creates a branch, and `切回原分支` (Switch to original branch) restores the previous record. Export saves only the current prefix.
 
-画布会记录主指针按下、拖动、松开和滚轮。勾选「记录悬停和移出」可以加入普通鼠标移动。点击画布后可记录按键的按下与释放，Tab 用于在页面控件间移动。用「键盘与输入」操作画板内部焦点，提交测试文字。带焦点数据的节点可以通过「聚焦」按钮定位，没有语义节点时仍可以逐项前进或后退。「操作后播放过渡」会把一小段后续时间步也加入记录。
+The canvas records primary pointer down, drag, release and wheel. Checking `记录悬停和移出` (Record hover and leave) also adds ordinary mouse moves. Clicking the canvas records key down and release, and Tab moves between page controls. `键盘与输入` (Keyboard and input) contains `上一焦点` (previous focus), `下一焦点` (next focus) and `取消焦点` (clear focus) for artboard focus, plus test text entry. Semantic controls prefixed `聚焦` (Focus) request focus when supported, and focus still steps without semantic nodes. `操作后播放过渡` (Play transition after action) adds a short following span of time steps.
 
-## 选择要带走的文件
+## Choose what to take away
 
-| 目的 | 选择 | 包含内容 |
+| Goal | Action | Contents |
 | --- | --- | --- |
-| 让 CI 或另一个工具重跑 | 导出 JSON | 文件摘要、选择、监视字段、操作顺序和时间步，需要同一份素材 |
-| 把问题交给同事复查 | 保存复现页 | 单个 HTML，包含工作台、素材、记录和运行时，打开即回到该处，可以继续定位或分支 |
-| 集成到网页 | AOT → 下载 .mjs | 经过子集检查的独立模块，含绘制和交互代码，无需 SDK |
-| 在没有开发环境的设备试用 | AOT → 导出控件页 | 轻量的单个 HTML，只有控件、输入和播放界面，从初始状态开始 |
+| Rerun in CI or another tool | `导出 JSON` (Export JSON) | File digest, selection, watched fields, operation order and time steps. Requires the same asset |
+| Hand a problem to a reviewer | `保存复现页` (Save repro page) | One HTML with workbench, asset, record and runtime. Opens at the same point and supports further locating or branching |
+| Embed in a web page | `AOT` → `下载 .mjs` (Download .mjs) | Subset-checked standalone module with drawing and interaction code, without an SDK |
+| Try on a device without a dev setup | `AOT` → `导出控件页` (Export control page) | Small HTML with controls, inputs and playback, starting from the initial state |
 
-复现页和控件页都含可执行代码，只打开可信来源的 HTML。记录和复现页可能含输入的原文、绑定值或原始设计文件，不要使用真实密码。自带素材可直接取 `_build/lab/sky.riv` 和 `pulse.riv`。更多格式与上限见[交互记录](../reference/interaction-records.md)、[独立模块](../reference/compiled-modules.md)和[升级检查](sdk-upgrade.md)。
+Repro pages and control pages contain executable code, so open only trusted HTML. Records and repro pages may contain raw input text, bound values or original design files. Never use real passwords. Built-in assets are `_build/lab/sky.riv` and `pulse.riv`. See [interaction records](../reference/interaction-records.md), [standalone modules](../reference/compiled-modules.md) and [upgrade checks](sdk-upgrade.md) for formats and limits.

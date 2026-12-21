@@ -5,6 +5,7 @@ repo_root="$(git rev-parse --show-toplevel)"
 cd "$repo_root"
 
 git diff --cached --check
+node scripts/check-doc-translations.mjs
 
 # CI runs the same check and is authoritative, so a checkout without the
 # extension warns instead of blocking the commit.
@@ -15,6 +16,6 @@ else
   printf 'pre-commit: install it with: gh extension install PerfectPan/gh-repo-checks\n' >&2
 fi
 
-if ! git diff --cached --quiet -- '*.mbt' '*.mbt.md' moon.mod moon.pkg '*/moon.pkg'; then
+if ! git diff --cached --quiet -- '*.mbt' '*.mbt.md' moon.mod moon.pkg moon.work '*/moon.mod' '*/moon.pkg'; then
   moon check --target js --deny-warn --no-mbti
 fi

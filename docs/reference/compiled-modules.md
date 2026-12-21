@@ -1,10 +1,12 @@
-# 编译独立矢量模块
+# Compile standalone vector modules
 
-当应用只需要几个固定控件，并且还没有加载 Rive 运行时，可以把一个画板和一种播放模式提前编译为可直接导入的 ES 模块。每个模块包含自己的几何、时钟、状态切换和绘制代码。部署时只交付生成的 `.mjs` 和应用自己的画布逻辑。更换素材或播放模式需要重新编译。
+English | [简体中文](compiled-modules.zh-CN.md)
 
-## 生成与使用
+Compile one artboard and one playback mode into an importable ES module that carries its own geometry, clocks, state transitions and drawing code. Deploy only the generated `.mjs` and your canvas logic. Changing the asset or mode requires recompiling.
 
-在仓库根目录构建一次。下例的 `_build` 目录由构建创建。命令只写新文件，重复执行要换一个输出名。
+## Generate and use
+
+Build once at the repository root. `_build` is created by the build, and commands only write new files.
 
 ```sh
 npm ci --ignore-scripts
@@ -13,11 +15,11 @@ node tools/compile.mjs examples/signal.riv --machine 0 -o _build/switch.mjs
 node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 ```
 
-加 `--html` 会生成可以直接打开的单文件页面，内含编译模块、画布、输入控件和暂停按钮。交付页面不需要额外的 `.riv`、脚本服务器或 Rive SDK。
+`--html` creates a directly openable page with the module, canvas, controls and pause button, needing no `.riv`, script server or Rive SDK. `--board N` defaults to 0. Choose `--machine N`, `--clip N` or `--static`, or omit it to try the default machine, first machine, first timeline then static. Indices start at 0, and enum tabs still need a matching state machine.
 
-指定 `--board N` 选择画板，默认 0。播放模式可指定 `--machine N`、`--clip N` 或 `--static` 之一。静态模式保留画板初始图形，枚举选项卡仍须选择对应状态机。省略模式时，依次尝试画板的默认状态机、首个状态机、首条时间线，最后才取静态画面。索引从 0 开始。导出失败时检查错误指出的记录、属性或上限，保留原始文件并改用完整运行时。
+On rejection, keep the source and use the full runtime. The error names the offending record, property or limit.
 
-把生成的文件和以下 HTML 放在同一目录，用支持 ES 模块的开发服务器访问。此例用固定的 960 × 600 画布坐标。画布缩放或留白时按[宿主输入指南](../guides/host-input.md)换算。
+Serve the module beside this HTML over ES modules. The example uses fixed 960 × 600 coordinates. Convert scaled or letterboxed canvases through the [host input guide](../guides/host-input.md).
 
 ```html
 <canvas width="960" height="600"></canvas>
@@ -40,66 +42,46 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 </script>
 ```
 
-在组件中使用时，卸载前取消动画帧和指针回调，调用 `p.dispose()`。每次 `createPlayer()` 均有独立时钟、输入和选中项。
+Cancel the animation frame and pointer callbacks and call `p.dispose()` before unmounting. Each `createPlayer()` has independent clocks, inputs and selection.
 
-## 接口
+## Interface
 
-通过 [`compile(bytes, options)`](../../aot/compile.mjs) 在构建流程中生成模块。输入是 `Uint8Array`，选项为上面的 `board`、`machine`、`clip` 或 `static: true`。返回的 Promise 提供 `code` 与 `info`。对不支持的输入抛出 `CompileError`。编译器不执行产物。
+Build-time generation uses [`compile(bytes, options)`](../../packages/aot/compile.mjs) with a `Uint8Array` and the options above. It returns a Promise with `code` and `info`, throws `CompileError` on unsupported input and never executes output.
 
-| 模块导出或实例方法 | 用法 |
+| Export or method | Effect |
 | --- | --- |
-| `info` | 画板名称、宽高、画板编号、所选模式编号、输入列表及 `pointer`。枚举选项卡另有 `enum`。 |
-| `advance(seconds)` | 相对推进一次，范围 0 至 86400 秒。0 也会求值，并在求值前清空上一次报告的事件。 |
-| `current()` | 读取独立快照，包括活动时间线、帧、速率、输入和混合权重。含状态进入事件或点击触发的具名事件的计划另有 `events`。 |
-| `draw(ctx)` | 在 Canvas 2D 画布上居中等比绘制当前状态，不走时。 |
-| `input(index, value)` | 有限数值。布尔输入接受 0 或 1，触发器传 1。写入后在原时间点求值。 |
-| `pointerDown/Move/Up/Exit(x, y)` | 使用画板坐标，返回是否被监听器处理并触发零秒求值。主按钮（`button=0`）按下、松开和点击按事件规则处理，退出可取消待触发的点击。 |
-| `semanticNodes()`、`semanticAction(key, "tap")` | 仅枚举选项卡。用当前实例返回的键操作。 |
-| `vmGet(path)`、`vmSetEnum(path, name)` | 仅枚举选项卡。设置枚举名后可立即读回，推进一次才更新画面和选中标记。 |
+| `info` | Artboard name, size and index, selected mode index, inputs and `pointer`. Enum tabs add `enum` |
+| `advance(seconds)` | Relative 0..86400 advance. Even 0 evaluates and clears prior events first |
+| `current()` | Independent snapshot of timeline, frame, rate, inputs and blend weights. Event-bearing plans add `events` |
+| `draw(ctx)` | Draw centered and proportional on Canvas 2D without advancing time |
+| `input(index, value)` | Finite value, 0/1 for booleans, 1 for triggers. Evaluates at the same time |
+| `pointerDown/Move/Up/Exit(x, y)` | Artboard coordinates, returns whether handled and triggers zero-time evaluation. Primary-button (`button=0`) press, release and click follow event rules. Exit cancels pending clicks |
+| `semanticNodes()`, `semanticAction(key, "tap")` | Enum tabs only, using keys from the current instance |
+| `vmGet(path)`, `vmSetEnum(path, name)` | Enum tabs only. Reads back immediately, drawing updates on next advance |
 
-## 适用范围
+## Supported scope
 
-- 编译器检查整份文件。输入上限 1 MiB、8,192 条记录，几何和状态机另有预算。详细限制见 [编译前端](../../aot/lower.mbt)和[计划检查](../../aot/plan.mjs)。
+The compiler checks the whole file: at most 1 MiB and 8,192 records, with separate geometry and state-machine budgets in the [compiler frontend](../../rive/aot/lower.mbt) and [plan checks](../../packages/aot/plan.mjs).
 
-**普通矢量与关键帧**
+| Area | Supported behavior | Limits and rejections |
+| --- | --- | --- |
+| Vectors and keyframes | Static contours, transforms, opacity, solid colors and gradient stops, some single-segment line trims, hold, linear, CubicEase/CubicValue and Elastic numeric or color keyframes including backward time curves, some state switches and one-dimensional blends. Root layout style unit fields default or points and editor x/y are accepted without drawing | Out-of-scope interpolation, listeners and dynamic paths fail. Layout cannot drive geometry here |
+| Nested artboards | Host artboard (92) reuses transforms and opacity, is keyable and inserts in draw order. Simple nested animation (96) uses fixed animation index, speed and playback flag. Child boards share geometry and animation-clip definitions; each instance keeps its own pose and nested clock, with the board's artboard clip and origin applied in that instance's transform | No nested blend ratio. Without nested animation child timelines do not start, and explicit root static only stops the root animation. At most 8 levels, 128 nested instances, 4,096 draws and pose slots, 32,768 vertices |
+| Bone skinning | Linear RootBone/Bone chains, Skin, Tendon and cubic PointsPath skinning with four byte weights per vertex, incoming and outgoing control point, read as unsigned 32-bit when high bytes appear. Builds fold inverse bind matrices and non-animated bones. Runtime updates bone rotation, root Y and affected vertices. Open strokes, fills, gradients, repeated draw references and nested reuse share one build | Only root bone Y is keyable. At most 128 bones per board, 16 per chain and 64 tendons per Skin. One bone child only. IK, Mesh, branches or multiple parents, non-finite or singular bindings, out-of-range indices or channels, extra masks, rounded corners and unlisted skinning fail compilation |
+| Events | Selected root board and state machine report state-entry and click events. State-entry fires on entering a normal state (61) through trigger record (169) with property 393 equal to 0, as with `Success` on `@gate` and `@gate-next`. Event objects (128) hold only a non-empty name up to 4096 characters (property 4) and omitted or 0 parent (property 5) | Per-instance arrays keep report order, at most 256 names per evaluation. Plans with either event expose copies through `current().events`, preserved by reads and `draw()`, cleared by `advance()`, replaced by `input()`, and seeded by creation's zero-time evaluation. No callbacks or queue. State-entry rejects exit triggers, triggers on transitions, listeners, Entry, Any, Exit or blends, unselected or nested events, enum events, invalid or empty references, non-root parents, extra properties, audio (407), Open URL (131) and other script or resource events |
+| Enum tabs and unsupported content | [Enum tabs](../../packages/aot/tabs.mjs) allow one root model and enum property, 2..16 named choices, static hit areas, immediate switching, explicit click and semantic writes, and parallel independent animations | Complex layout and arbitrary binding graphs are out of scope. Text, images, layout components, layout-driving styles, scripts and unlisted interpolation, listeners or dynamic paths are rejected |
 
-- 支持静态轮廓、变换、透明度、纯色和渐变色标、部分单段直线修剪，以及保持、线性、CubicEase/CubicValue 与 Elastic 关键帧（数值和颜色插值，含时间曲线反解）。
-- 支持部分状态切换和一维混合。普通画板可带本板的根布局样式（仅父级和边距、内边距、间隙的单位字段，取默认或 points 值）及编辑器定位 x/y；这些字段不参与绘制。
+### Named events fired by clicks
 
-**嵌套画板**
+- Only primary-button (`button=0`) click listeners on the selected root board and state machine are supported. Listener record (114) type (property 225) must be 6 and target (property 224) is a simple filled shape (3) or group (2) in the same artboard. Only event action (168) may fire it, and property 389 must reference an event object in that artboard. Mixing input or property writes (115, 117, 118) is rejected.
+- A shape target needs one width-0 fill brush and no brush-specific path, no mask or skinning, at least two path segments and non-degenerate geometry. A group contains only groups and these shapes up to 8 levels deep with at least one shape. All targets expand to at most 256 shapes, with at most 1024 path segments per group. Hit testing uses the transformed fill-contour union, not strokes or bounding boxes.
+- Pressing the primary button inside the union records pressed state. Releasing inside after a press fires once and reports the referenced event name. Press and release may land on the same, different or overlapping children, firing once. Outside press or release, `pointerExit`, other buttons or mismatched press and release do not fire. Successful release returns true and evaluates at zero time. Other pointer calls keep the event list unchanged. Listener state and instance events are unshared.
+- Events on unselected boards or state machines, nested definitions or enum tabs, non-event references, listeners not of type 6, mixed actions, missing, masked or stroke-only targets, degenerate geometry, exceeded limits and unlisted events or scopes are rejected before generation. Failures produce no partial module.
 
-- 宿主画板（92）复用普通变换与透明度，可按普通属性做关键帧，并按绘制顺序插入父板；简单嵌套动画（96）以固定的动画编号、速度和播放标志驱动子板时间线，暂不支持混合比例。
-- 子板复用同一份几何与剪裁定义，每个实例各自拥有姿态、变换、背景、原点、画板裁切和时钟。没有嵌套动画时不启动子板的局部时间线；根画板选择显式静态只会停住根动画。
-- 同一份文件最多展开 8 层、128 个嵌套实例、4,096 次绘制和 4,096 个姿态槽、32,768 个顶点。
+Nesting allows only host artboards and simple nested animation. Nested state machines, remapping, layout leaves, non-default blending, blend ratio other than 1, non-finite speed, unbound or out-of-range references, cycles and unsupported keyframes fail the file. Errors on unselected boards are still checked.
 
-**骨骼蒙皮**
+The [full player](runtime.md) may play a file compilation rejects, so do not ignore unknown records to shrink bundles. Playback accepts new inputs and needs no recorded frames.
 
-- 支持线性骨骼链（RootBone / Bone）、Skin、Tendon 和 PointsPath 上的三次顶点蒙皮。每个顶点、入控制点和出控制点都可使用四路字节权重，包含高位字节时按完整无符号 32 位值读取。
-- 构建时解析依赖并折叠逆绑定矩阵与未参与动画的骨骼；运行时只更新骨骼旋转、根骨纵坐标 Y 的关键帧和受这些骨骼影响的顶点。可键控的位置属性只有根骨 Y。形状自身的变换按原播放器语义抵消。
-- 开放描边、闭合填充、渐变、同一图形的多次绘制引用和嵌套复用共用同一套构建结果。每块画板最多 128 根骨骼，单条链最长 16 根骨骼，每个 Skin 最多 64 个 Tendon。
-- 每个骨骼至多有一个骨骼子级。普通权重记录、IK、Mesh、骨骼分支或多父级、非有限或奇异绑定、越界权重索引或通道类型、额外遮罩组合、圆角及未列出的蒙皮类型都会使编译失败。
+## When it pays off
 
-**事件**
-
-- 选中根画板和选中状态机可以报告两种具名事件。状态进入事件只在普通状态（61）进入时触发，由状态上的触发记录（169）引用，属性 393 必须为 0，`@gate` 和 `@gate-next` 的 `Success` 属于此类。事件对象（128）只能包含非空且不超过 4096 字符的名称（属性 4）和省略或为 0 的父级（属性 5）。
-- 事件按报告顺序保存在每个实例自己的数组中，每次求值最多报告前 256 个名称。含任一类事件的计划通过 `current().events` 返回最近一次报告的名称副本，重复读取和 `draw()` 不会清空。`advance(seconds)` 在求值前清空上一次列表，零秒求值也可报告状态进入事件。`input` 总会调用零秒求值并替换列表。每个 `createPlayer()` 在创建时先执行一次零秒求值，初始进入普通状态的事件会立即出现。实例之间、重放和释放后的玩家不共享事件或点击状态。
-- 与官方 SDK 不同，编译模块不提供事件回调或跨求值队列，只在含状态进入事件或点击触发的具名事件的计划上通过 `current().events` 暴露当前结果。官方 SDK 报告事件的时点可能不同。没有这两类事件的模块不返回 `events` 字段。
-- 状态进入事件拒绝退出触发（属性 393 非 0），挂在过渡、监听器、Entry、Any、Exit 或混合状态上的触发（169），未选中画板或状态机上的事件，嵌套画板定义内的事件或触发，枚举选项卡中的事件，无效引用、空名称、非根父级或额外事件属性，以及音频（407）、Open URL（131）或其他脚本和资源事件。
-
-### 点击触发的具名事件
-
-- 只支持选中根画板和选中状态机内的主按钮（`button=0`）点击监听。监听器记录（114）的类型（属性 225）必须为 6，目标（属性 224）是本画板内的简单填充图形（3）或分组（2）。监听器只能由事件动作（168）触发，属性 389 必须引用同一画板内的事件对象。监听器不能混入写入输入或属性动作（115、117、118），具名点击监听也不能与这类监听器写入混用。
-- 图形目标只能有一个宽度为 0 的填充画笔，且所有画笔都不指定单独路径。图形不能有遮罩或蒙皮。每条路径至少有两个段，整体几何不能退化。分组目标只能包含分组和这类图形，嵌套不超过 8 层，至少含一个图形。所有具名点击目标合计最多展开 256 个图形，每组路径段数不超过 1024。每个目标按自身和祖先变换后的填充轮廓并集判断命中，不按描边或包围盒判断。
-- 主按钮（`button=0`）在目标轮廓并集内按下后记录该监听器的按压状态。主按钮在并集内松开且此前已记录时触发一次并报告监听器引用的事件名称。按下和松开可以落在同一子项、不同子项或重叠区域上。重叠只触发一次。按下在外部、松开在外部、`pointerExit` 取消、非主按钮或按下和松开按键不一致时都不触发。成功松开返回 true 并触发零秒求值，其余指针调用不改变事件列表。每个监听器的按压状态和每个实例的事件互不共享。
-- 拒绝未选中画板或状态机上的事件、嵌套画板定义内的事件、枚举选项卡中的事件、指向非事件对象的引用、非 6 类型的具名事件监听、混合监听器动作、缺失或不合规的目标、遮罩目标或无填充的描边目标、退化几何、超过层级、图形或路径段上限，以及任何未列入的监听器事件或作用域。检查发生在生成模块前，失败时不产出部分模块。
-
-**枚举选项卡与拒绝范围**
-
-- [枚举选项卡](../../aot/tabs.mjs)限一个根模型和一个枚举属性、2 至 16 个具名选择、静态命中区域、立即切换和明确的点击与语义写入。可以并行播放独立动画。复杂布局和任意绑定图不在范围内。
-- 文本、图片、布局组件和驱动布局的样式、脚本及范围外的插值、监听器或动态路径会被拒绝。
-- 嵌套只接受宿主画板和简单嵌套动画；嵌套状态机、重映射、布局叶片、非默认混合或混合比例不等于 1、非有限速度、未绑定或越界的画板/动画引用、环，以及不在支持范围内的属性关键帧都会使整份文件失败。
-- 未选中画板上的错误引用、环、越界和同类骨骼/蒙皮问题同样会被检查。即使[完整播放器](runtime.md)能播放，编译也可能失败；不要通过忽略未知记录来缩小包体。播放时仍能接受新的输入，没有预录帧依赖。
-
-## 如何判断有收益
-
-用 `node tools/measure-aot.mjs` 检查原创控件的下载量和画面。多个文件要比较全部模块的总量与共享一次 SDK 后的原始素材总量。若 SDK 已在浏览器缓存中，新增成本可能只有原文件。比较方法与适用范围见[兼容性验证](../development/verification.md)。浏览器内导出的模块包含一套固定辅助函数；追求最小传输量时，用上面的命令行构建让 esbuild 移除未使用的函数并压缩。
+Use `node tools/measure-aot.mjs` to measure original controls. Compare total modules against original assets after one SDK download, when a cached SDK can leave only source cost. Scope is in [compatibility verification](../development/verification.md). Browser exports include fixed helpers, so use the command-line build for esbuild tree-shaking and minification.

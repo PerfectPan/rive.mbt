@@ -1,205 +1,110 @@
-# 从文件到交互画面
+# From File to Interactive Picture
 
-维护者可以沿着一帧的产生过程定位问题。接口用法和数值上限见[运行时参考](../reference/runtime.md)，复现和对照方法见[兼容性验证](../development/verification.md)。
+English | [简体中文](overview.zh-CN.md)
+
+A frame becomes an interactive Canvas picture as it flows through these layers from file bytes. Public calls and limits are in the [runtime reference](../reference/runtime.md), and checks and thresholds are in [compatibility verification](../development/verification.md).
 
 ```text
-.riv bytes → RivFile → Movie → Player → Picture → Canvas 2D
+.riv bytes -> RivFile -> Movie -> Player -> Picture -> Canvas 2D
 ```
 
-## 文件记录与画板编号
+## Packages and layering
 
-[解码器](../../decoder.mbt)按属性的二进制类型读取有序记录。检查工具需要保留可读的原始数据，即使其中的对象无法播放。因此，[播放导入](../../player/board.mbt)单独负责校验组件关系、资源预算和播放器支持的模式。能读取文件头、能创建播放器、能正确绘制是三个独立的判断。
+The MoonBit module `PerfectPan/rive` lives under `rive/` and keeps its package paths such as `PerfectPan/rive/player`.
 
-文件里的数字引用有各自的作用域。排查引用错误时，先确认谁分配了编号。
-
-| 引用 | 如何定位 | 混用的后果 |
+| Layer | Owning code | Hard boundary |
 | --- | --- | --- |
-| 图片、字体等资源 | [文件级资源表](../../player/assets.mbt)共用一套顺序，按资源类型过滤后仍保留原索引 | 文件里插入一张图片，后续字体就可能错位 |
-| 数据转换器的缓动曲线 | [视图模型目录](../../player/viewmodel.mbt)按文件级插值器的出现顺序编号。脚本插值器保留槽位，画板内的曲线单独解析 | 跳过不可执行的脚本槽位，会使后面的数值绑定引用错误曲线 |
-| 组件、动画目标和过渡曲线 | [时间线](../../animation.mbt)与[状态机](../../player/machine.mbt)按所属画板解析。绑定指令附在目标上，不占组件位置 | 两个画板复用同一编号时，后一个画板可能用到前一个的曲线 |
-| 嵌套画板 | [嵌套引用](../../player/nested.mbt)指向文件中的画板，宿主组件编号只在父画板内有效 | 空槽位被误当作画板 0，或子画板的点击触发同号的父组件 |
+| File model | [Decoder](../../rive/decoder.mbt), [schema](../../rive/schema.mbt), [timeline](../../rive/animation.mbt) | Records and keyed tracks only, with no playback validation or runtime state |
+| Player | [Playback](../../rive/player/playback.mbt) | Portable state, clocks, layout and draw commands, with no Canvas, DOM or font engine |
+| Bridge | [Bridge](../../rive/bridge/bridge.mbt) | Handle semantics over one player, with no host policy |
+| Host | [Runtime](../../packages/host/runtime.mjs) | Canvas, DOM, image and font adaptation, never playback state |
+| Lab and tooling | [Session](../../packages/lab/session.mjs), [inspection](../../rive/inspection/check.mbt), [AOT lower](../../rive/aot/lower.mbt), [emitter](../../packages/aot/emit.mjs), [terminal grid](../../rive/tui/grid.mbt) | Replay, validation, emission and the terminal grid, with explicit refusal of unsupported input |
+| Applications | [Preview page](../../app/preview/app.mjs), [lab page](../../app/lab/app.mjs) | Entry UI and user-facing selection policy only |
 
-损坏的父子关系会影响整个组件树的遍历，导入时拒绝。缺失的嵌套引用和环内引用可以单独隔离。先移除这些边，再按剩下的引用估算展开成本，保留可用的兄弟画板。嵌套深度和实例总量要分别限制，浅层引用反复复用同一子画板也能产生大量实例。[嵌套测试](../../test/nested.test.mjs)覆盖这两类风险。
+Playback, layout and geometry behave the same on JS, Wasm-GC and Native. The host never mutates shared parsed definitions.
 
-## 谁持有播放状态
+## File records and artboard numbering
 
-`Movie` 保存解析后的画板定义和资源，供多个播放器复用。[创建播放器](../../player/playback.mbt)时为每个实例分配姿态、输入、时钟、事件队列、嵌套实例和[视图模型存储](../../player/viewmodel.mbt)。同一父画板中的两个子实例可以绑定到同一份数据，但需要各自推进时间。把运行时的值写回共享定义会让另一个播放器受影响。
+The decoder reads ordered records by binary property type. Inspection keeps readable raw data, and [playback import](../../rive/player/board.mbt) separately validates relationships, budgets and modes, so reading, creating a player and drawing are independent decisions.
 
-重绑时先用原有模型定义创建独立的实例存储，选中目标后再替换。新存储会重新分配实例编号和变更序号，因此每一层嵌套画板都要清理绑定记录、监听器和过渡条件记住的序号。直接重启嵌套播放器会丢失正在播放的状态。[跨层回归测试](../../test/viewmodel.test.mjs)同时检查换实例后的第一次触发和时钟连续性。
+| Reference | Scope | If scopes are mixed |
+| --- | --- | --- |
+| Image and font resources | [File resource table](../../rive/player/assets.mbt) keeps one filtered order and original indices | Inserting an image shifts later font indices |
+| Converter easing | [Viewmodel catalog](../../rive/player/viewmodel.mbt) numbers file interpolators, keeps script slots and resolves artboard curves separately | A later numeric binding reads the wrong curve |
+| Components, targets and curves | [Timeline](../../rive/animation.mbt) and [state machine](../../rive/player/machine.mbt) resolve inside one artboard, and bindings attach to targets | One artboard applies another artboard's curve |
+| Nested artboards | [Nested references](../../rive/player/nested.mbt) point to file artboards, while component numbers stay parent-local | An empty slot becomes artboard zero |
 
-[动态画板](../../player/nested_swap.mbt)由宿主槽位的画板属性选择。导入时只把文件指定的静态引用算入嵌套图。求值时，未解析的绑定保留当前内容，明确清空才移除实例。替换前先用旧子树可归还的额度尝试创建新子树。失败时恢复实例和焦点编号的分配计数，成功后再向旧实例派发指针离开和失焦事件。
+Corrupt parent-child links reject the file because they break tree traversal. Missing nested references and cyclic edges are isolated before estimating expansion cost. Depth and total instance count have separate limits.
 
-宿主声明的局部模型比当前显示的子画板存活得久。模型类型匹配时，子画板借用该实例。显示其他类型或清空时，宿主仍持有它并接收父级更新。为子画板创建的默认模型只能由连续选中的同类型来源共用。重绑时按实例的焦点作用域恢复过渡进度，防止兄弟节点换位后错用旧进度。
+## Who owns playback state
 
-[全局文字样式](../../player/text_style_global.mbt)引用文件中的样式画板。组件编号只在所属画板内有效，不能把引用的画板编号当成文字段的样式组件编号。相同引用下的多个文字段共享悬停状态，另一个引用或另一张嵌套卡片各自响应。同一个列表可以在两处显示。有状态机的按需样式由当前文字组件和绑定的文字段或列表项共同定位。初次创建时复制对应引用上的值，之后只同步发生变化的输入，保留状态机自身的写入。排版、绘制和指针命中读取同一批解析后的文字段。
+`Movie` holds shared definitions. Each player allocates its own runtime state, and rebinding builds a new store before replacing the old one.
 
-[转换器目录](../../player/viewmodel.mbt)在导入时把公式编译为[按序执行的指令](../../player/formula.mbt)，并关联公式中的参数绑定。公式和区间映射都可能读取主属性之外的值。对反向和双向绑定，[同步记录](../../player/binding.mbt)还要保留求值实际读取的属性和版本。漏掉这些依赖时，单独改变分母不会更新图表。每帧无条件回写又会覆盖另一端的编辑。
+| Concern | Owning code | Invariant and hard boundary |
+| --- | --- | --- |
+| Shared definitions | [Playback](../../rive/player/playback.mbt), [assets](../../rive/player/assets.mbt) | Players never write runtime values back into shared artboards or resources |
+| Models and rebinding | [Viewmodel store](../../rive/player/viewmodel.mbt), [nested swap](../../rive/player/nested_swap.mbt), [nested context](../../rive/player/nested_vm.mbt) | New stores clear remembered instance numbers, listeners and transition progress. Lookup separates a missing property from an explicit empty value |
+| Triggers and reports | [Component triggers](../../rive/player/component_trigger.mbt), [events](../../rive/player/events.mbt), [viewmodel store](../../rive/player/viewmodel.mbt) | Machine-held events release next advance. Store reports dispatch next frame with a fresh sequence. Counts and cursors are per board instance |
+| Clocks and interpolation | [Clip clock](../../rive/player/clip_clock.mbt), [machine](../../rive/player/machine.mbt), [interpolator](../../rive/player/interpolator.mbt), [remapping](../../rive/player/nested_remap.mbt) | Each use site consumes elapsed time once. Weights use pre-step values while conditions read post-step values. Loop exits use accumulated travel |
+| Lists and virtualization | [List store](../../rive/player/viewmodel_list.mbt), [row sync](../../rive/player/component_list_sync.mbt), [virtual layout](../../rive/player/scroll_virtual.mbt) | Identity is item and instance, never a recycled index. Mounting happens only during input and advance, never on a frame read |
+| Geometry | [Display list](../../rive/player/nested.mbt), [pointer dispatch](../../rive/player/events.mbt), [layout](../../rive/player/layout.mbt) | Draw and hit share collapsed branches, constraints, nested size, origin, clip and transforms. Draw walks in display order and hit testing in reverse |
 
-[图形长度](../../player/shape_length.mbt)依赖顶点、尺寸和世界变换。导入时把长度回写排在常规绑定之后，避免图形先读到旧顶点。同一轮按需求解一次几何并复用每个图形的测量值。回写改变模型时，下一轮绑定在同一次推进内更新使用该长度的组件。透明图形可延迟重建局部路径，世界变换仍用本轮的值。单独查询属性不会替换保存的轮廓。
+[Converters](../../rive/player/formula.mbt) compile ordered instructions and record every read dependency. [Shape length](../../rive/player/shape_length.mbt) writes after regular bindings and solves geometry once per frame.
 
-[绑定插值](../../player/interpolator.mbt)按使用位置保存进度。即使两个属性引用同一条转换规则，或同一个组两次引用同一规则，它们也要分别记住起点、目标和已用时间。列表行换序时进度跟随原项。重绑后，即使模型编号被复用，也要丢弃上个实例的进度。
+[String templates](../../rive/player/string_template.mbt) scope `Once` parameters to the board instance. [Manifests](../../rive/player/manifest.mbt) decode both tables before joining names. Local model writeback updates parents from the inside out with a change sequence, and seeking rebuilds a pose while keeping targets and sync records.
 
-一次推进可能多次求值，每个使用位置只消耗一次经过时间。组件先推进已有插值再接收新目标。绑定的关键帧和[混合动画](../../player/blend.mbt)的权重使用本次推进前的值。过渡条件要读取推进后的值，即使当前状态没有查询反向过渡，反向条件的插值也要继续。反向写入还需要区分输入是否改变、插值是否结束。只比较输入会让动画停在起点。
+## Time and events
 
-同一个[字符串模板](../../player/string_template.mbt)可以用于多处绑定。文件只保存参数、分隔符和来源。组件绑定首次读到的 `Once` 参数由当前画板实例保存，以组件绑定、模板和参数绑定共同定位。列表行重排时跟随实例，回收或重绑时清除。否则新行可能沿用前一项的文字。
+[Clip clocks](../../rive/player/clip_clock.mbt) are separate for standalone timelines, single-animation states and nested animations. [Keyframe binding](../../rive/player/keyframe_bind.mbt) keeps a source index through track removal and sorting. [State machines](../../rive/player/machine.mbt) re-check immediate transitions within the same advance after a model write, consuming no extra time, and reverse conditions keep interpolating.
 
-文件级 [Manifest](../../player/manifest.mbt) 中的路径表可能先于名称表出现。读取时先按区段长度确定可用范围，读完两张表再关联名称。导入[名称绑定](../../player/viewmodel.mbt)时，先完整解码路径。按名称寻址的 `DataBindContext` 只用首个编号查表。尾部编号不参与查找，截断或溢出的记录仍会被拒绝。数字路径保留所有层级。
+Handle operations differ: a read returns the current picture without side effects, an advance clears the previous event batch before applying input and time, and a seek rebuilds the pose while keeping inputs and clearing old events. Input between frames may run a zero-time chain without starting a new frame.
 
-播放器创建全局模型实例后，将它们放在主模型之后。[嵌套实例](../../player/nested_vm.mbt)把局部模型及其覆盖放到外层上下文之前。查找时要区分属性缺失与显式写入空串、零或 `false`。前者继续查找，后者覆盖继承值。回收无引用的模型时，仍在使用的全局实例和局部覆盖都属于存活对象。
+[Pointer dispatch](../../rive/player/events.mbt) and [listener groups](../../rive/player/pointer_groups.mbt) run each shared ancestor listener once per round.
 
-局部模型接收父画板的属性时，记录同步值和属性的变更序号。子画板随后修改可回写的属性时，从最内层开始更新宿主组件，让[父级绑定](../../player/binding.mbt)按自己的方向和转换器处理新值。只比较两边的数值会把旧值写回刚修改过的父模型。
+[Focus](../../rive/player/focus_tree.mbt), [keyboard](../../rive/player/keyboard.mbt), [text input](../../rive/player/text_input_state.mbt), [gamepad](../../rive/player/gamepad_batch.mbt) and [semantic actions](../../rive/player/semantic_action.mbt) isolate browser state from player state. Gamepad batches validate before dispatch, and semantic actions resolve the visible target again.
 
-定位时间需要重建动画姿态。保留绑定目标的当前值和同步记录，让新时间点的动画轨道重新采样。否则，重建时短暂出现的默认值会被识别为子画板主动写入的值。重绑模型时则要清除上个实例写入的值。
+## Drawing and hit testing share coordinates
 
-[组件触发器](../../player/component_trigger.mbt)的计数属于画板实例。计数可以回绕，不能直接用非零判断本帧是否触发。每层记录上次检查过的变更序号，只有更新的触发可用于过渡。双向绑定还要记录两端上次同步的位置。两端的累计次数可能不同，传递一次触发时只给接收端加一次。
+Both paths use the same [layout](../../rive/player/layout.mbt), [constraints](../../rive/player/constraints.mbt), nested clipping and transforms. A non-scaling stroke [evaluates the paint](../../rive/player/display.mbt) in artboard units, and pointer queries convert into stroke space. Compiled named clicks hit the filled outline union instead of strokes or boxes.
 
-时间线上的触发器回调更新所属组件的计数。嵌套实例同步计数时驱动自己的过渡条件，宿主事件队列保持不变。可用[带触发器的动画](../../test/upstream/global-bindings.mjs)分别检查子画板颜色、同文件另一播放器的状态和待取事件。
+[Feather offsets](../../rive/player/feather.mbt) follow paint axes. Canvas exposes no glyph outlines, so the [Canvas host](../../packages/host/feather.mjs) composes glyphs in a temporary canvas and clips the filter region.
 
-[列表](../../player/viewmodel_list.mbt)按项保留实例引用。只有整项和它引用的子模型都能创建时才把新项放入列表。检查嵌套深度时复用已完成实例的子树高度，避免对共享模型逐路径展开。删除或插入失败后，从播放器和嵌套实例仍持有的模型出发回收不可达槽位。这样既能反复增删，也能保留被其他属性引用的实例。
+[Text measurement](../../rive/player/text_measure.mbt) uses [embedded font metrics](../../rive/player/font_metrics.mbt), while the [host engine](../../packages/host/text.mjs) wraps and draws. Layout interpolation keeps target sizes for wrapping and the [displayed size](../../rive/player/layout_interpolation.mbt) for drawing, hits, focus and semantics.
 
-[列表驱动的路径](../../player/list_path.mbt)按位置保存三次曲线的顶点。绑定新模型时，共用角度与长度、单侧角度与长度、控制点偏移依次生效。之后每个分量采用最近一次实际改值。两个列表项可以引用同一个模型，已释放的实例编号也能被新模型复用，因此顶点按实例持有的属性表识别换绑。[画板实例](../../player/values.mbt)分别持有这些顶点，绘制、裁切、布局、测量和命中共用相同的[轮廓](../../player/geometry.mbt)。
+[Text modifiers](../../rive/player/text_modifier.mbt) and [text on path](../../rive/player/text_follow_path.mbt) resolve the same runs that layout and hit testing read.
 
-[画板列表](../../player/component_list.mbt)需要区分列表项、模型实例和当前索引。索引决定布局顺序，模型实例提供绑定值。[同步行画板](../../player/component_list_sync.mbt)时按列表项身份复用仍然存在的行，让输入状态随行移动。删除后复用的模型槽位或索引不能继承旧行的焦点、光标或按下状态。动态行和静态子画板共享嵌套上限。遇到递归引用或实例预算不足时放弃该行的展开，恢复分配计数，保留其他可用行。
+[Node slicing](../../rive/player/node_slice.mbt) transforms vertices into slice space so drawing, masks, [path following](../../rive/player/follow_path.mbt) and hit testing see one path. [Image fit](../../rive/player/participant.mbt) keeps the placement matrix and image scale separate.
 
-[虚拟布局](../../player/scroll_virtual.mbt)先计算行列覆盖的区间，再分别求可见范围与缓冲范围。[更新挂载行](../../player/scroll_virtual_sync.mbt)发生在输入和推进阶段。读取画面只能使用已经确定的行位置，否则检查画面本身就会改变焦点和事件队列。
+[Image meshes](../../rive/player/images.mbt) and [nested meshes](../../rive/player/nested_mesh.mbt) share one geometry for draw, hit and semantics. Shared tiled edges keep drag coordinates while refusing a new press. [Scroll](../../rive/player/scroll.mbt), [focus reveal](../../rive/player/focus_reveal.mbt) and [pointer following](../../rive/player/align_target.mbt) keep displayed transforms and hit targets aligned.
 
-收回悬停行前，先投递离开事件并让后代监听器处理绑定变化。这样主画板才能收到退出信号。复用同一列表中相同画板的行时可以保留内部滚动位置和布局就绪状态。等待挂载的焦点按画板实例、列表和项身份定位，防止重新排序后落到其他行。
+## Host, preview, and runtime selection
 
-求值时，[绑定](../../player/binding.mbt)向组件提供值，时间线或状态机计算姿态，监听器与嵌套实例可能再修改输入。一次更新内发生的即时过渡可以继续求值，后续步骤使用零时长，避免对子画板重复计算同一段时间。触发器需要等所有层都能观察到后再清除。
+[Common exports](../../rive/bridge/exports.mbt) resolve handles through target aliases. [JS](../../rive/bridge/exports_js.mbt) passes handles and bytes, [Wasm-GC](../../rive/bridge/exports_wasm.mbt) passes indices through linear memory, and [the host adapter](../../packages/host/wasm-bridge.mjs) keeps function names identical. The runtime selects a backend from environment, page parameter or automatic detection: automatic mode tries Wasm-GC and falls back to JS, while an explicit unavailable backend reports an error.
 
-在[根画板求值](../../player/playback.mbt)时，动画可能改变双向绑定或反向绑定的目标。模型记录新值以后，仍要检查其他层能否过渡。只在下一帧检查会让颜色落后于控制它的枚举。重查时只处理即时过渡，不能再次消耗本步时间。
+[The preview page](../../app/preview/app.mjs) chooses an initial mode and refreshes after edits, because listeners can write bindings while paused. [The input proxy](../../app/preview/preview-input.mjs) keeps focus and composition until commit, and [the semantic panel](../../app/preview/semantic-panel.mjs) binds buttons to node key and selection id.
 
-[状态机层](../../player/machine.mbt)按实例解析过渡时长，保留已经混合的比例。每步把本次经过的时间除以当前时长，累加到原比例上。如果用新时长重算过去的进度，修改绑定的那一帧就会跳动。混合比例按单精度累加，结束的那一步决定能否继续查找下一条过渡。[姿态求值](../../player/blend.mbt)和预查必须使用同一条提前退出规则，否则预查可能反复选中暂时无法进入的状态。
+Only pure vector frames with identical draw commands and feathering are reused. A replacement loads and draws before old resources are released, and [the build](../../tools/build.mjs) rejects third-party JavaScript and external resource access.
 
-[嵌套画板](../../player/nested.mbt)直接继承父模型时，状态机在当步读到时长变化。父画板通过组件写入子画板的[局部模型](../../player/nested_vm.mbt)时，子画板的状态机先读取过渡时长，下一步才使用写入值。宿主换绑会重新分配模型编号。保留局部模型上正在进行的时长插值时，需要按局部模型的角色重新关联。沿用旧编号可能读取另一个模型的值。
+## Replay, search, and terminal
 
-[片段时钟](../../player/clip_clock.mbt)保存当前片段内的秒数和往返方向。独立时间线、状态机中正在播放的单动画状态和嵌套的简单动画分别持有时钟。它们按单精度更新位置，用经过的区间报告回调，用回绕或折返后的位置绘制。线性数值轨道对两个关键帧的时间和插值运算分别取单精度，避免十进制文字在边界附近跳到另一个值。显式定位保留原来的帧寻址规则。
+[The workbench](../guides/runtime-lab.md) and [CLI](../../tools/lab.mjs) share [trace reading](../../packages/lab/trace.mjs) and [replay](../../packages/lab/session.mjs). Each view owns its runtime state, and a runtime switch replays the prefix into a new instance before replacing the old view.
 
-循环片段的退出点由本步开始时所在的循环决定。计算时保留推进前后累计经过的片段时间，计入播放速率。画面相同的两帧可能属于不同循环，只比较当前显示的帧号会漏掉跨过边界的那一步。退出点超出一整段时，按累计时间判断。
+[The official adapter](../../packages/lab/runtime/official.mjs) preflights bytes with [inspection](../../rive/inspection/check.mbt) before loading an SDK. [The compiled adapter](../../packages/lab/runtime/compiled.mjs) accepts only artifacts matching the file digest and mode.
 
-[动画解析器](../../animation.mbt)在丢弃无效轨道和排序时同步移动关键帧的来源索引。[关键帧绑定](../../player/keyframe_bind.mbt)凭该索引查找紧随关键帧的绑定记录。文件中可以在两条时间线之间插入状态机，帧号也可以重复。用第二次遍历重新推算时间线编号或只按帧号查找，都会把绑定关联到错误的键。
+[Search](../../packages/lab/search.mjs) reuses traces, dispatch and [reduction](../../packages/lab/compare.mjs), with numeric candidates from [probes](../../rive/inspection/probes.mbt) and [samples](../../packages/lab/numbers.mjs).
 
-[画板摇杆](../../player/joystick.mbt)、混合状态和嵌套重映射按目标帧采样。端点值在当前播放器的绑定上下文中解析，不能回写到共用轨道。由控制点驱动的摇杆需要已求解的世界坐标。
+[Threshold mutation](../../packages/lab/mutations.mjs) edits one encoded threshold in a memory copy and compares common observations. `--pixels` uses [pixels](../../tools/pixels.mjs) only after frame hashes differ, and `--hit-edges` supplies [contour candidates](../../packages/lab/edges.mjs) before runtime replay. Exact commands are in [interaction records](../reference/interaction-records.md).
 
-[嵌套重映射](../../player/nested_remap.mbt)区分文件初值、父动画写入的时间和绑定更新的时间。父动画可以在本步采样前改写映射时间。绑定结果可能到采样后才生效。状态机在同一步内再次求值时，从时间已变的第一条重映射开始，按声明顺序重新采样后续姿态，保留后写入的值。状态机和部分权重动画会截断这段范围，防止重复推进或混合。静态宿主只记录新时间，下一步再采样。
+[The terminal grid](../../rive/tui/grid.mbt) converts host RGBA8 into truecolor terminal cells. [Terminal binding](../../packages/lab/terminal.mjs) owns replay, recording, host reads and backend switching. [The TUI adapter](../../tools/lab/terminal.mjs) owns keyboard, terminal modes, signals and cleanup. Usage is in [terminal binding and TUI](../guides/terminal-binding.md).
 
-摇杆直接控制的重映射在摇杆更新时应用。若它写入下一层的映射时间，下一层仍按上述顺序求值。多条轨道可以指向同一个子画板。每轮只按实例遍历一次，避免每条轨道都从头遍历子树。
+## Compiler and standalone modules
 
-每个[模型属性](../../player/viewmodel.mbt)保留最后一次写入的序号。同一属性连续变化时，额外记录还在通知范围内的写入序号。每台状态机单独记录已处理的位置。[派发监听器](../../player/binding.mbt)时，先按绑定目标收集订阅，再按写入顺序调用。同一批动作中发生的后续写入留给下一轮，避免先执行的监听器改变正在遍历的清单。
+[AOT lowering](../../rive/aot/lower.mbt) reads records and geometry and validates the whole file and budgets. [Planning](../../packages/aot/plan.mjs) resolves dependencies, then [emission](../../packages/aot/emit.mjs) writes evaluation, transitions and drawing.
 
-新的一帧里，状态和过渡的[动作](../../player/events.mbt)属于状态机自身的推进。上游先应用事件再推进状态机，因此这些动作的报告对监听器延后到下一次推进。两种报告存放的位置不同。
+Instances keep their last evaluation state so events and `button=0` clicks expose names through `current().events`. Unsupported structures are rejected and the caller chooses any fallback. [The CLI](../../tools/compile.mjs) produces artifacts and [the measurement tool](../../tools/measure-aot.mjs) reports size and initialization cost. Integration is in [compiled modules](../reference/compiled-modules.md).
 
-- 事件留在发出它的机器实例里，下次推进先交给本机监听器。宿主队列和向所在画板冒泡的事件当步送达。暂存属于机器实例本身，不按输入数组辨认机器，机器被丢弃时随之丢弃。
-- 触发器和属性写入的通知属于[视图模型存储](../../player/viewmodel.mbt)，因为同一属性可以被多台机器监听。触发计数和属性的变更序号当步生效，条件与转发照常读取。下一帧的监听器派发为每份报告另取序号后再通知，已越过原序号的游标因此不会漏掉它。
+## Failure boundaries
 
-帧间由输入引起的零秒求值不算新的一帧，照旧当步执行整条链。回收或替换实例时，被丢弃的机器当场读取两种报告中属于自己的部分，否则它等不到下一帧。
-
-[桥接层](../../bridge/bridge.mbt)的[公共导出](../../bridge/exports.mbt)通过目标类型别名解析句柄。[JS 接口](../../bridge/exports_js.mbt)传 `Handle` 和 `Bytes`。[Wasm-GC 接口](../../bridge/exports_wasm.mbt)传句柄编号，字节通过导出的线性内存中转。[宿主适配层](../../web/wasm-bridge.mjs)再把它包装成 JS 接口同名的函数。[运行时](../../web/runtime.mjs)按环境变量、页面参数或缺省自动选择后端。这些路径区分三种调用语义。
-
-- 重绘或读取详情时只取当前画面。图片异步解码完成也走这条路径，否则暂停的播放器会改变姿态。
-- 推进时先清理上一轮事件，再处理这次输入与时间。显式推进零秒仍可引发过渡。宿主需要在下一次推进前取走要保留的事件。
-- 定位时按目标时间重建当前姿态，保留输入并清空旧事件。拖动进度条不应重放沿途的回调。
-
-这些差异在[播放器测试](../../test/player.test.mjs)、[事件测试](../../test/events.test.mjs)和[嵌套测试](../../test/nested.test.mjs)中分别有可观察的结果。
-
-[指针派发](../../player/events.mbt)按命中顺序处理不同图形。同一次命中涉及图形和祖先分组时，按声明顺序执行[监听器](../../player/pointer_groups.mbt)。多个子项可能共享同一个祖先。合并它们的命中结果后，祖先的监听器在一轮派发中只执行一次。
-
-同一组件上的点击和拖动监听器分别保留按下状态。每个开始拖动的监听器会触发一轮开始通知。拖动结束时会清理尚未处理的按下状态，再用当前位置更新悬停。先处理的点击可能已经生效。拖动阶段触发的事件也要通知上层实例和宿主。
-
-## 绘制与命中共用坐标
-
-[生成绘制列表](../../player/nested.mbt)和[分发指针](../../player/events.mbt)都先排除折叠分支，再从当前姿态求[布局](../../player/layout.mbt)，用布局变换作为[约束求解](../../player/constraints.mbt)的起点。两条路径按同样的嵌套尺寸、原点和裁剪范围换算到根画板。绘制按画面顺序输出，命中按逆序检查。只在 Canvas 中挪动图形，会让可见位置与响应区域分离。
-
-图形关闭描边宽度缩放时，[画笔求值](../../player/display.mbt)先把轮廓和渐变端点转换到所在画板，按画板单位计算虚线间距和修剪长度。嵌套画板本身的变换仍影响整条描边。绘制项里的其他画笔保留局部轮廓。[指针查询](../../player/events.mbt)将点击坐标换到描边所在空间，避免形状沿两轴缩放比例不同时出现偏差。编译模块的具名点击也使用同一画板坐标，按目标及祖先变换后的子图形填充轮廓并集命中，不按描边或包围盒判断。
-
-[羽化偏移](../../player/feather.mbt)跟随画笔或画板的坐标轴。子画板展开到父级显示列表时，画板方向只乘放置矩阵的线性部分，位移已经计入绘制项。网格表面拥有自己的显示列表。共享文字样式在生成绘制项时才计算偏移，修改副本可防止一个实例的旋转影响另一个实例。
-
-[Canvas 宿主](../../web/feather.mjs)沿实际路径绘制羽化，裁剪滤镜的处理区域。内侧效果先用原轮廓裁切，再以相反方向的外框包住偏移后的路径。Canvas 不提供字形轮廓，宿主把同一文字样式的字形合到临时画布后再模糊，内侧还要用一张遮罩。计算画布范围时包含逐字变换，避免截掉远离原始行框的字符。
-
-测量随文字缩放的容器时，[布局](../../player/layout.mbt)把当前可用空间传给核心。先按该空间找到合适字号，再确定容器和后续元素的位置。绘制指令把缩放比例传给宿主，避免反复用刚算出的尺寸重新缩小文字，尤其是已经裁过上下边缘的标题。
-
-[文字范围](../../player/text_modifier.mbt)在 MoonBit 端解析到当前姿态，按 Unicode 标量标出文字段和显式换行的位置。宿主完成换行后再计算[每个字素受影响的程度](../../web/text-modifier.mjs)。字形、背景和装饰共用同一变换，避免装饰停在变换前的位置。
-
-[字体轴修改器](../reference/runtime.md#按范围调整字体轴)依赖换行结果，同时又会改变字宽。[宿主](../../web/text.mjs)先用当前候选字号和原始样式确定范围，再按修改后的字宽排版并判断能否放进文本框。换一个候选字号就要重算逐行范围，否则同一行文字在缩放前后可能错误地沿用上一次选中的字符。
-
-[沿路径文字](../../player/text_follow_path.mbt)先在画板中取得目标轮廓，再变换到文字空间测量。同一文字的多个修改器可以共享目标采样。图形会通知文字重新读取顶点，直接引用的路径则在世界变换变化时更新快照。快照由播放实例保存，读取画面不改变它。
-
-宿主在分行前后使用的坐标不同。[排版](../../web/text.mjs)保留段内基线和前一行的基线，先标记字符再生成省略号。[路径取样](../../web/text-path.mjs)按字形前进宽度的中点定位。自动换行和新段落分别使用段内基线和段落偏移，避免重复累加行高。
-
-导入时，[矢量切片](../../player/node_slice.mbt)将图形及其路径关联到最近的切片节点。布局可以替节点指定尺寸。求解约束前，把这次布局的尺寸提供给当前帧，保留共享的画板定义。生成轮廓时，将顶点和控制点转入切片节点坐标系，按各轴的分段规则计算新位置，再转回目标坐标系。因此[路径跟随](../../player/follow_path.mbt)、遮罩、绘制与命中测试都能使用实际显示的路径。
-
-[图片绑定](../../player/binding.mbt)区分三种情况。没有绑定的节点读取文件中的图片，绑定为空的节点不产生图片绘制命令，选中有效资源的节点使用该资源的尺寸。图片索引保存在每个播放器的模型里，切换选择不替换共享的解码结果。双向绑定先把模型图片送到节点时，首轮回写仍读取节点在文件中的原始索引。直接重复设置同一索引不会触发更新。监听器应用非空图片时会先释放原图，即使索引相同也会通知绑定。
-
-[图片适配](../../player/participant.mbt)先用图片原始尺寸求缩放和对齐偏移。布局结果同时保存完整变换与图片自身的缩放。前者用于放置图片，后者决定切片边缘要保留多少像素。从最终矩阵反推缩放会把祖先节点的变换也算进去。
-
-[图片网格](../../player/images.mbt)在导入时区分显式顶点和切片。切片只保存轴编号和区域模式，[求值](../../player/image_slice.mbt)时按当前偏移与缩放生成网格。缩放的绝对值决定每段长度，最终矩阵负责翻转。绘制、指针命中和语义范围都从这份几何数据取得。两条分割线重合时，可见区域可能只对应纹理的一个位置。[Canvas 适配器](../../web/images.mjs)将矩形内的一对三角形一起采样，避免对不可逆的纹理变换求逆。
-
-[嵌套画板网格](../../player/nested_mesh.mbt)将当前实例的局部内容映射到父画板。网格顶点可以落在宿主矩形外，切片也可以完全隐藏。导入时无法使用的网格保留诊断，已接受但没有可见三角形的网格不会退回矩形。命中时先在父画板检查外层遮罩，再从最上方的三角形反求纹理坐标，按子画板的尺寸和原点还原局部位置。滚轮位移使用指针所在三角形的线性变换。跨过重复图块时，直接换算两个端点再相减会跳到另一个副本。
-
-嵌套画板的平铺位置按单精度逐块累加。几何变换的舍入可能让指针落在共享边界的任意一侧。[指针分发](../../player/events.mbt)在填充边缘检查主目标的包围盒，保留遮罩原有的判定方式。移出网格时，子画板继续接收拖动坐标，但不允许开始新的按压。
-
-容器要先知道子项尺寸才能排版。核心的[文字测量](../../player/text_measure.mbt)从[内嵌字体](../../player/font_metrics.mbt)读取字宽、字偶间距和行度量。每次布局按文件内资源编号复用解析结果，防止不同文件的同号字体相互影响。宿主按自己的字体引擎换行和绘制，不能用绘制完成后的结果改写核心布局。
-
-改布局时先看 `Picture.layouts` 的位置和尺寸，再看绘制指令和[真实坐标点击](../../test/upstream/hit-layout.mjs)。导出器可能删掉组件名，有的布局样本甚至没有绘制内容。这类文件要检查几何关系，空白画面没有像素对照价值。
-
-布局动画需要保留两套尺寸。求解换行、网格和嵌套尺寸时使用目标布局。绘制、命中、焦点和语义查询共用[当前显示位置](../../player/layout_interpolation.mbt)。如果把正在变化的宽度再次当作换行条件，行数和动画目标会来回切换。
-
-每个播放实例分别保存动画进度。列表行的位置跟随行实例，首次挂载直接使用目标位置。目标中途改变时，前一段插值仍会影响新一段的起点。一次推进中可能多次求解布局，只有播放时钟可以推进插值。
-
-弹性布局先确定主轴上的实际可用空间，再计算换行后的行数、行间距和容器尺寸。固定宽度的侧栏会改变相邻卡片列表的换行位置。父容器按内容收缩时也要知道列表占了几行，否则后续内容会覆盖最后一行。相同节点在一次求解中可能收到不同的尺寸限制，测量缓存需要区分可用宽高和哪些轴已有确定尺寸。
-
-网格先按当前姿态[放置子项](../../player/grid_tracks.mbt)，得到含隐式行列的范围，再按内容、尺寸上限和可用空间[分配轨道尺寸](../../player/grid.mbt)。编号稀疏的输入不能决定分配的数组大小。布局框、嵌套画板尺寸和变换都写入本帧的布局结果。可用[网格样本](../../test/upstream/layout.mjs)区分放置错误和尺寸错误。
-
-[布局参与项](../../player/participant.mbt)描述尺寸和显示规则，绘制、点击与语义查询使用宿主图形、文字或图片的 ID。容器在收集子项时可以穿过普通分组和 Solo 的活动分支。已独立占位的图形不能再按容器尺寸拉伸内部路径，否则绘制会缩放两次。检查新类型时，同时验证省略尺寸、隐藏分支和运行时改变尺寸的行为。
-
-[嵌套尺寸用例](../../test/nested-sizing.test.mjs)区分实例的尺寸规则与子画板自身的样式。实例省略模式时默认采用固定尺寸，省略数值时取子画板的原始尺寸。显式填充的轴需要测量子画板的内容，否则按内容收缩的父容器可能高度为零，也可能被子画板的原始高度撑开。
-
-[行尺寸覆盖](../../player/list_override.mbt)在选定行画板后、分配布局空间前求值。[列表路径约束](../../player/list_follow_path.mbt)使用布局和普通约束算出的目标位置。每条路径的弧长表由多行共用。跟随路径时按上游的 Wang 公式划分曲线，裁剪和虚线仍沿用自适应细分。
-
-沿路径排列的行要共享当前约束位置，同时区分绘制和交互需要的变换。绘制用完整矩阵，命中、语义和焦点查询只取行在列表中的平移量，再应用列表外层变换。自动滚动时也需要先求解行约束，否则会把画面外的焦点误判为已经可见。[滚动与路径的组合测试](../../test/list-path-focus.test.mjs)还区分目标路径是否随内容滚动。
-
-[指针跟随](../../player/align_target.mbt)需要区分接收事件的节点和被移动的节点。每个接收者在自己的画板实例内记录上一次命中的位置。计算目标位移前，把前后两点都换算到被移动节点的父级坐标系。用[带旋转、镜像和非零画板原点的样本](../../test/align-target.test.mjs)检查局部坐标与实际绘制是否一致。
-
-[滚动状态](../../player/scroll.mbt)由每个播放器和嵌套实例分别持有。[布局变换](../../player/scroll_layout.mbt)保持视口和内容容器的位置，把位移应用到内容子项，并按可见比例计算滑块位置与大小。[滚轮与拖动](../../player/scroll_input.mbt)共用命中区域。[惯性与回弹](../../player/scroll_physics.mbt)使用播放器推进的时间。内部为处理事件而执行的零秒求值不算新的输入帧，否则同一帧内会错误清除拖动速度。
-
-滚动约束只注册内容容器的直属布局子项。普通分组能让后代参与排版，但不会替它们注册滚动约束。滚动已经注册的布局子树时，绘制、命中、焦点与语义坐标要一起更新。[焦点自动滚动](../../player/focus_reveal.mbt)从内层视口向外计算位移，外层计算时先扣除内层已经安排的移动。吸附终点可能超过可见边界，需要分别保留目标值和当前显示值。
-
-## 宿主与外部输入
-
-[焦点树](../../player/focus_tree.mbt)由播放器持有。组件 ID 只在一个画板实例内有效，嵌套实例用各自的作用域定位目标。[导航](../../player/focus_traversal.mbt)区分能按顺序访问的节点和只能直接聚焦的节点。宿主位置变化或分支折叠时重新计算焦点的根坐标与可用性。
-
-[按键](../../player/keyboard.mbt)先经捕获阶段，再从焦点节点向父级传递。捕获按下事件后，即使修饰键改变，同一按键的重复与抬起事件仍受捕获范围限制。新的按下事件会替换同键的旧记录。播放器最多记住 32 个尚未释放的捕获按键。
-
-[文字事件](../../player/text_input.mbt)和按键共用焦点路径。输入框处理一次编辑后，父级不能再用同一次方向键移动焦点。[光标和撤销历史](../../player/text_input_state.mbt)属于具体画板实例。外部绑定替换文本时重建编辑状态，避免撤销到旧绑定的内容。[绘制和命中](../../player/text_input_draw.mbt)要区分文字容器与承载它的滚动视口。光标闪烁跟随播放器时间，读取帧不改变闪烁相位。
-
-[手柄批次解析](../../player/gamepad_batch.mbt)先在临时设备表中核对连接顺序和全部记录，再[投递事件](../../player/gamepad_dispatch.mbt)。这样尾部损坏也不会提前改变焦点、绑定或已连接设备。一次更新内的每个变更都能读取该设备更新后的完整快照。[绑定求值](../../player/binding.mbt)根据事件来源提取请求的输入值。来源不匹配时跳过写入，避免用默认常量覆盖已有属性。
-
-[语义查询](../../player/semantic.mbt)用当前姿态和嵌套实例路径生成节点树。宿主只回传本次选择的节点键和操作名。[操作派发](../../player/semantic_action.mbt)重新查找可见目标，防止在宿主读取后刚折叠的内容收到操作。匹配的监听器沿用普通事件的绑定上下文和冒泡路径。语义激活不需要落在可点击的坐标上。
-
-[JS 宿主](../../web/runtime.mjs)把选择、输入和时间传给 MoonBit，接收画面与事件。[预览页](../../web/app.mjs)决定初始模式，优先使用可用的默认状态机，然后尝试其他可用状态机、第一条时间线或静态画板。这个选择策略属于预览页。直接调用 `Movie::play` 省略模式时不会自动选择状态机。
-
-浏览器焦点在画布的[输入代理](../../web/preview-input.mjs)上，播放器焦点在场景内部。浏览器仍在组合的文字留在代理中，提交后清空。按键事件和文字事件可以分别被接收。监听器即使没有接收事件也可能写入绑定，因此暂停时也要刷新。切换选择前先清理离开场景的焦点和暂存按键，避免清掉新画板的默认焦点。
-
-[语义面板](../../web/semantic-panel.mjs)把节点键和本次选择的编号一起保存在按钮上。切换画板或重新选择后，即使新节点恰好同名同号，旧按钮也不能触发它。首次查询没有节点的场景仍然可能在输入或动画后显示控件。刷新现有节点时保留按钮焦点，同时更新可读名称和状态。
-
-[预览](../../web/app.mjs)在播放过程中只复用绘制指令完全相同、包含羽化的纯矢量画面。时间线、事件和控件每步照常更新。骨骼叠层、文字、图片和嵌套网格表面有独立的显示状态，不复用这类画面。窗口尺寸变化、切换画板和画布恢复会强制重绘。
-
-换文件时先在新句柄上完成加载、选择和首次取帧，成功后才释放旧资源。图片解码和字体注册由宿主管理，二进制内容单独取得，避免随每帧 JSON 重复传输。[图片测试](../../test/images.test.mjs)覆盖迟到的异步结果和已释放的实例。
-
-文件数据可以描述脚本、外部资源和链接。播放器不执行脚本，离线预览不自动取回外部资源，也不打开事件中的链接。[打包脚本](../../tools/build.mjs)检查打包输入，使官方 Web 运行时只参与测试。
-
-## 同一段操作如何在不同运行时重放
-
-[工作台](../guides/runtime-lab.md)和[命令行](../../tools/lab.mjs)共用[记录读取](../../lab/trace.mjs)和[重放](../../lab/session.mjs)。一份素材有一个摘要，不绑定运行时。每个视图持有自己的状态机、时钟、事件队列、焦点和渲染器。切换运行时或创建分支时重新实例化，按顺序送入记录前缀，全部成功才替换原视图。这样无需复制某个 SDK 的内部状态。
-
-- [MoonBit 适配器](../../lab/runtime/moonbit.mjs)直接使用播放器，纯状态检查走 `advance` 和 `input_values`，只有绘制时才请求完整帧。按语义键聚焦时用节点所属实例的焦点作用域和组件编号查找，列表换序不会把焦点误给新占据同一行的组件。
-- [官方适配器](../../lab/runtime/official.mjs)加载本机 SDK。关闭 CDN 不能阻止加载器自动运行脚本，因而在加载前先复制字节并[解码检查](../../inspection/check.mbt)。它在动作或推进后合并语义增量，保留多个根，并在移除时注销本次节点的键。导出操作用[可重建的目标](../../lab/selector.mjs)，运行时专属 ID 不参与比较。
-- [AOT 适配器](../../lab/runtime/compiled.mjs)只接收与文件摘要和播放模式匹配的本地编译产物。编译期由 [MoonBit](../../aot/lower.mbt)读取记录和独立几何，检查完整文件和预算，再[解析依赖](../../aot/plan.mjs)，将求值、过渡条件和绘图写入[专用代码](../../aot/emit.mjs)，并让每个实例保存最近一次求值的状态进入事件或成功主按钮（`button=0`）点击的事件名称供 `current().events` 读取。浏览器预置辅助函数；Node 构建还会裁剪未使用的函数。拒绝不支持的结构，保持调用方对回退策略的控制。
-
-[自动探索](../../lab/explore.mjs)以可观察状态为顶点，尝试操作后与同样时间步的无操作实例比较。两份快照相同不能证明隐藏时钟相同。扫描时每个时刻独立重放，物理点击要给两端同一个点。[差异定位](../../lab/compare.mjs)会在推进前保留即时事件，避免下一次推进清空它。删减候选时，字段、目标路径、双方观测值和差异所在的操作类型都必须保留。几何容差和无障碍动作的能力边界见[比较范围](../reference/interaction-records.md#能比较什么)。
-
-## 行为搜索与终端视图
-
-[搜索](../../lab/search.mjs)复用[记录读取](../../lab/trace.mjs)、[派发与观察](../../lab/session.mjs)和[差异缩减](../../lab/compare.mjs)。`diff` 把同一操作序列送入两个素材的全新实例，默认两边使用同一运行时，`--against` 才更换右侧。`reach` 与 `coverage` 在单个素材上从可选前缀扩展候选。数值候选由[检查工具](../../inspection/probes.mbt)从字节中读取条件阈值和混合位置，再由[数值样本](../../lab/numbers.mjs)补上相邻 Float32 值、范围端点和 0/1。搜索只产生 v1 记录和报告，不新增记录格式，也不读取内部状态机分支。固定 160×100 画布的 `--pixels` 通过[后端包装](../../tools/lab/backend.mjs)在读取快照时附带 RGBA 哈希。[像素差异](../../tools/pixels.mjs)只在 `diff --pixels` 确认整帧哈希不同后，用两侧 RGBA 计算变化像素数、最大通道差和包围矩形，`mutate --pixels` 只比较整帧哈希。[阈值变异](../../lab/mutations.mjs)复用记录、搜索和比较路径，每次只在内存副本中把一个显式编码的过渡条件阈值（属性 157）改为相邻有限 Float32，先验证原记录和断言，再在同一运行时比较原素材与变体的共同观察，报告检测结果和省略计数，不修改源文件或把载入、重放与枚举失败当作漏检。`--hit-edges` 由[边缘候选](../../lab/edges.mjs)从输入素材的临时 MoonBit 初始画面计算变换后闭合轮廓的近似包围范围，在边缘内外按画板单位取样、去重并应用读取上限。它只补候选，真实观察仍由所选运行时重放得到，前缀只在实际重放时执行。跳过计数、无可用轮廓和截断原因进入 `edges` 报告并参与 `limitedBy`，无可用轮廓时在 `coverage.uncovered` 中标记 `edges`。逐项行为和限制见[记录格式与命令行](../reference/interaction-records.md#搜索两个素材的差异)、[命中边缘采样](../reference/interaction-records.md#命中边缘采样)及[阈值改动检查](../reference/interaction-records.md#检查记录能否测出阈值改动)。
-
-终端链路把宿主提供的 RGBA8 和播放分开。[网格](../../tui/grid.mbt)是纯 MoonBit 转换，把上下两行源像素合成一个字符单元，处理直通 alpha 混合并输出 truecolor 行，不负责缩放、文字或终端控制。[绑定](../../lab/terminal.mjs)负责重放、记录、从宿主画布读取帧、尺寸调整、点击坐标换算和后端切换，不接触标准输入输出或终端模式。[TUI 适配器](../../tools/lab/terminal.mjs)独占键盘、终端尺寸、备用屏幕、信号和清理，并清洗标签文本。官方后端在加载前经过预检，AOT 只加载编译子集。用法见[终端绑定与 TUI](../guides/terminal-binding.md)。
+- Decode, playback validation and drawing are separate gates. Corrupt parent links reject the file, while missing and cyclic references are isolated and charged against budgets.
+- [Unsupported state machines](../../test/upstream/unsupported-machines.json) fail selection with a recorded reason. File scripts are not executed, and offline previews fetch no external resources and open no event links.
+- Replacing a file keeps the previous playable picture on failure. Pixel agreement follows the thresholds in [compatibility verification](../development/verification.md), not browser or font engine identity.

@@ -1,417 +1,385 @@
-# 运行时接口与支持范围
+# Runtime interface and support scope
 
-`PerfectPan/rive` 负责读取 Rive 7.x 的二进制数据和采样动画。`PerfectPan/rive/player` 负责驱动播放和交互。两个包只依赖 MoonBit 标准库，可以在 JS、Wasm-GC 和 Native 上使用。`bridge` 仅为 JS 宿主提供适配。
+English | [简体中文](runtime.zh-CN.md)
 
-完整类型和函数签名见[根包](../../pkg.generated.mbti)、[播放器](../../player/pkg.generated.mbti)和 [JS 接口](../../bridge/pkg.generated.mbti)。[独立调用方](../../test/consumer_test.mbt)演示如何从外部模块加载字节、选择画板、发送指针输入和读取画面。
+`PerfectPan/rive` reads Rive 7.x binary data and samples animations. `PerfectPan/rive/player` drives playback and interaction. Both packages depend only on the MoonBit standard library and work on JS, Wasm-GC, and Native. `bridge` only adapts the runtime for JS hosts.
 
-## 读取文件
+Full type and function signatures are in the [root package](../../rive/pkg.generated.mbti), [player](../../rive/player/pkg.generated.mbti), and [JS interface](../../rive/bridge/pkg.generated.mbti). The [downstream consumer](../../test/consumer_test.mbt) demonstrates loading bytes from an external module, selecting an artboard, sending pointer input, and reading a frame.
 
-| 目标 | 入口 | 结果 |
+## Reading files
+
+| Goal | Entry point | Result |
 | --- | --- | --- |
-| 检查文件头和原始记录 | `@rive.decode(bytes)` | `RivFile` 包含版本、文件 ID、属性类型表和有序的对象记录。解码失败抛出 `DecodeError`。 |
-| 访问时间线 | `@rive.animations(file)` | 每条 `Clip` 标记所在画板，起止帧表示工作区。 |
-| 查看回调关键帧 | `@rive.callbacks(file)` | 按画板、时间线和目标区分回调轨道。 |
-| 采样一个属性 | `@rive.sample(track, frame)` | 以帧为单位。越过起止帧时取相邻端点，空轨道或 NaN 返回 `None`。 |
-| 追溯关键帧 | `@rive.animations_with_key_sources(file)` | 返回 `(clips, sources)`。`sources[c][t][k]` 是 `clips[c].tracks[t].keys[k]` 在 `file.objects` 中从 0 开始的索引。 |
-| 替换采样端点 | `@rive.sample_with(track, frame, resolve)` | 把轨道内的键索引与原值传给 `resolve`，对返回值沿用轨道的插值规则。原始关键帧不变。 |
-| 定位原始属性 | `@rive.decode_with_offsets(bytes, kind=409)` | 返回文件和指定对象类型的属性位置表。键是从零计数的文件对象序号和属性编号，值是属性值编码起点的字节偏移。重复属性取最后一次，换文件须重新读取。 |
-| 准备播放 | `@player.load(bytes)` | 校验画板、动画和资源引用，返回 `Movie`。 |
+| Inspect the header and raw records | `@rive.decode(bytes)` | `RivFile` contains the version, file ID, property type table, and ordered object records. Decode failures raise `DecodeError`. |
+| Access timelines | `@rive.animations(file)` | Each `Clip` records its artboard, and its start and end frames define the work area. |
+| Inspect callback keyframes | `@rive.callbacks(file)` | Callback tracks are separated by artboard, timeline, and target. |
+| Sample a property | `@rive.sample(track, frame)` | Frames are the unit. Inputs outside the start and end frames take the adjacent endpoint. Empty tracks or NaN return `None`. |
+| Trace keyframe sources | `@rive.animations_with_key_sources(file)` | Returns `(clips, sources)`. `sources[c][t][k]` is the zero-based index in `file.objects` of `clips[c].tracks[t].keys[k]`. |
+| Replace sample endpoints | `@rive.sample_with(track, frame, resolve)` | Passes the key index within the track and the original value to `resolve`, then applies the track's interpolation rule to the return value. Original keyframes are unchanged. |
+| Locate raw properties | `@rive.decode_with_offsets(bytes, kind=409)` | Returns the file and a property-position table for the selected object kind. Keys are the zero-based file object ordinal and property number. Values are the byte offset where value encoding starts. A duplicate property uses the last value, and another file must be read again. |
+| Prepare playback | `@player.load(bytes)` | Validates artboards, animations, and resource references, then returns a `Movie`. |
 
-原始解码器保留类型已知的属性。对未收录在[属性字典](../../schema.mbt)中的字段，解码器尝试按文件内的类型表读取。如果字符串和字节串共用同一个类型编号，无法按 UTF-8 解析的内容保留为 `Blob`。明确声明为字符串的字段必须是有效的 UTF-8。
+The raw decoder preserves known property types and tries the file's type table for fields absent from the [property dictionary](../../rive/schema.mbt). When strings and byte strings share one type number, content that is not valid UTF-8 is kept as `Blob`. Fields explicitly declared as strings must be valid UTF-8.
 
-解码成功后仍可能无法播放。例如，检查工具可以读取 `solar-system.riv` 的对象记录，播放器会拒绝其中的非法混合模式。遇到缺失的嵌套画板或循环引用时，播放器隔离相应的引用，保留其他内容并报告警告。
+Decoding success does not guarantee playback. The inspector can read object records from a file the player rejects for an illegal blend mode. Missing nested artboards or reference cycles are isolated, with remaining content kept and warnings reported.
 
-时间线关键帧引用当前画板内的插值器。如果未指定引用，保持型关键帧保留前一个值，其他数值轨道使用线性插值。如果显式引用了缺失的插值器，播放器跳过该动画对象的全部属性轨道，保留同一时间线上的其他对象。原始记录仍然可以检查。状态机过渡的处理方式不同，无法解析普通曲线时会使用线性混合。
+Timeline keyframes reference interpolators in the current artboard. A keyframe without a reference holds its previous value when it is a hold keyframe, and other numeric tracks use linear interpolation. If an explicit reference names a missing interpolator, the player skips every property track of that animation object and keeps other objects on the same timeline. Raw records remain inspectable. State machine transitions behave differently: an unresolved ordinary curve falls back to a linear blend.
 
-使用 `Movie::vector_geometry(board=0)` 可提取未播放的根矢量轮廓，画板、节点和形状的透明度暂时按 1 计算。该操作使用独立状态，排除图片、文字和嵌套表面。它为[按文件编译](compiled-modules.md)提供几何输入。
+`Movie::vector_geometry(board=0)` extracts the unplayed root vector outlines with artboard, node, and shape opacity temporarily treated as 1. It uses independent state and excludes images, text, and nested surfaces. It supplies geometry input for [compilation per file](compiled-modules.md).
 
-## 选择和播放
+## Selecting and playing
 
-- `movie.info.boards` 给出画板、时间线、状态机、文本和事件信息。索引从 0 开始。`default_machine` 为 −1 表示文件没有指定默认状态机。
-- `movie.play(board=0, machine=0)` 创建状态机实例。`movie.play(board=0, clip=0)` 播放单条时间线。两种参数互斥。都省略时优先使用第一条时间线，若不存在则保留画板自身的静态或嵌套内容。
-- 用 `movie.play_static(board=0)` 或 JS 的 `movie.selectStatic(0)` 明确选择根画板的静态姿态。即使有时间线也不会自动开始播放。嵌套内容和绑定仍可随时间步更新。
-- `player.advance(dt)` 按秒推进。零时长仍会处理状态变化。`player.seek(seconds)` 保留输入、定位时间并清空先前事件，适用于拖动时间轴。两个接口接受 0 至 86,400 的有限值。
-- 状态机在单次播放的片段结束时立即切换，会用当前时间步剩余的秒数推进下一段。跨过多个片段时，回调按发生顺序入队。片段结束后等待输入的时间不会累积到下一段。
-- 循环片段可以指定每一轮的退出时间。当前过渡不允许提前结束时，错过这一轮的退出区间就要等到下一轮。例如片段每 250 毫秒循环、只在末尾退出，混合在第 400 毫秒结束，下一次退出点是第 500 毫秒。
-- 时间线按每一步的单精度秒数推进。临界帧附近，连续调用 60 次 `advance(1.0 / 60.0)` 和调用一次 `seek(1.0)` 可能落在循环边界的两侧。重现播放时请沿用相同的步长序列。整帧量化只改变采样位置，继续播放时保留不足一帧的时间。
-- 循环动画在一步内绕过多圈时，播放器报告离开当前圈和进入最后一圈时经过的回调。若每一圈的事件都有用，请把步长缩短到一圈以内，并在每步后取走事件。
-- `player.picture()` 只读取当前画面。反复读取不会再次推进动画、触发回调或累积骨骼变换。同一 `Movie` 创建的播放器分别持有时钟、输入和嵌套实例。
-- 嵌套动画的映射时间可以由属性绑定控制。播放状态机时，全权重的重映射通常会在本步显示新位置。若这条动画或后续动画采用部分权重，或后面有嵌套状态机，新的绑定时间在下次推进时生效。静态播放也在下次推进时应用新时间。父时间线直接写入的时间在本步采样。
-- 独立时间线支持单次、循环、往返、反向播放、工作区和整帧量化。状态机可以使用直接混合、按数值插值的姿态混合，以及带三次曲线或弹性曲线的过渡。只有进行中的过渡允许提前退出时，才会从当前混合姿态切到下一状态。
-- 过渡时长可以绑定到当前视图模型的数值。普通时长按毫秒取整，负值按零处理。百分比时长以离开状态的动画长度为基准。中途改时长会保留已完成的比例，设为零时直接显示目标姿态。子画板直接继承父模型时，本步就会使用新时长。经局部模型写入的时长在下一步生效。只更换父模型时，子画板局部模型上的时长插值会继续。
+| Rule | Behavior |
+| --- | --- |
+| Artboard info | `movie.info.boards` lists artboards, timelines, state machines, text, and events. Indices start at 0. A `default_machine` of −1 means no default state machine is specified. |
+| Creating players | `movie.play(board=0, machine=0)` creates a state machine instance. `movie.play(board=0, clip=0)` plays one timeline. The arguments are mutually exclusive. With both omitted, the first timeline is preferred, otherwise the artboard's static or nested content remains. |
+| Static pose | `movie.play_static(board=0)` or JS `movie.selectStatic(0)` selects the root artboard's static pose explicitly. Playback does not start automatically even with a timeline. Nested content and bindings still update with time steps. |
+| Advancing and seeking | `player.advance(dt)` advances in seconds. Zero duration still processes state changes. `player.seek(seconds)` keeps inputs, positions time, and clears earlier events for timeline scrubbing. Both accept finite values from 0 to 86,400. |
+| Clip transitions | A state machine switches when a played clip ends and advances the next clip with the remaining seconds. Callbacks queue in occurrence order across clips. Time waiting for input after a clip does not accumulate into the next clip. |
+| Loop exits | A looping clip can specify an exit time per round. If the current transition disallows early exit, a missed exit interval waits for the next round. For a clip looping every 250 ms that exits only at the end, a blend finishing at 400 ms next exits at 500 ms. |
+| Step precision | Timelines advance by single-precision seconds per step. Near a critical frame, 60 calls to `advance(1.0 / 60.0)` and one `seek(1.0)` can land on opposite sides of a loop boundary. Replay with the same step sequence. Whole-frame quantization changes only the sampling position and retains the subframe remainder. |
+| Multiple turns | When a looping animation wraps through multiple turns in one step, callbacks report leaving the current turn and entering the last turn. If every turn's events matter, use a step shorter than one turn and take events after each step. |
+| Reading frames | `player.picture()` only reads the current frame. Repeated reads do not advance animation, fire callbacks, or accumulate bone transforms. Players from one `Movie` each own their clock, inputs, and nested instances. |
+| Nested mapped time | A property binding can control nested animation mapped time. Full-weight remaps during state machine playback usually display in the same step. Partial weight, a following animation, or a nested state machine applies the new bound time on the next advance. Static playback also applies new time on the next advance. Parent timeline writes sample in the same step. |
+| Timeline and state modes | Independent timelines support once, loop, ping-pong, reverse, work area, and whole-frame quantization. State machines support direct blending, numeric pose blending, and cubic or elastic transitions. Switching from the current blended pose happens only when the in-progress transition allows early exit. |
+| Bound transition duration | Transition duration can bind to a current view model number. Ordinary durations round to milliseconds and treat negative values as zero. Percentage durations use the leaving animation's length. Mid-change edits keep the completed ratio, and zero shows the target immediately. A child inheriting the parent model directly uses the new duration in the same step. A local model write takes effect next step. Replacing only the parent keeps child local duration interpolation. |
 
-## 输入、事件与数据绑定
+## Input, events, and data binding
 
-`input(index, value)` 接受有限数值。布尔值和触发器用 0 或 1。触发器在各层读取后清除。嵌套输入使用 `nested_input`、`set_nested_input` 和 `fire_nested_trigger`，路径从当前画板开始。
+| Area | Rule |
+| --- | --- |
+| Numeric and nested inputs | `input(index, value)` accepts finite numbers. Booleans and triggers use 0 or 1. Triggers clear after each layer reads them. Nested inputs use `nested_input`, `set_nested_input`, and `fire_nested_trigger` with paths starting at the current artboard. |
+| Pointer dispatch | Convert positions to root artboard coordinates before `pointer_move`, `pointer_down`, `pointer_up`, and `pointer_exit`. `pointer_up` handles clicks when press and release positions match. Hosts that hit test themselves call `pointer` with the component ID and event number. Use one dispatch path per click. |
+| Pointer buttons | `button` uses Rive numbering: primary `0`, secondary `1`, middle `2`. Press and release must use the same number. The player tracks one pointer, and the offline preview forwards only the primary pointer's primary button. |
+| Dragging | A target with a drag listener starts dragging on the first move after press, even with unchanged coordinates. `preserveOffset` drag actions start from that move. Releasing after dragging a parent artboard does not click a child underneath. Call `pointer_exit` when the pointer cancels. |
+| Capture phase | Use `pointer_down` with coordinates for capture-phase press notifications. Capture listeners run from outer to target before ordinary listeners. Press observation is supported. Listeners requesting stopped propagation still report a `Listener` warning. |
+| Align target | `ListenerAlignTarget` needs positioned events. Direct following moves the target to the pointer. `preserveOffset` records the start on first entry and then applies displacement. A direct press can establish the start. Re-entering after exit ignores the previous position. Missing targets or non-invertible parent transforms skip movement. |
+| Events | `events()` reads recent events, and `take_events()` reads and clears them. Take events before the next `advance` to keep them. The preview displays link and audio events as text, and the host decides follow-up actions. |
 
-把指针位置换算为根画板坐标后，调用 `pointer_move`、`pointer_down`、`pointer_up` 和 `pointer_exit`。`pointer_up` 已处理按下和抬起位置匹配的点击。若宿主自行命中测试，可直接传入组件 ID 和事件编号调用 `pointer`。同一次点击只使用其中一种分发方式。
+### Component properties
 
-`pointer_down` 和 `pointer_up` 的 `button` 使用 Rive 编号。主键是 `0`，副键是 `1`，中键是 `2`。同一次按下和抬起要传相同的编号。播放器跟踪一个指针。离线预览只转发主指针的主键。
+| Item | Behavior |
+| --- | --- |
+| Reading values | `component_value(name, property, path="")` reads current or nested artboard properties. JS uses `componentProp(name, property, path = "")`. The current pose value wins, then the file value. An unwritten custom color (836) defaults to `0xFF1D1D1D`, and an empty custom enum option (872) is `0xFFFFFFFF`. MoonBit uses `Color` and `Uint`. An empty name matches only unnamed components that own the property or declare its value type. |
+| Shape length | A shape's `length` (781) is read-only and returns `Float32` in MoonBit. It sums path lengths in current artboard coordinates including closing edges. Stroke width, path trimming, and clipping do not change it. A transparent shape can keep its last visible local outline, while a shape used as a clip source still updates. |
+| Bound values | Bound numbers can drive properties such as text width. Bidirectional direction still cannot let the model change shape length. After separate model overwrites, writeback waits until path length actually changes. |
+| Timeline writeback | If a timeline writes a component property back to the view model, other layers of the same state machine can respond in the same advance. |
+| Component triggers | MoonBit `fire_component_trigger("Press")` and JS `fireComponentTrigger("Press")` trigger the same-name component on the current artboard. `path` searches nested artboard names separated by `/`. A missing artboard or trigger raises an error and leaves state unchanged. |
+| Trigger count | Read the `Uint` count of property 870 immediately after triggering. `advance(0.0)` or JS `picture(0)` lets the state machine respond. Reading the picture alone does not process triggers. Each layer judges independently, so later conditions do not re-consume an old trigger. Rebinding preserves the count, and the new model observes from the bind-time count. |
 
-带拖动监听器的目标在按下后收到第一次移动时开始拖动，即使坐标没变。使用 `preserveOffset` 的拖动动作以这次移动为起点。拖动父画板时，松开不会点击下方的子画板。指针取消时调用 `pointer_exit` 结束手势。
+### Scrolling
 
-需要捕获阶段的按下通知时，使用带坐标的 `pointer_down`。捕获监听器从外层向目标执行，随后再执行普通监听器。当前支持观察按下事件，要求停止传播的监听器仍会报告 `Listener` 警告。
+| Topic | Behavior |
+| --- | --- |
+| Coordinates and result | `player.scroll(x, y, dx, dy)` and JS `movie.scroll(x, y, dx, dy)` use root artboard coordinates. `x` and `y` are the pointer position, and `dx` and `dy` are content displacement. Pass negative `dy` to see content below. Convert displacement with coordinates. `true` means the artboard accepted the scroll. |
+| Gesture continuation | Later wheel events of one gesture go to the accepting scroll region. Idle time advances with `advance(dt)`. `picture()` reads displacement immediately, and repeated reads do not move content. After a pointer drag crosses the scene threshold, release no longer triggers that click. Bound inertia, bounce, or snapping continues on later advances. Scrollbars drag, and tracks click to jump. |
+| Nested regions | A nested scrollable region handles wheel input under the pointer first. Once the inner region reaches its edge, a new wheel gesture can go to the outer region. Snap points for looping lists can cross the start and end boundary. |
+| Focus scrolling | For an offscreen layout item, focus scrolls immediately when no scroll physics is bound. Elastic scrolling approaches frame by frame with `advance(dt)`. `ClampedScrollPhysics` does not change displacement on focus change automatically. Hosts can read focus bounds and semantic node positions during scrolling. Manual scrolling interrupts automatic scrolling. |
 
-场景使用 `ListenerAlignTarget` 跟随指针时，请发送带位置的事件。直接跟随会把目标移到指针处。开启 `preserveOffset` 时，首次进入只记录起点，此后按位移移动。直接按下也可以确立起点。指针移出后重新进入时，先前的位置不再参与计算。目标缺失或父级变换不可逆时跳过移动。
+### Focus and keys
 
-`events()` 读取最近的事件，`take_events()` 读取后清空。要保留事件，应在下次 `advance` 前取走它们。预览页把链接和音频事件作为文本展示，宿主决定是否执行后续操作。
-
-### 组件属性
-
-用 `component_value(name, property, path="")` 读取当前画板或嵌套画板的属性。JS 使用 `componentProp(name, property, path = "")`。播放器优先返回当前姿态中的值，其次是文件中的值。未写入初值的自定义颜色（836）默认为 `0xFF1D1D1D`，自定义枚举（872）的空选项为 `0xFFFFFFFF`。颜色和枚举在 MoonBit 中分别为 `Color` 和 `Uint`。传空名称时，只匹配实际持有该属性或声明了该值类型的无名组件。
-
-图形的 `length`（781）是只读数值，MoonBit 返回 `Float32`。它按当前画板坐标累加各条路径的长度，包括闭合边。描边宽度、路径裁短和裁切区域不改变读数。图形透明时可以沿用上次可见的局部轮廓，作为裁切来源的图形仍会更新。
-
-绑定的数值可以驱动文字宽度等属性。即使方向设为双向，模型也不能改变图形的长度。模型值被单独改写后，要等路径长度实际变化才会再次回写。
-
-如果时间线把组件属性写回视图模型，同一状态机的其他层可以在本次推进中响应新值。例如 `custom_property_enum.riv` 的第一层切换枚举，第二层在同一帧切换颜色。
-
-在 MoonBit 中调用 `fire_component_trigger("Press")`，或在 JS 中调用 `fireComponentTrigger("Press")`，触发当前画板的同名组件。指定 `path` 时沿嵌套画板名称逐级查找，用 `/` 分隔。找不到画板或同名触发器时报错，原状态不变。
-
-触发后可立即读取属性 870 的 `Uint` 计数。调用 `advance(0.0)` 或 JS 的 `picture(0)` 让状态机响应。单独读取画面不会处理触发。每层独立判断本次触发，随后才满足的其他条件不会让旧触发再次生效。重绑视图模型时保留组件计数，新模型从绑定时的计数开始观察。
-
-### 滚动
-
-`player.scroll(x, y, dx, dy)` 与 JS 的 `movie.scroll(x, y, dx, dy)` 都使用根画板坐标。`x`、`y` 是指针位置，`dx`、`dy` 是内容位移。要查看下方内容，传入负的 `dy`。宿主应在换算坐标时一并换算增量。返回 `true` 时本次滚动由画板接收。
-
-同一手势后续的滚轮事件会发往已接收的滚动区域。空闲时间随 `advance(dt)` 推进。调用 `picture()` 可以立即读到位移，重复读取不会让内容继续移动。指针拖动越过场景设置的阈值后，松开时不再触发这次点击。绑定了惯性、回弹或吸附的内容在后续推进时继续运动。滚动条可拖动，也可以点击轨道跳转。
-
-嵌套的可滚动区域优先处理指针下方的滚轮输入。内层到达边缘后，新的滚动手势可以交给外层。循环列表的吸附点可以跨过首尾边界。
-
-焦点移到视口外的布局项后，未绑定滚动物理对象时立即滚动，弹性滚动随 `advance(dt)` 逐帧接近目标。使用 `ClampedScrollPhysics` 时，切换焦点不会自动改变位移。宿主可以在滚动过程中读取焦点框和语义节点的当前位置。手动滚动会打断自动滚动。
-
-### 焦点和按键
-
-| MoonBit | JS | 行为 |
+| MoonBit | JS | Behavior |
 | --- | --- | --- |
-| `has_focus_nodes()`、`has_focus()` | `hasFocusNodes()`、`hasFocus()` | 分别判断场景中有没有焦点节点、是否已有节点持有焦点。 |
-| `focus_next()`、`focus_previous()` | `focusNext()`、`focusPrevious()` | 按焦点树顺序前进或后退。返回 `false` 时宿主可以继续处理导航。到达边界时是否清空、循环或停留取决于场景设置。 |
-| `focus_target(id, path="")` | `focusTarget(id, path = "")` | 指定拥有焦点数据的组件 ID。嵌套路径按组件名称用斜线分隔。不可聚焦、已隐藏或不存在的目标不会接收焦点。 |
-| `focus_semantic(key)` | `focusSemantic(key)` | 通过当前可见语义节点的键，聚焦同一实例中对应的组件。不可见、没有焦点数据或已移除的目标返回 `false`。无需先触发点击。 |
-| `clear_focus()` | `clearFocus()` | 清除焦点并处理失焦监听器，同时取消还在等待行挂载的焦点请求。 |
-| `focus_bounds()` | `focusBounds()` | 返回根画板上的 `[minX, minY, maxX, maxY]`。没有焦点或焦点目标没有布局框时，MoonBit 返回空数组，JS 返回 `null`。 |
-| `key_input(key, modifiers=0, is_down=true, repeat=false, system_modifier=8)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | 返回按键是否被场景接收。重复按键传入按下状态和 `repeat=true`。抬起时传入 `false` 作为按下状态。 |
+| `focus_next()`, `focus_previous()` | `focusNext()`, `focusPrevious()` | Move forward or backward in focus tree order. Returning `false` lets the host continue navigation. Whether reaching a boundary clears, loops, or stays depends on scene settings. |
+| `focus_target(id, path="")` | `focusTarget(id, path = "")` | Selects a component ID that owns focus data. Nested paths use `/` between component names. Unfocusable, hidden, or missing targets do not receive focus. |
+| `focus_semantic(key)` | `focusSemantic(key)` | Focuses the corresponding component in the same instance using the key of a currently visible semantic node. Invisible, unfocusable, or removed targets return `false`. Triggering a click first is not required. |
+| `clear_focus()` | `clearFocus()` | Clears focus, runs blur listeners, and cancels pending focus requests waiting for rows to mount. |
+| `focus_bounds()` | `focusBounds()` | Returns `[minX, minY, maxX, maxY]` on the root artboard. With no focus or no layout box on the focused target, MoonBit returns an empty array and JS returns `null`. |
+| `key_input(key, modifiers=0, is_down=true, repeat=false, system_modifier=8)` | `keyInput(key, modifiers = 0, isDown = true, repeat = false)` | Returns whether the scene accepted the key. Repeated keys pass the down state and `repeat=true`. Release passes `false` as the down state. |
 
-按键使用 [Rive 键码](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/include/rive/input/focusable.hpp)，例如 A 为 65、Enter 为 257。修饰键按位组合，Shift 为 1，Ctrl 为 2，Alt 为 4，Meta 为 8。接收按键只表示匹配了输入规则，文件中的脚本动作仍然不会执行。
+Keys use [Rive key codes](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/include/rive/input/focusable.hpp), for example A is 65 and Enter is 257. Modifiers combine by bit, with Shift 1, Ctrl 2, Alt 4, and Meta 8. Accepting a key only means it matched an input rule. Script actions in the file are still not executed.
 
-### 文字输入
+### Text input
 
-宿主用 `text_input(text)` 或 JS 的 `textInput(text)` 发送已提交的字符串。输入框接收时返回 `true`，即使已达长度上限。仅监听文字的动作可以更新绑定并返回 `false`。宿主应按返回值决定是否继续处理事件，随后读取需要显示的绑定和画面。
-
-按键和文字分别投递。方向键、Home、End、退格、删除和选区操作使用按键接口。多行输入框可以用 Enter 换行。全选、撤销和重做使用系统修饰键。MoonBit 默认使用 Meta，Windows 宿主应指定 `system_modifier=2`。只接受 2 和 8。JS 按宿主平台选择。普通按键监听器总是看到原始修饰键。
-
-输入框在滚动视口中时，可以点击文字末尾的空白处放置光标。用主键点击输入框外部会失焦。光标位置按估算字宽计算，尚未实现多击选词、选行或拖到边缘自动滚动。遮蔽字段的绘制输出使用圆点，绑定值仍包含原文。自定义调试面板或日志需要自行处理敏感值。
-
-### 画板摇杆
-
-画板中的 `Joystick` 用两条轴分别采样动画。调用 `player.set_joystick(id, x, y, path="")` 或 JS 的 `movie.setJoystick(id, x, y, path = "")` 设置轴值。传入摇杆在所在画板中的组件 ID。嵌套画板的 `path` 由宿主组件名称组成，用斜线分隔。即使两个摇杆同名，也可以通过组件 ID 分开控制。
-
-常用轴值为 −1、0、1，分别对应时间线起点、中点和终点。文件中的反向标志可以交换起止方向。播放器接受有限且在单精度浮点范围内的数值。组件、路径或任一轴无效时，调用返回 `false`，两条轴都保持原值。动画、绑定或场景控制点也可以更新轴值。接收实体设备事件请使用[手柄输入](#手柄)。
-
-### 手柄
-
-宿主显式提交设备事件。MoonBit 使用 `player.submit_gamepads(data)`，参数类型是 `Bytes`。JS 使用 `movie.submitGamepadsFromBuffer(data)`，参数是 `Uint8Array`。离线预览不会主动枚举或读取设备。
-
-输入使用 [Rive v2 批次格式](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/src/input/gamepad_batch.cpp)。多字节数值按小端序写入。开头是值为 2 的 `uint32`，此后每条记录先写一个类型字节和一个 `int32` 设备 ID。
-
-| 类型 | 设备 ID 后的字段 |
+| Topic | Rule |
 | --- | --- |
-| 0 连接 | 映射、按钮数、轴数和一个填充字节各占一字节，随后依次写入各按钮和轴的 `float32` 值。映射 0 表示标准手柄。重新连接会重置该设备的快照。 |
-| 1 更新 | 一个字节的变更数。每项依次为一种输入的类型字节（0 按钮、1 轴）、一个字节的索引和一个 `float32` 值。 |
-| 2 断开 | 无附加字段。断开后需重新连接才能更新。 |
+| Committed text | Hosts send committed strings with `text_input(text)` or JS `textInput(text)`. An input box returns `true` when accepting text even at the length limit. Actions that only listen for text can update bindings and return `false`. Use the return value to decide whether to continue processing, then read bindings and the picture. |
+| Keys and text | Keys and text are delivered separately. Arrow keys, Home, End, Backspace, Delete, and selection use the key interface. Multiline boxes accept Enter for a new line. Select all, undo, and redo use the system modifier. MoonBit defaults to Meta, and Windows hosts should pass `system_modifier=2`. Only 2 and 8 are accepted. JS chooses by host platform. Ordinary key listeners see raw modifiers. |
+| Caret and masking | In a scroll viewport, clicking trailing whitespace after text places the caret. Primary click outside blurs. Caret position uses estimated glyph width. Multi-click word or line selection and drag-edge auto-scroll are not implemented. Masked fields draw dots while the binding keeps raw text. Custom debug panels and logs must handle sensitive values themselves. |
 
-返回 `true` 表示批次已接收。是否触发动作还取决于焦点和监听器。格式错误、更新未连接设备、索引超限或包含非有限值时返回 `false`，整个批次都不生效。选择其他画板或重新选择当前画板时，需重新提交设备连接。
+### Artboard joystick
 
-### 语义操作
-
-`player.semantic_nodes()` 返回按阅读顺序排列的可见节点。JS 中调用 `movie.semanticNodes()`。读取不会推进播放。宿主根据节点的 `actions` 提供操作，调用 `semantic_action(key, action)` 或 JS 的 `semanticAction(key, action)`。处理成功时返回 `true`，绑定和选中状态可立即读取。目标隐藏、键无效或操作不匹配时返回 `false`，不触发指针事件。
-
-| 字段 | 含义 |
+| Topic | Rule |
 | --- | --- |
-| `key`、`parent_key` | 键只在当前选择内使用。根节点的父键是空字符串。相同标签可能属于不同实例，切换画板后要重新枚举。 |
-| `label`、`role` | 可读名称和 Rive 角色编号。未命名的交互节点可以从后代文字或图片得到名称。 |
-| `selected`、`expanded`、`state_flags`、`trait_flags` | 选中、展开状态及状态位和特征位。可聚焦组件的首个语义节点满足 `state_flags & 128 != 0` 时，该组件持有焦点。 |
-| `x`、`y`、`width`、`height` | 根画板坐标中的外接矩形。空组可从后代取得范围。动画暂时把尺寸变为零时，节点仍可接受操作。 |
-| `actions` | 当前可用的 `tap`、`increase`、`decrease`。只有指针监听器的节点不会自动获得语义操作。 |
+| Setting axes | A `Joystick` in an artboard samples an animation on two axes. Call `player.set_joystick(id, x, y, path="")` or JS `movie.setJoystick(id, x, y, path = "")`. Pass the joystick component ID in its artboard. A nested `path` uses host component names separated by `/`. Component IDs separate same-name joysticks. |
+| Values and failures | Typical axis values are −1, 0, and 1 for timeline start, midpoint, and end. The file reverse flag can swap directions. Values must be finite and within single-precision range. An invalid component, path, or axis returns `false` and leaves both axes unchanged. Animations, bindings, or scene control points can also update axes. Use the [gamepad](#gamepad) interface for physical devices. |
 
-### 视图模型
+### Gamepad
 
-`vm_properties()` 枚举当前绑定实例的属性。`vm_get("child/title")` 按斜线分隔的路径查找属性，找不到时返回 `None`。用 `vm_set_number`、`vm_set_boolean`、`vm_set_color` 或 `vm_set_string` 写入对应类型。颜色使用 32 位 ARGB。枚举可以用 `vm_set_enum` 按从 0 开始的索引设置，或用 `vm_set_enum_name` 按名称设置。`vm_trigger` 会递增触发计数。一批修改完成后，调用 `advance(0.0)` 让绑定生效。
+The host explicitly submits device events. In MoonBit use `player.submit_gamepads(data)` with `Bytes`. In JS use `movie.submitGamepadsFromBuffer(data)` with a `Uint8Array`. The offline preview does not enumerate or read devices proactively.
 
-对同一属性绑定多个监听器时，每次变化都按文件中的订阅顺序通知。数值改变才会通知，连续两次调用 `vm_trigger` 会触发两次。监听器读取执行时的当前值。
+Input uses the [Rive v2 batch format](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/src/input/gamepad_batch.cpp). Multi-byte numbers are little-endian. The batch starts with a `uint32` equal to 2. Each record then starts with a type byte and an `int32` device ID.
 
-状态或过渡发出的报告对监听器分两步生效，宿主与条件当步可见。
+| Type | Fields after the device ID |
+| --- | --- |
+| 0 Connect | Mapping, button count, axis count, and one padding byte, each one byte, followed by `float32` values for every button and axis in order. Mapping 0 is the standard gamepad. Reconnecting resets that device's snapshot. |
+| 1 Update | One byte change count. Each item is an input type byte (0 button, 1 axis), one byte index, and a `float32` value. |
+| 2 Disconnect | No extra fields. The device must reconnect before another update. |
 
-- 触发器：`trigger_count` 当步递增。监听该属性的监听器可以属于任何画板的状态机，它们等到各自的下一次推进才执行。
-- 事件：`events()` 和 `take_events()` 当步取到。嵌套画板里发出的事件当步通知所在画板的监听器，只有发出事件的状态机自己的监听器等到下一次推进。
+Returning `true` means the batch was accepted. Whether actions fire also depends on focus and listeners. A malformed format, an update for a disconnected device, an out-of-range index, or a non-finite value returns `false` and the whole batch has no effect. Selecting another artboard or reselecting the current artboard requires submitting device connections again.
 
-推进零秒也算一次推进。指针、按键等输入当步引发的过渡不受影响，监听器照旧当步执行。读取画面、定位和取走事件都不会让这些监听器提前执行。
+### Semantic actions
 
-画板属性的 `kind` 为 `"artboard"`，从 `vm_get(path)` 或 `movie.vmGet(path)` 返回值的 `number` 读取文件内画板索引。用 `vm_set_artboard(path, index)` 或 `movie.vmSetArtboard(path, index)` 设置索引，传 −1 清空。路径不存在、类型不匹配或索引越界时抛出错误，原值保持不变。JS 只接受有符号 32 位整数。预览页的数据绑定下拉框提供清空和文件中的前 64 块画板，也会显示范围外的当前选项。
+`player.semantic_nodes()` returns visible nodes in reading order. JS calls `movie.semanticNodes()`. Reading does not advance playback. The host exposes operations from each node's `actions`, then calls `semantic_action(key, action)` or JS `semanticAction(key, action)`. A successful action returns `true`, and bindings and selected state can be read immediately. Hidden targets, invalid keys, or mismatched actions return `false` without firing pointer events.
 
-当画板属性绑定到嵌套画板时，写入后调用 `advance(0.0)`（JS 用 `movie.picture(0)`）就能看到新内容。重复设置同一来源会保留当前输入。更换或清空来源会结束原来的按下状态、清除子画板的焦点，并使旧语义键失效。新画板的第一个状态机受支持时会自动启动。选择当前画板自身、祖先画板或超过嵌套上限的子树时，已显示的内容保持不变。
+| Field | Meaning |
+| --- | --- |
+| `key`, `parent_key` | Keys are only valid within the current selection. The root node's parent key is an empty string. The same label can belong to different instances, so re-enumerate after switching artboards. |
+| `label`, `role` | Readable name and Rive role number. An unnamed interactive node can derive its name from descendant text or images. |
+| `selected`, `expanded`, `state_flags`, `trait_flags` | Selected and expanded state plus state and trait bits. A focusable component holds focus when the first semantic node of the component satisfies `state_flags & 128 != 0`. |
+| `x`, `y`, `width`, `height` | Bounding rectangle in root artboard coordinates. An empty group can take bounds from its descendants. Nodes remain actionable when animation temporarily makes their size zero. |
+| `actions` | Currently available `tap`, `increase`, and `decrease`. Nodes with only pointer listeners do not automatically gain semantic actions. |
 
-例如在 `stateful_artboard_swap.riv` 的 Main 画板上选择第一个状态机。把 `buttonArtboard` 依次设为 2、1 和 −1，每次推进零秒。画面依次显示 Button、StrokedButton 和空槽位。
+### View model
 
-在 `text_style_global_binding.riv` 的第一块画板上，把 `style` 改为 2 并推进零秒，字号从 48 变为 30。改为没有文字样式的画板 3 会保留上次生效的样式。清空后恢复文件指定的样式和字号。直接绑定到文字段的画板属性失效时，该段回到自己的原始样式。
+| Topic | Behavior |
+| --- | --- |
+| Access and writes | `vm_properties()` enumerates properties on the current binding instance. `vm_get("child/title")` uses slash-separated paths and returns `None` when missing. Typed writes use `vm_set_number`, `vm_set_boolean`, `vm_set_color`, or `vm_set_string`. Colors are 32-bit ARGB. Enums use zero-based index `vm_set_enum` or name `vm_set_enum_name`. `vm_trigger` increments the trigger count. Call `advance(0.0)` after a batch. |
+| Listener notification | Multiple listeners on one property notify in file subscription order. Only value changes notify, and two consecutive `vm_trigger` calls fire twice. Listeners read the current value when they run. |
+| Trigger reports | `trigger_count` increments in the current step. Listeners on the property can belong to any artboard's state machine and run on their own next advance. |
+| Event reports | `events()` and `take_events()` return emitted events in the current step. Nested artboard events notify listeners on their artboard in the current step. Only listeners on the emitting state machine wait for the next advance. |
+| Zero advance | Advancing zero seconds counts as an advance. Transitions caused by pointer or key inputs still run listeners in the current step. Reading a frame, seeking, and taking events do not make those listeners run earlier. |
+| Artboard properties | An artboard property has `kind` `"artboard"`. Read the file artboard index from `number` in `vm_get(path)` or `movie.vmGet(path)`. Set with `vm_set_artboard(path, index)` or `movie.vmSetArtboard(path, index)`, and pass −1 to clear. Missing paths, type mismatches, or out-of-range indices raise and keep the original value. JS accepts only signed 32-bit integers. The preview dropdown offers clear and the first 64 artboards, and shows out-of-range selections. |
+| Nested artboard binding | After writing an artboard property bound to a nested artboard, `advance(0.0)` or JS `movie.picture(0)` shows new content. Repeating the same source preserves inputs. Changing or clearing ends the press state, clears child focus, and invalidates old semantic keys. The new artboard's first supported state machine starts automatically. Selecting the current artboard, an ancestor, or a subtree beyond the nesting limit keeps displayed content. |
+| Text style bindings | Changing a bound text style can change font size and paint. A style artboard without a matching text style keeps the last applied style, and clearing restores file style and size. An invalid direct binding on a text run returns that run to its own style. Shared style size and paint can change with input. Text run pointer hits use estimated glyph width and can differ at kerning or wrapping. Style artboards use only paint, bindings, and the default state machine, without expanding nested artboards. |
+| Reset and rebinding | `reset_view_model()` restores the default instance, and `reset_view_model(blank=true)` uses a blank instance. Selecting by name is supported. A missing name leaves the original instance and edits in effect. A successful switch makes nested artboards read the new instance on next evaluation. To refresh immediately, preserve needed events and call `advance(0.0)`. Rebinding preserves playback position, state machine inputs, and pending events. |
+| Global models | File-defined global view models are shared within one player, including nested artboards and list rows. Another player has its own defaults. Rebinding rebuilds the set. Host accessors such as `vm_get` still start from the main model bound to the current artboard. |
+| Name paths and overrides | Name paths reference current, parent, or global properties. A child overriding some properties reads the rest from outer levels. Local overrides support numbers, booleans, strings, colors, enums, triggers, and [image properties](#image-properties). Nested overrides still limit lists, submodels, other resources, and artboard references. Missing name tables or damaged paths are not interpreted as numeric indices. |
+| Bidirectional local bindings | A child local model updates the parent through reverse or bidirectional bindings, and written values are readable after pointer event processing. Seeking keeps current values for properties without animation tracks and takes target-time values for tracked properties. `SourceToTargetRunsFirst` chooses whether the initial local value comes from the parent or child. `Once` limits parent-to-child syncs, while later child edits still write back. |
 
-共享样式的字号和画笔可以随输入改变。文字段的指针命中使用估算字宽，在字距或换行处可能与实际字形有偏差。样式画板只使用画笔、绑定和默认状态机，内部嵌套画板不展开。
+List paths append a zero-based decimal index after the property name. For example, `vm_properties(path="menu/0")` lists the first item's properties, and `vm_get("menu/0/label")` reads its name. After positions are swapped, the same path points to the item in the new position. Other properties can still reference an instance moved out of the list.
 
-`reset_view_model()` 恢复默认实例，`reset_view_model(blank=true)` 使用空白实例。也可以按名称选择实例。例如在 `shared_viewmodel_instance.riv` 的 `child` 画板上调用 `reset_view_model(name="vmi2")`，属性 `label` 的值为 `label-vmi-2`。
-
-重绑保留播放位置、状态机输入和待取事件。名称不存在时，原实例及其修改仍然有效。切换成功后，嵌套画板在下次求值时读取新实例。若要立即刷新嵌套内容，先取走需要保留的事件，再调用 `advance(0.0)`。
-
-文件定义的全局视图模型在同一播放器内共享，包括嵌套画板和列表行。另一个播放器有自己的一组默认实例。重绑会重建这组实例。宿主的 `vm_get` 等访问方法仍从当前画板绑定的主模型开始。
-
-文件内的名称路径可以引用当前模型、父级或全局属性。子画板只覆盖其中几个属性时，其他属性继续从外层读取。支持数值、布尔、字符串、颜色、枚举、触发器和[图片属性](#图片属性)的局部覆盖。嵌套覆盖中的列表、子模型、其他资源和画板引用仍有限制。名称表缺失或路径损坏时，该绑定不会按数字索引解释。
-
-子画板的局部模型可以通过反向或双向绑定更新父模型。指针事件处理结束后即可读取写回的值。定位时间时，没有动画轨道驱动的绑定属性保留当前值，有轨道的属性按目标时间取值。
-
-对局部模型的双向绑定，`SourceToTargetRunsFirst` 决定初值来自父模型还是子画板。设置该标志时先读父模型。`Once` 限制父模型向子画板同步的次数。子画板后续的实际修改仍可以回写。
-
-列表路径在属性名后接从 0 开始的十进制索引。例如 `vm_properties(path="menu/0")` 列出第一项的属性，`vm_get("menu/0/label")` 读取其名称。交换位置后，同一个路径会指向新位置上的项。其他属性仍可引用移出列表的实例。
-
-| MoonBit | JS | 行为 |
+| MoonBit | JS | Behavior |
 | --- | --- | --- |
-| `vm_list_length(path)` | `vmListLength(path)` | 返回当前项数。路径不存在或属性不是列表时，分别返回 `None` 和 `null`。 |
-| `vm_list_insert(path, index, model, instance="")` | `vmListInsert(path, index, model, instance = "")` | 按文件中的模型名创建一项。未指定实例名称时，优先用默认模板，没有模板时使用空白实例。索引等于长度时追加。 |
-| `vm_list_remove(path, index)` | `vmListRemove(path, index)` | 移除指定行并更新后续行的索引。 |
-| `vm_list_swap(path, first, second)` | `vmListSwap(path, first, second)` | 交换两行。按上游规则，两个索引相同且有效时也会通知绑定。 |
+| `vm_list_length(path)` | `vmListLength(path)` | Returns the current item count. When the path is missing or the property is not a list, returns `None` and `null` respectively. |
+| `vm_list_insert(path, index, model, instance="")` | `vmListInsert(path, index, model, instance = "")` | Creates an item by model name from the file. Without an instance name, prefers the default template, and otherwise creates a new instance. |
+| `vm_list_remove(path, index)` | `vmListRemove(path, index)` | Removes the selected row and updates indices of following rows. |
+| `vm_list_swap(path, first, second)` | `vmListSwap(path, first, second)` | Swaps two rows. Following upstream rules, equal valid indices still notify bindings. |
 
-编辑成功返回 `true`，索引越界返回 `false`。路径或模型不合法、实例名称不存在、插入后将超过容量或深度限制时抛出错误。JS 索引必须是有符号 32 位整数。一批修改后用 `advance(0.0)` 更新画面，列表变更条件只消费一次这批修改。
+| List operation | Behavior |
+| --- | --- |
+| Edit results | Successful edits return `true`, and out-of-range indices return `false`. Invalid paths or models, missing instance names, or insertions exceeding capacity or depth raise errors. JS indices must be signed 32-bit integers. After edits call `advance(0.0)`, and list change conditions consume the batch once. |
+| Artboard list binding | With `ArtboardComponentList`, the player prefers a valid mapping rule and otherwise the first artboard matching the item model. Items without an artboard remain in the data list. Multiple positions can reference one data item, each keeping its row artboard animation, hover, and focus. Focus follows the original row after swap. A new row inserted at the same position after removal does not receive the old press click. Re-read semantic keys after rebinding. |
+| Text run overrides | `set_text_run` and `set_text_run_by_id` override existing text. Direct text takes precedence over frame property values. Update the bound property when animation or data binding must keep controlling the field. |
 
-绑定到画板列表（`ArtboardComponentList`）时，播放器优先按有效的映射规则选择行画板，否则选择与该项模型匹配的第一个画板。找不到画板的项仍在数据列表中。多个位置可以引用同一份数据，各自保留行画板的动画、悬停和焦点。交换位置后焦点跟随原来的行。删除后在同一位置插入新行，旧的按下事件不会在新行上触发点击。重绑后应重新读取语义键。
+### Image properties
 
-`set_text_run` 和 `set_text_run_by_id` 用于覆盖已有文字。直接设置的文字优先于帧内的属性值。如果需要动画或数据绑定持续控制该字段，请更新对应的绑定属性。
+An image property has `kind` `"image"`. Read the current file asset index from `VmValue.image` returned by `vm_get(path)`. It is `None` when unselected. JS `movie.vmGet(path)` omits the `image` field when unselected. Index 0 is valid. When enumerating candidates, keep entries in `movie.info.assets` whose `image` is `true` together with their original indices. Images, fonts, and other assets share this table.
 
-### 图片属性
-
-图片属性的 `kind` 为 `"image"`。从 `vm_get(path)` 返回的 `VmValue.image` 读取当前文件的资源索引，未选择时为 `None`。JS 中 `movie.vmGet(path)` 在未选择时省略 `image` 字段。索引 0 有效。枚举候选项时，保留 `movie.info.assets` 中 `image` 为 `true` 的项及其原始下标。图片和字体等资源共用这张表。
-
-| 操作 | MoonBit | JS |
+| Operation | MoonBit | JS |
 | --- | --- | --- |
-| 选择文件中的图片 | `player.vm_set_image(path, Some(index))` | `movie.vmSetImage(path, index)` |
-| 清空选择 | `player.vm_set_image(path, None)` | `movie.vmSetImage(path, null)` |
-| 应用绑定，保持播放时间 | `player.advance(0.0)` | `movie.picture(0)` |
+| Select an image in the file | `player.vm_set_image(path, Some(index))` | `movie.vmSetImage(path, index)` |
+| Clear the selection | `player.vm_set_image(path, None)` | `movie.vmSetImage(path, null)` |
+| Apply bindings and keep playback time | `player.advance(0.0)` | `movie.picture(0)` |
 
-路径错误、属性类型不匹配、下标越界或指向其他类型的资源时抛出错误，原值保持不变。JS 只接受非负的 32 位有符号整数或 `null`。写入后可立即读回属性。重复设置同一索引或连续清空只生效一次。画面在下次求值时更新，清空后跟随该属性的图片不再显示。需要为既有资源提供像素时使用 [`setImage`](#绘制一帧)。图片属性只保存索引，不接收网址或图片数据。
+A wrong path, mismatched property type, out-of-range index, or reference to another asset kind raises an error and leaves the original value unchanged. JS accepts only a non-negative signed 32-bit integer or `null`. The property can be read back immediately after writing. Setting the same index repeatedly or clearing repeatedly takes effect once. The picture updates on the next evaluation, and after clearing, images following the property are no longer displayed. Use [`setImage`](#drawing-a-frame) to supply pixels for existing assets. Image properties store only indices and accept neither URLs nor image data. The offline preview lists the first 64 images, the current selection when out of range, and "no image".
 
-在 `data_binding_images_test.riv` 的 main 画板上，将 `main_im` 从 8 改为 2，将 `sub_1/sub_1_im` 从 5 改为 6，再推进零秒。根图和第一张子图随之变化，静态图仍使用资源 1。离线预览列出前 64 张图片、范围外的当前选择和“无图片”。
+### List-driven outlines
 
-### 列表驱动的轮廓
+When a file binds a model list directly to a `ListPath`, each valid model instance provides one vertex. Vertex position, angle, and length are determined by semantic tags on numeric properties in the file, so property names can vary. Angles use degrees, and control point coordinates are offsets relative to the vertex. A missing component takes zero.
 
-文件把模型列表直接绑定到 `ListPath` 时，每个有效模型实例提供一个顶点。顶点位置、角度和长度由文件中数值属性的语义标记决定。属性名称可以不同。角度使用度数，控制点坐标是相对顶点的偏移量。缺少其中一个分量时，该分量取零。
+After changing a component, call `advance(0.0)` or JS `movie.picture(0)`. Drawing and pointer hit testing use the same updated curve. Fewer than two valid vertices produce no outline.
 
-例如在 `list_to_path.riv` 的首个状态机中，向 `lis` 插入四个 `vertex-x-y` 实例，分别设置各行的 `x` 和 `y`。修改 `lis/0/x` 后调用 `advance(0.0)` 或 JS 的 `movie.picture(0)`，绘制和点击使用同一条更新后的曲线。有效顶点少于两个时没有轮廓。
+After reordering, each position updates only the properties declared by the new model. A coordinate-only model can inherit the control point direction and length at that position. `Once` fixes members and order at first bind, while numeric values on those instances can still change the shape. When a converter supplies the list, the artboard reports `ListPath`, and the binding does not generate an outline.
 
-换序后，每个位置只更新新模型声明的属性。只有坐标的模型可以沿用该位置的控制点方向和长度。`Once` 固定首次绑定时的成员和顺序，这些实例上的数值仍能改变形状。通过转换器提供列表时，画板报告 `ListPath`，该绑定不生成轮廓。
+### Binding converters
 
-### 绑定转换器
-
-数值绑定可以按文件中的区间映射设置分别限制下界和上界，或在越界时循环取值。开启循环后，恰好等于上界的输入仍取上界。映射还支持反转、保持和文件级缓动曲线。双向绑定回写时交换输入和输出区间。如果输入区间宽度为零，播放器返回输出区间的起始值。
-
-数值和颜色支持按时间插值。绑定刚建立时先采用初值，稳定后改值才会逐步接近新目标。插值还没结束时可以再次改值，时长为零时立即采用新值。重复读取画面或定位时间轴不会消耗插值时间。列表项换序后保留各自的进度，换绑视图模型则从新实例取初值。
-
-视图模型的数值可以控制一维混合的位置、直接混合的权重和过渡条件。主输入的绑定设置 `Once` 后，单独修改主输入不会触发更新。如果转换器还绑定了时长，修改时长仍可触发重新求值。只给时长参数设置 `Once` 时，时长固定，主输入仍能变化。重新绑定视图模型后再次取值。
-
-例如在 `interpolate_to_end.riv` 的 `child` 画板上播放第一个状态机，推进 0.1 秒后将 `num` 改为 1000。再推进 0.001 秒，画面仍显示 `0.000000`。之后每次推进 0.25 秒，显示值依次为 `250.000000`、`500.000000`、`750.000000`、`1000.000000`。
-
-转换成数字时，颜色按有符号 32 位整数解释并转为单精度，枚举使用选项索引。组件本身保留原始 ARGB 位。字符串取开头能解析的十进制数，可带符号和指数。`1a1a` 得到 1，`a1a1` 得到 0。十六进制字符串不在支持范围内，无法解析或结果超出单精度有限范围时返回 0。
-
-[公式](../../player/formula.mbt)按文件中的运算符、括号和函数顺序求值。输入、常数和绑定参数使用单精度浮点数。参数变化时，即使主输入保持原值，结果也会更新。反向转换仍计算同一个表达式。例如在 `data_binding_test.riv` 的 `artboard-5` 上，把 `formula_input` 改为 42.5 并推进零秒，第一个公式的文字结果是 `52.5`。
-
-空公式和未得出单个结果的表达式返回输入。非有限的计算结果不会写入组件或模型的数值属性。随机函数和脚本转换器保留 `DataConverter` 警告。组内仍能执行的成员继续处理当前值。[转换器组](../../player/binding.mbt)按路径检测循环，超过 16 层时跳过更深的步骤。同一次求值的所有分支共享计算上限。
-
-文件里的字符串模板可以按名称、从 0 开始的位置或出现顺序取参数。默认写法是 `${player}`、`${0}`、`${}`。只有空键会消耗下一个顺序参数。文件也可以指定分隔符。例如 [`string_template.riv`](../../test/upstream/string-template.mjs) 使用 `{player} got {0:%d} right`，把分数改为 8.6 后得到 `Ana got 9 right`。`\{` 输出左花括号。没有匹配参数的占位符输出空串。
-
-数字格式支持十进制、八进制、十六进制、定点和科学记数法。宽度、精度各限两位，无法识别的格式使用默认表示。参数可以有自己的绑定和转换器。组件绑定中的 `Once` 参数保留第一次求值的结果，重新绑定后再取一次。列表换序时保留原项的值。
-
-单次展开最多输出 65,536 个 UTF-16 代码单元，截断时保留完整字符。[解析器](../../player/string_template.mbt)对超过 4,096 段的尾部保留原文，嵌套转换共享计算上限。遇到无法解析的转换器引用时，检查画板的 `DataConverter` 警告。
-
-### 行画板的尺寸和位置
-
-尺寸覆盖按映射后的画板匹配。优先使用第一条匹配该画板的规则。没有精确匹配时，使用最后一条适用于所有画板的规则。动画可以在播放中改变行尺寸。
-
-布局容器中的行支持固定尺寸、百分比、填充和按内容收缩。固定版本有一项特殊行为。当覆盖规则只让高度按内容收缩，宽度为固定或填充时，高度仍沿用行画板原来的设置。两轴都设为按内容收缩时才同时测量宽高。
-
-普通列表可以沿路径排列。起点、终点和偏移量决定各项在路径上的位置。只有一项时取起点加偏移量。沿切线旋转的行可能看起来比实际可点击的范围更宽。与参考运行时一致，行内命中和焦点使用路径上的位置，忽略行自身的切线旋转。
-
-### 虚拟列表
-
-启用虚拟化后，播放器按视口和缓冲范围挂载行。列表长度仍按全部数据项计算。绘制指令和布局框可能包含缓冲行，宿主需要保留裁剪。行尺寸覆盖继续生效。虚拟化期间由滚动视口决定行位置，同一列表上的路径约束暂停应用。无限滚动需要同时开启虚拟化。
-
-导航到未挂载的目标时，`focus_next()` 或 `focus_previous()` 可以先返回 `true`。此时 `has_focus()` 可能仍为 `false`。继续推进播放器，目标行挂载后再读取焦点框。等待期间移动该项，焦点会跟随它。移除该项后，同一位置新插入的行不会接收这次请求。
-
-## 绘制一帧
-
-| 字段 | 使用方式 |
+| Topic | Rule |
 | --- | --- |
-| `draws` | 按数组顺序绘制。先应用画板空间的蒙版，再应用当前图形的变换。文字和图片与矢量图形共用绘制顺序。 |
-| `draws[i].paints` | 画笔的 `paths` 为 `None` 时使用图形轮廓，为 `Some([])` 时没有可见路径。弧长裁剪和虚线可产生独立的描边路径。 |
-| `paint.stroke_transform` | 图形或布局的描边关闭宽度缩放时，使用该矩阵和画笔自己的 `paths`、渐变轴作画。此时路径已经包含图形的变换，直接用该矩阵替代 `draw.transform`。其他画笔仍用绘制项的变换。 |
-| `paint.feather` | [画笔羽化](#画笔羽化)的强度、偏移和作用范围。无羽化时为 `None`，JS 省略该字段。 |
-| `draws[i].surface` | [网格上的嵌套画板](#嵌套画板网格)包含自己的局部绘制项。普通绘制项中该值为 `None`，JS 数据中省略该字段。 |
-| `bones` | 每节可见骨骼在根画板上的关节和末端位置，已包含父级变换、IK 和嵌套画板变换。骨骼叠层独立绘制。 |
-| `layouts` | 布局框在根画板上的位置、名称和尺寸，可用于观察行列、换行、层叠布局和嵌套内容。 |
-| `clips`、`frames`、`rates` | 按层对齐，依次是代表时间线的索引、当前帧和带符号的播放倍率。 |
-| `contributions` | 混合源的层、时间线、帧和权重。直接混合按文件顺序应用，权重之和可以不等于 1。 |
+| Numeric mapping | Bindings can clamp lower and upper bounds separately per file interval settings, or wrap out-of-range values. With wrap, an input exactly equal to the upper bound still returns the upper bound. Mapping supports reverse, hold, and file-level easing curves. Bidirectional writeback swaps input and output intervals. A zero-width input interval returns the output interval start. |
+| Time interpolation | Numbers and colors support time interpolation. A binding takes its initial value when established, and changes after settling approach the new target. Values can be retargeted before interpolation ends, and zero duration takes the new value immediately. Repeated picture reads or seeking do not consume interpolation time. List items keep their progress after reordering, while rebinding the view model takes initial values from the new instance. |
+| View model drivers | View model numbers can control one-dimensional blend position, direct blend weight, and transition conditions. With `Once` on the main input binding, editing the main input directly does not trigger an update. A bound duration can still trigger reevaluation. Setting `Once` only on duration fixes the duration while the main input still changes. Read values again after rebinding the view model. |
+| Numeric conversion | Colors convert as signed 32-bit integers to single precision, and enums use the option index. Components keep raw ARGB bits. Strings parse a leading decimal number with optional sign and exponent. `1a1a` becomes 1 and `a1a1` becomes 0. Hex strings are unsupported, and unparseable values or results outside finite single-precision range return 0. |
+| Formulas | A [formula](../../rive/player/formula.mbt) evaluates operators, parentheses, and functions in file order. Inputs, constants, and bound parameters use single precision. Changing a parameter updates the result even if the main input keeps its value. Reverse conversion evaluates the same expression. |
+| Formula failures | An empty formula or an expression without a single result returns the input. Non-finite results are not written to numeric component or model properties. Random functions and script converters keep a `DataConverter` warning. Executable group members still process the current value. A [converter group](../../rive/player/binding.mbt) detects cycles by path and skips steps deeper than 16 levels. Branches of one evaluation share the computation limit. |
+| String templates | Templates take arguments by name, zero-based position, or occurrence order. Defaults are `${player}`, `${0}`, and `${}`. Only an empty key consumes the next sequential argument. Files can specify a delimiter. For example, `{player} got {0:%d} right` with score 8.6 renders as `Ana got 9 right`. `\{` outputs a left brace. Unmatched placeholders output an empty string. |
+| Formatting | Number formats support decimal, octal, hexadecimal, fixed point, and scientific notation. Width and precision are each limited to two digits, and unrecognized formats use the default representation. Arguments can have their own bindings and converters. A `Once` parameter keeps the first evaluation result and evaluates again after rebinding. Reordering a list keeps the original item's value. |
+| Expansion limits | A single expansion outputs at most 65,536 UTF-16 code units, and truncation preserves complete characters. The [parser](../../rive/player/string_template.mbt) keeps raw text after more than 4,096 segments, and nested conversions share the computation limit. For unresolvable converter references, check the artboard's `DataConverter` warnings. |
 
-层叠布局（Stack）中的普通子项共享容器的内容区。填充子项可以铺满背景，固定尺寸的子项按容器对齐方式或自身的水平对齐设置定位。自动外边距优先分配剩余空间。相对偏移同时作用于绘制和点击区域。嵌套画板可以重叠显示。
+### Row artboard size and position
 
-启用布局动画后，首帧直接采用计算出的尺寸。位置或尺寸改变时，`layouts` 给出当前显示的布局框。布局可以继承父级设置，或使用自己的时长和线性、三次曲线、弹性插值。弹性曲线可能暂时越过目标位置。宿主应继续推进播放器，按当前帧处理命中和焦点。
+Size overrides match the artboard after mapping. The first rule matching the artboard is preferred. When there is no exact match, the last rule that applies to all artboards is used. Animation can change row size during playback.
 
-导入时发现无效时长或未知插值类型会报告 `LayoutAnimation` 并直接采用目标值。文件指定脚本插值时会报告 `ScriptedInterpolator`。播放器不会执行脚本，缺少可用曲线时按线性进度显示。
+Rows in layout containers support fixed, percentage, fill, and hug sizing. When an override hugs only height while width is fixed or fill, height still uses the row artboard's original setting. Width and height are both measured only when both axes hug.
 
-网格布局（Grid）支持固定值、百分比、分数单位（`fr`）、自动轨道和 `minmax`。行列从 1 开始，0 表示自动放置，−1 表示最后一条显式轨道。用数值绑定修改位置或跨度后，调用 `advance(0.0)` 再读取布局框。缺少轨道或轨道配置超出支持范围时检查 `LayoutGrid` 警告。
+Normal lists can follow a path. Start, end, and offset determine each item's position along the path. With only one item, its position is start plus offset. Rows rotated along the tangent may look wider than their clickable area because hit testing and focus use positions on the path and ignore the row's own tangent rotation, matching the reference runtime.
 
-带有 `LayoutParticipant` 的图形、文字和图片可以在弹性、网格和层叠布局中单独占位。`layouts` 给出分配给宿主组件的布局框。旋转、局部偏移、图片适配和文字原点都会使实际绘制边界与布局框不同。缺少外部资源时仍可能有布局框。判断能否显示图片还需要检查资源内容。
+### Virtual lists
 
-布局组件启用裁剪时，直接附着的填充和描边都受自身轮廓裁剪。独立前景层（`ForegroundLayoutDrawable`）使用同一轮廓和变换，可以画到该组件边界之外，仍受外层容器裁剪。
+When virtualization is enabled, the player mounts rows by viewport and buffer range. List length still counts all data items. Draw commands and layout boxes may include buffered rows, and hosts must preserve clipping. Row size overrides still apply. During virtualization, the scroll viewport determines row positions, and path constraints on the same list are suspended. Infinite scrolling requires virtualization enabled as well.
 
-[Canvas 适配器](../../web/canvas.mjs)按绘制指令渲染。[图片模块](../../web/images.mjs)处理 PNG、JPEG、WebP 以及网格变形。[文字模块](../../web/text.mjs)负责浏览器字体加载和测量。字体与图片共用文件级资源编号，二进制内容通过 `font_bytes` 和 `asset_bytes` 单独获取。
+When navigating to an unmounted target, `focus_next()` or `focus_previous()` can return `true` first. `has_focus()` may still be `false`. Keep advancing the player, then read focus bounds after the target row mounts. Moving the item during the wait makes focus follow it. Removing the item prevents a new row inserted at the same position from receiving that request.
 
-[JS 宿主](../../web/runtime.mjs)使用 `new Movie(bytes)` 和 `select(board, clip, machine)`，未指定的索引传 −1。`picture()` 读取，`picture(dt)` 推进，`picture(seconds, true)` 定位。仅需交互结果时，`advance(dt)` 推进相同的时间步，跳过绘制列表的构造与传输。`inputs()` 对应 MoonBit 的 `Player::input_values()`，只读当前输入副本。图片准备完成时 `ready()` 返回的 Promise 会结束，`imageIssues()` 提供缺失或解码失败的资源。可通过 `setImage` 提供缺失的图片。替换文件时调用 `dispose()` 释放图片资源和 Wasm-GC 句柄，不再使用已释放的实例。宿主持有的字体注册须另行释放。
+## Drawing a frame
 
-### 后端选择
+| Field | Use |
+| --- | --- |
+| `draws` | Draw in array order. Apply the artboard-space mask first, then the current shape's transform. Text and images share draw order with vector shapes. |
+| `draws[i].paints` | A paint's `paths` of `None` uses the shape outline, while `Some([])` has no visible path. Arc length trimming and dashes can produce separate stroked paths. |
+| `paint.stroke_transform` | When a shape or layout disables stroke width scaling, draw the paint's own `paths`, gradient axis, and this matrix. The paths already contain the shape transform, so use this matrix in place of `draw.transform`. Other paints still use the draw item transform. |
+| `paint.feather` | Strength, offset, and scope for [paint feathering](#paint-feathering). It is `None` without feathering, and JS omits the field. |
+| `draws[i].surface` | A [nested artboard on a mesh](#nested-artboard-meshes) contains its own local draw items. In ordinary draw items it is `None`, and JS data omits the field. |
+| `bones` | Joint and end positions of each visible bone on the root artboard, including parent transforms, IK, and nested artboard transforms. The bone overlay draws separately. |
+| `layouts` | Position, name, and size of layout boxes on the root artboard, useful for inspecting rows, columns, wrapping, stacked layout, and nested content. |
+| `clips`, `frames`, `rates` | Aligned by layer, giving the representative timeline index, current frame, and signed playback rate in turn. |
+| `contributions` | Layer, timeline, frame, and weight of blend sources. Direct blending applies in file order, and weights can sum to something other than 1. |
 
-[离线预览宿主](../../web/runtime.mjs)在模块加载时把后端确定下来。Node 读取环境变量 `RIVE_BACKEND`，页面读取查询参数 `backend`，取值 `js`、`wasm-gc` 或 `auto`，缺省为 `auto`：先尝试 Wasm-GC 桥接，编译或实例化失败时回退到 JS；显式指定 `wasm-gc` 而引擎不支持时抛出说明原因的错误。模块导出实际选中的 `backend`，测试据此断言。部分 Node 版本能解析 GC 类型，但不支持字符串内置函数或导入的字符串常量。自动模式在这些版本中使用 JS。已检查的浏览器和 Node 版本见[兼容性验证](../development/verification.md#两个宿主后端)。
+Ordinary children in a stacked layout (Stack) share the container's content area. Fill children can cover the background, while fixed-size children position according to container alignment or their own horizontal alignment setting. Automatic margins distribute remaining space first. Relative offsets affect both drawing and hit areas. Nested artboards can overlap.
 
-### Wasm-GC 桥接接口
+With layout animation enabled, the first frame uses the computed size directly. When position or size changes, `layouts` gives the currently displayed layout box. Layouts can inherit parent settings or use their own duration and linear, cubic, or elastic interpolation. Elastic curves may temporarily overshoot the target. Keep advancing and process hit testing and focus against the current frame.
 
-[Wasm-GC 接口](../../bridge/exports_wasm.mbt)和 [JS 接口](../../bridge/exports_js.mbt)共用[大部分导出](../../bridge/exports.mbt)。下表列出句柄和字节的传递差异。
+Invalid durations or unknown interpolation types found during import report `LayoutAnimation` and immediately use target values. A file that specifies scripted interpolation reports `ScriptedInterpolator`. The player does not execute scripts and shows linear progress when no usable curve exists.
 
-| 项 | JS 接口 | Wasm-GC 接口 |
+Grid layout supports fixed values, percentages, fraction units (`fr`), auto tracks, and `minmax`. Row and column indices start at 1, with 0 for auto placement and −1 for the last explicit track. After changing placement or span through a numeric binding, call `advance(0.0)` before reading layout boxes. When tracks are missing or configuration is outside support, check `LayoutGrid` warnings.
+
+Shapes, text, and images with `LayoutParticipant` can occupy their own box in flex, grid, and stacked layouts. `layouts` gives the box assigned to the host component. Rotation, local offset, image fit, and text origin make actual drawing bounds differ from the layout box. A layout box can still exist when an external resource is missing. To decide whether an image can display, also check asset content.
+
+When a layout component enables clipping, directly attached fills and strokes are clipped by its own outline. An independent foreground layer (`ForegroundLayoutDrawable`) uses the same outline and transform, can draw outside that component's bounds, and remains clipped by outer containers.
+
+The [Canvas adapter](../../packages/host/canvas.mjs) renders draw commands. The [image module](../../packages/host/images.mjs) handles PNG, JPEG, WebP, and mesh deformation. The [text module](../../packages/host/text.mjs) handles browser font loading and measurement. Fonts and images share file-level asset numbers, and binary content is obtained separately through `font_bytes` and `asset_bytes`.
+
+The [JS host](../../packages/host/runtime.mjs) uses `new Movie(bytes)` and `select(board, clip, machine)`, passing −1 for unspecified indices. `picture()` reads, `picture(dt)` advances, and `picture(seconds, true)` seeks. When only interaction results are needed, `advance(dt)` advances the same step without building a picture. `inputs()` corresponds to MoonBit `Player::input_values()` and returns a read-only copy of current inputs. When image preparation completes, the Promise returned by `ready()` resolves, and `imageIssues()` reports missing or failed assets. `setImage` can supply missing images. When replacing the file, call `dispose()` to release image resources and Wasm-GC handles, and do not use the disposed instance. Font registrations owned by the host must be released separately.
+
+### Backend selection
+
+The [offline preview host](../../packages/host/runtime.mjs) selects the backend when the module loads. Node reads the `RIVE_BACKEND` environment variable, and the page reads the `backend` query parameter. Values are `js`, `wasm-gc`, or `auto`, defaulting to `auto`. It tries the Wasm-GC bridge first and falls back to JS when compilation or instantiation fails. Explicitly requesting `wasm-gc` on an unsupported engine throws an error explaining why. The module exports the selected `backend`. Some Node versions can parse GC types but lack the required string builtins or imported string constants, so automatic mode uses JS there. See [compatibility verification](../development/verification.md) for checked browser and Node versions.
+
+### Wasm-GC bridge interface
+
+The [Wasm-GC interface](../../rive/bridge/exports_wasm.mbt) and [JS interface](../../rive/bridge/exports_js.mbt) share [most exports](../../rive/bridge/exports.mbt). The table below lists differences in passing handles and bytes.
+
+| Item | JS interface | Wasm-GC interface |
 | --- | --- | --- |
-| 文件数据 | `loadRive(Bytes) -> Handle` | 先调用 `reserveRive(len)` 取得中转区偏移（增长失败返回 −1），宿主把字节写入导出的 `memory`，再调用 `loadRive() -> Int` 得到句柄编号 |
-| 句柄参数 | `Handle` | `Int`，0 表示无效或已释放的句柄 |
-| `assetBytesRive`、`fontBytesRive` | 返回 `Bytes` | 返回长度，字节位于 `stagedRive()` 给出的偏移处；宿主必须在下次调用前复制，增长失败时返回 −1 |
-| `submitGamepadsRive` | 接收 `Bytes` | 接收已写入中转区的字节长度 |
-| 其它字符串和数值参数 | 相同 | 相同 |
-| `Bool` 结果 | 布尔值 | 0 或 1 |
-| 释放 | 由 GC 回收 | `releaseRive(Int)` 清空表项，编号从 1 开始并复用空位 |
+| File data | `loadRive(Bytes) -> Handle` | First call `reserveRive(len)` to obtain a staging offset (returns −1 on growth failure), write bytes into exported `memory`, then call `loadRive() -> Int` to get a handle number |
+| Handle parameter | `Handle` | `Int`, where 0 means an invalid or released handle |
+| `assetBytesRive`, `fontBytesRive` | Return `Bytes` | Return length with bytes at the offset given by `stagedRive()`. The host must copy before the next call. Growth failure returns −1 |
+| `submitGamepadsRive` | Accepts `Bytes` | Accepts the byte length already written to the staging area |
+| Other string and numeric parameters | Same | Same |
+| `Bool` result | Boolean | 0 or 1 |
+| Release | Collected by GC | `releaseRive(Int)` clears the table entry. Numbers start at 1 and reuse free slots |
 
-中转区位于模块自身内存之后，按整页 `memory.grow` 扩展；容量不足时取 `len` 和两倍现有容量的较大值，增长失败时 `reserveRive` 返回 −1，适配层让 `describeRive` 报告载入错误。[JS 适配层](../../web/wasm-bridge.mjs)把句柄编号包装成不透明对象，由 `FinalizationRegistry` 在对象回收后调用 `releaseRive`。页面不需要手动释放；写入中转区的字节会在下次调用时被覆盖。
+The staging area sits after module memory and grows in whole pages. When capacity is insufficient, it takes the larger of `len` and twice the current capacity. Growth failure makes `reserveRive` return −1, and the adapter makes `describeRive` report a load error. The [JS adapter](../../packages/host/wasm-bridge.mjs) wraps handle numbers in opaque objects and releases them after collection. Pages do not need manual release, and staged bytes are overwritten on the next call.
 
-### 画笔羽化
+### Paint feathering
 
-填充、描边、字形、文字背景和装饰线各自携带羽化参数。只对当前画笔生效。布局、指针命中和语义区域仍按原几何计算，柔化到轮廓外的像素不会扩大点击范围。
+Fills, strokes, glyphs, text backgrounds, and decorations each carry feathering parameters. They affect only the current paint. Layout, pointer hit testing, and semantic regions still use the original geometry, so pixels softened outside the outline do not expand the click area.
 
-| `FeatherDraw` 字段 | 含义 |
+| `FeatherDraw` field | Meaning |
 | --- | --- |
-| `strength` | 按路径单位表示的柔化强度，文件省略时为 12，负数按零处理。高斯标准差取强度的一半。 |
-| `offset_x`、`offset_y` | 横向和纵向偏移，默认为零。强度为零时仍要处理偏移。 |
-| `local_offset` | 为真时按画笔路径的局部坐标偏移。为假时偏移向量与当前显示列表中的遮罩共用画板坐标，已包含外层画板的旋转和缩放。 |
-| `inner` | 为真时只在原填充内部显示柔化的边缘。描边始终为假。 |
+| `strength` | Softening strength in path units. The file default is 12 when omitted, and negative values are treated as zero. The Gaussian standard deviation is half the strength. |
+| `offset_x`, `offset_y` | Horizontal and vertical offsets, defaulting to zero. A zero strength still processes offsets. |
+| `local_offset` | When true, offsets use the paint path's local coordinates. When false, the offset vector shares artboard coordinates with the current display list's mask and already includes outer artboard rotation and scale. |
+| `inner` | When true, shows only the softened edge inside the original fill. Strokes are always false. |
 
-外侧羽化先平移画笔，再柔化边缘。内侧羽化保留原轮廓的裁切，用偏移后的轮廓从外围区域挖出空洞，再柔化剩余部分。画笔有独立路径时，按修剪或虚线处理后的路径计算。
+Outer feathering applies translation before softening. Inner feathering keeps the original outline clip, cuts the outer-area hole with the offset outline, then softens the remainder. Paints with their own path use the path after trimming or dashing.
 
-[离线预览](../../web/feather.mjs)使用 Canvas 2D 的高斯模糊。非等比缩放时按最大拉伸比例换算为像素，两轴使用相同半径，较窄方向的边缘可能比原生渲染更宽。浏览器缺少滤镜或变换查询能力时，预览会提示并保留普通画笔。
+The [offline preview](../../packages/host/feather.mjs) uses Canvas 2D Gaussian blur. Under non-uniform scaling, the maximum stretch ratio converts to pixels and both axes use the same radius, so edges in the narrower direction may be wider than native rendering. When the browser lacks filters or transform query support, the preview warns and keeps the ordinary paint.
 
-### 图片适配与切片
+### Image fit and slicing
 
-布局容器可以直接控制图片大小，也可以给带 `LayoutParticipant` 的图片分配独立布局框。7.2 以前的文件使用布局计算出的缩放。7.2 起，图片在两个轴上各自的缩放还会乘以布局缩放。图片本身的旋转和位置仍然生效。
+Layout containers can control image size directly or assign an independent layout box to an image with `LayoutParticipant`. Files before 7.2 use the scale computed by layout. Starting with 7.2, each axis's image scale is also multiplied by layout scale. The image's own rotation and position still apply.
 
-`resize` 模式下，直接受容器控制的图片保留原来的位置，独立占位的图片还会按原点对齐到布局框。普通分组会阻断容器直接传递尺寸，Solo 会把尺寸传给活动分支。
+In `resize` mode, an image controlled directly by a container keeps its original position, while an independently placed image also aligns its origin to the layout box. Ordinary groups block direct size propagation from the container, while Solo propagates size to its active branch.
 
-图片下的 `NSlicer` 按水平和垂直分割线划分区域。缩放时，边缘可以保留原来的像素宽度，其他区域按设置拉伸、重复平铺或隐藏。读取 `draw.image.mesh` 中的顶点、纹理坐标和三角形即可绘制。使用该绘制项的变换，图片原点已计入其中。隐藏区域没有三角形，整张图都隐藏时网格可以为空。
+An `NSlicer` under an image divides regions with horizontal and vertical slice lines. When scaling, edges can keep their original pixel width, while other regions stretch, repeat tile, or hide as configured. Read mesh vertices, texture coordinates, and triangles from `draw.image.mesh` to draw. Use the draw item's transform, which already includes the image origin. Hidden regions have no triangles, and the mesh can be empty when the entire image is hidden.
 
-从 7.5 格式起，指针监听器会检查图片的当前轮廓，包括监听器挂在父分组上的情况。图片的隐藏区域不接受点击，透明度为零的可见组件仍可命中。更早格式的图片不提供指针命中区域。核心依据文件中的资源和几何信息判断范围，宿主仍需检查图片是否成功解码。
+Starting with format 7.5, pointer listeners check the image's current outline, including when the listener is attached to a parent group. Hidden image regions do not accept clicks, while visible components with zero opacity can still be hit. Images from earlier formats provide no pointer hit area. The core uses file resources and geometry to determine the region, and the host still must check whether the image decoded successfully.
 
-未支持的宿主、无法取得素材尺寸或超出切片上限时，查看 `Mesh` 或 `NSlicer` 警告。
+For unsupported hosts, unavailable asset dimensions, or limits exceeded during slicing, check `Mesh` or `NSlicer` warnings.
 
-### 嵌套画板网格
+### Nested artboard meshes
 
-普通嵌套画板的内容按绘制顺序直接出现在父级。`NestedArtboard` 通过显式网格或切片绘制时，内容放在 `draw.surface` 中。自定义渲染器按以下顺序处理。
+Ordinary nested artboard content appears directly in parent draw order. When a `NestedArtboard` draws through an explicit mesh or slice, its content is placed in `draw.surface`. Custom renderers process it in this order.
 
-1. 用 `surface.width` 和 `surface.height` 建立局部画布，左上角为原点。按顺序绘制 `surface.draws`，其中的遮罩和变换都在局部画布中生效。字体和图片仍从同一份文件取用。
-2. 把局部画布作为纹理，按 `surface.mesh` 的归一化纹理坐标与三角形采样。先在父级应用 `draw.masks`，再应用 `draw.transform`。合成时应用一次 `draw.opacity` 和 `surface.blend`。
-3. 调用 `pointer_down`、`pointer_move`、`pointer_up` 和 `scroll` 时仍传根画板坐标。隐藏区域不响应按压。移出网格时结束悬停，已经开始的拖动可以继续。滚轮位移按指针所在的三角形换算。
+1. Create a local canvas using `surface.width` and `surface.height` with its top-left corner as origin. Draw `surface.draws` in order, with masks and transforms active in the local canvas. Fonts and images still come from the same file.
+2. Use the local canvas as a texture and sample it with normalized texture coordinates and triangles from `surface.mesh`. Apply `draw.masks` in the parent first, then `draw.transform`. When compositing, apply `draw.opacity` once and `surface.blend`.
+3. Calls to `pointer_down`, `pointer_move`, `pointer_up`, and `scroll` still pass root artboard coordinates. Hidden regions do not respond to presses. Leaving the mesh ends hover, while an already started drag can continue. Wheel displacement converts through the triangle under the pointer.
 
-带网格的绘制项和内部子项沿用嵌套编号 `-1`。用画板路径读取对应实例的输入。重复图块可能把同一关节画在多个位置，调试用的 `bones` 和 `layouts` 仍报告网格变形前的根画板坐标。
+Draw items carrying meshes and their child items retain nested ID `-1`. Use the artboard path to read inputs on the corresponding instance. Repeated tiles can draw the same joint in multiple places, while debug `bones` and `layouts` still report root artboard coordinates before mesh deformation.
 
-只有普通嵌套节点可以承载网格。`NestedArtboardLeaf` 和 `NestedArtboardLayout` 保留原来的绘制方式。浏览器需要能创建离屏画布。若显式网格的纹理坐标超出 0 到 1 的范围，Canvas 会裁掉范围外的内容。导入时发现这类坐标会报告 `MeshUV`。
+Only ordinary nested nodes can carry a mesh. `NestedArtboardLeaf` and `NestedArtboardLayout` keep their original drawing method. The browser needs offscreen canvas support. If explicit mesh texture coordinates fall outside 0 to 1, Canvas clips content outside that range. Import reports `MeshUV` for such coordinates.
 
-### 矢量切片
+### Vector slicing
 
-`NSlicedNode` 按分割线改变后代图形的路径。绘制项的 `paths` 和遮罩中的路径已经包含变形，宿主只需应用各自的变换。分段后的曲线仍使用三次控制点。多层切片节点嵌套时，图形使用最近的一层。每个方向最多支持 64 条分割线，超限时保留原轮廓并报告 `NSlicedNode`。
+`NSlicedNode` changes descendant shape paths by slice lines. Paths in the draw item's `paths` and in masks already contain the deformation, so the host only needs to apply each transform. Segmented curves still use cubic control points. When multi-level slice nodes nest, a shape uses the nearest layer. Each direction supports at most 64 slice lines, and exceeding the limit keeps the original outline and reports `NSlicedNode`.
 
-指针按变形后的轮廓和遮罩判断，零面积填充没有命中区域。与官方 C++ 的形状监听器相比，靠近斜边但在轮廓外的点，以及落在裁剪区外的点，都可能得到不同结果。
+Pointer hit testing uses deformed outlines and masks, and zero-area fills have no hit area. Compared with the official C++ shape listener, points near a diagonal edge but outside the outline, and points falling in clipped regions, may produce different results.
 
-### 文字尺寸与基线
+### Text size and baseline
 
-`TextDraw.vertical_trim_top` 和 `vertical_trim_bottom` 分别指定首行上沿和末行下沿。两者都为 0 时保留字体原有的上升部和下降部。自动尺寸的文本框按以下边缘调整高度，固定框保留指定尺寸。
+`TextDraw.vertical_trim_top` and `vertical_trim_bottom` specify the top edge of the first line and bottom edge of the last line. When both are 0, the font's original ascent and descent are kept. Auto-size text boxes adjust height by the following edges, while fixed boxes keep their specified size.
 
-| 值 | 上沿 | 下沿 |
+| Value | Top edge | Bottom edge |
 | --- | --- | --- |
-| 1 | 大写字母 H 的顶端 | 字母基线 |
-| 2 | 小写字母 x 的顶端 | 字体的自然下降部 |
-| 3 | 首行实际字形的最高点 | 末行实际字形的最低点 |
+| 1 | Top of capital H | Alphabetic baseline |
+| 2 | Top of lowercase x | The font's natural descender |
+| 3 | Highest point of actual glyphs on the first line | Lowest point of actual glyphs on the last line |
 
-随文字调整尺寸的容器优先使用内嵌 TrueType 或 OpenType 字体的度量。没有可读的字体表时采用估算字宽和行高。连字、复杂文字塑形和可变字体的实例差异可能使宿主实际画出的字形超出测量框。
+Containers sized to text prefer metrics from embedded TrueType or OpenType fonts. When no readable font tables exist, they use estimated glyph width and line height. Ligatures, complex text shaping, and variable font instance differences can make glyphs actually drawn by the host exceed the measured box.
 
-`overflow == 5` 时，Canvas 尝试缩小字号以适应文本框。各段文字、字距和行距按同一比例缩放。宿主支持可变字体轴时，排版和绘制都使用文件指定的轴值。字体缺失或宿主不支持相应的轴时，字宽和换行位置可能不同。
+When `overflow == 5`, Canvas tries to shrink the font size to fit the text box. Text runs, letter spacing, and line height scale by the same ratio. When the host supports variable font axes, layout and drawing both use the axis values specified by the file. Missing fonts or hosts that do not support the relevant axis may produce different glyph widths and wrap positions.
 
-文件从 7.3 开始允许布局框限制字号。7.4 起，随文字调整尺寸的容器默认按缩放后的字号测量。关闭 `fitFontSizeResizesBox` 时仍按原始字号预留空间。旧文件继续沿用各自版本的行为。
+Starting with 7.3, files allow layout boxes to limit font size. Starting with 7.4, hug containers default to measuring at the scaled font size. Disabling `fitFontSizeResizesBox` reserves space at the original font size. Older files keep the behavior of their respective versions.
 
-`TextDraw.fit_font_scale` 有值时，宿主将样式中的字号、字距和行距按该比例绘制。核心已经用这个比例测量容器，绘制时再缩小一次会让标题与相邻内容之间出现空隙。没有可用比例时 MoonBit 返回 `None`，JS 帧省略此键，Canvas 依照原有的溢出设置排版。
+When `TextDraw.fit_font_scale` has a value, the host draws style font size, letter spacing, and line height at that ratio. Applying the ratio again during drawing creates a gap between a title and neighboring content. MoonBit returns `None` when no usable ratio exists, JS frames omit the key, and Canvas lays out using the original overflow setting.
 
-`TextStyleDraw.background` 保存圆角半径和背景画笔，`decorations` 保存各条装饰线。沿文本段的 `style` 索引查找样式。先画背景和下划线（`kind == 0`），再画字形，最后画删除线（`kind == 1`）。即使字形没有填充或描边，背景和装饰仍可能可见。
+`TextStyleDraw.background` stores corner radius and background paint, and `decorations` stores decoration lines. Find the style through the text run's `style` index. Draw the background and underlines (`kind == 0`) first, then glyphs, and finally strikethroughs (`kind == 1`). Even when glyphs have no fill or stroke, the background and decorations can still be visible.
 
-`TextDraw.modifiers` 包含作用于文字的透明度、变换和可变字体轴。没有效果组时该字段为 `None`，JS 帧省略此键。范围可以按字符、非空白字符、单词或行计数。`run` 指定从起点到终点之前的 Unicode 标量，空数组表示整段。自动折行后省略的空白仍参与计数。
+`TextDraw.modifiers` contains opacity, transforms, and variable font axes applied to text. When there is no effect group, the field is `None` and JS frames omit the key. Ranges count by character, non-whitespace character, word, or line. `run` specifies Unicode scalars from start to just before end, with an empty array meaning the entire run. Whitespace omitted after automatic wrapping still participates in counting.
 
-逐字变换不改变容器的布局尺寸。Canvas 按宿主的字素簇处理组合字符。宿主不支持字素分段时按码点处理。超出[范围计算上限](../../web/text-modifier.mjs)时保留原始排版。依赖字形轮廓裁切的画笔按最高不透明度绘制完整字形，画板保留 `TrimPath` 警告。
+Per-character transforms do not change the container's layout size. Canvas processes combining characters by the host's grapheme clusters. Hosts without grapheme segmentation use code points. When the [range computation limit](../../packages/host/text-modifier.mjs) is exceeded, original layout is kept. Paints that rely on glyph outline clipping draw the complete glyph at the highest opacity, and the artboard retains a `TrimPath` warning.
 
-装饰线的 `offset` 为正时向下移动，`thickness` 为负时采用字体度量。没有背景时 MoonBit 返回 `None`，JS 帧中省略 `background`。文字背景和装饰支持[画笔羽化](#画笔羽化)。虚线和路径裁剪仍有限制，可查看画板警告。
+A positive decoration `offset` moves downward, and a negative `thickness` uses font metrics. Without a background, MoonBit returns `None` and JS frames omit `background`. Text backgrounds and decorations support [paint feathering](#paint-feathering). Dashes and path trimming still have limits, visible in artboard warnings.
 
-### 按范围调整字体轴
+### Range-based font axes
 
-[`TextModifierGroupDraw.variations`](../../player/text_modifier.mbt) 按文件顺序列出轴标签和目标值。没有变体时为 `None`，JS 帧省略此键。即使 `flags` 为 0，修改器也可以改变字宽或字重。
+[`TextModifierGroupDraw.variations`](../../rive/player/text_modifier.mbt) lists axis tags and target values in file order. It is `None` without variations, and JS frames omit the key. Even when `flags` is 0, a modifier can change width or weight.
 
-自定义渲染器从 `TextStyleDraw.axes` 读取起始值。样式没有显式指定时，播放器为本段用到的轴补充[内嵌字体](../../player/font_metrics.mbt)中的默认值。用范围覆盖量在起始值和目标值之间插值。同一组多次指定同一个轴时，后一个修改器从上一个的结果继续计算。例如 `wdth` 从 100 变到 150，覆盖一半时使用 125。
+Custom renderers read starting values from `TextStyleDraw.axes`. When the style does not specify a value explicitly, the player supplements axes used by the run with defaults from the [embedded font](../../rive/player/font_metrics.mbt). Interpolate between starting and target values using the range override amount. When a group specifies the same axis more than once, a later modifier continues from the previous result. For example, `wdth` from 100 to 150 uses 125 at half override.
 
-没有起始值的轴只在覆盖量等于 1 时采用目标值，其余覆盖量下保持原样式。Canvas 的字体串另行给出 `wght`、`slnt` 和 `ital`，这三个轴仍从 `axes` 中的坐标起步，`wght` 没有坐标时才从字体串的字重起步。
+An axis without a starting value takes the target only when the override amount equals 1 and keeps the original style at other amounts. Canvas font strings separately provide `wght`, `slnt`, and `ital`. Those three axes still start from coordinates in `axes`, and `wght` starts from the font string weight only when no coordinate exists.
 
-改变字宽会影响换行和适配文本框的字号。随文字调整大小的布局框仍以原样式为准，变宽的字形可能画到框外。宿主缺少相应字体或不支持目标轴时，实际字形可能保持原样。
+Changing width affects wrapping and font size for fitting a text box. Layout boxes sized to text still follow the original style, so wider glyphs may draw outside the box. When the host lacks the font or does not support the target axis, actual glyphs may remain unchanged.
 
-### 沿路径排版
+### Text on a path
 
-`TextFollowPathModifier` 可以引用图形或单条路径。顶点会在播放中改变时，引用整个图形可以让文字跟随轮廓更新。直接引用单条路径时，文字在该路径的世界变换变化时重新取样。字段 `orient` 控制字形是否沿切线旋转，`radial` 控制垂直偏移是否沿法线计算。超出开放区间的文字沿端点切线继续排列。只有选中整条闭合路径时才会回绕。
+A `TextFollowPathModifier` can reference a shape or a single path. When vertices change during playback, referencing the whole shape lets text follow outline updates. When referencing a single path directly, text resamples when the path's world transform changes. The `orient` field controls whether glyphs rotate along the tangent, and `radial` controls whether vertical offset follows the normal. Text outside the open interval continues along the endpoint tangent. Wrapping occurs only when the entire closed path is selected.
 
-自定义渲染器从 `TextModifierGroupDraw.follow` 读取按顺序应用的修改器。没有跟随路径时该字段为 `None`，JS 帧省略此键。每个 [`TextFollowPathDraw`](../../player/text_follow_path.mbt) 使用文字局部坐标。
+Custom renderers read modifiers in application order from `TextModifierGroupDraw.follow`. It is `None` without a follow path, and JS frames omit the key. Each [`TextFollowPathDraw`](../../rive/player/text_follow_path.mbt) uses text-local coordinates.
 
-| 字段 | 读法 |
+| Field | Reading |
 | --- | --- |
-| `length`、`from`、`to`、`wrap` | `length` 是总弧长。起止值是加上偏移后的长度比例，可能超过 1。`wrap` 表示可以回绕。长度为零时不沿路径移动。 |
-| `spans` | 每段以累计弧长 `end_distance` 结束，第一段从零开始。不同轮廓之间没有连接线。 |
-| `samples` | 段内按距离等分的 `(x, y, angle)`，切线角以弧度表示。用字形在行内的前进宽度中点确定取样位置。 |
-| `strength` | 在原始排版和沿路径的位置、方向之间混合。Canvas 将有效值限制在 0 到 1。 |
+| `length`, `from`, `to`, `wrap` | `length` is the total arc length. Start and end are length fractions after offsets and can exceed 1. `wrap` means wrapping is allowed. A zero length does not move text along the path. |
+| `spans` | Each span ends at a cumulative arc length `end_distance`, with the first span starting at zero. Different contours have no connecting line. |
+| `samples` | `(x, y, angle)` samples equally spaced by distance within a span. The tangent angle is in radians. Sampling positions use the midpoint of a glyph's advance width within the line. |
+| `strength` | Blends between original layout and the position and direction along the path. Canvas clamps the effective value to 0 through 1. |
 
-形状长度绑定和文字排版采用不同的曲线细分精度。需要跟随上游的换行宽度时，读取[组件属性](#组件属性)中的 781。Canvas 依赖宿主字体度量，字形边缘、连字和复杂文字的排版可能与原生轮廓有差异。
+Shape length binding and text layout use different curve subdivision precision. To follow upstream wrap width, read 781 in [component properties](#component-properties). Canvas depends on host font metrics, so glyph edges, ligatures, and complex text layout can differ from native outlines.
 
-## 边界
+## Limits
 
-| 检查位置 | 限制 |
+| Check point | Limit |
 | --- | --- |
-| [解码](../../decoder.mbt) | 最多 65,536 条类型表记录、200,000 个对象和 1,000,000 条属性。无符号整数字段检查位宽，长度前缀不能越过剩余输入。 |
-| [播放导入](../../player/board.mbt) | 16 MiB，最多 512 个画板，单画板 20,000 个组件，全文件合计 100,000 个组件。零尺寸的库画板仍可携带动画或状态机。 |
-| [网格](../../player/grid_tracks.mbt) | 每个方向最多解算 256 条轨道，包含隐式轨道。行列编号限制在 −256 到 256，每项在一个方向最多跨 64 条轨道。超限的动态数值会受限，导入警告只检查文件中的静态配置。 |
-| [弹性布局](../../player/layout.mbt) | 多个子项分配剩余空间后，沿同一条嵌套路径最多重新测量 4 层交叉轴尺寸。更深的嵌套可能沿用分配前的测量结果。同级布局各自计算。 |
-| [拖动监听器](../../player/pointer_groups.mbt) | 单次指针输入在每个画板实例上最多派发 64 轮拖动开始通知。超过上限的监听器仍能处理拖动本身。 |
-| [语义树](../../player/semantic.mbt) | 每次查询最多收集 4,096 个节点，计入嵌套边界。遍历深度上限为 64，派生名称最多 4,096 个 UTF-16 码元。超出范围的节点可能不出现在结果中。 |
-| [手柄输入](../../player/gamepad_batch.mbt) | 每批最多 65,536 字节、1,024 条记录。每个播放器最多连接 64 台设备，每台最多 32 个按钮和 16 根轴。 |
-| [文字编辑](../../player/text_input_state.mbt) | 每个输入框最多 65,536 个 Unicode 标量值，文件还可以指定更小的字符或行数上限。撤销和重做共用最多 128 个快照，合计最多 262,144 个 UTF-16 码元。光标按标量值移动，组合字形可能需要多次退格。 |
-| [嵌套](../../player/nested.mbt) | 深度最多 16。静态嵌套按可达引用数限制展开，上限在 256 到 4,096 之间。一个播放器中的静态实例和动态行合计不超过 4,096 个嵌套实例。 |
-| [视图模型](../../player/viewmodel.mbt) | 每个播放器当前的绑定最多展开 512 个实例，嵌套深度最多 16。重绑次数不占用新实例的额度。 |
-| [名称路径](../../player/manifest.mbt) | Manifest 最多包含 200,000 个名称和 200,000 条路径，可解析的路径段合计最多 1,000,000 个。单条属性路径最多含 16 层模型和一个属性名。 |
-| [模型监听器](../../player/binding.mbt)与[事件队列](../../player/events.mbt) | 一次派发中每个属性最多处理前 256 次变化。宿主事件队列最多保留前 256 条，超出的事件不会顺延到下一步。每台状态机为下一步暂存的事件和等待下一步的状态报告各最多保留最新 256 条，超出时丢弃最早的。 |
-| [视图模型列表](../../player/viewmodel_list.mbt) | 每个列表最多 1,024 项，多个位置可以引用同一个实例。文件内预设列表超限时只保留前 1,024 项并报告 `ViewModelListLimit`。运行中插入失败时不会留下部分行。 |
-| [列表驱动的轮廓](../../player/list_path.mbt) | 每个画板实例的 65,536 个顶点由直接绑定的路径均分。每条路径的额度小于 1,024 时报告 `ListPathLimit`。列表项数超出该路径的额度时整条路径暂不绘制，缩短后可恢复。 |
-| [沿路径排版](../../player/text_follow_path.mbt) | 每个画板实例最多解析 256 个有效修改器，每个修改器最多 256 个采样点。单个图形超过 128 条路径、目标无效或修改器数量超限时报告 `TextFollowPathModifier`。受影响的修改器不移动文字。 |
-| [跨画板文字样式](../../player/text_style_global.mbt) | 每个画板实例最多使用 256 个固定样式引用，另外可按需创建 256 个样式实例。单个文字组件最多从列表生成 1,024 个文字段。 |
-| [虚拟列表](../../player/scroll_virtual.mbt) | 单次虚拟布局最多记录 65,536 项。每侧缓冲最多 64 行或列。单个尚未挂载的焦点目标在等待超过 180 帧后取消。 |
-| [图片和嵌套画板切片](../../player/image_slice.mbt) | 单方向最多 64 条分割线，每个宿主最多 2,048 个区域。单个平铺区域的行数与图块数合计最多 10,000。每个画板实例的切片共享 65,535 个顶点。 |
-| [画笔羽化](../../web/feather.mjs) | Canvas 模糊标准差最多为 256 个设备像素。字形羽化在每帧复用最多两张临时画布，单边最多 2,048 像素，过大的文字区域会降低采样分辨率。 |
-| [嵌套画板离屏绘制](../../web/images.mjs) | 最多 16 层，每层画布单边最多 2,048 像素。超大画板会降低纹理分辨率，局部坐标不变。 |
-| [浏览器图片解码](../../web/images.mjs) | 压缩数据最多 8 MiB，单边最多 8,192 像素，总计最多 16,777,216 像素。 |
+| [Decoding](../../rive/decoder.mbt) | At most 65,536 type table records, 200,000 objects, and 1,000,000 properties. Unsigned integer fields check bit width, and length prefixes cannot extend past remaining input. |
+| [Playback import](../../rive/player/board.mbt) | 16 MiB, at most 512 artboards, 20,000 components per artboard, and 100,000 components across the file. Zero-size library artboards can still carry animations or state machines. |
+| [Grid](../../rive/player/grid_tracks.mbt) | At most 256 tracks are resolved per direction, including implicit tracks. Row and column numbers range from −256 to 256, and each item spans at most 64 tracks in one direction. Dynamic values over the limit are clamped, and import warnings check only static configuration in the file. |
+| [Flex layout](../../rive/player/layout.mbt) | After multiple children distribute remaining space, at most 4 levels of cross-axis sizes are remeasured along the same nesting path. Deeper nesting may reuse measurements from before distribution. Sibling layouts calculate independently. |
+| [Drag listeners](../../rive/player/pointer_groups.mbt) | One pointer input dispatches at most 64 rounds of drag start notifications per artboard instance. Listeners beyond the limit still handle the drag itself. |
+| [Semantic tree](../../rive/player/semantic.mbt) | Each query collects at most 4,096 nodes, including nested boundaries. Traversal depth is limited to 64, and derived names to 4,096 UTF-16 code units. Nodes outside the limits may be absent from results. |
+| [Gamepad input](../../rive/player/gamepad_batch.mbt) | Each batch is at most 65,536 bytes and 1,024 records. Each player connects at most 64 devices, and each device has at most 32 buttons and 16 axes. |
+| [Text editing](../../rive/player/text_input_state.mbt) | Each input box holds at most 65,536 Unicode scalar values, and the file can specify smaller character or line limits. Undo and redo share at most 128 snapshots totaling at most 262,144 UTF-16 code units. The caret moves by scalar value, and combining glyphs may need multiple backspaces. |
+| [Nesting](../../rive/player/nested.mbt) | Depth is limited to 16. Static nesting expands up to a limit between 256 and 4,096 based on reachable reference count. One player holds at most 4,096 nested instances across static and dynamic rows. |
+| [View model](../../rive/player/viewmodel.mbt) | Current bindings in one player expand at most 512 instances with nesting depth at most 16. Rebinding does not consume new-instance quota. |
+| [Name paths](../../rive/player/manifest.mbt) | Manifests contain at most 200,000 names and 200,000 paths, totaling at most 1,000,000 resolvable path segments. A single property path contains at most 16 model levels and one property name. |
+| [Model listeners](../../rive/player/binding.mbt) and [event queue](../../rive/player/events.mbt) | During one dispatch, each property processes at most the first 256 changes. The host event queue keeps at most the first 256 events, and overflow does not carry into the next step. Each state machine keeps at most the latest 256 staged events and state reports for the next step, dropping the earliest on overflow. |
+| [View model lists](../../rive/player/viewmodel_list.mbt) | Each list holds at most 1,024 items, and multiple positions can reference the same instance. When a preset list in the file exceeds the limit, only the first 1,024 items are kept and `ViewModelListLimit` is reported. Failed runtime insertions leave no partial rows. |
+| [List-driven outlines](../../rive/player/list_path.mbt) | Each artboard instance divides 65,536 vertices equally among directly bound paths. When a path's quota is below 1,024, `ListPathLimit` is reported. When list item count exceeds the path's quota, the whole path is not drawn and can recover after shrinking. |
+| [Text on a path](../../rive/player/text_follow_path.mbt) | Each artboard instance resolves at most 256 valid modifiers, and each modifier has at most 256 samples. A shape with more than 128 paths, an invalid target, or too many modifiers reports `TextFollowPathModifier`. Affected modifiers do not move text. |
+| [Cross-artboard text styles](../../rive/player/text_style_global.mbt) | Each artboard instance uses at most 256 fixed style references and can create 256 style instances on demand. A single text component generates at most 1,024 text runs from a list. |
+| [Virtual lists](../../rive/player/scroll_virtual.mbt) | A single virtual layout records at most 65,536 items. Each side buffers at most 64 rows or columns. A single unmounted focus target is cancelled after waiting more than 180 frames. |
+| [Image and nested artboard slicing](../../rive/player/image_slice.mbt) | At most 64 slice lines per direction and 2,048 regions per host. Rows plus tiles in one tiled region total at most 10,000. Slices of one artboard instance share 65,535 vertices. |
+| [Paint feathering](../../packages/host/feather.mjs) | Canvas blur standard deviation is at most 256 device pixels. Glyph feathering reuses at most two temporary canvases per frame, each side at most 2,048 pixels, and oversized text regions reduce sampling resolution. |
+| [Nested artboard offscreen drawing](../../packages/host/images.mjs) | At most 16 layers, with each canvas side at most 2,048 pixels. Oversized artboards reduce texture resolution while local coordinates stay unchanged. |
+| [Browser image decoding](../../packages/host/images.mjs) | Compressed data is at most 8 MiB, each side is at most 8,192 pixels, and total pixels are at most 16,777,216. |
 
-导入成功后应检查 `BoardInfo.warnings` 和每个 `MachineInfo.unsupported`。后者非空时拒绝选择该状态机，其他时间线仍可用。播放器不执行文件内脚本。部分转换器和文字特效尚未支持。滚轮接口不接收平台提供的精细触控板阶段或动量事件。文字命中按布局边界估算，系统字体回退可能改变换行和字形。验证数字的口径见[兼容性验证](../development/verification.md)。
+After successful import, check `BoardInfo.warnings` and each `MachineInfo.unsupported`. When the latter is non-empty, refuse to select that state machine, while other timelines remain usable. The player does not execute scripts inside the file. Some converters and text effects are not yet supported. The scroll interface does not accept fine trackpad phase or momentum events from platforms. Text hit testing uses layout bounds, and system font fallback can change wrapping and glyphs. See [compatibility verification](../development/verification.md) for the scope of verification numbers.

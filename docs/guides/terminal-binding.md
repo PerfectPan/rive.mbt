@@ -1,12 +1,14 @@
-# 终端网格与 TUI 绑定
+# Terminal grid and TUI binding
 
-`PerfectPan/rive/tui` 的网格是纯 MoonBit 包，不需要 Node.js。MoonBit 应用自己准备 RGBA8 并导入 `PerfectPan/rive/tui`。JS 绑定负责播放并从宿主 Canvas 读取帧，不处理终端输入输出。命令行 TUI 适配器拥有键盘和终端界面。运行仓库里的 Node 示例前，先在根目录执行 `npm ci --ignore-scripts` 和 `npm run build`。Node 示例使用仓库已有的 `@napi-rs/canvas`，官方后端还需要本机安装的 `@rive-app/canvas-advanced`，AOT 只接受编译子集。
+English | [简体中文](terminal-binding.zh-CN.md)
 
-## 在 MoonBit 中读取宿主 RGBA
+`PerfectPan/rive/tui` is pure MoonBit conversion with no Node.js dependency. The JS binding plays and reads host Canvas frames without terminal IO, while the command-line TUI adapter owns keyboard and terminal UI.
 
-`PerfectPan/rive/tui` 只做转换，不读写终端、不缩放、不添加边框或文字。`Grid::new(pixels, columns, rows, background=...)` 接收紧凑、非预乘的 RGBA8，长度必须恰好是 `8 * columns * rows` 字节。一个字符单元占用源图的上下两行像素，所以源图高度是 `rows * 2`，宽度是 `columns`。`columns` 为 1..512，`rows` 为 1..256，`background` 是 0xRRGGBB。透明通道按直通 alpha 与背景逐通道混合，背景也填在没有内容的区域。
+Run `npm ci --ignore-scripts` and `npm run build` at the root before Node examples. Examples use the existing `@napi-rs/canvas`, the official backend also needs a locally installed `@rive-app/canvas-advanced`, and AOT accepts only the compiled subset.
 
-在应用的 `moon.pkg` 中导入：
+## Read host RGBA in MoonBit
+
+Import the package in `moon.pkg`:
 
 ```text
 import {
@@ -24,15 +26,17 @@ fn host_rows(rgba : Bytes, columns : Int32, rows : Int32) -> Array[String] {
 }
 ```
 
-`grid.cell(column, row)` 单独返回该单元上下两像素的 RGB 整数，宿主可用它绘制自己的光标或状态栏。`grid.lines()` 返回每行 truecolor ANSI 字符串，行末带 `ESC[0m`，不含换行、光标移动或屏幕控制。`@tui.ansi_frame(rgba, columns, rows, background)` 用换行连接这些行。上、下像素相同时该单元输出带背景色的空格，否则输出 `▀`，上像素为前景色，下像素为背景色。
+`Grid::new(pixels, columns, rows, background=...)` takes compact non-premultiplied RGBA8 of exactly `8 * columns * rows` bytes. One cell uses two source rows, so height is `rows * 2` and width is `columns`. Ranges are `columns` 1..512, `rows` 1..256 and `background` 0xRRGGBB. Alpha blends straight onto the background, which also fills empty areas.
 
-## 嵌入 JS 宿主
+`grid.cell(column, row)` returns the two pixels' RGB integers for host cursors or status bars. `grid.lines()` returns truecolor ANSI rows ending in `ESC[0m` without newlines or cursor controls, joined by `@tui.ansi_frame(...)`. Equal pixels yield a background-colored space, otherwise `▀` uses the upper pixel as foreground and the lower as background.
 
-`createTerminal` 负责重放和记录 v1 步骤、从宿主画布读取 RGBA、转换为终端行、调整单元尺寸、把单元点击换算成画板坐标并记录指针步骤，以及切换后端。它不读写标准输入输出，也不改终端模式。以下脚本从仓库根目录保存为 `embed.mjs` 后运行 `node embed.mjs`：
+## Embed the JS host
+
+`createTerminal` replays and records v1 steps, reads host canvas RGBA, converts rows, resizes cells, maps cell clicks to artboard coordinates, records pointer steps and switches backends. It does not read or write stdio or change terminal modes. Save this as `embed.mjs` at the repository root and run `node embed.mjs`:
 
 ```js
 import { createCanvas } from "@napi-rs/canvas";
-import { createTerminal } from "./lab/terminal.mjs";
+import { createTerminal } from "./packages/lab/terminal.mjs";
 import { installNodeCanvas } from "./tools/lab/node-canvas.mjs";
 import { backend } from "./tools/lab/backend.mjs";
 import { skyBytes } from "./tools/artboards/sky.mjs";
@@ -78,9 +82,19 @@ try {
 }
 ```
 
-`terminal.lines()` 每次调用都会把当前帧画到宿主画布并返回新的 truecolor 行。`terminal.dispatch` 校验并记录一个 v1 步骤。`terminal.click(column, row, { hold })` 用单元中心坐标记录一次指针点击，`hold` 是按下保持的毫秒数，默认 0，返回是否落在画板内。`terminal.cellToBoard(column, row)` 对越界或非整数单元返回 `null`，对合法单元返回含 `x`、`y` 和 `inside` 的结果，落在等比缩放留白中时 `inside` 为 `false`。`terminal.resize(columns, rows)` 只改变单元尺寸并保持当前会话和记录，`terminal.trace()` 返回带文件 `sha256` 的 v1 记录，`terminal.reset()` 从初始记录重放。`terminal.switchBackend(name)` 用当前记录在新后端建立实例，失败时保留原来的会话、记录、位置和画面并把错误交给调用方，`terminal.dispose()` 可重复调用。
+| API | Behavior |
+| --- | --- |
+| `lines()` | Redraw the current frame on the host canvas and return new truecolor rows |
+| `dispatch(step)` | Validate and record one v1 step |
+| `click(column, row, { hold })` | Record a pointer click at cell center with press duration `hold` in milliseconds (default 0), returning whether it lands in the artboard |
+| `cellToBoard(column, row)` | Return `null` for invalid or non-integer cells, otherwise `x`, `y` and `inside`, which is `false` in scaled letterboxing |
+| `resize(columns, rows)` | Change cell size while preserving the session and record |
+| `trace()` | Return a v1 record carrying the file `sha256` |
+| `reset()` | Replay the initial record |
+| `switchBackend(name)` | Build a new backend from the current record. Failure keeps the previous session, record, position and frame and returns the error |
+| `dispose()` | Idempotent cleanup |
 
-## 命令行 TUI
+## Command-line TUI
 
 ```sh
 node tools/lab.mjs tui @sky
@@ -88,17 +102,21 @@ node tools/lab.mjs tui @sky --once --cols 64 --rows 20
 node tools/lab.mjs tui @sky --runtime official --save _build/tui-trace.json
 ```
 
-交互模式要求标准输入和输出都是 TTY，否则以退出码 2 结束。`--once` 不需要 TTY，向标准输出写一帧和换行，不进入备用屏幕、不隐藏光标、不切换原始模式，也不读取键盘，适合管道。`--cols` 为 1..512（默认 80），`--rows` 为 1..256（默认 20），终端小于 24x8 时只显示放大提示。`--save` 只创建新文件。其余限制见 `node tools/lab.mjs --help`：素材 16 MiB（AOT 为 1 MiB），记录 1 MiB 且最多 2048 步，普通命令 30 秒，交互 `tui` 不受包装超时限制。
+Interactive mode requires TTY input and output or exits 2. `--once` needs no TTY and writes one frame plus newline without alternate screen, hidden cursor, raw mode or keyboard reads, suiting pipes. `--cols` is 1..512 (default 80) and `--rows` is 1..256 (default 20), with an enlarge prompt under 24x8. `--save` only creates new files.
 
-| 按键 | 作用 |
+Limits in `node tools/lab.mjs --help`: assets up to 16 MiB (AOT 1 MiB), records up to 1 MiB and 2048 steps, normal commands 30 seconds, and interactive `tui` exempt from the wrapper timeout.
+
+| Key | Action |
 | --- | --- |
-| `Space` | 暂停或继续播放并记录 |
-| `Tab`、`Shift+Tab` | 选择下一个或上一个输入 |
-| `Enter`、`Left`、`Right` | 调整当前输入，触发器触发，布尔切换，数值按范围步进 |
-| `S` | 选择下一个语义动作 |
-| `A` | 执行当前语义动作 |
-| `R` | 回到初始记录并重置 |
-| `B` | 在 `moonbit`、`official`、`aot` 之间切换，失败后保留当前内容并移到下一个候选 |
-| `Q`、`Esc`、`Ctrl+C`、`Ctrl+D` | 退出并恢复终端 |
+| `Space` | Pause or resume playback and record it |
+| `Tab`, `Shift+Tab` | Select the next or previous input |
+| `Enter`, `Left`, `Right` | Adjust the current input. Triggers fire, booleans toggle and numbers step by range |
+| `S` | Select the next semantic action |
+| `A` | Run the current semantic action |
+| `R` | Reset to the initial record |
+| `B` | Cycle `moonbit`, `official`, `aot`. Failure keeps the current content and moves to the next candidate |
+| `Q`, `Esc`, `Ctrl+C`, `Ctrl+D` | Exit and restore the terminal |
 
-交互中标签、状态和错误先替换控制字符再显示。正常退出、按键退出、错误以及捕获到的 SIGINT、SIGTERM、SIGHUP 都会恢复原来的终端模式、光标、备用屏幕和监听器。`--once` 成功退出 0，回放失败、无效请求或交互模式缺少 TTY 退出 2。验证范围见[兼容性验证](../development/verification.md)。
+Interaction replaces control characters in labels, status and errors before display. Normal or key exits, errors and caught SIGINT, SIGTERM or SIGHUP restore the original terminal mode, cursor, alternate screen and listeners. `--once` exits 0, while replay failure, invalid requests or interactive mode without a TTY exits 2.
+
+See [compatibility verification](../development/verification.md) for verification scope.

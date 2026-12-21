@@ -1,14 +1,16 @@
-# 把宿主输入送到画板
+# Sending host input to the artboard
 
-先按 [MoonBit 接入示例](../../README.md#在-moonbit-中使用)导入播放器。这里假设宿主居中显示整个画板，保持宽高比，画板以外留白。目标是让滚轮和指针都作用在用户看到的位置。
+English | [简体中文](host-input.zh-CN.md)
 
-## 选定交互实例
+First import the player as shown in the [MoonBit example](../../README.md#use-in-moonbit). This guide assumes the host centers the whole artboard, preserves its aspect ratio, and leaves margins around it. The goal is for wheel and pointer input to act on the positions the user sees.
 
-载入文件后，在 `movie.info.boards` 中找到目标画板，检查要播放的状态机的 `unsupported` 是否为空。用 `movie.play(board=i, machine=j)` 创建播放器，保留这个实例处理后续输入。若同一个文件有多个预览窗口，各自调用一次 `play`。
+## Choose an interactive instance
 
-## 换算位置和位移
+After loading the file, find the target artboard in `movie.info.boards` and check that the state machine to play has an empty `unsupported` list. Create a player with `movie.play(board=i, machine=j)` and keep that instance for later input. When one file has several preview windows, call `play` once per window.
 
-从事件位置中减去画布左上角的位置，得到画布内坐标。把画布尺寸、坐标和滚轮增量统一为同一种像素单位。在浏览器中可以使用 CSS 像素。若滚轮事件以行或页为单位，先按宿主的行高或页面尺寸换算。
+## Convert positions and deltas
+
+Subtract the canvas top-left position from the event position to get canvas-local coordinates. Use one pixel unit for canvas size, coordinates, and wheel deltas. In browsers, CSS pixels work. When a wheel event uses lines or pages, convert it first using the host's line height or page size.
 
 ```mbt check
 ///|
@@ -31,24 +33,23 @@ fn scroll_canvas(
 }
 ```
 
-例如，500 × 500 的画板放在 1,200 × 1,000 的画布中，缩放倍数是 2，左右各留 100 像素。在画布中心向下滚动 100 像素，画板收到的位置是 `(250, 250)`，内容位移是 `(0, -50)`。返回 `true` 时阻止页面的默认滚动，返回 `false` 时交回宿主。
+For example, a 500 × 500 artboard on a 1,200 × 1,000 canvas scales by 2 with 100 pixels of margin on each side. Scrolling 100 pixels downward at the canvas center sends position `(250, 250)` and content displacement `(0, -50)` to the artboard. Return `true` to prevent the page's default scroll, and return `false` to hand the event back to the host.
 
-指针按下、移动和抬起也使用上面的 `x` 和 `y`。开始拖动后，即使指针移到画板外，仍要送达对应的抬起或取消事件。松开时由播放器判断这是拖动还是点击。浏览器中的完整流程见[指针与滚轮处理](../../web/preview-logic.mjs)。
+Pointer down, move, and up also use the `x` and `y` computed above. After a drag starts, keep delivering the matching up or cancel event even when the pointer leaves the artboard. On release, the player decides whether it was a drag or a click. The complete browser flow is in [pointer and wheel handling](../../packages/host/preview-logic.mjs).
 
-## 发送按键和文字
+## Send keys and text
 
-用户进入画板后，用 `focus_next()` 或 `focus_previous()` 导航。返回 `false` 时，把导航交回页面。用户离开画板时调用 `clear_focus()`。
+| Topic | Rule |
+| --- | --- |
+| Focus navigation | After the user enters the artboard, navigate with `focus_next()` or `focus_previous()`. Return `false` means hand navigation back to the page. Call `clear_focus()` when the user leaves the artboard. |
+| Virtual list focus | In a [virtual list](../reference/runtime.md#virtual-lists), the target may still be outside the viewport. Keep advancing frame by frame instead of repeatedly sending Tab while waiting for focus bounds. When the user leaves, clear focus even without focus bounds so a later refocus does not inherit it. |
+| Event order and text | Forward events in received order. Use `key_input` for press, repeat, and release, and `text_input` for committed text. Send each character once and leave text still being composed by the input method in the host. Pressing A may trigger a shortcut or enter differently cased text, so do not infer text from the key code. See [text input](../reference/runtime.md#text-input) for return values and platform differences. |
+| Composition and paste | Browsers may report the same text again after `compositionend`. Merge duplicate notifications only within one commit. When `beforeinput` does not provide pasted content, let the browser write into the input first, then read and clear it in `input`. See [offline preview event handling](../../app/preview/preview-input.mjs). |
 
-在[虚拟列表](../reference/runtime.md#虚拟列表)中，目标可能还在视口外。此时继续按帧推进，避免为等待焦点框重复发送 Tab。用户离开时，即便没有焦点框也要清除焦点，以免稍后重新聚焦。
+## Show results
 
-按收到的顺序转发事件。按下、重复和抬起用 `key_input`，已提交的文字用 `text_input`。同一个字符只发送一次，输入法仍在组合的文字留在宿主。按下 A 可能触发快捷键，也可能输入大小写不同的字符，不能直接从按键编号推断文字。具体返回值和平台差异见[文字输入](../reference/runtime.md#文字输入)。
+1. Call `picture()` to redraw immediately. This also shows a new scroll position while paused.
+2. Read `take_events()` and hand events that need to be preserved to the host. The next advance clears the previous event batch.
+3. While playing, call `advance(dt)` with the actual frame interval, then read the picture. Drag speed, bounce, and snapping depend on these intervals in seconds.
 
-浏览器可能在 `compositionend` 之后再次报告同一段文字。只合并同一次提交中的重复通知。粘贴时如果 `beforeinput` 没有提供内容，让浏览器先写入输入框，在 `input` 中读出文字并清空。可参考[离线预览的事件处理](../../web/preview-input.mjs)。
-
-## 显示处理结果
-
-1. 调用 `picture()` 可以立即重绘。暂停时也可以这样显示新的滚动位置。
-2. 读取 `take_events()`，把需要保留的事件交给宿主。下一次推进会清空上一轮事件。
-3. 播放期间按实际帧间隔调用 `advance(dt)`，再读取画面。拖动速度、回弹和吸附取决于这些以秒为单位的间隔。
-
-键盘事件按焦点路径分发。使用语义操作时，从当前实例取得节点键，直接传给 `semantic_action`。同一次操作只投递一次。其他坐标、键值和返回值见[输入、事件与数据绑定](../reference/runtime.md#输入事件与数据绑定)。
+Keyboard events dispatch along the focus path. For semantic actions, take the node key from the current instance and pass it directly to `semantic_action`. Deliver each action once. Other coordinates, key values, and return values are in the [runtime interface](../reference/runtime.md).
