@@ -34,6 +34,7 @@ fn LayoutRect::lerp(
 }
 
 ///|
+#derive(Default)
 priv struct LayoutInterpConfig {
   interpolation : Int32 // 0=hold, 1=linear, 2=cubic, 3=elastic, 4=scripted
   interpolator : @rive.Interpolator?
@@ -42,7 +43,7 @@ priv struct LayoutInterpConfig {
 
 ///|
 fn default_layout_interp_config() -> LayoutInterpConfig {
-  { interpolation: 0, interpolator: None, time: 0.0, }
+  Default::default()
 }
 
 ///|
@@ -72,6 +73,7 @@ priv struct LayoutAnimEntry {
 ///|
 /// Per-artboard-instance layout interpolation state, owned independently by each
 /// `Player` and each `NestedInstance` (including mounted `559` list rows).
+#derive(Default)
 priv struct LayoutAnimState {
   /// Host-slot interpolation when this artboard is mounted inside a
   /// `NestedArtboardLayout (452)` or `ArtboardComponentList (559)`.
@@ -91,13 +93,7 @@ priv struct LayoutAnimState {
 
 ///|
 fn LayoutAnimState::new() -> LayoutAnimState {
-  {
-    host_slot: None,
-    entries: Map([]),
-    initialized: false,
-    inherited_cfg: default_layout_interp_config(),
-    target_size: None,
-  }
+  Default::default()
 }
 
 ///|
@@ -427,6 +423,22 @@ fn step_anim_entry(entry : LayoutAnimEntry, dt : Double) -> Unit {
 }
 
 ///|
+fn LayoutAnimState::retarget(
+  self : LayoutAnimState,
+  id : Int32,
+  target : LayoutRect,
+  cfg : LayoutInterpConfig,
+  animate : Bool,
+  is_participant~ : Bool,
+) -> Unit {
+  match self.entries.get(id) {
+    Some(entry) => retarget_anim_entry(entry, target, cfg, animate)
+    None =>
+      self.entries[id] = make_snapped_anim_entry(target, cfg, is_participant)
+  }
+}
+
+///|
 fn retarget_anim_entry(
   entry : LayoutAnimEntry,
   new_target : LayoutRect,
@@ -668,25 +680,15 @@ fn sync_container_layout_animations(
     let ck = f.objects[cid].kind
     if ck == 409 {
       let child_cfg = resolve_layout_interp_config(f, board, cid, parent_cfg)
-      match anim.entries.get(cid) {
-        Some(entry) =>
-          retarget_anim_entry(
-            entry,
-            target_rect,
-            child_cfg,
-            animate && anim.initialized,
-          )
-        None =>
-          anim.entries[cid] = make_snapped_anim_entry(
-            target_rect, child_cfg, false,
-          )
-      }
+      anim.retarget(
+        cid,
+        target_rect,
+        child_cfg,
+        animate && anim.initialized,
+        is_participant=false,
+      )
       let cstyle = f.read_layout_style(cid)
-      let child_ltr = match cstyle.direction {
-        2 => false
-        1 => true
-        _ => parent_is_ltr
-      }
+      let child_ltr = cstyle.is_ltr(parent_is_ltr)
       sync_container_layout_animations(
         f, board, cid, child_cfg, child_ltr, target_sol, nested, nested_by_id, collapsed,
         lists, lists_by_id, anim, animate, visited_nested, visited_rows, depth,
@@ -708,19 +710,13 @@ fn sync_container_layout_animations(
       // Participants inherit parent layout animation; drop lazy state when
       // parent stops animating so they snap immediately.
       if parent_cfg.animates() {
-        match anim.entries.get(cid) {
-          Some(entry) =>
-            retarget_anim_entry(
-              entry,
-              target_rect,
-              parent_cfg,
-              animate && anim.initialized,
-            )
-          None =>
-            anim.entries[cid] = make_snapped_anim_entry(
-              target_rect, parent_cfg, true,
-            )
-        }
+        anim.retarget(
+          cid,
+          target_rect,
+          parent_cfg,
+          animate && anim.initialized,
+          is_participant=true,
+        )
       } else {
         anim.entries.remove(cid)
       }
@@ -786,11 +782,7 @@ fn sync_layout_animations_artboard(
   }
   if !target_sol.boxes.is_empty() {
     let root_style = f.read_layout_style(0)
-    let root_ltr = match root_style.direction {
-      2 => false
-      1 => true
-      _ => parent_is_ltr
-    }
+    let root_ltr = root_style.is_ltr(parent_is_ltr)
     sync_container_layout_animations(
       f, board, 0, root_cfg, root_ltr, target_sol, nested, nested_by_id, collapsed,
       lists, lists_by_id, anim, animate, visited_nested, visited_rows, depth,

@@ -547,7 +547,6 @@ fn apply_converter(
       }
       let mut cur = input
       for step in 0..<conv.group_items.length() {
-        // Why: a backward pass runs the items from the last to the first.
         let pos = if reverse {
           conv.group_items.length() - 1 - step
         } else {
@@ -613,12 +612,7 @@ fn apply_converter(
       }
     500 | 516 | 517 => {
       let operand = operation_operand(
-        store,
-        context,
-        conv_id,
-        conv,
-        depth,
-        scope~,
+        store, context, conv_id, conv, depth, scope,
       )
       match (reverse, input) {
         (false, Number(v)) => Number(apply_arith_op(conv.op_type, v, operand))
@@ -763,7 +757,7 @@ fn operation_operand(
   conv_id : Int32,
   conv : VmConverterDef,
   depth : Int32,
-  scope~ : ConverterScope?,
+  scope : ConverterScope?,
 ) -> Double {
   let authored = if conv.kind == 517 {
     match store.resolve_id_path(context, conv.source_path) {
@@ -2239,8 +2233,6 @@ fn eval_comparator(
 }
 
 ///|
-/// Whether `l` and `r` compare true under condition operator `op`: equal (0),
-/// not equal (1), at most (2), at least (3), less (4) or greater (5).
 fn[T : Eq + Compare] compare_op(op : Int32, l : T, r : T) -> Bool {
   match op {
     0 => l == r
@@ -2254,7 +2246,6 @@ fn[T : Eq + Compare] compare_op(op : Int32, l : T, r : T) -> Bool {
 }
 
 ///|
-/// Whether `equal` satisfies condition operator `op`, for a kind Rive only equates.
 fn equal_op(op : Int32, equal : Bool) -> Bool {
   match op {
     0 => equal
@@ -2336,8 +2327,6 @@ fn eval_vm_condition(
   if rt is Some(t) {
     touched.push(t)
   }
-  // Why: Rive only defines equality and inequality for booleans, strings,
-  // colors, view models and enum options.
   let matched = match (lv, rv) {
     (Number(a), Number(b)) => compare_op(cond.op, a, b)
     (Number(a), UintVal(b)) => compare_op(cond.op, a, b.to_double())
@@ -2348,6 +2337,7 @@ fn eval_vm_condition(
     (VmRef(a), VmRef(b)) => equal_op(cond.op, a == b)
     (EnumVal(a, _), UintVal(b)) =>
       compare_op(cond.op, a.reinterpret_as_uint(), b)
+    // Why: Rive only defines equality and inequality for enum options.
     (EnumVal(a, _), EnumVal(b, _)) if cond.op <= 1 =>
       compare_op(cond.op, a.reinterpret_as_uint(), b.reinterpret_as_uint())
     (UintVal(a), UintVal(b)) => compare_op(cond.op, a, b)

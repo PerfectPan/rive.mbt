@@ -1,6 +1,6 @@
 ///|
-/// Value converter `kind` gives `Number(50.0)` in the pass `is_main` selects,
-/// for a bind with `flags`.
+/// Value converter `kind` gives `Number(50.0)` for a bind with `flags`, in the
+/// pass `is_main` selects.
 fn operation_converter_value(
   kind : Int32,
   flags : Int32,
@@ -15,27 +15,22 @@ fn operation_converter_value(
 
 ///|
 test "multiply and divide converters pick the operation by bind flags in either pass" {
-  for flags in [0, 1] {
-    for kind in [514, 515] {
-      // Why: upstream undoes the operation of a bind that writes to its source,
-      // whichever way the pass runs.
+  let degree = @math.PI / 180.0
+  let cases = [
+    (514, 0, 50.0 * degree),
+    (514, 1, 50.0 / degree),
+    (515, 0, 0.5),
+    (515, 1, 5000.0),
+  ]
+  for (kind, flags, expected) in cases {
+    // Why: upstream undoes the operation of a bind that writes to its source,
+    // whichever way the pass runs.
+    for is_main in [true, false] {
       assert_near(
-        operation_converter_value(kind, flags, true),
-        operation_converter_value(kind, flags, false),
+        operation_converter_value(kind, flags, is_main),
+        expected,
         1.0e-9,
       )
     }
   }
-  assert_near(operation_converter_value(515, 0, false), 0.5, 1.0e-9)
-  assert_near(operation_converter_value(515, 1, false), 5000.0, 1.0e-9)
-  assert_near(
-    operation_converter_value(514, 0, false),
-    50.0 * @math.PI / 180.0,
-    1.0e-9,
-  )
-  assert_near(
-    operation_converter_value(514, 1, false),
-    50.0 / (@math.PI / 180.0),
-    1.0e-9,
-  )
 }

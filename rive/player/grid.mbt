@@ -9,20 +9,13 @@
 /// Compute an item's min-content contribution along the horizontal or vertical
 /// axis for intrinsic grid tracks (`auto` or `Nfr = minmax(auto, Nfr)`).
 /// Wrapping flex containers have 0 min-content width because they can reflow.
-fn measure_grid_item_min_content(
-  f : Frame,
+fn LayoutContext::measure_grid_item_min_content(
+  self : LayoutContext,
   spec : ChildSpec,
   is_col : Bool,
   avail_w : Double,
   avail_h : Double,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Double {
   if depth > 32 {
     return 0.0
@@ -34,20 +27,12 @@ fn measure_grid_item_min_content(
     spec.mar_t + spec.mar_b
   }
   if scale != 1 {
-    let (bw, bh) = resolve_child_base_size(
-      f,
+    let (bw, bh) = self.resolve_child_base_size(
       spec,
       avail_w,
       avail_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
       probing=true,
-      lists~,
-      lists_by_id~,
     )
     return (if is_col { bw } else { bh }) + mar
   }
@@ -69,29 +54,14 @@ fn measure_grid_item_min_content(
   if st.layout_type == 0 && wraps && is_col == is_flex_row {
     return explicit_min + mar
   }
-  let child_items : Array[LayoutChildItem] = []
-  collect_layout_child_items(
-    f,
-    spec.id,
-    collapsed,
-    lists,
-    lists_by_id,
-    false,
-    child_items,
-  )
+  let child_items = self.child_items(spec.id)
   if child_items.is_empty() {
     return explicit_min + mar
   }
   let pad = if is_col {
-    resolve_unit(st.pad_l, st.pad_l_units, avail_w) +
-    resolve_unit(st.pad_r, st.pad_r_units, avail_w) +
-    resolve_unit(st.bor_l, st.bor_l_units, avail_w) +
-    resolve_unit(st.bor_r, st.bor_r_units, avail_w)
+    st.inset(true, avail_w)
   } else {
-    resolve_unit(st.pad_t, st.pad_t_units, avail_h) +
-    resolve_unit(st.pad_b, st.pad_b_units, avail_h) +
-    resolve_unit(st.bor_t, st.bor_t_units, avail_h) +
-    resolve_unit(st.bor_b, st.bor_b_units, avail_h)
+    st.inset(false, avail_h)
   }
   let gap = if is_col {
     resolve_unit(st.gap_h, st.gap_h_units, avail_w)
@@ -102,35 +72,16 @@ fn measure_grid_item_min_content(
   let mut acc = 0.0
   let mut count = 0
   for item in child_items {
-    let cspec = read_child_spec(
-      f,
-      item,
-      avail_w,
-      avail_h,
-      spec.is_ltr,
-      nested,
-      nested_by_id,
-      collapsed~,
-      lists~,
-      lists_by_id~,
-    )
+    let cspec = self.read_child_spec(item, avail_w, avail_h, spec.is_ltr)
     if cspec.style.display_none || cspec.style.position_type == 2 {
       continue
     }
-    let cm = measure_grid_item_min_content(
-      f,
+    let cm = self.measure_grid_item_min_content(
       cspec,
       is_col,
       avail_w,
       avail_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
-      lists~,
-      lists_by_id~,
     )
     if is_main {
       if count > 0 {
@@ -146,8 +97,8 @@ fn measure_grid_item_min_content(
 }
 
 ///|
-fn resolve_grid_axis_tracks(
-  f : Frame,
+fn LayoutContext::resolve_grid_axis_tracks(
+  self : LayoutContext,
   defs : Array[GridTrackDef],
   avail : Double,
   gap : Double,
@@ -155,14 +106,7 @@ fn resolve_grid_axis_tracks(
   items : Array[GridPlacedItem],
   avail_w : Double,
   avail_h : Double,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Array[Double] {
   let n = defs.length()
   let base : Array[Double] = Array::make(n, 0.0)
@@ -204,29 +148,15 @@ fn resolve_grid_axis_tracks(
       continue
     }
     let d = defs[idx]
-    let needs_min = match d.min {
-      Auto => true
-      _ => false
-    }
-    let needs_max = match d.max {
-      Auto => true
-      _ => false
-    }
+    let needs_min = d.min is Auto
+    let needs_max = d.max is Auto
     if needs_min {
-      let mc = measure_grid_item_min_content(
-        f,
+      let mc = self.measure_grid_item_min_content(
         item.spec,
         is_col,
         avail_w,
         avail_h,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
         depth + 1,
-        lists~,
-        lists_by_id~,
       )
       // Why: CSS Grid §11.5 clamps an auto-sized item's content-based minimum
       // by a finite fixed track growth limit (e.g. minmax(auto, 100px)) unless
@@ -265,20 +195,12 @@ fn resolve_grid_axis_tracks(
         limit[idx] = base[idx]
       }
     } else if needs_max {
-      let (bw, bh) = resolve_child_base_size(
-        f,
+      let (bw, bh) = self.resolve_child_base_size(
         item.spec,
         avail_w,
         avail_h,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
         depth + 1,
         probing=true,
-        lists~,
-        lists_by_id~,
       )
       let sz = if is_col {
         bw + item.spec.mar_l + item.spec.mar_r
@@ -310,20 +232,12 @@ fn resolve_grid_axis_tracks(
     if auto_count == 0 {
       continue
     }
-    let mc = measure_grid_item_min_content(
-      f,
+    let mc = self.measure_grid_item_min_content(
       item.spec,
       is_col,
       avail_w,
       avail_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
-      lists~,
-      lists_by_id~,
     )
     let extra = mc - span_base
     if extra > 0.0 {
@@ -473,8 +387,28 @@ fn grid_item_justify_align(
 }
 
 ///|
-fn solve_grid_container(
-  f : Frame,
+fn grid_track_defs(
+  explicit : Array[GridTrackDef],
+  auto : Array[GridTrackDef],
+  first : Int32,
+  count : Int32,
+) -> Array[GridTrackDef] {
+  Array::makei(count, fn(i) {
+    let t = first + i
+    if t >= 0 && t < explicit.length() {
+      explicit[t]
+    } else if !auto.is_empty() {
+      let off = if t >= explicit.length() { t - explicit.length() } else { t }
+      auto[grid_pos_mod(off, auto.length())]
+    } else {
+      { min: Auto, max: Auto, }
+    }
+  })
+}
+
+///|
+fn LayoutContext::solve_grid_container(
+  self : LayoutContext,
   id : Int32,
   style : LayoutStyle,
   box_w : Double,
@@ -486,23 +420,14 @@ fn solve_grid_container(
   gap_v : Double,
   is_ltr : Bool,
   flow_specs : Array[ChildSpec],
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_origin_x~ : Double = 0.0,
-  parent_origin_y~ : Double = 0.0,
-  scroll~ : Array[ScrollState] = [],
-  anim~ : LayoutAnimState? = None,
+  parent_origin_x : Double,
+  parent_origin_y : Double,
 ) -> Unit {
   if flow_specs.is_empty() {
     return
   }
-  let (t_cols, t_rows, a_cols, a_rows) = read_grid_tracks(f, id)
+  let (t_cols, t_rows, a_cols, a_rows) = read_grid_tracks(self.f, id)
   let exp_cols = t_cols.length()
   let exp_rows = t_rows.length()
   let placements : Array[GridPlacement] = Array::makei(flow_specs.length(), fn(
@@ -511,7 +436,7 @@ fn solve_grid_container(
     if flow_specs[i].list_row_idx >= 0 {
       { col: None, row: None, col_span: 1, row_span: 1, }
     } else {
-      read_grid_placement(f, flow_specs[i].id, exp_cols, exp_rows)
+      read_grid_placement(self.f, flow_specs[i].id, exp_cols, exp_rows)
     }
   })
   let (placed, min_col, max_col, min_row, max_row) = place_grid_items(
@@ -520,65 +445,14 @@ fn solve_grid_container(
 
   let total_cols = max_col - min_col
   let total_rows = max_row - min_row
-  let auto_default : GridTrackDef = { min: Auto, max: Auto, }
-  let col_defs : Array[GridTrackDef] = Array::makei(total_cols, fn(i) {
-    let t = min_col + i
-    if t >= 0 && t < t_cols.length() {
-      t_cols[t]
-    } else if !a_cols.is_empty() {
-      let off = if t >= t_cols.length() { t - t_cols.length() } else { t }
-      a_cols[grid_pos_mod(off, a_cols.length())]
-    } else {
-      auto_default
-    }
-  })
-  let row_defs : Array[GridTrackDef] = Array::makei(total_rows, fn(i) {
-    let t = min_row + i
-    if t >= 0 && t < t_rows.length() {
-      t_rows[t]
-    } else if !a_rows.is_empty() {
-      let off = if t >= t_rows.length() { t - t_rows.length() } else { t }
-      a_rows[grid_pos_mod(off, a_rows.length())]
-    } else {
-      auto_default
-    }
-  })
+  let col_defs = grid_track_defs(t_cols, a_cols, min_col, total_cols)
+  let row_defs = grid_track_defs(t_rows, a_rows, min_row, total_rows)
 
-  let col_sizes = resolve_grid_axis_tracks(
-    f,
-    col_defs,
-    inner_w,
-    gap_h,
-    true,
-    placed,
-    inner_w,
-    inner_h,
-    nested,
-    nested_by_id,
-    collapsed,
-    media,
-    sol,
-    depth,
-    lists~,
-    lists_by_id~,
+  let col_sizes = self.resolve_grid_axis_tracks(
+    col_defs, inner_w, gap_h, true, placed, inner_w, inner_h, depth,
   )
-  let row_sizes = resolve_grid_axis_tracks(
-    f,
-    row_defs,
-    inner_h,
-    gap_v,
-    false,
-    placed,
-    inner_w,
-    inner_h,
-    nested,
-    nested_by_id,
-    collapsed,
-    media,
-    sol,
-    depth,
-    lists~,
-    lists_by_id~,
+  let row_sizes = self.resolve_grid_axis_tracks(
+    row_defs, inner_h, gap_v, false, placed, inner_w, inner_h, depth,
   )
 
   let is_row = style.flex_direction == 2 || style.flex_direction == 3
@@ -654,43 +528,21 @@ fn solve_grid_container(
     let auto_t = spec.style.mar_t_units == 3
     let auto_b = spec.style.mar_b_units == 3
 
-    let (base_w, base_h) = resolve_child_base_size(
-      f,
+    let (base_w, base_h) = self.resolve_child_base_size(
       spec,
       cell_w,
       cell_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
-      lists~,
-      lists_by_id~,
     )
     let fill_w = spec.w_scale == 1 && !auto_inline_start && !auto_inline_end
     let fill_h = spec.h_scale == 1 && !auto_t && !auto_b
     let cw = if fill_w {
-      clamp_min_max(
-        (cell_w - mar_inline_start - mar_inline_end).max(0.0),
-        spec.style.min_w,
-        spec.style.min_w_units,
-        spec.style.max_w,
-        spec.style.max_w_units,
-        cell_w,
-      )
+      filled_length(cell_w, mar_inline_start, mar_inline_end, spec.style, true)
     } else {
       base_w
     }
     let ch = if fill_h {
-      clamp_min_max(
-        (cell_h - spec.mar_t - spec.mar_b).max(0.0),
-        spec.style.min_h,
-        spec.style.min_h_units,
-        spec.style.max_h,
-        spec.style.max_h_units,
-        cell_h,
-      )
+      filled_length(cell_h, spec.mar_t, spec.mar_b, spec.style, false)
     } else {
       base_h
     }
@@ -724,26 +576,14 @@ fn solve_grid_container(
       auto_inline_end,
       inline_align,
     )
-    let rel_inline = stack_rel_offset(
-      spec.style.pos_l,
-      spec.style.pos_l_units,
-      spec.style.pos_r,
-      spec.style.pos_r_units,
-      cell_w,
-    )
+    let rel_inline = spec.style.rel_offset(true, cell_w)
     let cx = if is_ltr {
       logical_x + rel_inline
     } else {
       box_w - logical_x - cw - rel_inline
     }
 
-    let rel_y = stack_rel_offset(
-      spec.style.pos_t,
-      spec.style.pos_t_units,
-      spec.style.pos_b,
-      spec.style.pos_b_units,
-      cell_h,
-    )
+    let rel_y = spec.style.rel_offset(false, cell_h)
     let cy = stack_axis_pos(
         content_y + grid_block_offset + row_offsets[r0],
         cell_h,
@@ -756,26 +596,16 @@ fn solve_grid_container(
       ) +
       rel_y
 
-    place_layout_child(
-      f,
+    self.place_layout_child(
       spec,
       cx,
       cy,
       cw,
       ch,
       is_ltr,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
-      lists~,
-      lists_by_id~,
-      parent_origin_x~,
-      parent_origin_y~,
-      scroll~,
-      anim~,
+      parent_origin_x,
+      parent_origin_y,
     )
   }
 }

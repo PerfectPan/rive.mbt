@@ -496,13 +496,11 @@ fn measure_participant_intrinsic(
 /// which `measureModeForContent` widens to undefined so intrinsic tracks
 /// (`auto`, `fr`) see the item's full content (still bounded by min/max)
 /// instead of clamping to the container size before tracks are solved.
-fn resolve_participant_base_size(
-  f : Frame,
+fn LayoutContext::resolve_participant_base_size(
+  self : LayoutContext,
   spec : ChildSpec,
   avail_w : Double,
   avail_h : Double,
-  media : Media,
-  collapsed : Array[Bool],
   probing : Bool,
 ) -> (Double, Double) {
   let need_w = spec.w_scale == 2
@@ -512,10 +510,10 @@ fn resolve_participant_base_size(
     // or a probe offers none, so there the text keeps its authored size.
     let bounded = !(spec.style.hug_unbounded || probing)
     measure_participant_intrinsic(
-      f,
+      self.f,
       spec.id,
-      media,
-      collapsed,
+      self.media,
+      self.collapsed,
       avail_w=if bounded { avail_w } else { -1.0 },
       avail_h=if bounded { avail_h } else { -1.0 },
     )
@@ -544,22 +542,8 @@ fn resolve_participant_base_size(
       }
     _ => 0.0
   }
-  let w = clamp_min_max(
-    clamp_participant_dim(raw_w),
-    spec.style.min_w,
-    spec.style.min_w_units,
-    spec.style.max_w,
-    spec.style.max_w_units,
-    avail_w,
-  )
-  let h = clamp_min_max(
-    clamp_participant_dim(raw_h),
-    spec.style.min_h,
-    spec.style.min_h_units,
-    spec.style.max_h,
-    spec.style.max_h_units,
-    avail_h,
-  )
+  let w = spec.style.clamp(clamp_participant_dim(raw_w), true, avail_w)
+  let h = spec.style.clamp(clamp_participant_dim(raw_h), false, avail_h)
   (w, h)
 }
 
@@ -569,6 +553,38 @@ priv struct ImageFit {
   scale_y : Double
   offset_x : Double
   offset_y : Double
+}
+
+///|
+/// Scale of content fit into a frame: 0 fill, 1 contain, 2 cover, 3 fitWidth,
+/// 4 fitHeight, 5 none, 6 scaleDown and any other value fill.
+fn fit_scale(
+  fit : Int32,
+  frame_w : Double,
+  frame_h : Double,
+  content_w : Double,
+  content_h : Double,
+) -> (Double, Double) {
+  let sx = frame_w / content_w
+  let sy = frame_h / content_h
+  match fit {
+    1 => {
+      let s = sx.min(sy)
+      (s, s)
+    }
+    2 => {
+      let s = sx.max(sy)
+      (s, s)
+    }
+    3 => (sx, sx)
+    4 => (sy, sy)
+    5 => (1.0, 1.0)
+    6 => {
+      let s = sx.min(sy).min(1.0)
+      (s, s)
+    }
+    _ => (sx, sy)
+  }
 }
 
 ///|
@@ -585,19 +601,7 @@ fn Frame::image_fit(
   let (layout_w, layout_h) = size
   let (img_w, img_h) = image
   let fit = f.num(id, 974, 0.0).to_int()
-  let (sx, sy) = (layout_w / img_w, layout_h / img_h)
-  let (scale_x, scale_y) = match fit {
-    1 => (sx.min(sy), sx.min(sy))
-    2 => (sx.max(sy), sx.max(sy))
-    3 => (sx, sx)
-    4 => (sy, sy)
-    5 => (1.0, 1.0)
-    6 => {
-      let s = sx.min(sy).min(1.0)
-      (s, s)
-    }
-    _ => (sx, sy)
-  }
+  let (scale_x, scale_y) = fit_scale(fit, layout_w, layout_h, img_w, img_h)
   // Why: resize on a directly sized image leaves its authored position
   // intact. A participating image also needs the origin offset in its slot.
   if fit == 0 && !participating {
@@ -646,40 +650,37 @@ fn Frame::image_transform(
 /// Place a participating Shape (3), Text (134) or Image (100) into its solved
 /// layout slot `(x, y, w, h)` using the same world transform composition as
 /// upstream `{Shape,Text,Image}::composeWorldTransform`.
-fn place_participant(
-  f : Frame,
+fn LayoutContext::place_participant(
+  self : LayoutContext,
   spec : ChildSpec,
   x : Double,
   y : Double,
   w : Double,
   h : Double,
   parent : Matrix,
-  media : Media,
-  collapsed : Array[Bool],
-  sol : LayoutSolution,
 ) -> Unit {
   let id = spec.id
   let bw = clamp_participant_dim(w)
   let bh = clamp_participant_dim(h)
-  sol.boxes[id] = (x, y, bw, bh)
-  sol.slot_origins[id] = parent.apply(pt(x, y))
-  match f.objects[id].kind {
+  self.sol.boxes[id] = (x, y, bw, bh)
+  self.sol.slot_origins[id] = parent.apply(pt(x, y))
+  match self.f.objects[id].kind {
     3 => {
-      let intrinsic = compute_shape_intrinsic_bounds(f, id, collapsed)
+      let intrinsic = compute_shape_intrinsic_bounds(self.f, id, self.collapsed)
       let sx = if intrinsic.width > 0.0 { bw / intrinsic.width } else { 1.0 }
       let sy = if intrinsic.height > 0.0 { bh / intrinsic.height } else { 1.0 }
       let bx = x - intrinsic.left * sx
       let by = y - intrinsic.top * sy
       let base : Matrix = { a: 1.0, b: 0.0, c: 0.0, d: 1.0, x: bx, y: by, }
       let fit_scale : Matrix = { a: sx, b: 0.0, c: 0.0, d: sy, x: 0.0, y: 0.0, }
-      sol.transforms[id] = parent
+      self.sol.transforms[id] = parent
         .concat(base)
-        .concat(f.transform(id))
+        .concat(self.f.transform(id))
         .concat(fit_scale)
     }
     134 => {
-      let ox = f.num(id, 366, 0.0)
-      let oy = f.num(id, 367, 0.0)
+      let ox = self.f.num(id, 366, 0.0)
+      let oy = self.f.num(id, 367, 0.0)
       let base : Matrix = {
         a: 1.0,
         b: 0.0,
@@ -688,14 +689,16 @@ fn place_participant(
         x: x + ox * bw,
         y: y + oy * bh,
       }
-      sol.transforms[id] = parent.concat(base).concat(f.transform(id))
-      sol.text_slots[id] = (bw, bh, spec.w_scale, spec.h_scale)
+      self.sol.transforms[id] = parent.concat(base).concat(self.f.transform(id))
+      self.sol.text_slots[id] = (bw, bh, spec.w_scale, spec.h_scale)
     }
     100 => {
-      let fit = f.image_fit(id, (bw, bh), media, participating=true)
-      let (own, scale) = f.image_transform(id, fit)
-      sol.transforms[id] = parent.concat({ ..identity(), x, y, }).concat(own)
-      sol.image_scales[id] = scale
+      let fit = self.f.image_fit(id, (bw, bh), self.media, participating=true)
+      let (own, scale) = self.f.image_transform(id, fit)
+      self.sol.transforms[id] = parent
+        .concat({ ..identity(), x, y, })
+        .concat(own)
+      self.sol.image_scales[id] = scale
     }
     _ => ()
   }
@@ -708,76 +711,79 @@ fn place_participant(
 /// sizing to its active child. Participating children own their own layout slot
 /// and must never be content-sized here (which would double-scale their paths).
 /// An Image takes the size as its fit, which moves and scales it in place.
-fn propagate_content_size(
-  f : Frame,
+fn LayoutContext::propagate_content_size(
+  self : LayoutContext,
   container_id : Int32,
   box_w : Double,
   box_h : Double,
   inner_w : Double,
   inner_h : Double,
   style : LayoutStyle,
-  collapsed : Array[Bool],
-  sol : LayoutSolution,
   depth : Int32,
-  media~ : Media,
 ) -> Unit {
   if depth > MAX_PARTICIPANT_DESCEND_DEPTH {
     return
   }
-  for child in f.children[container_id] {
-    if is_collapsed(collapsed, child) {
+  for child in self.f.children[container_id] {
+    if is_collapsed(self.collapsed, child) {
       continue
     }
-    let ck = f.objects[child].kind
-    if is_layout_provider_kind(ck) || ck == 2 || f.participant_of(child) >= 0 {
+    let ck = self.f.objects[child].kind
+    if is_layout_provider_kind(ck) ||
+      ck == 2 ||
+      self.f.participant_of(child) >= 0 {
       continue
     }
     if ck == 147 {
-      propagate_content_size(
-        f,
+      self.propagate_content_size(
         child,
         box_w,
         box_h,
         inner_w,
         inner_h,
         style,
-        collapsed,
-        sol,
         depth + 1,
-        media~,
       )
     } else if ck == 134 || ck == 569 {
-      sol.text_slots[child] = (inner_w, inner_h, style.w_scale, style.h_scale)
+      self.sol.text_slots[child] = (
+        inner_w,
+        inner_h,
+        style.w_scale,
+        style.h_scale,
+      )
     } else if ck == 100 {
-      match f.image_fit(child, (box_w, box_h), media, participating=false) {
+      match
+        self.f.image_fit(child, (box_w, box_h), self.media, participating=false) {
         Some(fit) => {
-          let (own, scale) = f.image_transform(child, Some(fit))
-          sol.transforms[child] = parent_world_of(f, child, sol.transforms).concat(
-            own,
-          )
-          sol.image_scales[child] = scale
+          let (own, scale) = self.f.image_transform(child, Some(fit))
+          self.sol.transforms[child] = parent_world_of(
+            self.f,
+            child,
+            self.sol.transforms,
+          ).concat(own)
+          self.sol.image_scales[child] = scale
         }
         None => ()
       }
     } else if ck == 508 {
-      sol.path_sizes[child] = (box_w, box_h)
+      self.sol.path_sizes[child] = (box_w, box_h)
     } else if ck == 3 {
-      for sub in f.children[child] {
-        let sk = f.objects[sub].kind
+      for sub in self.f.children[child] {
+        let sk = self.f.objects[sub].kind
         if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
           // Why: the first layout sizes both axes, but a later binding
           // edit of one dimension leaves the other axis under layout.
-          let width = if f.bound_dimensions.contains((sub, 20)) {
-            f.num(sub, 20, box_w)
+          let width = if self.f.bound_dimensions.contains((sub, 20)) {
+            self.f.num(sub, 20, box_w)
           } else {
             box_w
           }
-          let height = if f.bound_dimensions.contains((sub, 21)) {
-            f.num(sub, 21, box_h)
+          let height = if self.f.bound_dimensions.contains((sub, 21)) {
+            self.f.num(sub, 21, box_h)
           } else {
             box_h
           }
-          sol.path_sizes[sub] = (width, height)
+          self.sol.path_sizes[sub] = (width, height)
         }
       }
     }

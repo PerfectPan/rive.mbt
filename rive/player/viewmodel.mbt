@@ -489,13 +489,10 @@ fn formula_token(obj : @rive.RivObject) -> FormulaToken {
 
 ///|
 fn is_formula_token_kind(kind : Int32) -> Bool {
-  kind == 538 ||
-  kind == 540 ||
-  kind == 541 ||
-  kind == 542 ||
-  kind == 543 ||
-  kind == 544 ||
-  kind == 545
+  match kind {
+    538 | 540 | 541 | 542 | 543 | 544 | 545 => true
+    _ => false
+  }
 }
 
 ///|

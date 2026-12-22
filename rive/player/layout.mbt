@@ -14,6 +14,7 @@ pub struct LayoutBox {
 ///|
 /// Per-frame solved layout state for one artboard frame. Computed cleanly from
 /// the current pose so repeated `picture()` reads never accumulate state.
+#derive(Default)
 priv struct LayoutSolution {
   /// Local slot (x, y, width, height) relative to parent content space.
   boxes : Map[Int32, (Double, Double, Double, Double)]
@@ -55,26 +56,11 @@ priv struct LayoutSolution {
 
 ///|
 fn empty_layout_solution() -> LayoutSolution {
-  {
-    boxes: Map([]),
-    transforms: Map([]),
-    slot_origins: Map([]),
-    image_scales: Map([]),
-    hidden: Set([]),
-    nested_sizes: Map([]),
-    list_row_boxes: Map([]),
-    list_row_ltr: Map([]),
-    list_row_hidden: Set([]),
-    list_row_transforms: Map([]),
-    list_row_sizes: Map([]),
-    text_slots: Map([]),
-    path_sizes: Map([]),
-    hug_memo: Map([]),
-    font_tables: Map([]),
-  }
+  Default::default()
 }
 
 ///|
+#derive(Default)
 priv struct LayoutStyle {
   display_none : Bool
   layout_type : Int32 // 0=flex, 1=grid, 2=stack
@@ -148,73 +134,106 @@ priv struct LayoutStyle {
 ///|
 fn default_layout_style() -> LayoutStyle {
   {
-    display_none: false,
-    layout_type: 0,
+    ..(Default::default() : LayoutStyle),
     position_type: 1,
     flex_direction: 2,
-    direction: 0,
-    flex_wrap: 0,
-    alignment_type: 0,
     justify_items: 7,
     justify_self: 6,
-    w_scale: 0,
-    h_scale: 0,
     w_units: 1,
     h_units: 1,
-    min_w: 0.0,
-    max_w: 0.0,
-    min_h: 0.0,
-    max_h: 0.0,
-    min_w_units: 0,
-    max_w_units: 0,
-    min_h_units: 0,
-    max_h_units: 0,
-    gap_h: 0.0,
-    gap_v: 0.0,
-    gap_h_units: 0,
-    gap_v_units: 0,
-    pad_l: 0.0,
-    pad_r: 0.0,
-    pad_t: 0.0,
-    pad_b: 0.0,
-    pad_l_units: 0,
-    pad_r_units: 0,
-    pad_t_units: 0,
-    pad_b_units: 0,
-    mar_l: 0.0,
-    mar_r: 0.0,
-    mar_t: 0.0,
-    mar_b: 0.0,
-    mar_l_units: 0,
-    mar_r_units: 0,
-    mar_t_units: 0,
-    mar_b_units: 0,
-    bor_l: 0.0,
-    bor_r: 0.0,
-    bor_t: 0.0,
-    bor_b: 0.0,
-    bor_l_units: 0,
-    bor_r_units: 0,
-    bor_t_units: 0,
-    bor_b_units: 0,
-    pos_l: 0.0,
-    pos_r: 0.0,
-    pos_t: 0.0,
-    pos_b: 0.0,
-    pos_l_units: 0,
-    pos_r_units: 0,
-    pos_t_units: 0,
-    pos_b_units: 0,
-    flex_basis: 0.0,
     flex_basis_units: 3,
-    aspect_ratio: 0.0,
-    intrinsically_sized: false,
-    hug_unbounded: false,
     link_corner_radius: true,
-    radius_tl: 0.0,
-    radius_tr: 0.0,
-    radius_bl: 0.0,
-    radius_br: 0.0,
+  }
+}
+
+///|
+fn LayoutStyle::is_ltr(self : LayoutStyle, parent_is_ltr : Bool) -> Bool {
+  match self.direction {
+    2 => false
+    1 => true
+    _ => parent_is_ltr
+  }
+}
+
+///|
+fn LayoutStyle::clamp(
+  self : LayoutStyle,
+  val : Double,
+  horizontal : Bool,
+  basis : Double,
+) -> Double {
+  if horizontal {
+    clamp_min_max(
+      val,
+      self.min_w,
+      self.min_w_units,
+      self.max_w,
+      self.max_w_units,
+      basis,
+    )
+  } else {
+    clamp_min_max(
+      val,
+      self.min_h,
+      self.min_h_units,
+      self.max_h,
+      self.max_h_units,
+      basis,
+    )
+  }
+}
+
+///|
+/// The resolved min of the style's inline or block axis, 0 when it has none.
+fn LayoutStyle::min_length(
+  self : LayoutStyle,
+  horizontal : Bool,
+  basis : Double,
+) -> Double {
+  let min = if horizontal {
+    resolve_optional_unit(self.min_w, self.min_w_units, basis)
+  } else {
+    resolve_optional_unit(self.min_h, self.min_h_units, basis)
+  }
+  min.unwrap_or(0.0).max(0.0)
+}
+
+///|
+/// The resolved max of the style's inline or block axis, `1.0e15` when it has
+/// none or it is negative.
+fn LayoutStyle::max_length(
+  self : LayoutStyle,
+  horizontal : Bool,
+  basis : Double,
+) -> Double {
+  let max = if horizontal {
+    resolve_optional_unit(self.max_w, self.max_w_units, basis)
+  } else {
+    resolve_optional_unit(self.max_h, self.max_h_units, basis)
+  }
+  match max {
+    Some(v) if v >= 0.0 => v
+    _ => 1.0e15
+  }
+}
+
+///|
+/// Padding plus border on the style's inline or block axis.
+fn LayoutStyle::inset(
+  self : LayoutStyle,
+  horizontal : Bool,
+  basis : Double,
+) -> Double {
+  if horizontal {
+    resolve_unit(self.pad_l, self.pad_l_units, basis) +
+    resolve_unit(self.pad_r, self.pad_r_units, basis) +
+    resolve_unit(self.bor_l, self.bor_l_units, basis) +
+    resolve_unit(self.bor_r, self.bor_r_units, basis)
+  } else {
+    resolve_unit(self.pad_t, self.pad_t_units, basis) +
+    resolve_unit(self.pad_b, self.pad_b_units, basis) +
+    resolve_unit(self.bor_t, self.bor_t_units, basis) +
+    resolve_unit(self.bor_b, self.bor_b_units, basis)
   }
 }
 
@@ -345,26 +364,11 @@ fn validate_layout_warnings(
   let grid_track_counts : Map[(Int32, Int32), Int32] = Map([])
   for obj in objects {
     if obj.kind == 1058 {
-      let coll_u = match obj.props.get(1061) {
-        Some(@rive.Uint(u)) => u
-        _ => 0U
-      }
-      let t_type_u = match obj.props.get(1062) {
-        Some(@rive.Uint(u)) => u
-        _ => 0U
-      }
-      let max_type_u = match obj.props.get(1064) {
-        Some(@rive.Uint(u)) => u
-        _ => 0U
-      }
-      let val_bad = match obj.props.get(1063) {
-        Some(@rive.Float32(v)) => !v.is_finite()
-        _ => false
-      }
-      let max_val_bad = match obj.props.get(1065) {
-        Some(@rive.Float32(v)) => !v.is_finite()
-        _ => false
-      }
+      let coll_u = uint_field(obj, 1061, 0U)
+      let t_type_u = uint_field(obj, 1062, 0U)
+      let max_type_u = uint_field(obj, 1064, 0U)
+      let val_bad = has_non_finite_prop(obj, 1063)
+      let max_val_bad = has_non_finite_prop(obj, 1065)
       let owner = int_field(obj, 5, -1)
       let coll = if coll_u <= 3U { coll_u.reinterpret_as_int() } else { -1 }
       let count = grid_track_counts.get((owner, coll)).unwrap_or(0) + 1
@@ -388,14 +392,16 @@ fn validate_layout_warnings(
         Some(@rive.Uint(u)) => zigzag_decode_u32(u)
         _ => 0
       }
-      let cspan_bad = match obj.props.get(1049) {
-        Some(@rive.Uint(u)) => u > MAX_GRID_SPAN.reinterpret_as_uint()
-        _ => false
-      }
-      let rspan_bad = match obj.props.get(1050) {
-        Some(@rive.Uint(u)) => u > MAX_GRID_SPAN.reinterpret_as_uint()
-        _ => false
-      }
+      let cspan_bad = uint_prop_exceeds(
+        obj,
+        1049,
+        MAX_GRID_SPAN.reinterpret_as_uint(),
+      )
+      let rspan_bad = uint_prop_exceeds(
+        obj,
+        1050,
+        MAX_GRID_SPAN.reinterpret_as_uint(),
+      )
       if col > MAX_GRID_LINE ||
         col < -MAX_GRID_LINE ||
         row > MAX_GRID_LINE ||
@@ -501,6 +507,61 @@ fn collect_layout_child_items(
       )
     }
   }
+}
+
+///|
+/// One artboard frame's layout solve: the frame, what it reads for it and the
+/// solution it writes. A nested artboard measured on its own gets one of its
+/// own, with a fresh solution.
+priv struct LayoutContext {
+  f : Frame
+  nested : Array[NestedInstance]
+  nested_by_id : Map[Int32, Int32]
+  collapsed : Array[Bool]
+  lists : Array[ComponentListState]
+  lists_by_id : Map[Int32, Int32]
+  media : Media
+  scroll : Array[ScrollState]
+  sol : LayoutSolution
+  /// The running layout animation, whose displayed boxes the solve places.
+  anim : LayoutAnimState?
+}
+
+///|
+fn LayoutContext::of_nested(
+  inst : NestedInstance,
+  sol : LayoutSolution,
+) -> LayoutContext {
+  {
+    f: inst.frame,
+    nested: inst.nested,
+    nested_by_id: inst.nested_by_id,
+    collapsed: inst.frame.compute_collapsed(),
+    lists: inst.lists,
+    lists_by_id: inst.lists_by_id,
+    media: inst.board.media,
+    scroll: inst.scrolls,
+    sol,
+    anim: None,
+  }
+}
+
+///|
+fn LayoutContext::child_items(
+  self : LayoutContext,
+  container_id : Int32,
+) -> Array[LayoutChildItem] {
+  let out : Array[LayoutChildItem] = []
+  collect_layout_child_items(
+    self.f,
+    container_id,
+    self.collapsed,
+    self.lists,
+    self.lists_by_id,
+    false,
+    out,
+  )
+  out
 }
 
 ///|
@@ -614,17 +675,35 @@ fn stack_axis_pos(
 }
 
 ///|
-fn stack_rel_offset(
-  start_val : Double,
-  start_units : Int32,
-  end_val : Double,
-  end_units : Int32,
+fn LayoutStyle::offset(
+  self : LayoutStyle,
+  horizontal : Bool,
+  start : Bool,
+  basis : Double,
+) -> Double? {
+  if horizontal {
+    if start {
+      resolve_optional_unit(self.pos_l, self.pos_l_units, basis)
+    } else {
+      resolve_optional_unit(self.pos_r, self.pos_r_units, basis)
+    }
+  } else if start {
+    resolve_optional_unit(self.pos_t, self.pos_t_units, basis)
+  } else {
+    resolve_optional_unit(self.pos_b, self.pos_b_units, basis)
+  }
+}
+
+///|
+fn LayoutStyle::rel_offset(
+  self : LayoutStyle,
+  horizontal : Bool,
   basis : Double,
 ) -> Double {
   match
     (
-      resolve_optional_unit(start_val, start_units, basis),
-      resolve_optional_unit(end_val, end_units, basis),
+      self.offset(horizontal, true, basis),
+      self.offset(horizontal, false, basis),
     ) {
     (Some(s), _) => s
     (None, Some(e)) => -e
@@ -657,6 +736,27 @@ fn clamp_min_max(
 
 ///|
 /// Sizing of a container, nested board, list row or participating host.
+
+///|
+fn filled_length(
+  avail : Double,
+  mar_start : Double,
+  mar_end : Double,
+  style : LayoutStyle,
+  horizontal : Bool,
+) -> Double {
+  style.clamp((avail - mar_start - mar_end).max(0.0), horizontal, avail)
+}
+
+///|
+fn ChildSpec::legacy_hug(self : ChildSpec) -> Bool {
+  !self.is_nested_layout &&
+  self.w_scale == 0 &&
+  self.h_scale == 0 &&
+  self.style.intrinsically_sized
+}
+
+///|
 priv struct ChildSpec {
   id : Int32
   list_host_id : Int32
@@ -681,17 +781,12 @@ priv struct ChildSpec {
 }
 
 ///|
-fn read_child_spec(
-  f : Frame,
+fn LayoutContext::read_child_spec(
+  self : LayoutContext,
   item : LayoutChildItem,
   parent_w : Double,
   parent_h : Double,
   parent_is_ltr : Bool,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed~ : Array[Bool] = [],
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> ChildSpec {
   if item.list_row_inst is Some(row_inst) {
     let base_style = row_inst.frame.read_layout_style(0)
@@ -701,16 +796,19 @@ fn read_child_spec(
     let mut h_units = base_style.h_units
     let mut w_scale = base_style.w_scale
     let mut h_scale = base_style.h_scale
-    if lists_by_id.get(item.list_host_id) is Some(lidx) {
+    if self.lists_by_id.get(item.list_host_id) is Some(lidx) {
       let ov_id = find_matching_list_override(
-        f,
-        lists[lidx].spec,
+        self.f,
+        self.lists[lidx].spec,
         item.list_row_board_id,
-        collapsed,
+        self.collapsed,
       )
       if ov_id >= 0 {
         let (ow, oh, owu, ohu, ows, ohs) = resolve_list_row_override_sizing(
-          f, ov_id, row_inst, base_style,
+          self.f,
+          ov_id,
+          row_inst,
+          base_style,
         )
         w_val = ow
         h_val = oh
@@ -757,35 +855,31 @@ fn read_child_spec(
       mar_r,
       mar_t,
       mar_b,
-      is_ltr: match base_style.direction {
-        2 => false
-        1 => true
-        _ => parent_is_ltr
-      },
+      is_ltr: base_style.is_ltr(parent_is_ltr),
     }
   }
   let id = item.id
-  let pid = f.participant_of(id)
+  let pid = self.f.participant_of(id)
   if pid >= 0 {
-    return read_participant_spec(f, id, pid, parent_is_ltr)
+    return read_participant_spec(self.f, id, pid, parent_is_ltr)
   }
-  let obj = f.objects[id]
+  let obj = self.f.objects[id]
   let is_nested_layout = obj.kind == 452
   if is_nested_layout {
-    let base_style = match nested_by_id.get(id) {
-      Some(idx) => nested[idx].frame.read_layout_style(0)
+    let base_style = match self.nested_by_id.get(id) {
+      Some(idx) => self.nested[idx].frame.read_layout_style(0)
       None => default_layout_style()
     }
-    let child_w_default = match nested_by_id.get(id) {
-      Some(idx) => nested[idx].frame.num(0, 7, 0.0)
+    let child_w_default = match self.nested_by_id.get(id) {
+      Some(idx) => self.nested[idx].frame.num(0, 7, 0.0)
       None => 0.0
     }
-    let child_h_default = match nested_by_id.get(id) {
-      Some(idx) => nested[idx].frame.num(0, 8, 0.0)
+    let child_h_default = match self.nested_by_id.get(id) {
+      Some(idx) => self.nested[idx].frame.num(0, 8, 0.0)
       None => 0.0
     }
-    let iw = f.num(id, 663, -1.0)
-    let ih = f.num(id, 664, -1.0)
+    let iw = self.f.num(id, 663, -1.0)
+    let ih = self.f.num(id, 664, -1.0)
     let w_val = if iw >= 0.0 { iw } else { child_w_default }
     let h_val = if ih >= 0.0 { ih } else { child_h_default }
     // Why: NestedArtboardLayout (452) defaults are fixed (scale=0) and point
@@ -794,10 +888,10 @@ fn read_child_spec(
     // inheriting the referenced artboard's style when omitted from the wire.
     // Note upstream updateHeightOverride checks instanceWidthScaleType() == 2
     // for the hug branch, leaving height overrides unset otherwise.
-    let inst_w_units = f.num(id, 665, 1.0).to_int()
-    let inst_h_units = f.num(id, 666, 1.0).to_int()
-    let inst_w_scale = f.num(id, 667, 0.0).to_int()
-    let inst_h_scale = f.num(id, 668, 0.0).to_int()
+    let inst_w_units = self.f.num(id, 665, 1.0).to_int()
+    let inst_h_units = self.f.num(id, 666, 1.0).to_int()
+    let inst_w_scale = self.f.num(id, 667, 0.0).to_int()
+    let inst_h_scale = self.f.num(id, 668, 0.0).to_int()
     let (w_scale, w_units) = match inst_w_scale {
       0 => (0, inst_w_units)
       1 => (1, 3)
@@ -814,12 +908,12 @@ fn read_child_spec(
           (base_style.h_scale, base_style.h_units)
         }
     }
-    let frac_w = match nested_by_id.get(id) {
-      Some(idx) => nested[idx].frame.num(0, 706, 1.0).max(0.0)
+    let frac_w = match self.nested_by_id.get(id) {
+      Some(idx) => self.nested[idx].frame.num(0, 706, 1.0).max(0.0)
       None => 1.0
     }
-    let frac_h = match nested_by_id.get(id) {
-      Some(idx) => nested[idx].frame.num(0, 707, 1.0).max(0.0)
+    let frac_h = match self.nested_by_id.get(id) {
+      Some(idx) => self.nested[idx].frame.num(0, 707, 1.0).max(0.0)
       None => 1.0
     }
     let mar_start = resolve_unit(
@@ -859,14 +953,10 @@ fn read_child_spec(
       mar_r,
       mar_t,
       mar_b,
-      is_ltr: match base_style.direction {
-        2 => false
-        1 => true
-        _ => parent_is_ltr
-      },
+      is_ltr: base_style.is_ltr(parent_is_ltr),
     }
   }
-  let style = f.read_layout_style(id)
+  let style = self.f.read_layout_style(id)
   let mar_start = resolve_unit(style.mar_l, style.mar_l_units, parent_w)
   let mar_end = resolve_unit(style.mar_r, style.mar_r_units, parent_w)
   let (mar_l, mar_r) = if parent_is_ltr {
@@ -876,11 +966,7 @@ fn read_child_spec(
   }
   let mar_t = resolve_unit(style.mar_t, style.mar_t_units, parent_h)
   let mar_b = resolve_unit(style.mar_b, style.mar_b_units, parent_h)
-  let is_ltr = match style.direction {
-    2 => false
-    1 => true
-    _ => parent_is_ltr
-  }
+  let is_ltr = style.is_ltr(parent_is_ltr)
   {
     id,
     list_host_id: -1,
@@ -889,14 +975,14 @@ fn read_child_spec(
     style,
     is_nested_layout: false,
     is_participant: false,
-    w_val: f.num(id, 7, 0.0).max(0.0),
-    h_val: f.num(id, 8, 0.0).max(0.0),
+    w_val: self.f.num(id, 7, 0.0).max(0.0),
+    h_val: self.f.num(id, 8, 0.0).max(0.0),
     w_units: style.w_units,
     h_units: style.h_units,
     w_scale: style.w_scale,
     h_scale: style.h_scale,
-    frac_w: f.num(id, 706, 1.0).max(0.0),
-    frac_h: f.num(id, 707, 1.0).max(0.0),
+    frac_w: self.f.num(id, 706, 1.0).max(0.0),
+    frac_h: self.f.num(id, 707, 1.0).max(0.0),
     mar_l,
     mar_r,
     mar_t,
@@ -929,55 +1015,52 @@ fn effective_axis_unit(
 }
 
 ///|
-fn measure_leaf_intrinsic(
-  f : Frame,
+fn LayoutContext::measure_leaf_intrinsic(
+  self : LayoutContext,
   id : Int32,
-  media~ : Media = empty_media(),
   fonts~ : Map[Int32, SfntFont?] = Map([]),
   avail_w~ : Double = -1.0,
   avail_h~ : Double = -1.0,
 ) -> (Double, Double) {
   let mut max_w = 0.0
   let mut max_h = 0.0
-  for child in f.children[id] {
-    let k = f.objects[child].kind
-    if k == 134 {
-      let (tw, th) = estimate_text_intrinsic(
-        f,
-        child,
-        media~,
-        fonts~,
-        avail_w~,
-        avail_h~,
-      )
-      if tw > max_w {
-        max_w = tw
-      }
-      if th > max_h {
-        max_h = th
-      }
-    } else if k == 569 {
-      let (tw, th) = estimate_text_input_intrinsic(f, child)
-      if tw > max_w {
-        max_w = tw
-      }
-      if th > max_h {
-        max_h = th
-      }
-    } else if k == 3 {
-      for sub in f.children[child] {
-        let sk = f.objects[sub].kind
-        if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
-          let sw = f.num(sub, 20, 0.0).max(0.0)
-          let sh = f.num(sub, 21, 0.0).max(0.0)
-          if sw > max_w {
-            max_w = sw
-          }
-          if sh > max_h {
-            max_h = sh
+  for child in self.f.children[id] {
+    let (tw, th) = match self.f.objects[child].kind {
+      134 =>
+        estimate_text_intrinsic(
+          self.f,
+          child,
+          media=self.media,
+          fonts~,
+          avail_w~,
+          avail_h~,
+        )
+      569 => estimate_text_input_intrinsic(self.f, child)
+      3 => {
+        let mut w = 0.0
+        let mut h = 0.0
+        for sub in self.f.children[child] {
+          let sk = self.f.objects[sub].kind
+          if sk == 4 || sk == 7 || sk == 8 || sk == 51 || sk == 52 {
+            let sw = self.f.num(sub, 20, 0.0).max(0.0)
+            let sh = self.f.num(sub, 21, 0.0).max(0.0)
+            if sw > w {
+              w = sw
+            }
+            if sh > h {
+              h = sh
+            }
           }
         }
+        (w, h)
       }
+      _ => continue
+    }
+    if tw > max_w {
+      max_w = tw
+    }
+    if th > max_h {
+      max_h = th
     }
   }
   (max_w, max_h)
@@ -1030,40 +1113,8 @@ fn resolve_flex_item_main_size(
         base_h
       }
   }
-  let min_main = match
-    resolve_optional_unit(
-      if is_row {
-        spec.style.min_w
-      } else {
-        spec.style.min_h
-      },
-      if is_row {
-        spec.style.min_w_units
-      } else {
-        spec.style.min_h_units
-      },
-      avail_main,
-    ) {
-    Some(v) => v.max(0.0)
-    None => 0.0
-  }
-  let max_main = match
-    resolve_optional_unit(
-      if is_row {
-        spec.style.max_w
-      } else {
-        spec.style.max_h
-      },
-      if is_row {
-        spec.style.max_w_units
-      } else {
-        spec.style.max_h_units
-      },
-      avail_main,
-    ) {
-    Some(v) if v >= 0.0 => v
-    _ => 1.0e15
-  }
+  let min_main = spec.style.min_length(is_row, avail_main)
+  let max_main = spec.style.max_length(is_row, avail_main)
   (raw_main.max(min_main).min(max_main), min_main, max_main)
 }
 
@@ -1076,10 +1127,7 @@ fn is_flex_cross_auto(
   if spec.is_participant || fill_cross {
     return false
   }
-  let is_legacy_hug = !spec.is_nested_layout &&
-    spec.w_scale == 0 &&
-    spec.h_scale == 0 &&
-    spec.style.intrinsically_sized
+  let is_legacy_hug = spec.legacy_hug()
   let cross_unit = effective_axis_unit(
     if is_row {
       spec.h_scale
@@ -1125,40 +1173,8 @@ fn make_flex_item(
     spec, base_w, base_h, is_row, avail_main,
   )
   let raw_cross = if is_row { base_h } else { base_w }
-  let min_cross = match
-    resolve_optional_unit(
-      if is_row {
-        spec.style.min_h
-      } else {
-        spec.style.min_w
-      },
-      if is_row {
-        spec.style.min_h_units
-      } else {
-        spec.style.min_w_units
-      },
-      avail_cross,
-    ) {
-    Some(v) => v.max(0.0)
-    None => 0.0
-  }
-  let max_cross = match
-    resolve_optional_unit(
-      if is_row {
-        spec.style.max_h
-      } else {
-        spec.style.max_w
-      },
-      if is_row {
-        spec.style.max_h_units
-      } else {
-        spec.style.max_w_units
-      },
-      avail_cross,
-    ) {
-    Some(v) if v >= 0.0 => v
-    _ => 1.0e15
-  }
+  let min_cross = spec.style.min_length(!is_row, avail_cross)
+  let max_cross = spec.style.max_length(!is_row, avail_cross)
   let cross_size = raw_cross.max(min_cross).min(max_cross)
   let cross_auto = is_flex_cross_auto(spec, is_row, fill_cross)
   let (main_mar_start, main_mar_end, cross_mar_start, cross_mar_end) = if is_row {
@@ -1188,8 +1204,8 @@ fn make_flex_item(
 ///|
 /// Distribute remaining main-axis space across one Flex line and re-measure
 /// auto cross sizes for children whose main size changed.
-fn distribute_flex_line(
-  f : Frame,
+fn LayoutContext::distribute_flex_line(
+  self : LayoutContext,
   items : Array[FlexItem],
   is_row : Bool,
   avail_main : Double,
@@ -1197,17 +1213,9 @@ fn distribute_flex_line(
   inner_w : Double,
   inner_h : Double,
   exact_cross : Bool,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
   remeasure_depth~ : Int32 = 0,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  scroll~ : Array[ScrollState] = [],
 ) -> Unit {
   let n = items.length()
   let mut used_main = main_gap * (n - 1).to_double().max(0.0)
@@ -1234,25 +1242,16 @@ fn distribute_flex_line(
       if item.cross_auto &&
         (item.main_size - prev_main).abs() > 0.0001 &&
         remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
-        let next_cross = measure_flex_child_cross_at_main(
-          f,
+        let next_cross = self.measure_flex_child_cross_at_main(
           item.spec,
           item.main_size,
           is_row,
           inner_w,
           inner_h,
           exact_cross,
-          nested,
-          nested_by_id,
-          collapsed,
-          media,
-          sol,
           depth,
           probing~,
           remeasure_depth=remeasure_depth + 1,
-          lists~,
-          lists_by_id~,
-          scroll~,
         )
         item.cross_size = next_cross.max(item.min_cross).min(item.max_cross)
       }
@@ -1262,29 +1261,20 @@ fn distribute_flex_line(
 
 ///|
 /// Measure a Flex child's cross-axis size given a resolved exact main-axis size.
-fn measure_flex_child_cross_at_main(
-  f : Frame,
+fn LayoutContext::measure_flex_child_cross_at_main(
+  self : LayoutContext,
   spec : ChildSpec,
   alloc_main : Double,
   is_row : Bool,
   inner_w : Double,
   inner_h : Double,
   exact_cross : Bool,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
   remeasure_depth~ : Int32 = 0,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  scroll~ : Array[ScrollState] = [],
 ) -> Double {
   if spec.is_participant {
-    let (pw, ph) = resolve_participant_base_size(
-      f,
+    let (pw, ph) = self.resolve_participant_base_size(
       spec,
       if is_row {
         alloc_main
@@ -1296,17 +1286,12 @@ fn measure_flex_child_cross_at_main(
       } else {
         alloc_main
       },
-      media,
-      collapsed,
       probing,
     )
     return if is_row { ph } else { pw }
   }
   let is_abs = spec.style.position_type == 2
-  let is_legacy_hug = !spec.is_nested_layout &&
-    spec.w_scale == 0 &&
-    spec.h_scale == 0 &&
-    spec.style.intrinsically_sized
+  let is_legacy_hug = spec.legacy_hug()
   let cross_scale = if is_row { spec.h_scale } else { spec.w_scale }
   let cross_units = if is_row { spec.h_units } else { spec.w_units }
   let cross_val = if is_row { spec.h_val } else { spec.w_val }
@@ -1316,29 +1301,15 @@ fn measure_flex_child_cross_at_main(
   } else {
     spec.mar_l + spec.mar_r
   }
-  let min_cross_v = if is_row { spec.style.min_h } else { spec.style.min_w }
-  let min_cross_u = if is_row {
-    spec.style.min_h_units
-  } else {
-    spec.style.min_w_units
-  }
-  let max_cross_v = if is_row { spec.style.max_h } else { spec.style.max_w }
-  let max_cross_u = if is_row {
-    spec.style.max_h_units
-  } else {
-    spec.style.max_w_units
-  }
+  let horizontal = !is_row
   let cross_u = effective_axis_unit(
     cross_scale, cross_units, is_abs, is_legacy_hug,
   )
   let mut cross_opt = resolve_optional_unit(cross_val, cross_u, cross_parent)
   if cross_opt is None && (spec.list_row_inst is None || cross_scale == 2) {
-    let meas_cross = clamp_min_max(
+    let meas_cross = spec.style.clamp(
       (cross_parent - cross_mar).max(0.0),
-      min_cross_v,
-      min_cross_u,
-      max_cross_v,
-      max_cross_u,
+      horizontal,
       cross_parent,
     )
     let (meas_w, meas_h, ew, eh) = if is_row {
@@ -1346,24 +1317,15 @@ fn measure_flex_child_cross_at_main(
     } else {
       (meas_cross, alloc_main, exact_cross && cross_scale == 1, true)
     }
-    if measure_spec_content(
-        f,
+    if self.measure_spec_content(
         spec,
         meas_w,
         meas_h,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
         depth,
         probing~,
         exact_w=ew,
         exact_h=eh,
         remeasure_depth~,
-        lists~,
-        lists_by_id~,
-        scroll~,
       )
       is Some((hw, hh)) {
       cross_opt = Some(if is_row { hh } else { hw })
@@ -1385,17 +1347,15 @@ fn measure_flex_child_cross_at_main(
       alloc_main * spec.style.aspect_ratio
     }
   }
-  clamp_min_max(
-    cross, min_cross_v, min_cross_u, max_cross_v, max_cross_u, cross_parent,
-  )
+  spec.style.clamp(cross, horizontal, cross_parent)
 }
 
 ///|
 /// Measure a non-wrapping Flex container with a definite main axis when it
 /// contains flexible children alongside siblings. Returns `None` if no flexible
 /// child is present so the caller can use its regular single-pass loop.
-fn measure_exact_main_flex(
-  f : Frame,
+fn LayoutContext::measure_exact_main_flex(
+  self : LayoutContext,
   child_items : Array[LayoutChildItem],
   is_row : Bool,
   is_ltr : Bool,
@@ -1406,16 +1366,8 @@ fn measure_exact_main_flex(
   pad_v : Double,
   exact_w : Bool,
   exact_h : Bool,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
   remeasure_depth : Int32,
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
-  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double)? {
   let avail_main = if is_row { inner_w } else { inner_h }
   let avail_cross = if is_row { inner_h } else { inner_w }
@@ -1424,18 +1376,7 @@ fn measure_exact_main_flex(
   let mut flex_count = 0
   let mut single_flex_idx = -1
   for item in child_items {
-    let spec = read_child_spec(
-      f,
-      item,
-      inner_w,
-      inner_h,
-      is_ltr,
-      nested,
-      nested_by_id,
-      collapsed~,
-      lists~,
-      lists_by_id~,
-    )
+    let spec = self.read_child_spec(item, inner_w, inner_h, is_ltr)
     if spec.style.display_none || spec.style.position_type == 2 {
       continue
     }
@@ -1465,23 +1406,14 @@ fn measure_exact_main_flex(
     }
     let child_ew = !is_row && exact_w && spec.w_scale == 1
     let child_eh = is_row && exact_h && spec.h_scale == 1
-    let (cw, ch) = resolve_child_base_size(
-      f,
+    let (cw, ch) = self.resolve_child_base_size(
       spec,
       inner_w,
       inner_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
       exact_w=child_ew,
       exact_h=child_eh,
       remeasure_depth~,
-      lists~,
-      lists_by_id~,
-      scroll~,
     )
     let item = make_flex_item(spec, cw, ch, is_row, avail_main, avail_cross)
     fixed_main += item.main_size + item.main_mar_start + item.main_mar_end
@@ -1494,31 +1426,21 @@ fn measure_exact_main_flex(
       .min(flex_item.max_main)
       .max(flex_item.min_main)
       .max(0.0)
-    let flex_cross = measure_flex_child_cross_at_main(
-      f,
+    let flex_cross = self.measure_flex_child_cross_at_main(
       flex_item.spec,
       flex_item.main_size,
       is_row,
       inner_w,
       inner_h,
       exact_cross,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth,
       remeasure_depth~,
-      lists~,
-      lists_by_id~,
-      scroll~,
     )
     flex_item.cross_size = flex_cross
       .max(flex_item.min_cross)
       .min(flex_item.max_cross)
   } else {
-    distribute_flex_line(
-      f,
+    self.distribute_flex_line(
       items,
       is_row,
       avail_main,
@@ -1526,16 +1448,8 @@ fn measure_exact_main_flex(
       inner_w,
       inner_h,
       exact_cross,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth,
       remeasure_depth~,
-      lists~,
-      lists_by_id~,
-      scroll~,
     )
   }
   let mut measured_main = gaps
@@ -1559,8 +1473,8 @@ fn measure_exact_main_flex(
 }
 
 ///|
-/// Measure intrinsic (hug) size of a layout container when one or both axes are
-/// auto/hug. Returns `(width, height)` including container padding and border.
+/// Hug size of container `id` for a caller outside a layout solve. Such a
+/// caller measures no axis as exact, scrolls nothing and remeasures nothing.
 fn measure_container_hug(
   f : Frame,
   id : Int32,
@@ -1574,14 +1488,51 @@ fn measure_container_hug(
   sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
-  exact_w~ : Bool = false,
-  exact_h~ : Bool = false,
-  remeasure_depth~ : Int32 = 0,
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   force_hug_w~ : Bool = false,
   force_hug_h~ : Bool = false,
-  scroll~ : Array[ScrollState] = [],
+) -> (Double, Double) {
+  let ctx : LayoutContext = {
+    f,
+    nested,
+    nested_by_id,
+    collapsed,
+    lists,
+    lists_by_id,
+    media,
+    scroll: [],
+    sol,
+    anim: None,
+  }
+  ctx.measure_container_hug(
+    id,
+    avail_w,
+    avail_h,
+    parent_is_ltr,
+    depth,
+    probing~,
+    force_hug_w~,
+    force_hug_h~,
+  )
+}
+
+///|
+/// Measure intrinsic (hug) size of a layout container when one or both axes are
+/// auto/hug. Returns `(width, height)` including container padding and border.
+fn LayoutContext::measure_container_hug(
+  self : LayoutContext,
+  id : Int32,
+  avail_w : Double,
+  avail_h : Double,
+  parent_is_ltr : Bool,
+  depth : Int32,
+  probing~ : Bool = false,
+  exact_w~ : Bool = false,
+  exact_h~ : Bool = false,
+  remeasure_depth~ : Int32 = 0,
+  force_hug_w~ : Bool = false,
+  force_hug_h~ : Bool = false,
 ) -> (Double, Double) {
   let exact_flags = (if exact_w { 1 } else { 0 }) |
     (if exact_h { 2 } else { 0 })
@@ -1590,51 +1541,45 @@ fn measure_container_hug(
     hug_size_key(avail_w),
     hug_size_key(avail_h),
   )
-  if !probing &&
-    !force_hug_w &&
-    !force_hug_h &&
-    sol.hug_memo.get(memo_key) is Some(cached) {
+  let memo = !probing && !force_hug_w && !force_hug_h
+  if memo && self.sol.hug_memo.get(memo_key) is Some(cached) {
     return cached
   }
   if depth > 48 {
     return (0.0, 0.0)
   }
-  let style = f.read_layout_style(id)
+  let style = self.f.read_layout_style(id)
   if style.display_none {
-    if !probing && !force_hug_w && !force_hug_h {
-      sol.hug_memo[memo_key] = (0.0, 0.0)
+    if memo {
+      self.sol.hug_memo[memo_key] = (0.0, 0.0)
     }
     return (0.0, 0.0)
   }
-  let is_ltr = match style.direction {
-    2 => false
-    1 => true
-    _ => parent_is_ltr
-  }
-  let pad_h = resolve_unit(style.pad_l, style.pad_l_units, avail_w) +
-    resolve_unit(style.pad_r, style.pad_r_units, avail_w) +
-    resolve_unit(style.bor_l, style.bor_l_units, avail_w) +
-    resolve_unit(style.bor_r, style.bor_r_units, avail_w)
-  let pad_v = resolve_unit(style.pad_t, style.pad_t_units, avail_h) +
-    resolve_unit(style.pad_b, style.pad_b_units, avail_h) +
-    resolve_unit(style.bor_t, style.bor_t_units, avail_h) +
-    resolve_unit(style.bor_b, style.bor_b_units, avail_h)
-  if !scroll.is_empty() &&
+  let is_ltr = style.is_ltr(parent_is_ltr)
+  let pad_h = style.inset(true, avail_w)
+  let pad_v = style.inset(false, avail_h)
+  if !self.scroll.is_empty() &&
     virtual_scroll_hug_size(
-      f, id, scroll, lists, lists_by_id, collapsed, pad_h, pad_v, avail_w, avail_h,
+      self.f,
+      id,
+      self.scroll,
+      self.lists,
+      self.lists_by_id,
+      self.collapsed,
+      pad_h,
+      pad_v,
+      avail_w,
+      avail_h,
     )
     is Some(vsz) {
-    if !probing && !force_hug_w && !force_hug_h {
-      sol.hug_memo[memo_key] = vsz
+    if memo {
+      self.sol.hug_memo[memo_key] = vsz
     }
     return vsz
   }
   let inner_w = (avail_w - pad_h).max(0.0)
   let inner_h = (avail_h - pad_v).max(0.0)
-  let child_items : Array[LayoutChildItem] = []
-  collect_layout_child_items(
-    f, id, collapsed, lists, lists_by_id, false, child_items,
-  )
+  let child_items = self.child_items(id)
   if child_items.is_empty() {
     // Why: LayoutComponent::syncStyle only attaches a measure function to a
     // leaf when it hugs or is flagged intrinsicallySized; a plain fill leaf
@@ -1650,11 +1595,9 @@ fn measure_container_hug(
       // unbounded hug or a probe offers none, so there the text keeps its
       // authored size, as upstream's undefined measure mode does.
       let bounded = !(style.hug_unbounded || probing)
-      measure_leaf_intrinsic(
-        f,
+      self.measure_leaf_intrinsic(
         id,
-        media~,
-        fonts=sol.font_tables,
+        fonts=self.sol.font_tables,
         avail_w=if bounded { inner_w } else { -1.0 },
         avail_h=if bounded { inner_h } else { -1.0 },
       )
@@ -1676,8 +1619,8 @@ fn measure_container_hug(
       lh.min(inner_h)
     }
     let res = (clamped_w + pad_h, clamped_h + pad_v)
-    if !probing && !force_hug_w && !force_hug_h {
-      sol.hug_memo[memo_key] = res
+    if memo {
+      self.sol.hug_memo[memo_key] = res
     }
     return res
   }
@@ -1701,32 +1644,13 @@ fn measure_container_hug(
     !can_wrap &&
     !probing &&
     exact_main &&
-    measure_exact_main_flex(
-      f,
-      child_items,
-      is_row,
-      is_ltr,
-      inner_w,
-      inner_h,
-      main_gap,
-      pad_h,
-      pad_v,
-      exact_w,
-      exact_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
-      depth,
-      remeasure_depth,
-      lists,
-      lists_by_id,
-      scroll~,
+    self.measure_exact_main_flex(
+      child_items, is_row, is_ltr, inner_w, inner_h, main_gap, pad_h, pad_v, exact_w,
+      exact_h, depth, remeasure_depth,
     )
     is Some(res) {
     if remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
-      sol.hug_memo[memo_key] = res
+      self.sol.hug_memo[memo_key] = res
     }
     return res
   }
@@ -1742,18 +1666,7 @@ fn measure_container_hug(
   let mut line_count = 0
   let mut count = 0
   for item in child_items {
-    let spec = read_child_spec(
-      f,
-      item,
-      inner_w,
-      inner_h,
-      is_ltr,
-      nested,
-      nested_by_id,
-      collapsed~,
-      lists~,
-      lists_by_id~,
-    )
+    let spec = self.read_child_spec(item, inner_w, inner_h, is_ltr)
     if spec.style.display_none || spec.style.position_type == 2 {
       continue
     }
@@ -1767,24 +1680,15 @@ fn measure_container_hug(
     } else {
       is_row && exact_h && spec.h_scale == 1
     }
-    let (cw, ch) = resolve_child_base_size(
-      f,
+    let (cw, ch) = self.resolve_child_base_size(
       spec,
       inner_w,
       inner_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
       probing~,
       exact_w=child_ew,
       exact_h=child_eh,
       remeasure_depth~,
-      lists~,
-      lists_by_id~,
-      scroll~,
     )
     if is_stack {
       let outer_w = cw + spec.mar_l + spec.mar_r
@@ -1859,60 +1763,38 @@ fn measure_container_hug(
       (total_cross + pad_h, measured_main + pad_v)
     }
   }
-  if !probing &&
-    !force_hug_w &&
-    !force_hug_h &&
-    remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
-    sol.hug_memo[memo_key] = res
+  if memo && remeasure_depth < MAX_FLEX_REMEASURE_DEPTH {
+    self.sol.hug_memo[memo_key] = res
   }
   res
 }
 
 ///|
-fn measure_spec_content(
-  f : Frame,
+fn LayoutContext::measure_spec_content(
+  self : LayoutContext,
   spec : ChildSpec,
   meas_w : Double,
   meas_h : Double,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
   exact_w~ : Bool = false,
   exact_h~ : Bool = false,
   remeasure_depth~ : Int32 = 0,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double)? {
   if spec.list_row_inst is Some(row_inst) {
-    let row_collapsed = row_inst.frame.compute_collapsed()
-    let row_sol = empty_layout_solution()
     return Some(
-      measure_container_hug(
-        row_inst.frame,
+      LayoutContext::of_nested(row_inst, empty_layout_solution()).measure_container_hug(
         0,
         meas_w,
         meas_h,
         spec.is_ltr,
-        row_inst.nested,
-        row_inst.nested_by_id,
-        row_collapsed,
-        row_inst.board.media,
-        row_sol,
         depth + 1,
         probing~,
         exact_w~,
         exact_h~,
         remeasure_depth~,
-        lists=row_inst.lists,
-        lists_by_id=row_inst.lists_by_id,
         force_hug_w=spec.w_scale == 2,
         force_hug_h=spec.h_scale == 2,
-        scroll=row_inst.scrolls,
       ),
     )
   }
@@ -1921,89 +1803,57 @@ fn measure_spec_content(
     // the parent container. When an axis maps to YGUnitAuto (fill or hug),
     // its content size comes from measuring the child artboard's own layout
     // tree rather than its authored width/height.
-    if nested_by_id.get(spec.id) is Some(idx) {
-      let inst = nested[idx]
-      let child_collapsed = inst.frame.compute_collapsed()
-      let child_sol = empty_layout_solution()
+    if self.nested_by_id.get(spec.id) is Some(idx) {
       return Some(
-        measure_container_hug(
-          inst.frame,
+        LayoutContext::of_nested(self.nested[idx], empty_layout_solution()).measure_container_hug(
           0,
           meas_w,
           meas_h,
           spec.is_ltr,
-          inst.nested,
-          inst.nested_by_id,
-          child_collapsed,
-          inst.board.media,
-          child_sol,
           depth + 1,
           probing~,
           exact_w~,
           exact_h~,
           remeasure_depth~,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
-          scroll=inst.scrolls,
         ),
       )
     }
     return None
   }
   Some(
-    measure_container_hug(
-      f,
+    self.measure_container_hug(
       spec.id,
       meas_w,
       meas_h,
       spec.is_ltr,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth + 1,
       probing~,
       exact_w~,
       exact_h~,
       remeasure_depth~,
-      lists~,
-      lists_by_id~,
-      scroll~,
     ),
   )
 }
 
 ///|
-fn resolve_child_base_size(
-  f : Frame,
+fn LayoutContext::resolve_child_base_size(
+  self : LayoutContext,
   spec : ChildSpec,
   parent_inner_w : Double,
   parent_inner_h : Double,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
   probing~ : Bool = false,
   exact_w~ : Bool = false,
   exact_h~ : Bool = false,
   remeasure_depth~ : Int32 = 0,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  scroll~ : Array[ScrollState] = [],
 ) -> (Double, Double) {
   if spec.is_participant {
-    return resolve_participant_base_size(
-      f, spec, parent_inner_w, parent_inner_h, media, collapsed, probing,
+    return self.resolve_participant_base_size(
+      spec, parent_inner_w, parent_inner_h, probing,
     )
   }
   let is_abs = spec.style.position_type == 2
-  let is_legacy_hug = !spec.is_nested_layout &&
-    spec.w_scale == 0 &&
-    spec.h_scale == 0 &&
-    spec.style.intrinsically_sized
+  let is_legacy_hug = spec.legacy_hug()
   let wu = effective_axis_unit(
     spec.w_scale,
     spec.w_units,
@@ -2029,40 +1879,17 @@ fn resolve_child_base_size(
       Some(v) => v
       None => (parent_inner_h - spec.mar_t - spec.mar_b).max(0.0)
     }
-    let meas_w = clamp_min_max(
-      raw_meas_w,
-      spec.style.min_w,
-      spec.style.min_w_units,
-      spec.style.max_w,
-      spec.style.max_w_units,
-      parent_inner_w,
-    )
-    let meas_h = clamp_min_max(
-      raw_meas_h,
-      spec.style.min_h,
-      spec.style.min_h_units,
-      spec.style.max_h,
-      spec.style.max_h_units,
-      parent_inner_h,
-    )
-    if measure_spec_content(
-        f,
+    let meas_w = spec.style.clamp(raw_meas_w, true, parent_inner_w)
+    let meas_h = spec.style.clamp(raw_meas_h, false, parent_inner_h)
+    if self.measure_spec_content(
         spec,
         meas_w,
         meas_h,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
         depth,
         probing~,
         exact_w=w_opt is Some(_) || exact_w,
         exact_h=h_opt is Some(_) || exact_h,
         remeasure_depth~,
-        lists~,
-        lists_by_id~,
-        scroll~,
       )
       is Some((hw, hh)) {
       if spec.list_row_inst is Some(_) {
@@ -2107,22 +1934,8 @@ fn resolve_child_base_size(
       w = h * spec.style.aspect_ratio
     }
   }
-  w = clamp_min_max(
-    w,
-    spec.style.min_w,
-    spec.style.min_w_units,
-    spec.style.max_w,
-    spec.style.max_w_units,
-    parent_inner_w,
-  )
-  h = clamp_min_max(
-    h,
-    spec.style.min_h,
-    spec.style.min_h_units,
-    spec.style.max_h,
-    spec.style.max_h_units,
-    parent_inner_h,
-  )
+  w = spec.style.clamp(w, true, parent_inner_w)
+  h = spec.style.clamp(h, false, parent_inner_h)
   (w, h)
 }
 
@@ -2152,33 +1965,20 @@ priv struct FlexLine {
 }
 
 ///|
-fn solve_container_layout(
-  f : Frame,
+fn LayoutContext::solve_container_layout(
+  self : LayoutContext,
   id : Int32,
   box_w : Double,
   box_h : Double,
   parent_is_ltr : Bool,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  scroll~ : Array[ScrollState] = [],
   disp_size~ : (Double, Double)? = None,
-  anim~ : LayoutAnimState? = None,
 ) -> Unit {
   if depth > 48 {
     return
   }
-  let style = f.read_layout_style(id)
-  let is_ltr = match style.direction {
-    2 => false
-    1 => true
-    _ => parent_is_ltr
-  }
+  let style = self.f.read_layout_style(id)
+  let is_ltr = style.is_ltr(parent_is_ltr)
   let pad_start = resolve_unit(style.pad_l, style.pad_l_units, box_w)
   let pad_end = resolve_unit(style.pad_r, style.pad_r_units, box_w)
   let (pad_l, pad_r) = if is_ltr {
@@ -2226,25 +2026,12 @@ fn solve_container_layout(
       }
       None => (box_w, box_h, inner_w, inner_h)
     }
-    propagate_content_size(
-      f,
-      id,
-      eff_w,
-      eff_h,
-      eff_inner_w,
-      eff_inner_h,
-      style,
-      collapsed,
-      sol,
-      0,
-      media~,
+    self.propagate_content_size(
+      id, eff_w, eff_h, eff_inner_w, eff_inner_h, style, 0,
     )
   }
 
-  let child_items : Array[LayoutChildItem] = []
-  collect_layout_child_items(
-    f, id, collapsed, lists, lists_by_id, false, child_items,
-  )
+  let child_items = self.child_items(id)
   if child_items.is_empty() {
     return
   }
@@ -2273,33 +2060,23 @@ fn solve_container_layout(
   // their layout box on the artboard anchor (and root artboards cancel
   // `content_transform`'s `+ox*w, +oy*h`).
   let (origin_dx, origin_dy) = if id == 0 {
-    (-f.num(0, 11, 0.0) * box_w, -f.num(0, 12, 0.0) * box_h)
+    (-self.f.num(0, 11, 0.0) * box_w, -self.f.num(0, 12, 0.0) * box_h)
   } else {
     (0.0, 0.0)
   }
+  let child_depth = depth + 1
 
   let flow_items : Array[FlexItem] = []
   let grid_flow_specs : Array[ChildSpec] = []
   let abs_specs : Array[ChildSpec] = []
 
   for item in child_items {
-    let spec = read_child_spec(
-      f,
-      item,
-      inner_w,
-      inner_h,
-      is_ltr,
-      nested,
-      nested_by_id,
-      collapsed~,
-      lists~,
-      lists_by_id~,
-    )
+    let spec = self.read_child_spec(item, inner_w, inner_h, is_ltr)
     if spec.style.display_none {
       if spec.list_row_idx < 0 {
-        mark_subtree_hidden(f, item.id, sol.hidden)
+        mark_subtree_hidden(self.f, item.id, self.sol.hidden)
       } else {
-        sol.list_row_hidden.insert((spec.list_host_id, spec.list_row_idx))
+        self.sol.list_row_hidden.insert((spec.list_host_id, spec.list_row_idx))
       }
       continue
     }
@@ -2321,22 +2098,13 @@ fn solve_container_layout(
     } else {
       is_row && spec.h_scale == 1
     }
-    let (base_w, base_h) = resolve_child_base_size(
-      f,
+    let (base_w, base_h) = self.resolve_child_base_size(
       spec,
       inner_w,
       inner_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
-      depth + 1,
+      child_depth,
       exact_w=child_exact_w,
       exact_h=child_exact_h,
-      lists~,
-      lists_by_id~,
-      scroll~,
     )
     if is_stack {
       let auto_mar_start = spec.style.mar_l_units == 3
@@ -2351,26 +2119,12 @@ fn solve_container_layout(
       let fill_w = spec.w_scale == 1 && !auto_l && !auto_r
       let fill_h = spec.h_scale == 1 && !auto_t && !auto_b
       let cw = if fill_w {
-        clamp_min_max(
-          (inner_w - spec.mar_l - spec.mar_r).max(0.0),
-          spec.style.min_w,
-          spec.style.min_w_units,
-          spec.style.max_w,
-          spec.style.max_w_units,
-          inner_w,
-        )
+        filled_length(inner_w, spec.mar_l, spec.mar_r, spec.style, true)
       } else {
         base_w
       }
       let ch = if fill_h {
-        clamp_min_max(
-          (inner_h - spec.mar_t - spec.mar_b).max(0.0),
-          spec.style.min_h,
-          spec.style.min_h_units,
-          spec.style.max_h,
-          spec.style.max_h_units,
-          inner_h,
-        )
+        filled_length(inner_h, spec.mar_t, spec.mar_b, spec.style, false)
       } else {
         base_h
       }
@@ -2381,21 +2135,9 @@ fn solve_container_layout(
       }
       let phys_h = if is_ltr { logical_h } else { 2 - logical_h }
       let eff_vert = if spec.h_scale == 1 { 0 } else { stack_vert }
-      let rel_inline = stack_rel_offset(
-        spec.style.pos_l,
-        spec.style.pos_l_units,
-        spec.style.pos_r,
-        spec.style.pos_r_units,
-        inner_w,
-      )
+      let rel_inline = spec.style.rel_offset(true, inner_w)
       let rel_x = if is_ltr { rel_inline } else { -rel_inline }
-      let rel_y = stack_rel_offset(
-        spec.style.pos_t,
-        spec.style.pos_t_units,
-        spec.style.pos_b,
-        spec.style.pos_b_units,
-        inner_h,
-      )
+      let rel_y = spec.style.rel_offset(false, inner_h)
       let cx = stack_axis_pos(
           content_x,
           inner_w,
@@ -2418,26 +2160,8 @@ fn solve_container_layout(
           eff_vert,
         ) +
         rel_y
-      place_layout_child(
-        f,
-        spec,
-        cx,
-        cy,
-        cw,
-        ch,
-        is_ltr,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
-        depth + 1,
-        lists~,
-        lists_by_id~,
-        parent_origin_x=origin_dx,
-        parent_origin_y=origin_dy,
-        scroll~,
-        anim~,
+      self.place_layout_child(
+        spec, cx, cy, cw, ch, is_ltr, child_depth, origin_dx, origin_dy,
       )
       continue
     }
@@ -2447,8 +2171,7 @@ fn solve_container_layout(
   }
 
   if is_grid {
-    solve_grid_container(
-      f,
+    self.solve_grid_container(
       id,
       style,
       box_w,
@@ -2460,18 +2183,9 @@ fn solve_container_layout(
       gap_v,
       is_ltr,
       grid_flow_specs,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth,
-      lists~,
-      lists_by_id~,
-      parent_origin_x=origin_dx,
-      parent_origin_y=origin_dy,
-      scroll~,
-      anim~,
+      origin_dx,
+      origin_dy,
     )
   }
 
@@ -2503,8 +2217,7 @@ fn solve_container_layout(
   // Resolve flex grow / shrink per line and compute line cross sizes.
   let single_line = lines.length() == 1
   for line in lines {
-    distribute_flex_line(
-      f,
+    self.distribute_flex_line(
       line.items,
       is_row,
       avail_main,
@@ -2512,15 +2225,7 @@ fn solve_container_layout(
       inner_w,
       inner_h,
       false,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
       depth,
-      lists~,
-      lists_by_id~,
-      scroll~,
     )
     let mut max_cross = 0.0
     let mut has_fill_cross = false
@@ -2651,26 +2356,16 @@ fn solve_container_layout(
       } else {
         (cross_pos, content_y + main_pos, item_cross, item.main_size)
       }
-      place_layout_child(
-        f,
+      self.place_layout_child(
         item.spec,
         cx,
         cy,
         cw,
         ch,
         is_ltr,
-        nested,
-        nested_by_id,
-        collapsed,
-        media,
-        sol,
-        depth + 1,
-        lists~,
-        lists_by_id~,
-        parent_origin_x=origin_dx,
-        parent_origin_y=origin_dy,
-        scroll~,
-        anim~,
+        child_depth,
+        origin_dx,
+        origin_dy,
       )
     }
     cross_cursor += line.cross_size
@@ -2683,46 +2378,18 @@ fn solve_container_layout(
   let pad_box_w = (box_w - bor_l - bor_r).max(0.0)
   let pad_box_h = (box_h - bor_t - bor_b).max(0.0)
   for spec in abs_specs {
-    let (base_w, base_h) = resolve_child_base_size(
-      f,
-      spec,
-      pad_box_w,
-      pad_box_h,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
-      depth + 1,
-      lists~,
-      lists_by_id~,
-      scroll~,
+    let (base_w, base_h) = self.resolve_child_base_size(
+      spec, pad_box_w, pad_box_h, child_depth,
     )
-    let pos_start = resolve_optional_unit(
-      spec.style.pos_l,
-      spec.style.pos_l_units,
-      pad_box_w,
-    )
-    let pos_end = resolve_optional_unit(
-      spec.style.pos_r,
-      spec.style.pos_r_units,
-      pad_box_w,
-    )
+    let pos_start = spec.style.offset(true, true, pad_box_w)
+    let pos_end = spec.style.offset(true, false, pad_box_w)
     let (pos_l, pos_r) = if is_ltr {
       (pos_start, pos_end)
     } else {
       (pos_end, pos_start)
     }
-    let pos_t = resolve_optional_unit(
-      spec.style.pos_t,
-      spec.style.pos_t_units,
-      pad_box_h,
-    )
-    let pos_b = resolve_optional_unit(
-      spec.style.pos_b,
-      spec.style.pos_b_units,
-      pad_box_h,
-    )
+    let pos_t = spec.style.offset(false, true, pad_box_h)
+    let pos_b = spec.style.offset(false, false, pad_box_h)
 
     let cw = match (pos_l, pos_r) {
       (Some(l), Some(r)) if spec.w_units == 3 || spec.w_scale == 1 =>
@@ -2744,67 +2411,40 @@ fn solve_container_layout(
       (None, Some(b)) => box_h - bor_b - b - ch - spec.mar_b
       (None, None) => content_y + spec.mar_t
     }
-    place_layout_child(
-      f,
-      spec,
-      cx,
-      cy,
-      cw,
-      ch,
-      is_ltr,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
-      depth + 1,
-      lists~,
-      lists_by_id~,
-      parent_origin_x=origin_dx,
-      parent_origin_y=origin_dy,
-      scroll~,
-      anim~,
+    self.place_layout_child(
+      spec, cx, cy, cw, ch, is_ltr, child_depth, origin_dx, origin_dy,
     )
   }
 }
 
 ///|
-fn place_layout_child(
-  f : Frame,
+fn LayoutContext::place_layout_child(
+  self : LayoutContext,
   spec : ChildSpec,
   x : Double,
   y : Double,
   w : Double,
   h : Double,
   parent_is_ltr : Bool,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  collapsed : Array[Bool],
-  media : Media,
-  sol : LayoutSolution,
   depth : Int32,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_origin_x~ : Double = 0.0,
-  parent_origin_y~ : Double = 0.0,
-  scroll~ : Array[ScrollState] = [],
-  anim~ : LayoutAnimState? = None,
+  parent_origin_x : Double,
+  parent_origin_y : Double,
 ) -> Unit {
   if spec.list_row_idx >= 0 {
-    let row_box = if anim is Some(_) &&
+    let row_box = if self.anim is Some(_) &&
       spec.list_row_inst is Some(row_inst) &&
       row_inst.layout_anim.displayed_host_slot() is Some(disp) {
       disp
     } else {
       (x + parent_origin_x, y + parent_origin_y, w, h)
     }
-    sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = row_box
-    sol.list_row_ltr[(spec.list_host_id, spec.list_row_idx)] = parent_is_ltr
-    if !sol.transforms.contains(spec.list_host_id) {
-      sol.transforms[spec.list_host_id] = world_of(
-        f,
+    self.sol.list_row_boxes[(spec.list_host_id, spec.list_row_idx)] = row_box
+    self.sol.list_row_ltr[(spec.list_host_id, spec.list_row_idx)] = parent_is_ltr
+    if !self.sol.transforms.contains(spec.list_host_id) {
+      self.sol.transforms[spec.list_host_id] = world_of(
+        self.f,
         spec.list_host_id,
-        sol.transforms,
+        self.sol.transforms,
       )
     }
     return
@@ -2812,46 +2452,46 @@ fn place_layout_child(
   let id = spec.id
   // Layout resolves containers before their descendants. Keep the overrides in
   // artboard space, matching the transforms computed by the constraint solver.
-  let parent = parent_world_of(f, id, sol.transforms)
+  let parent = parent_world_of(self.f, id, self.sol.transforms)
   if spec.is_participant {
-    let (dx, dy, dw, dh) = match anim {
+    let (dx, dy, dw, dh) = match self.anim {
       Some(st) => st.displayed_box(id).unwrap_or((x, y, w, h))
       None => (x, y, w, h)
     }
-    place_participant(f, spec, dx, dy, dw, dh, parent, media, collapsed, sol)
+    self.place_participant(spec, dx, dy, dw, dh, parent)
     return
   }
   if spec.is_nested_layout {
-    let (dx, dy, dw, dh) = if anim is Some(_) &&
-      nested_by_id.get(id) is Some(nidx) &&
-      nested[nidx].layout_anim.displayed_host_slot() is Some(disp) {
+    let (dx, dy, dw, dh) = if self.anim is Some(_) &&
+      self.nested_by_id.get(id) is Some(nidx) &&
+      self.nested[nidx].layout_anim.displayed_host_slot() is Some(disp) {
       disp
     } else {
       (x, y, w, h)
     }
-    sol.boxes[id] = (dx, dy, dw, dh)
-    sol.nested_sizes[id] = (dw, dh)
+    self.sol.boxes[id] = (dx, dy, dw, dh)
+    self.sol.nested_sizes[id] = (dw, dh)
     // Compose translation slot on top of any local rotation/scale.
-    let local_m = f.transform(id)
-    sol.transforms[id] = parent.concat({
+    let local_m = self.f.transform(id)
+    self.sol.transforms[id] = parent.concat({
       ..local_m,
       x: local_m.x + dx + parent_origin_x,
       y: local_m.y + dy + parent_origin_y,
     })
   } else {
-    let (dx, dy, dw, dh) = match anim {
+    let (dx, dy, dw, dh) = match self.anim {
       Some(st) => st.displayed_box(id).unwrap_or((x, y, w, h))
       None => (x, y, w, h)
     }
-    sol.boxes[id] = (dx, dy, dw, dh)
+    self.sol.boxes[id] = (dx, dy, dw, dh)
     // LayoutComponent (409): position comes from the solved layout slot.
     // Compose rotation/scale when non-identity around the solved slot.
-    let a = f.num(id, 15, 0.0)
-    let sx = f.num(id, 16, 1.0)
-    let sy = f.num(id, 17, 1.0)
+    let a = self.f.num(id, 15, 0.0)
+    let sx = self.f.num(id, 16, 1.0)
+    let sy = self.f.num(id, 17, 1.0)
     let cos_a = @math.cos(a)
     let sin_a = @math.sin(a)
-    sol.transforms[id] = parent.concat({
+    self.sol.transforms[id] = parent.concat({
       a: cos_a * sx,
       b: sin_a * sx,
       c: -sin_a * sy,
@@ -2859,30 +2499,13 @@ fn place_layout_child(
       x: dx + parent_origin_x,
       y: dy + parent_origin_y,
     })
-    let disp_size : (Double, Double)? = if anim is Some(_) &&
+    let disp_size : (Double, Double)? = if self.anim is Some(_) &&
       (dw != w || dh != h) {
       Some((dw, dh))
     } else {
       None
     }
-    solve_container_layout(
-      f,
-      id,
-      w,
-      h,
-      parent_is_ltr,
-      nested,
-      nested_by_id,
-      collapsed,
-      media,
-      sol,
-      depth,
-      lists~,
-      lists_by_id~,
-      scroll~,
-      disp_size~,
-      anim~,
-    )
+    self.solve_container_layout(id, w, h, parent_is_ltr, depth, disp_size~)
   }
 }
 
@@ -2937,30 +2560,8 @@ fn resolve_artboard_own_size(
         force_hug_w=hug_w,
         force_hug_h=hug_h,
       )
-      let eff_w = if hug_w {
-        clamp_min_max(
-          hw,
-          st.min_w,
-          st.min_w_units,
-          st.max_w,
-          st.max_w_units,
-          raw_w,
-        )
-      } else {
-        raw_w
-      }
-      let eff_h = if hug_h {
-        clamp_min_max(
-          hh,
-          st.min_h,
-          st.min_h_units,
-          st.max_h,
-          st.max_h_units,
-          raw_h,
-        )
-      } else {
-        raw_h
-      }
+      let eff_w = if hug_w { st.clamp(hw, true, raw_w) } else { raw_w }
+      let eff_h = if hug_h { st.clamp(hh, false, raw_h) } else { raw_h }
       (eff_w, eff_h)
     }
   }
@@ -3011,23 +2612,19 @@ fn Frame::solve_layout(
       }
     None => (board_w, board_h)
   }
-  solve_container_layout(
+  let ctx : LayoutContext = {
     f,
-    0,
-    solve_w,
-    solve_h,
-    parent_is_ltr,
     nested,
     nested_by_id,
     collapsed,
+    lists,
+    lists_by_id,
     media,
+    scroll,
     sol,
-    0,
-    lists~,
-    lists_by_id~,
-    scroll~,
-    anim~,
-  )
+    anim,
+  }
+  ctx.solve_container_layout(0, solve_w, solve_h, parent_is_ltr, 0)
   if apply_scroll {
     apply_scroll_offsets(
       f,
@@ -3165,26 +2762,11 @@ fn compute_leaf_alignment(
   if content_w <= 0.0 || content_h <= 0.0 || frame_w <= 0.0 || frame_h <= 0.0 {
     return identity()
   }
-  let sx_raw = frame_w / content_w
-  let sy_raw = frame_h / content_h
-  let (sx, sy) = match fit {
-    0 => (sx_raw, sy_raw) // fill
-    1 => {
-      let s = sx_raw.min(sy_raw)
-      (s, s)
-    }
-    2 => {
-      let s = sx_raw.max(sy_raw)
-      (s, s)
-    }
-    3 => (sx_raw, sx_raw) // fitWidth
-    4 => (sy_raw, sy_raw) // fitHeight
-    5 => (1.0, 1.0) // none
-    6 => {
-      let s = sx_raw.min(sy_raw).min(1.0)
-      (s, s)
-    }
-    _ => (1.0, 1.0) // layout (artboard resized to frame)
+  // Why: fit 7 (layout) resizes the artboard to its frame, so it keeps scale 1.
+  let (sx, sy) = if fit >= 0 && fit <= 6 {
+    fit_scale(fit, frame_w, frame_h, content_w, content_h)
+  } else {
+    (1.0, 1.0)
   }
   let tx = (frame_w - content_w * sx) * (align_x + 1.0) * 0.5
   let ty = (frame_h - content_h * sy) * (align_y + 1.0) * 0.5
