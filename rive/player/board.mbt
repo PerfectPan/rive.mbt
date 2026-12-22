@@ -120,24 +120,27 @@ pub struct Movie {
 
 ///|
 fn is_supported_converter_kind(kind : Int32) -> Bool {
-  kind == 177 ||
-  kind == 489 ||
-  kind == 490 ||
-  kind == 499 ||
-  kind == 500 ||
-  kind == 514 ||
-  kind == 515 ||
-  kind == 516 ||
-  kind == 517 ||
-  kind == 519 ||
-  kind == 530 ||
-  kind == 531 ||
-  kind == 532 ||
-  kind == 534 ||
-  kind == 535 ||
-  kind == 536 ||
-  kind == 591 ||
-  kind == 617
+  match kind {
+    177
+    | 489
+    | 490
+    | 499
+    | 500
+    | 514
+    | 515
+    | 516
+    | 517
+    | 519
+    | 530
+    | 531
+    | 532
+    | 534
+    | 535
+    | 536
+    | 591
+    | 617 => true
+    _ => false
+  }
 }
 
 ///|
@@ -214,6 +217,21 @@ fn validate_trim_mode(obj : @rive.RivObject) -> Unit raise {
   match obj.props.get(117) {
     Some(@rive.Uint(1U)) | Some(@rive.Uint(2U)) => ()
     _ => fail("invalid trim path mode")
+  }
+}
+
+///|
+fn is_unchecked_component_kind(kind : Int32) -> Bool {
+  match kind {
+    1 | 2 | 4 | 5 | 6 | 7 | 8 | 16 | 17 | 18 | 19 | 22 | 28 | 34 | 35 => true
+    40 | 41 | 42 | 43 | 44 | 45 | 46 | 48 | 49 | 51 | 52 => true
+    81 | 82 | 83 | 87 | 88 | 89 | 92 | 95 | 96 | 98 | 100 => true
+    108 | 109 | 111 | 122 | 123 | 124 | 127 | 128 | 129 | 130 | 131 => true
+    134 | 135 | 137 | 138 | 144 | 147 | 148 | 158 | 159 | 160 | 162 => true
+    163 | 164 | 165 | 174 | 407 | 409 | 420 | 451 | 452 | 506 | 507 => true
+    513 | 546 | 547 | 548 | 569 | 571 | 572 | 573 | 574 | 592 | 613 => true
+    616 | 619 | 653 | 668 | 1039 | 1058 | 1066 | 1068 | 1101 => true
+    _ => false
   }
 }
 
@@ -355,97 +373,7 @@ fn board_from(
         533 => ()
         // Validate slice ownership and axis counts after building the tree.
         491 | 493 | 494 | 495 | 508 => ()
-        1
-        | 2
-        | 4
-        | 5
-        | 6
-        | 7
-        | 8
-        | 16
-        | 17
-        | 18
-        | 19
-        | 22
-        | 28
-        | 34
-        | 35
-        | 40
-        | 41
-        | 42
-        | 43
-        | 44
-        | 45
-        | 46
-        | 48
-        | 49
-        | 51
-        | 52
-        | 81
-        | 82
-        | 83
-        | 87
-        | 88
-        | 89
-        | 92
-        | 95
-        | 96
-        | 98
-        | 100
-        | 108
-        | 109
-        | 111
-        | 122
-        | 123
-        | 124
-        | 127
-        | 128
-        | 129
-        | 130
-        | 131
-        | 134
-        | 135
-        | 137
-        | 138
-        | 144
-        | 147
-        | 148
-        | 158
-        | 159
-        // A TextModifier or TextTargetModifier by itself changes no glyph.
-        | 160
-        | 162
-        | 163
-        | 164
-        | 165
-        | 174
-        | 407
-        | 409
-        | 420
-        | 451
-        | 452
-        | 506
-        | 507
-        | 513
-        | 546
-        | 547
-        | 548
-        | 569
-        | 571
-        | 572
-        | 573
-        | 574
-        | 592
-        | 613
-        | 616
-        | 619
-        | 653
-        | 668
-        | 1039
-        | 1058
-        | 1066
-        | 1068
-        | 1101 => ()
+        v if is_unchecked_component_kind(v) => ()
         // The constraints stay in the component slots so parent and target
         // references resolve. extract_scroll / extract_scroll_bars own their warnings.
         521 | 522 => ()
@@ -801,13 +729,9 @@ pub fn load(data : Bytes) -> Movie raise {
     if obj.kind == 1 {
       groups.push([])
       in_board = true
-    } else if obj.kind == 435 ||
-      obj.kind == 438 ||
+    } else if obj.kind is (435 | 438 | 498 | 157 | 176) ||
       is_scroll_physics_kind(obj.kind) ||
-      is_data_converter_kind(obj.kind) ||
-      obj.kind == 498 ||
-      obj.kind == 157 ||
-      obj.kind == 176 {
+      is_data_converter_kind(obj.kind) {
       in_board = false
       continue
     }

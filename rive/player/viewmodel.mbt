@@ -90,6 +90,7 @@ priv struct StringTemplateDef {
 }
 
 ///|
+#derive(Default)
 priv struct VmConverterDef {
   kind : Int32
   op_type : Int32
@@ -157,6 +158,7 @@ priv struct VmTemplateListItem {
 }
 
 ///|
+#derive(Default)
 priv struct VmTemplateVal {
   prop_id : Int32
   kind : Int32
@@ -191,6 +193,7 @@ priv struct VmCatalog {
 }
 
 ///|
+#derive(Default)
 priv struct VmCell {
   name : String
   kind : String
@@ -258,6 +261,31 @@ priv struct VmStore {
 priv struct InstLimits {
   strict : Bool
   mut error : String
+}
+
+///|
+fn limit_error(limits : InstLimits, message : String) -> Unit {
+  if limits.strict && limits.error == "" {
+    limits.error = message
+  }
+}
+
+///|
+fn note_child_height(
+  heights : Map[Int32, Int32],
+  inst_id : Int32,
+  max_child_h : Int32,
+) -> Int32 {
+  if inst_id >= 0 {
+    let ch = match heights.get(inst_id) {
+      Some(h) => h
+      None => 0
+    }
+    if ch > max_child_h {
+      return ch
+    }
+  }
+  max_child_h
 }
 
 ///|
@@ -348,71 +376,80 @@ fn is_vm_input_direction(component_props : Int32) -> Bool {
 
 ///|
 fn is_vm_property_kind(kind : Int32) -> Bool {
-  kind == 430 ||
-  kind == 431 ||
-  kind == 434 ||
-  kind == 436 ||
-  kind == 439 ||
-  kind == 440 ||
-  kind == 443 ||
-  kind == 448 ||
-  kind == 502 ||
-  kind == 509 ||
-  kind == 511 ||
-  kind == 563 ||
-  kind == 564 ||
-  kind == 584 ||
-  kind == 585 ||
-  kind == 598 ||
-  kind == 1034 ||
-  kind == 1043
+  match kind {
+    430
+    | 431
+    | 434
+    | 436
+    | 439
+    | 440
+    | 443
+    | 448
+    | 502
+    | 509
+    | 511
+    | 563
+    | 564
+    | 584
+    | 585
+    | 598
+    | 1034
+    | 1043 => true
+    _ => false
+  }
 }
 
 ///|
 fn is_vm_instance_value_kind(kind : Int32) -> Bool {
-  kind == 426 ||
-  kind == 427 ||
-  kind == 428 ||
-  kind == 432 ||
-  kind == 433 ||
-  kind == 441 ||
-  kind == 442 ||
-  kind == 444 ||
-  kind == 449 ||
-  kind == 501 ||
-  kind == 565 ||
-  kind == 566 ||
-  kind == 586 ||
-  kind == 587 ||
-  kind == 599 ||
-  kind == 1035 ||
-  kind == 1044
+  match kind {
+    426
+    | 427
+    | 428
+    | 432
+    | 433
+    | 441
+    | 442
+    | 444
+    | 449
+    | 501
+    | 565
+    | 566
+    | 586
+    | 587
+    | 599
+    | 1035
+    | 1044 => true
+    _ => false
+  }
 }
 
 ///|
 fn is_data_converter_kind(kind : Int32) -> Bool {
-  kind == 177 ||
-  kind == 488 ||
-  kind == 489 ||
-  kind == 490 ||
-  kind == 499 ||
-  kind == 500 ||
-  kind == 504 ||
-  kind == 514 ||
-  kind == 515 ||
-  kind == 516 ||
-  kind == 517 ||
-  kind == 519 ||
-  kind == 530 ||
-  kind == 531 ||
-  kind == 532 ||
-  kind == 534 ||
-  kind == 535 ||
-  kind == 536 ||
-  kind == 568 ||
-  kind == 591 ||
-  kind == 617 ||
-  kind == 629
+  match kind {
+    177
+    | 488
+    | 489
+    | 490
+    | 499
+    | 500
+    | 504
+    | 514
+    | 515
+    | 516
+    | 517
+    | 519
+    | 530
+    | 531
+    | 532
+    | 534
+    | 535
+    | 536
+    | 568
+    | 591
+    | 617
+    | 629 => true
+    _ => false
+  }
 }
 
 ///|
@@ -441,6 +478,7 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     None
   }
   {
+    ..(Default::default() : VmConverterDef),
     kind: obj.kind,
     op_type: int_field(obj, 682, default_op_type),
     op_value: number(obj.props.get(681), default_op_val),
@@ -458,17 +496,10 @@ fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
     interpolation_type: int_field(obj, 713, 1),
     interpolator_id: int_field(obj, 714, -1),
     view_model_id: int_field(obj, 816, -1),
-    group_items: [],
     source_path: prop_path_bytes(obj, 711),
     template,
-    binds: [],
-    formula: None,
-    needs_scope: false,
-    chain_unsupported: false,
     duration: number(obj.props.get(756), 1.0),
     ease_interpolator: int_field(obj, 758, -1),
-    reaches_ease: false,
-    ease_unsupported: false,
   }
 }
 
@@ -578,7 +609,7 @@ fn resolve_converter_binds(
   let scoped : Array[Int32] = []
   let eases : Array[Int32] = []
   let scripted : Array[Int32] = []
-  let mut has_unsupported = false
+  let broken_ids : Array[Int32] = []
   for i, conv in converters {
     for item in conv.group_items {
       link_predecessors(predecessors, item, i)
@@ -586,10 +617,7 @@ fn resolve_converter_binds(
     for bind in conv.binds {
       link_predecessors(predecessors, bind.converter_id, i)
     }
-    if conv.kind == 177 ||
-      conv.kind == 499 ||
-      conv.kind == 536 ||
-      !conv.binds.is_empty() {
+    if conv.kind is (177 | 499 | 536) || !conv.binds.is_empty() {
       scoped.push(i)
     }
     if conv.kind == 534 {
@@ -601,30 +629,23 @@ fn resolve_converter_binds(
       }
     }
     if conv.is_unsupported() || references_missing_converter(conv, count) {
-      has_unsupported = true
+      broken_ids.push(i)
     }
   }
-  if scoped.is_empty() && eases.is_empty() && !has_unsupported {
+  if scoped.is_empty() && eases.is_empty() && broken_ids.is_empty() {
     return
   }
-  let reaches : Array[Bool] = Array::makei(count, fn(_) { false })
-  for id in scoped {
-    sweep_predecessors(predecessors, id, reaches)
-  }
-  let broken : Array[Bool] = Array::makei(count, fn(_) { false })
-  for i, conv in converters {
-    if conv.is_unsupported() || references_missing_converter(conv, count) {
-      sweep_predecessors(predecessors, i, broken)
+  fn sweep_ids(ids : Array[Int32]) -> Array[Bool] {
+    let marked : Array[Bool] = Array::makei(count, fn(_) { false })
+    for id in ids {
+      sweep_predecessors(predecessors, id, marked)
     }
+    marked
   }
-  let eased : Array[Bool] = Array::makei(count, fn(_) { false })
-  for id in eases {
-    sweep_predecessors(predecessors, id, eased)
-  }
-  let unsound : Array[Bool] = Array::makei(count, fn(_) { false })
-  for id in scripted {
-    sweep_predecessors(predecessors, id, unsound)
-  }
+  let reaches = sweep_ids(scoped)
+  let broken = sweep_ids(broken_ids)
+  let eased = sweep_ids(eases)
+  let unsound = sweep_ids(scripted)
   // Only a converter with binds can lead back to one.
   let mut work = MAX_CONVERTER_GRAPH_WORK
   for i, conv in converters {
@@ -902,6 +923,7 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             _ => 0U
           }
           let tv : VmTemplateVal = {
+            ..(Default::default() : VmTemplateVal),
             prop_id,
             kind,
             number: num_v,
@@ -909,8 +931,6 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             boolean: bool_v,
             color: col_v,
             uint_val: u_v,
-            list_items: [],
-            truncated: false,
           }
           inst.values.push(tv)
           if kind == 441 {
@@ -1178,6 +1198,7 @@ fn VmStore::make_blank_cells(
 ) -> Array[VmCell] {
   model.properties.map(fn(p) {
     {
+      ..(Default::default() : VmCell),
       name: p.name,
       kind: vm_prop_kind_label(p.kind),
       prop_kind: p.kind,
@@ -1190,18 +1211,8 @@ fn VmStore::make_blank_cells(
       } else {
         0.0
       },
-      text: "",
-      boolean: false,
       color: 0xFF000000U,
-      enum_index: 0,
-      trigger_count: 0U,
-      symbol_index: 0U,
-      image: None,
       ref_inst: -1,
-      list_items: [],
-      changed_seq: 0UL,
-      earlier_changes: None,
-      state_seq: 0UL,
     }
   })
 }
@@ -1216,24 +1227,18 @@ fn VmStore::instantiate_blank_inner(
   limits : InstLimits,
 ) -> Int32 {
   if depth > MAX_VM_DEPTH {
-    if limits.strict && limits.error == "" {
-      limits.error = "view model nesting depth exceeded"
-    }
+    limit_error(limits, "view model nesting depth exceeded")
     return -1
   }
   if self.live_count >= MAX_VM_INSTANCES {
-    if limits.strict && limits.error == "" {
-      limits.error = "view model instance limit exceeded"
-    }
+    limit_error(limits, "view model instance limit exceeded")
     return -1
   }
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
   let cells = VmStore::make_blank_cells(model)
   let inst_id = self.alloc_inst(vm_id, cells)
   if inst_id < 0 {
-    if limits.strict && limits.error == "" {
-      limits.error = "view model instance limit exceeded"
-    }
+    limit_error(limits, "view model instance limit exceeded")
     return -1
   }
   creating.push(vm_id)
@@ -1254,15 +1259,7 @@ fn VmStore::instantiate_blank_inner(
         ignore(creating.pop())
         return -1
       }
-      if cell.ref_inst >= 0 {
-        let ch = match heights.get(cell.ref_inst) {
-          Some(h) => h
-          None => 0
-        }
-        if ch > max_child_h {
-          max_child_h = ch
-        }
-      }
+      max_child_h = note_child_height(heights, cell.ref_inst, max_child_h)
     }
   }
   ignore(creating.pop())
@@ -1281,9 +1278,7 @@ fn VmStore::instantiate_template_inner(
   limits : InstLimits,
 ) -> Int32 {
   if depth > MAX_VM_DEPTH {
-    if limits.strict && limits.error == "" {
-      limits.error = "view model nesting depth exceeded"
-    }
+    limit_error(limits, "view model nesting depth exceeded")
     return -1
   }
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
@@ -1298,26 +1293,20 @@ fn VmStore::instantiate_template_inner(
         None => 0
       }
       if depth + h > MAX_VM_DEPTH {
-        if limits.error == "" {
-          limits.error = "view model nesting depth exceeded"
-        }
+        limit_error(limits, "view model nesting depth exceeded")
         return -1
       }
     }
     return existing
   }
   if self.live_count >= MAX_VM_INSTANCES {
-    if limits.strict && limits.error == "" {
-      limits.error = "view model instance limit exceeded"
-    }
+    limit_error(limits, "view model instance limit exceeded")
     return -1
   }
   let cells = VmStore::make_blank_cells(model)
   let runtime_id = self.alloc_inst(vm_id, cells)
   if runtime_id < 0 {
-    if limits.strict && limits.error == "" {
-      limits.error = "view model instance limit exceeded"
-    }
+    limit_error(limits, "view model instance limit exceeded")
     return -1
   }
   // Why: reserve the key with -1 while completing children so a cyclic back-edge
@@ -1353,31 +1342,19 @@ fn VmStore::instantiate_template_inner(
               memo.remove(key)
               return -1
             }
-            if cell.ref_inst >= 0 {
-              let ch = match heights.get(cell.ref_inst) {
-                Some(h) => h
-                None => 0
-              }
-              if ch > max_child_h {
-                max_child_h = ch
-              }
-            }
+            max_child_h = note_child_height(heights, cell.ref_inst, max_child_h)
           }
         441 =>
           if cell.kind == "list" {
             if tv.truncated && limits.strict {
-              if limits.error == "" {
-                limits.error = "view model list item limit exceeded"
-              }
+              limit_error(limits, "view model list item limit exceeded")
               memo.remove(key)
               return -1
             }
             for item_spec in tv.list_items {
               if cell.list_items.length() >= MAX_VM_LIST_ITEMS {
                 if limits.strict {
-                  if limits.error == "" {
-                    limits.error = "view model list item limit exceeded"
-                  }
+                  limit_error(limits, "view model list item limit exceeded")
                   memo.remove(key)
                   return -1
                 }
@@ -1403,15 +1380,7 @@ fn VmStore::instantiate_template_inner(
               } else {
                 -1
               }
-              if item_inst >= 0 {
-                let ch = match heights.get(item_inst) {
-                  Some(h) => h
-                  None => 0
-                }
-                if ch > max_child_h {
-                  max_child_h = ch
-                }
-              }
+              max_child_h = note_child_height(heights, item_inst, max_child_h)
               cell.list_items.push({
                 item_id: self.alloc_list_item_id(),
                 inst_id: item_inst,
@@ -1452,15 +1421,7 @@ fn VmStore::instantiate_template_inner(
         memo.remove(key)
         return -1
       }
-      if cell.ref_inst >= 0 {
-        let ch = match heights.get(cell.ref_inst) {
-          Some(h) => h
-          None => 0
-        }
-        if ch > max_child_h {
-          max_child_h = ch
-        }
-      }
+      max_child_h = note_child_height(heights, cell.ref_inst, max_child_h)
     }
   }
   heights[runtime_id] = max_child_h + 1
@@ -1549,6 +1510,86 @@ fn VmStore::instantiate_sparse_override(
 }
 
 ///|
+fn parse_name_path_parts(path : String) -> Array[String]? {
+  let parts : Array[String] = []
+  for seg in path.split("/") {
+    parts.push(seg.to_owned())
+  }
+  if parts.is_empty() || parts.length() > MAX_VM_DEPTH * 2 + 2 {
+    return None
+  }
+  Some(parts)
+}
+
+///|
+fn VmStore::walk_named_instances(
+  self : VmStore,
+  root_id : Int32,
+  names : Array[String],
+  count : Int32,
+) -> Int32 {
+  let mut cur_id = root_id
+  for i in 0..<count {
+    guard self.get_inst(cur_id) is Some(cur) else { return -1 }
+    let seg = names[i]
+    let mut next_id = -1
+    for cell in cur.cells {
+      if cell.present &&
+        cell.name == seg &&
+        cell.kind == "viewModel" &&
+        cell.ref_inst >= 0 {
+        next_id = cell.ref_inst
+        break
+      }
+    }
+    if next_id < 0 {
+      return -1
+    }
+    cur_id = next_id
+  }
+  cur_id
+}
+
+///|
+fn VmStore::step_named_path(
+  self : VmStore,
+  cur_id : Int32,
+  parts : Array[String],
+  i : Int32,
+  need_list_property : Bool,
+) -> (Int32, Int32)? {
+  guard self.get_inst(cur_id) is Some(cur) else { return None }
+  let seg = parts[i]
+  let mut found : VmCell? = None
+  for cell in cur.cells {
+    if cell.name == seg {
+      found = Some(cell)
+      break
+    }
+  }
+  guard found is Some(cell) else { return None }
+  if cell.kind == "viewModel" {
+    if cell.ref_inst < 0 {
+      return None
+    }
+    Some((cell.ref_inst, i + 1))
+  } else if cell.kind == "list" {
+    if i + (if need_list_property { 2 } else { 1 }) >= parts.length() {
+      return None
+    }
+    guard parse_list_index_segment(parts[i + 1]) is Some(item_idx) else {
+      return None
+    }
+    guard cell.list_items.get(item_idx) is Some(item) && item.inst_id >= 0 else {
+      return None
+    }
+    Some((item.inst_id, i + 2))
+  } else {
+    None
+  }
+}
+
+///|
 /// Resolve a binary ViewModel path `[vmId, prop0, ..., propN]` against a
 /// context stack of runtime instances (closest first, matching `DataContext`).
 fn VmStore::resolve_id_path(
@@ -1612,37 +1653,15 @@ fn VmStore::resolve_relative_name_path(
   }
   let last_idx = names.length() - 1
   for root_id in context {
-    let mut cur_id = root_id
-    let mut ok = true
-    for i in 0..<last_idx {
-      guard self.get_inst(cur_id) is Some(cur) else {
-        ok = false
-        break
-      }
-      let seg = names[i]
-      let mut next_id = -1
-      for cell in cur.cells {
-        if cell.present &&
-          cell.name == seg &&
-          cell.kind == "viewModel" &&
-          cell.ref_inst >= 0 {
-          next_id = cell.ref_inst
-          break
-        }
-      }
-      if next_id < 0 {
-        ok = false
-        break
-      }
-      cur_id = next_id
+    let cur_id = self.walk_named_instances(root_id, names, last_idx)
+    if cur_id < 0 {
+      continue
     }
-    if ok {
-      guard self.get_inst(cur_id) is Some(final_inst) else { continue }
-      let leaf = names[last_idx]
-      for idx, cell in final_inst.cells {
-        if cell.present && cell.name == leaf {
-          return Some((cur_id, idx))
-        }
+    guard self.get_inst(cur_id) is Some(final_inst) else { continue }
+    let leaf = names[last_idx]
+    for idx, cell in final_inst.cells {
+      if cell.present && cell.name == leaf {
+        return Some((cur_id, idx))
       }
     }
   }
@@ -1686,30 +1705,8 @@ fn VmStore::resolve_bind_instance_path(
       return -1
     }
     for root_id in context {
-      let mut cur_id = root_id
-      let mut ok = true
-      for seg in names {
-        guard self.get_inst(cur_id) is Some(cur) else {
-          ok = false
-          break
-        }
-        let mut next_id = -1
-        for cell in cur.cells {
-          if cell.present &&
-            cell.name == seg &&
-            cell.kind == "viewModel" &&
-            cell.ref_inst >= 0 {
-            next_id = cell.ref_inst
-            break
-          }
-        }
-        if next_id < 0 {
-          ok = false
-          break
-        }
-        cur_id = next_id
-      }
-      if ok && self.get_inst(cur_id) is Some(_) {
+      let cur_id = self.walk_named_instances(root_id, names, names.length())
+      if cur_id >= 0 && self.get_inst(cur_id) is Some(_) {
         return cur_id
       }
     }
@@ -1754,13 +1751,7 @@ fn VmStore::resolve_name_path_with_depth(
   if root_inst_id < 0 || path == "" {
     return None
   }
-  let parts : Array[String] = []
-  for seg in path.split("/") {
-    parts.push(seg.to_owned())
-  }
-  if parts.is_empty() || parts.length() > MAX_VM_DEPTH * 2 + 2 {
-    return None
-  }
+  guard parse_name_path_parts(path) is Some(parts) else { return None }
   let mut cur_id = root_inst_id
   let mut i = 0
   let mut depth = 0
@@ -1768,40 +1759,12 @@ fn VmStore::resolve_name_path_with_depth(
     if depth >= MAX_VM_DEPTH {
       return None
     }
-    guard self.get_inst(cur_id) is Some(cur) else { return None }
-    let seg = parts[i]
-    let mut found : VmCell? = None
-    for cell in cur.cells {
-      if cell.name == seg {
-        found = Some(cell)
-        break
-      }
-    }
-    guard found is Some(cell) else { return None }
-    if cell.kind == "viewModel" {
-      if cell.ref_inst < 0 {
-        return None
-      }
-      cur_id = cell.ref_inst
-      i += 1
-      depth += 1
-    } else if cell.kind == "list" {
-      // A list element itself is an instance, so another segment must name its property.
-      if i + 2 >= parts.length() {
-        return None
-      }
-      guard parse_list_index_segment(parts[i + 1]) is Some(item_idx) else {
-        return None
-      }
-      guard cell.list_items.get(item_idx) is Some(item) && item.inst_id >= 0 else {
-        return None
-      }
-      cur_id = item.inst_id
-      i += 2
-      depth += 1
-    } else {
+    guard self.step_named_path(cur_id, parts, i, true) is Some((next, next_i)) else {
       return None
     }
+    cur_id = next
+    i = next_i
+    depth += 1
   }
   guard self.get_inst(cur_id) is Some(final_inst) else { return None }
   let leaf = parts[parts.length() - 1]
@@ -1843,13 +1806,7 @@ fn VmStore::resolve_instance_path(
       -1
     }
   }
-  let parts : Array[String] = []
-  for seg in path.split("/") {
-    parts.push(seg.to_owned())
-  }
-  if parts.is_empty() || parts.length() > MAX_VM_DEPTH * 2 + 2 {
-    return -1
-  }
+  guard parse_name_path_parts(path) is Some(parts) else { return -1 }
   let mut cur_id = root_inst_id
   let mut i = 0
   let mut depth = 0
@@ -1857,39 +1814,12 @@ fn VmStore::resolve_instance_path(
     if depth >= MAX_VM_DEPTH {
       return -1
     }
-    guard self.get_inst(cur_id) is Some(cur) else { return -1 }
-    let seg = parts[i]
-    let mut found : VmCell? = None
-    for cell in cur.cells {
-      if cell.name == seg {
-        found = Some(cell)
-        break
-      }
-    }
-    guard found is Some(cell) else { return -1 }
-    if cell.kind == "viewModel" {
-      if cell.ref_inst < 0 {
-        return -1
-      }
-      cur_id = cell.ref_inst
-      i += 1
-      depth += 1
-    } else if cell.kind == "list" {
-      if i + 1 >= parts.length() {
-        return -1
-      }
-      guard parse_list_index_segment(parts[i + 1]) is Some(item_idx) else {
-        return -1
-      }
-      guard cell.list_items.get(item_idx) is Some(item) && item.inst_id >= 0 else {
-        return -1
-      }
-      cur_id = item.inst_id
-      i += 2
-      depth += 1
-    } else {
+    guard self.step_named_path(cur_id, parts, i, false) is Some((next, next_i)) else {
       return -1
     }
+    cur_id = next
+    i = next_i
+    depth += 1
   }
   if self.get_inst(cur_id) is Some(_) {
     cur_id
@@ -1924,6 +1854,24 @@ fn VmStore::get_value(
 }
 
 ///|
+fn VmStore::property_cell(
+  self : VmStore,
+  root_inst_id : Int32,
+  path : String,
+  kind : String,
+  phrase : String,
+) -> (Int32, Int32, VmCell) raise {
+  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+    fail("unknown view model property: " + path)
+  }
+  let cell = self.instances[inst_id].cells[prop_idx]
+  guard cell.kind == kind else {
+    fail("view model property is not " + phrase + ": " + path)
+  }
+  (inst_id, prop_idx, cell)
+}
+
+///|
 fn VmStore::set_number(
   self : VmStore,
   root_inst_id : Int32,
@@ -1931,13 +1879,9 @@ fn VmStore::set_number(
   value : Double,
 ) -> Unit raise {
   guard value.is_finite() else { fail("invalid view model number") }
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "number" else {
-    fail("view model property is not a number: " + path)
-  }
+  let (_, _, cell) = self.property_cell(
+    root_inst_id, path, "number", "a number",
+  )
   if cell.number != value {
     cell.number = value
     self.cell_changed(cell)
@@ -1951,13 +1895,9 @@ fn VmStore::set_string(
   path : String,
   value : String,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "string" else {
-    fail("view model property is not a string: " + path)
-  }
+  let (_, _, cell) = self.property_cell(
+    root_inst_id, path, "string", "a string",
+  )
   if cell.text != value {
     cell.text = value
     self.cell_changed(cell)
@@ -1971,13 +1911,9 @@ fn VmStore::set_boolean(
   path : String,
   value : Bool,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "boolean" else {
-    fail("view model property is not a boolean: " + path)
-  }
+  let (_, _, cell) = self.property_cell(
+    root_inst_id, path, "boolean", "a boolean",
+  )
   if cell.boolean != value {
     cell.boolean = value
     self.cell_changed(cell)
@@ -1991,13 +1927,7 @@ fn VmStore::set_color(
   path : String,
   argb : UInt32,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "color" else {
-    fail("view model property is not a color: " + path)
-  }
+  let (_, _, cell) = self.property_cell(root_inst_id, path, "color", "a color")
   if cell.color != argb {
     cell.color = argb
     self.cell_changed(cell)
@@ -2011,13 +1941,7 @@ fn VmStore::set_enum_index(
   path : String,
   index : Int32,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "enum" else {
-    fail("view model property is not an enum: " + path)
-  }
+  let (_, _, cell) = self.property_cell(root_inst_id, path, "enum", "an enum")
   if self.catalog.enums.get(cell.enum_id) is Some(e) {
     guard index >= 0 && index < e.values.length() else {
       fail("enum index out of range")
@@ -2039,13 +1963,9 @@ fn VmStore::set_artboard(
   index : Int32,
   board_count : Int32,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "artboard" else {
-    fail("view model property is not an artboard: " + path)
-  }
+  let (_, _, cell) = self.property_cell(
+    root_inst_id, path, "artboard", "an artboard",
+  )
   guard index == -1 || (index >= 0 && index < board_count) else {
     fail("artboard index out of range")
   }
@@ -2102,13 +2022,7 @@ fn VmStore::set_image(
   path : String,
   index : Int32?,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "image" else {
-    fail("view model property is not an image: " + path)
-  }
+  let (_, _, cell) = self.property_cell(root_inst_id, path, "image", "an image")
   if index is Some(slot) && !is_image_asset(self.assets, slot) {
     fail("image asset index out of range: " + slot.to_string())
   }
@@ -2122,13 +2036,7 @@ fn VmStore::set_enum_name(
   path : String,
   name : String,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "enum" else {
-    fail("view model property is not an enum: " + path)
-  }
+  let (_, _, cell) = self.property_cell(root_inst_id, path, "enum", "an enum")
   guard self.catalog.enums.get(cell.enum_id) is Some(e) else {
     fail("missing enum definition")
   }
@@ -2164,12 +2072,8 @@ fn VmStore::fire_trigger(
   root_inst_id : Int32,
   path : String,
 ) -> Unit raise {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
-    fail("unknown view model property: " + path)
-  }
-  let cell = self.instances[inst_id].cells[prop_idx]
-  guard cell.kind == "trigger" else {
-    fail("view model property is not a trigger: " + path)
-  }
+  let (inst_id, prop_idx, _) = self.property_cell(
+    root_inst_id, path, "trigger", "a trigger",
+  )
   self.fire_trigger_cell(inst_id, prop_idx)
 }

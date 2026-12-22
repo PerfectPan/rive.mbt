@@ -86,6 +86,7 @@ priv struct DurationRead {
 }
 
 ///|
+#derive(Default)
 priv struct Arc {
   to : Int32
   flags : Int32
@@ -103,6 +104,7 @@ priv struct Arc {
 }
 
 ///|
+#derive(Default)
 priv struct State {
   kind : Int32
   clip : Int32
@@ -140,6 +142,7 @@ pub struct Listener {
 }
 
 ///|
+#derive(Default)
 priv struct Machine {
   name : String
   inputs : Array[InputInfo]
@@ -177,29 +180,10 @@ priv struct Machine {
 ///|
 fn Machine::new(obj : @rive.RivObject) -> Machine {
   {
+    ..(Default::default() : Machine),
     name: text(obj, 55),
-    inputs: [],
-    layers: [],
-    unsupported: "",
-    listeners: [],
-    listener_defs: [],
     event: -1,
     target: -1,
-    cur_listener: None,
-    cur_bindable: None,
-    cur_vm_cond: None,
-    cur_focus_cond: None,
-    cur_semantic_trigger: None,
-    cur_key_trigger: None,
-    cur_gamepad_trigger: None,
-    pending_bind_path: None,
-    last_component: 0,
-    unsupported_listener: false,
-    targetless_listener: false,
-    has_fire_trigger: false,
-    bindable_sites: 0,
-    ease_bindables: [],
-    converter_ids: Set([]),
   }
 }
 
@@ -226,22 +210,10 @@ fn Machine::drop_targetless_listeners(m : Machine) -> Unit {
 
 ///|
 fn is_supported_listener_type(kind : Int32) -> Bool {
-  kind == 0 ||
-  kind == 1 ||
-  kind == 2 ||
-  kind == 3 ||
-  kind == 4 ||
-  kind == 5 ||
-  kind == 6 ||
-  kind == 8 ||
-  kind == 9 ||
-  kind == 10 ||
-  kind == 11 ||
-  kind == 12 ||
-  kind == 13 ||
-  kind == 14 ||
-  kind == 15 ||
-  kind == 17
+  match kind {
+    0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 17 => true
+    _ => false
+  }
 }
 
 ///|
@@ -258,6 +230,114 @@ fn uint_field_strict(
     None => (default_val, true)
     Some(@rive.Uint(v)) => (v, true)
     _ => (default_val, false)
+  }
+}
+
+///|
+fn Machine::clear_conditions(m : Machine) -> Unit {
+  m.cur_vm_cond = None
+  m.cur_focus_cond = None
+}
+
+///|
+fn Machine::clear_triggers(m : Machine) -> Unit {
+  m.cur_semantic_trigger = None
+  m.cur_key_trigger = None
+  m.cur_gamepad_trigger = None
+}
+
+///|
+fn Machine::reset_flow(m : Machine) -> Unit {
+  m.cur_listener = None
+  m.cur_bindable = None
+  m.clear_conditions()
+  m.clear_triggers()
+}
+
+///|
+fn listener_trigger(
+  kind : Int32,
+  event_id~ : Int32 = -1,
+  button~ : Int32 = 0,
+  vm_path~ : Array[Int32] = [],
+  vm_path_relative~ : Bool = false,
+) -> ListenerTrigger {
+  {
+    kind,
+    event_id,
+    button,
+    vm_path,
+    vm_path_relative,
+    keys: [],
+    semantic_actions: [],
+    gamepads: [],
+  }
+}
+
+///|
+fn listener_action_base(kind : Int32, occurs : Int32) -> ListenerActionSpec {
+  {
+    kind,
+    occurs,
+    input: -1,
+    nested_input: -1,
+    value: 0.0,
+    event_id: -1,
+    bindable: None,
+    input_value: 0U,
+    input_value_index: 0U,
+    focus_target: -1,
+    traversal_kind: 0,
+    align_target: -1,
+    preserve_offset: false,
+  }
+}
+
+///|
+fn Machine::current_state(
+  m : Machine,
+  message : String,
+) -> (Layer, State) raise {
+  guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
+    fail(message)
+  }
+  (layer, state)
+}
+
+///|
+fn Machine::current_edge(
+  m : Machine,
+  message : String,
+) -> (Layer, State, Arc) raise {
+  guard m.current_state(message) is (layer, state) &&
+    state.edges.last() is Some(edge) else {
+    fail(message)
+  }
+  (layer, state, edge)
+}
+
+///|
+fn Machine::take_bindable(m : Machine) -> BindableSpec? {
+  match m.cur_bindable {
+    Some(b) if b.kind == 590 => {
+      m.unsupported = "BindablePropertyList"
+      None
+    }
+    other => other
+  }
+}
+
+///|
+fn int_sentinel_field(
+  obj : @rive.RivObject,
+  key : Int32,
+  message : String,
+) -> Int32 raise {
+  match obj.props.get(key) {
+    None => -1
+    Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
+    Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
+    _ => fail(message)
   }
 }
 
@@ -305,13 +385,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     57 => {
       m.layers.push({ states: [], entry: -1, any: -1, durations: [], })
       m.last_component = 0
-      m.cur_listener = None
-      m.cur_bindable = None
-      m.cur_vm_cond = None
-      m.cur_semantic_trigger = None
-      m.cur_focus_cond = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.reset_flow()
     }
     61 | 62 | 63 | 64 | 73 | 76 | 528 => {
       guard m.layers.last() is Some(layer) else {
@@ -324,53 +398,30 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         layer.any = layer.states.length()
       }
       let driver = if kind == 76 {
-        match obj.props.get(167) {
-          None => -1
-          Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
-          Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
-          _ => fail("a blend must reference a numeric input")
-        }
+        int_sentinel_field(obj, 167, "a blend must reference a numeric input")
       } else {
         int_field(obj, 167, -1)
       }
-      let driver_bindable = if kind == 528 {
-        match m.cur_bindable {
-          Some(b) if b.kind == 590 => {
-            m.unsupported = "BindablePropertyList"
-            None
-          }
-          other => other
-        }
-      } else {
-        None
-      }
+      let driver_bindable = if kind == 528 { m.take_bindable() } else { None }
       layer.states.push({
+        ..(Default::default() : State),
         kind,
         clip: int_field(obj, 149, -1),
         driver,
         driver_bindable,
         speed: number(obj.props.get(292), 1),
         reset: (int_field(obj, 536, 0) & 2) != 0,
-        sources: [],
-        edges: [],
-        fire_actions: [],
-        actions: [],
       })
       m.last_component = 1
       m.cur_listener = None
       if kind != 528 {
         m.cur_bindable = None
       }
-      m.cur_vm_cond = None
-      m.cur_focus_cond = None
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.clear_conditions()
+      m.clear_triggers()
     }
     75 | 77 => {
-      guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
-        fail("blend source without state")
-      }
+      let (_, state) = m.current_state("blend source without state")
       guard (state.kind == 73 && kind == 77) ||
         ((state.kind == 76 || state.kind == 528) && kind == 75) else {
         fail("blend source belongs to wrong state")
@@ -389,13 +440,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         fail("missing direct blend input")
       }
       let bindable = if kind == 77 && source == 2 {
-        match m.cur_bindable {
-          Some(b) if b.kind == 590 => {
-            m.unsupported = "BindablePropertyList"
-            None
-          }
-          other => other
-        }
+        m.take_bindable()
       } else {
         None
       }
@@ -404,18 +449,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         number(obj.props.get(297), 100)
       }
-      let clip = match obj.props.get(165) {
-        None => -1
-        Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU => -1
-        Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
-        _ => fail("invalid blend animation")
-      }
+      let clip = int_sentinel_field(obj, 165, "invalid blend animation")
       state.sources.push({ clip, input, position, bindable, })
     }
     65 | 78 => {
-      guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
-        fail("transition without state")
-      }
+      let (_, state) = m.current_state("transition without state")
       let raw_interp = int_field(obj, 349, 1)
       if raw_interp == 5 {
         m.unsupported = "ScriptedInterpolator"
@@ -424,50 +462,29 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
       let interpolator_id = int_field(obj, 350, -1)
       state.edges.push({
+        ..(Default::default() : Arc),
         to: int_field(obj, 151, -1),
         flags: int_field(obj, 152, 0),
         duration: number(obj.props.get(158), 0),
-        duration_bind: None,
         exit_time: number(obj.props.get(160), 0),
         exit_source: int_field(obj, 171, -1),
         interpolator_id,
-        interpolator: None,
-        conditions: [],
-        vm_conditions: [],
-        focus_conditions: [],
-        fire_actions: [],
-        actions: [],
       })
       m.last_component = 2
-      m.cur_listener = None
-      m.cur_bindable = None
-      m.cur_vm_cond = None
-      m.cur_focus_cond = None
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.reset_flow()
     }
     68 | 70 | 71 => {
-      guard m.layers.last() is Some(layer) &&
-        layer.states.last() is Some(state) &&
-        state.edges.last() is Some(edge) else {
-        fail("condition without transition")
-      }
+      let (_, _, edge) = m.current_edge("condition without transition")
       edge.conditions.push({
         kind,
         input: int_field(obj, 155, -1),
         op: int_field(obj, 156, 0),
         target: number(obj.props.get(157), 0),
       })
-      m.cur_vm_cond = None
-      m.cur_focus_cond = None
+      m.clear_conditions()
     }
     482 | 497 => {
-      guard m.layers.last() is Some(layer) &&
-        layer.states.last() is Some(state) &&
-        state.edges.last() is Some(edge) else {
-        fail("condition without transition")
-      }
+      let (_, _, edge) = m.current_edge("condition without transition")
       let vc : VmConditionSpec = {
         op: int_field(obj, 650, 0),
         left: Unsupported,
@@ -481,11 +498,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_bindable = None
     }
     1038 => {
-      guard m.layers.last() is Some(layer) &&
-        layer.states.last() is Some(state) &&
-        state.edges.last() is Some(edge) else {
-        fail("condition without transition")
-      }
+      let (_, _, edge) = m.current_edge("condition without transition")
       let fc : FocusConditionSpec = {
         op: int_field(obj, 650, 0),
         target_id: -1,
@@ -636,25 +649,14 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.event = ev
       m.target = tgt
       m.cur_bindable = None
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.clear_triggers()
       let phase_ok = phase == 0 || (phase == 1 && ev == 2 && flags == 0)
       if !is_supported_listener_type(ev) || !phase_ok || flags != 0 {
         m.unsupported_listener = true
         m.event = -1
         m.cur_listener = None
       } else {
-        let tr : ListenerTrigger = {
-          kind: ev,
-          event_id,
-          button: 0,
-          vm_path,
-          vm_path_relative,
-          keys: [],
-          semantic_actions: [],
-          gamepads: [],
-        }
+        let tr = listener_trigger(ev, event_id~, vm_path~, vm_path_relative~)
         let def : ListenerDef = {
           target: tgt,
           phase,
@@ -681,9 +683,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.event = -1
       m.target = tgt
       m.cur_bindable = None
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.clear_triggers()
       if (phase != 0 && phase != 1) || flags != 0 {
         m.unsupported_listener = true
         m.cur_listener = None
@@ -704,24 +704,15 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     658 | 155 | 659 | 660 => {
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.clear_triggers()
       match m.cur_listener {
         Some(def) =>
           if def.phase != 0 && (kind == 659 || kind == 660) {
             m.unsupported_listener = true
           } else if kind == 659 {
-            def.triggers.push({
-              kind: 5,
-              event_id: int_field(obj, 962, -1),
-              button: 0,
-              vm_path: [],
-              vm_path_relative: false,
-              semantic_actions: [],
-              keys: [],
-              gamepads: [],
-            })
+            def.triggers.push(
+              listener_trigger(5, event_id=int_field(obj, 962, -1)),
+            )
           } else if kind == 660 {
             let mut vm_path = prop_path_bytes(obj, 963)
             let mut vm_path_relative = false
@@ -732,16 +723,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               }
             }
             m.pending_bind_path = None
-            let tr : ListenerTrigger = {
-              kind: 11,
-              event_id: -1,
-              button: 0,
-              vm_path,
-              vm_path_relative,
-              semantic_actions: [],
-              keys: [],
-              gamepads: [],
-            }
+            let tr = listener_trigger(11, vm_path~, vm_path_relative~)
             def.triggers.push(tr)
           } else {
             let ev = int_field(obj, 965, 0)
@@ -758,16 +740,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             }
             let phase_ok = def.phase == 0 || (def.phase == 1 && ev == 2)
             if is_supported_listener_type(ev) && phase_ok && button_ok {
-              def.triggers.push({
-                kind: ev,
-                event_id: -1,
-                button,
-                vm_path: [],
-                vm_path_relative: false,
-                keys: [],
-                semantic_actions: [],
-                gamepads: [],
-              })
+              def.triggers.push(listener_trigger(ev, button~))
             } else {
               m.unsupported_listener = true
             }
@@ -776,24 +749,13 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     669 => {
-      m.cur_gamepad_trigger = None
-      m.cur_key_trigger = None
+      m.clear_triggers()
       m.cur_bindable = None
-      m.cur_semantic_trigger = None
       match m.cur_listener {
         Some(def) => {
           let ev = int_field(obj, 965, 0)
           if ev == 16 && def.phase == 0 {
-            let tr : ListenerTrigger = {
-              kind: 16,
-              event_id: -1,
-              button: 0,
-              vm_path: [],
-              vm_path_relative: false,
-              semantic_actions: [],
-              keys: [],
-              gamepads: [],
-            }
+            let tr = listener_trigger(16)
             def.triggers.push(tr)
             m.cur_semantic_trigger = Some(tr)
           } else {
@@ -833,16 +795,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_gamepad_trigger = None
       match m.cur_listener {
         Some(def) => {
-          let tr : ListenerTrigger = {
-            kind: 15,
-            event_id: -1,
-            button: 0,
-            vm_path: [],
-            vm_path_relative: false,
-            keys: [],
-            semantic_actions: [],
-            gamepads: [],
-          }
+          let tr = listener_trigger(15)
           def.triggers.push(tr)
           m.cur_key_trigger = Some(tr)
         }
@@ -898,16 +851,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
             m.unsupported_listener = true
             m.cur_gamepad_trigger = None
           } else {
-            let tr : ListenerTrigger = {
-              kind: 17,
-              event_id: -1,
-              button: 0,
-              vm_path: [],
-              vm_path_relative: false,
-              keys: [],
-              gamepads: [],
-              semantic_actions: [],
-            }
+            let tr = listener_trigger(17)
             def.triggers.push(tr)
             m.cur_gamepad_trigger = Some(tr)
           }
@@ -974,23 +918,12 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     666 => {
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      m.cur_gamepad_trigger = None
+      m.clear_triggers()
       match m.cur_listener {
         Some(def) => {
           let ev = int_field(obj, 965, 8)
           if ev == 8 {
-            def.triggers.push({
-              kind: 8,
-              event_id: -1,
-              button: 0,
-              vm_path: [],
-              vm_path_relative: false,
-              keys: [],
-              semantic_actions: [],
-              gamepads: [],
-            })
+            def.triggers.push(listener_trigger(8))
           } else {
             m.unsupported_listener = true
           }
@@ -1006,35 +939,14 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       let occurs = flags & 1
       let action : ListenerActionSpec = if kind == 126 {
         {
-          kind: 126,
-          occurs,
-          input: -1,
-          nested_input: -1,
-          value: 0.0,
-          event_id: -1,
-          bindable: None,
-          input_value: 0U,
-          input_value_index: 0U,
-          focus_target: -1,
-          traversal_kind: 0,
+          ..listener_action_base(kind, occurs),
           align_target: int_field(obj, 240, -1),
           preserve_offset: number(obj.props.get(541), 0.0) != 0.0,
         }
       } else if kind == 168 {
         {
-          kind: 168,
-          occurs,
-          input: -1,
-          nested_input: -1,
-          value: 0.0,
+          ..listener_action_base(kind, occurs),
           event_id: int_field(obj, 389, -1),
-          bindable: None,
-          input_value: 0U,
-          input_value_index: 0U,
-          focus_target: -1,
-          traversal_kind: 0,
-          align_target: -1,
-          preserve_offset: false,
         }
       } else if kind == 487 {
         let b = m.cur_bindable
@@ -1049,97 +961,37 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         if !iv_ok ||
           !ivi_ok ||
           input_value > 11U ||
-          (
-            (input_value == 8U || input_value == 9U || input_value == 10U) &&
-            input_value_index >= 64U
-          ) {
+          (input_value is (8U | 9U | 10U) && input_value_index >= 64U) {
           m.unsupported_listener = true
         }
         {
-          kind: 487,
-          occurs,
-          input: -1,
-          nested_input: -1,
-          value: 0.0,
-          event_id: -1,
+          ..listener_action_base(kind, occurs),
           bindable: b,
           input_value,
           input_value_index,
-          focus_target: -1,
-          traversal_kind: 0,
-          align_target: -1,
-          preserve_offset: false,
         }
       } else if kind == 652 {
         {
-          kind: 652,
-          occurs,
-          input: -1,
-          nested_input: -1,
-          value: 0.0,
-          event_id: -1,
-          bindable: None,
-          input_value: 0U,
-          input_value_index: 0U,
+          ..listener_action_base(kind, occurs),
           focus_target: int_field(obj, 952, -1),
-          traversal_kind: 0,
-          align_target: -1,
-          preserve_offset: false,
         }
       } else if kind == 672 {
         {
-          kind: 672,
-          occurs,
-          input: -1,
-          nested_input: -1,
-          value: 0.0,
-          event_id: -1,
-          bindable: None,
-          input_value: 0U,
-          input_value_index: 0U,
-          focus_target: -1,
+          ..listener_action_base(kind, occurs),
           traversal_kind: int_field(obj, 1011, 0),
-          align_target: -1,
-          preserve_offset: false,
         }
       } else if kind == 1037 {
-        {
-          kind: 1037,
-          occurs,
-          input: -1,
-          nested_input: -1,
-          value: 0.0,
-          event_id: -1,
-          bindable: None,
-          input_value: 0U,
-          input_value_index: 0U,
-          focus_target: -1,
-          traversal_kind: 0,
-          align_target: -1,
-          preserve_offset: false,
-        }
+        listener_action_base(kind, occurs)
       } else {
-        let input = int_field(obj, 227, -1)
-        let nested_input = int_field(obj, 400, -1)
-        let value = match kind {
-          115 => 1.0
-          117 => number(obj.props.get(228), 1)
-          _ => number(obj.props.get(229), 0)
-        }
         {
-          kind,
-          occurs,
-          input,
-          nested_input,
-          value,
-          event_id: -1,
-          bindable: None,
-          input_value: 0U,
-          input_value_index: 0U,
-          focus_target: -1,
-          traversal_kind: 0,
-          align_target: -1,
-          preserve_offset: false,
+          ..listener_action_base(kind, occurs),
+          input: int_field(obj, 227, -1),
+          nested_input: int_field(obj, 400, -1),
+          value: match kind {
+            115 => 1.0
+            117 => number(obj.props.get(228), 1)
+            _ => number(obj.props.get(229), 0)
+          },
         }
       }
       if parent_kind == 1 {
@@ -1155,12 +1007,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       } else {
         match m.cur_listener {
           Some(def) =>
-            if kind == 126 ||
-              kind == 168 ||
-              kind == 487 ||
-              kind == 652 ||
-              kind == 672 ||
-              kind == 1037 {
+            if kind is (126 | 168 | 487 | 652 | 672 | 1037) {
               def.actions.push(action)
             } else if action.nested_input >= 0 {
               def.actions.push(action)
@@ -1172,7 +1019,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
               }
               if m.inputs.get(action.input) is Some(inp) && inp.kind == expected {
                 def.actions.push(action)
-                if m.event == 2 || m.event == 3 || m.event == 6 {
+                if m.event is (2 | 3 | 6) {
                   m.listeners.push({
                     target: m.target,
                     event: m.event,

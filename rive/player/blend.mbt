@@ -432,8 +432,8 @@ fn evaluate_layer_pose(
     let (from_mix, eased_mix) = match cur.active_transition {
       Some(arc) =>
         (
+          // Zero stays zero: elastic curves can map 0 slightly above it.
           if cur.mix_from == 0.0 {
-            // Zero stays zero: elastic curves can map 0 slightly above it.
             0.0
           } else {
             transition_ease(arc, cur.mix_from)
@@ -530,6 +530,42 @@ fn evaluate_machine_pose(
   } else {
     EASE_CONDITION
   }
+  fn fire(
+    q : EventQueue,
+    order : Int32,
+    fire_actions : Array[FireAction],
+    actions : Array[ListenerActionSpec],
+  ) -> Unit {
+    execute_fire_actions(
+      board,
+      frame,
+      m,
+      values,
+      nested,
+      source_path,
+      order,
+      fire_actions,
+      actions,
+      store,
+      vm_context,
+      q,
+      local_pending,
+      bubble_out,
+      held~,
+    )
+  }
+  fn callbacks(
+    clock : ClipClock,
+    clip_id : Int32,
+    dt : Double,
+    speed : Double,
+    q : EventQueue?,
+  ) -> Unit {
+    advance_clip_clock_callbacks(
+      clock, board, frame, nested, source_path, clip_id, dt, speed, q, local_pending,
+      bubble_out,
+    )
+  }
   for i, layer in m.layers {
     let cur = cursors[i]
     let before = match contributions {
@@ -542,23 +578,7 @@ fn evaluate_machine_pose(
         is Some(done_arc) &&
         !scrubbing {
         if queue is Some(q) {
-          execute_fire_actions(
-            board,
-            frame,
-            m,
-            values,
-            nested,
-            source_path,
-            1,
-            done_arc.fire_actions,
-            done_arc.actions,
-            store,
-            vm_context,
-            q,
-            local_pending,
-            bubble_out,
-            held~,
-          )
+          fire(q, 1, done_arc.fire_actions, done_arc.actions)
         }
       }
       let active = layer.states[cur.selected]
@@ -568,37 +588,28 @@ fn evaluate_machine_pose(
         if scrubbing {
           cur.clip_clock.seek(clip, cur.elapsed, active.speed)
         } else {
-          advance_clip_clock_callbacks(
-            cur.clip_clock,
-            board,
-            frame,
-            nested,
-            source_path,
-            active.clip,
-            dt,
-            active.speed,
-            queue,
-            local_pending,
-            bubble_out,
-          )
+          callbacks(cur.clip_clock, active.clip, dt, active.speed, queue)
         }
       }
     }
     // The departing state applies once at its last frame. The new state
     // can depend on that pose even for a zero-duration transition.
-    let mut result = evaluate_layer_pose(
-      board,
-      frame,
-      values,
-      scrubbing,
-      layer,
-      cur,
-      i,
-      contributions,
-      store,
-      vm_context,
-      order=driver_order,
-    )
+    fn paint_layer() -> (Int32, Double) {
+      evaluate_layer_pose(
+        board,
+        frame,
+        values,
+        scrubbing,
+        layer,
+        cur,
+        i,
+        contributions,
+        store,
+        vm_context,
+        order=driver_order,
+      )
+    }
+    let mut result = paint_layer()
     if tick is Some(_) {
       // The reference layer checks its zero-based iteration counter after
       // applying a transition. Stop after index 100 even for a cyclic graph.
@@ -629,93 +640,23 @@ fn evaluate_machine_pose(
         }
         if !scrubbing {
           if queue is Some(q) {
-            execute_fire_actions(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              1,
-              from_state.fire_actions,
-              from_state.actions,
-              store,
-              vm_context,
-              q,
-              local_pending,
-              bubble_out,
-              held~,
-            )
-            execute_fire_actions(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              0,
-              to_state.fire_actions,
-              to_state.actions,
-              store,
-              vm_context,
-              q,
-              local_pending,
-              bubble_out,
-              held~,
-            )
-            execute_fire_actions(
-              board,
-              frame,
-              m,
-              values,
-              nested,
-              source_path,
-              0,
-              arc.fire_actions,
-              arc.actions,
-              store,
-              vm_context,
-              q,
-              local_pending,
-              bubble_out,
-              held~,
-            )
+            fire(q, 1, from_state.fire_actions, from_state.actions)
+            fire(q, 0, to_state.fire_actions, to_state.actions)
+            fire(q, 0, arc.fire_actions, arc.actions)
             if cur.transition_completed {
-              execute_fire_actions(
-                board,
-                frame,
-                m,
-                values,
-                nested,
-                source_path,
-                1,
-                arc.fire_actions,
-                arc.actions,
-                store,
-                vm_context,
-                q,
-                local_pending,
-                bubble_out,
-                held~,
-              )
+              fire(q, 1, arc.fire_actions, arc.actions)
             }
             // Why: report keys crossed on entry before another transition
             // can replace this state and reset its callback clock.
             if cur.elapsed > 0.0 &&
               to_state.sources.is_empty() &&
               to_state.clip >= 0 {
-              advance_clip_clock_callbacks(
+              callbacks(
                 cur.clip_clock,
-                board,
-                frame,
-                nested,
-                source_path,
                 to_state.clip,
                 cur.elapsed,
                 to_state.speed,
                 Some(q),
-                local_pending,
-                bubble_out,
               )
             }
           }
@@ -724,19 +665,7 @@ fn evaluate_machine_pose(
           list.truncate(before)
         }
         enter_state_pose(board, frame, to_state, cur, store, vm_context)
-        result = evaluate_layer_pose(
-          board,
-          frame,
-          values,
-          scrubbing,
-          layer,
-          cur,
-          i,
-          contributions,
-          store,
-          vm_context,
-          order=driver_order,
-        )
+        result = paint_layer()
         // Why: `updateState` keeps searching within one frame only while the
         // mix just started allows an early exit.
         if !cur.can_interrupt() {
