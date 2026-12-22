@@ -7,18 +7,15 @@ fn sem_emit_semantic_data(
   state_flags? : UInt32,
 ) -> Unit {
   write_varuint(buf, 668U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
+  ev_varuint(buf, 5U, parent)
   if role != 0U {
-    write_varuint(buf, 982U)
-    write_varuint(buf, role)
+    ev_varuint(buf, 982U, role)
   }
   if label != "" {
     ev_write_str(buf, 983U, label)
   }
   if state_flags is Some(sf) {
-    write_varuint(buf, 988U)
-    write_varuint(buf, sf)
+    ev_varuint(buf, 988U, sf)
   }
   write_varuint(buf, 0U)
 }
@@ -29,16 +26,12 @@ fn sem_emit_semantic_listener(
   target : UInt32,
   action_types : Array[UInt32],
 ) -> Unit {
-  write_varuint(buf, 654U)
-  write_varuint(buf, 224U)
-  write_varuint(buf, target)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 654U, [(224U, EvUint(target))])
   ev_record(buf, 669U, [(965U, 16U)])
   for at in action_types {
     write_varuint(buf, 670U)
     if at != 0U {
-      write_varuint(buf, 1010U)
-      write_varuint(buf, at)
+      ev_varuint(buf, 1010U, at)
     }
     write_varuint(buf, 0U)
   }
@@ -50,18 +43,12 @@ fn sem_emit_sm_bool_toggle(
   input_idx : UInt32,
   value : UInt32,
 ) -> Unit {
-  write_varuint(buf, 117U)
-  write_varuint(buf, 227U)
-  write_varuint(buf, input_idx)
-  write_varuint(buf, 228U)
-  write_varuint(buf, value)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 117U, [(227U, EvUint(input_idx)), (228U, EvUint(value))])
 }
 
 ///|
 fn build_nested_semantic_movie() -> Bytes {
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
 
   // Board 0: Root hosting two same-named instances ("Card") of Board 1 + hidden node.
   ev_emit_artboard_named(buf, "Root", 300.0, 200.0)

@@ -17,13 +17,10 @@ fn ev_emit_artboard_named(
 ) -> Unit {
   write_varuint(buf, 1U)
   ev_write_str(buf, 4U, name)
-  write_varuint(buf, 7U)
-  write_f32(buf, w)
-  write_varuint(buf, 8U)
-  write_f32(buf, h)
+  ev_f32(buf, 7U, w)
+  ev_f32(buf, 8U, h)
   if vm is Some(id) {
-    write_varuint(buf, 583U)
-    write_varuint(buf, id)
+    ev_varuint(buf, 583U, id)
   }
   write_varuint(buf, 0U)
 }
@@ -40,51 +37,39 @@ fn ev_emit_clip(
   if name is Some(n) {
     ev_write_str(buf, 55U, n)
   }
-  write_varuint(buf, 56U)
-  write_varuint(buf, 60U)
-  write_varuint(buf, 57U)
-  write_varuint(buf, duration)
-  write_varuint(buf, 59U)
-  write_varuint(buf, loop_mode)
+  ev_varuint(buf, 56U, 60U)
+  ev_varuint(buf, 57U, duration)
+  ev_varuint(buf, 59U, loop_mode)
   write_varuint(buf, 0U)
 }
 
 ///|
 fn ev_emit_machine(buf : Array[Byte], name : String) -> Unit {
-  write_varuint(buf, 53U)
-  ev_write_str(buf, 55U, name)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 53U, [(55U, EvText(name))])
 }
 
 ///|
 fn ev_emit_input_bool(buf : Array[Byte], name : String, value? : Bool) -> Unit {
-  write_varuint(buf, 59U)
-  ev_write_str(buf, 138U, name)
+  let fields : Array[(UInt32, EvField)] = [(138U, EvText(name))]
   if value is Some(v) {
-    write_varuint(buf, 141U)
-    write_varuint(buf, if v { 1U } else { 0U })
+    fields.push((141U, EvUint(if v { 1U } else { 0U })))
   }
-  write_varuint(buf, 0U)
+  ev_emit(buf, 59U, fields)
 }
 
 ///|
 fn ev_emit_input_trigger(buf : Array[Byte], name : String) -> Unit {
-  write_varuint(buf, 58U)
-  ev_write_str(buf, 138U, name)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 58U, [(138U, EvText(name))])
 }
 
 ///|
 /// A number keyframe at `frame` holding `value`, interpolated linearly.
 fn ev_emit_keyframe(buf : Array[Byte], frame : UInt32, value : Double) -> Unit {
-  write_varuint(buf, 30U)
-  write_varuint(buf, 67U)
-  write_varuint(buf, frame)
-  write_varuint(buf, 68U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 70U)
-  write_f32(buf, value)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 30U, [
+    (67U, EvUint(frame)),
+    (68U, EvUint(1U)),
+    (70U, EvF32(value)),
+  ])
 }
 
 ///|
@@ -99,18 +84,15 @@ fn ev_emit_event(
 ) -> Unit {
   write_varuint(buf, kind)
   ev_write_str(buf, 4U, name)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
+  ev_varuint(buf, 5U, parent)
   if url is Some(u) {
     ev_write_str(buf, 248U, u)
   }
   if target is Some(t) {
-    write_varuint(buf, 249U)
-    write_varuint(buf, t)
+    ev_varuint(buf, 249U, t)
   }
   if asset_id is Some(a) {
-    write_varuint(buf, 408U)
-    write_varuint(buf, a)
+    ev_varuint(buf, 408U, a)
   }
   write_varuint(buf, 0U)
 }
@@ -122,13 +104,11 @@ fn ev_emit_custom_num(
   name : String,
   v : Double,
 ) -> Unit {
-  write_varuint(buf, 127U)
-  ev_write_str(buf, 4U, name)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 243U)
-  write_f32(buf, v)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 127U, [
+    (4U, EvText(name)),
+    (5U, EvUint(parent)),
+    (243U, EvF32(v)),
+  ])
 }
 
 ///|
@@ -138,13 +118,11 @@ fn ev_emit_custom_bool(
   name : String,
   v : Bool,
 ) -> Unit {
-  write_varuint(buf, 129U)
-  ev_write_str(buf, 4U, name)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 245U)
-  write_varuint(buf, if v { 1U } else { 0U })
-  write_varuint(buf, 0U)
+  ev_emit(buf, 129U, [
+    (4U, EvText(name)),
+    (5U, EvUint(parent)),
+    (245U, EvUint(if v { 1U } else { 0U })),
+  ])
 }
 
 ///|
@@ -154,12 +132,11 @@ fn ev_emit_custom_str(
   name : String,
   v : String,
 ) -> Unit {
-  write_varuint(buf, 130U)
-  ev_write_str(buf, 4U, name)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  ev_write_str(buf, 246U, v)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 130U, [
+    (4U, EvText(name)),
+    (5U, EvUint(parent)),
+    (246U, EvText(v)),
+  ])
 }
 
 ///|
@@ -171,17 +148,13 @@ fn ev_emit_nested_named(
   x : Double,
   y : Double,
 ) -> Unit {
-  write_varuint(buf, 92U)
-  ev_write_str(buf, 4U, name)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 13U)
-  write_f32(buf, x)
-  write_varuint(buf, 14U)
-  write_f32(buf, y)
-  write_varuint(buf, 197U)
-  write_varuint(buf, artboard_id)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 92U, [
+    (4U, EvText(name)),
+    (5U, EvUint(parent)),
+    (13U, EvF32(x)),
+    (14U, EvF32(y)),
+    (197U, EvUint(artboard_id)),
+  ])
 }
 
 ///|
@@ -193,8 +166,7 @@ test "general, open_url, audio events and animated custom properties report safe
   // Slot 4: CustomPropertyString "Tag" ("ok")
   // Slot 5: OpenUrlEvent "Docs" (url="https://example.invalid", target=2)
   // Slot 6: AudioEvent "Sfx" (asset_id=7)
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   ev_emit_artboard_named(buf, "Main", 200.0, 200.0)
   ev_emit_event(buf, 128U, 0U, "Ping")
   ev_emit_custom_num(buf, 1U, "Score", 10.0)
@@ -212,15 +184,9 @@ test "general, open_url, audio events and animated custom properties report safe
   ev_emit_keyframe(buf, 60U, 90.0)
   // Callback tracks: slot 1 @30, slot 5 @45, slot 6 @60
   for pair in [(1U, 30U), (5U, 45U), (6U, 60U)] {
-    write_varuint(buf, 25U)
-    write_varuint(buf, 51U)
-    write_varuint(buf, pair.0)
-    write_varuint(buf, 0U)
+    ev_record(buf, 25U, [(51U, pair.0)])
     ev_record(buf, 26U, [(53U, 395U)])
-    write_varuint(buf, 171U)
-    write_varuint(buf, 67U)
-    write_varuint(buf, pair.1)
-    write_varuint(buf, 0U)
+    ev_record(buf, 171U, [(67U, pair.1)])
   }
 
   let movie = @player.load(Bytes::from_array(buf))
@@ -273,8 +239,7 @@ test "pointer enter/exit/move/down/up/click, transition actions and event cycle 
   // Slot 5: Event "LoopA"
   // Slot 6: Event "LoopB"
   // Slot 7: Event "ClickEv"
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   ev_emit_artboard_named(buf, "UI", 200.0, 200.0)
   emit_rect(buf, 0U, 100.0, 100.0, 80.0, 80.0, 0xff2563ebU, 1U)
   ev_emit_event(buf, 128U, 0U, "LoopA")
@@ -289,11 +254,7 @@ test "pointer enter/exit/move/down/up/click, transition actions and event cycle 
   // Inputs, in the order the machine numbers them.
   ev_emit_machine(buf, "SM")
   ev_emit_input_bool(buf, "hovered", value=false)
-  write_varuint(buf, 56U)
-  ev_write_str(buf, 138U, "moves")
-  write_varuint(buf, 140U)
-  write_f32(buf, 0.0)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 56U, [(138U, EvText("moves")), (140U, EvF32(0.0))])
   ev_emit_input_trigger(buf, "go")
   ev_emit_input_bool(buf, "transition_flag", value=false)
 
@@ -310,13 +271,8 @@ test "pointer enter/exit/move/down/up/click, transition actions and event cycle 
   ev_record(buf, 169U, [(392U, 5U), (393U, 0U)])
   // State 1: Active (clip 1)
   ev_record(buf, 61U, [(149U, 1U)])
-  // State 2: Any
-  ev_record(buf, 62U, [])
-  // State 3: Entry -> State 0
-  ev_record(buf, 63U, [])
-  ev_record(buf, 65U, [(151U, 0U)])
-  // State 4: Exit
-  ev_record(buf, 64U, [])
+  // States 2-4: Any, Entry -> State 0, Exit
+  ev_close_layer(buf)
 
   // Listeners on button (slot 1):
   // enter (0) -> hovered = 1
@@ -327,12 +283,7 @@ test "pointer enter/exit/move/down/up/click, transition actions and event cycle 
   ev_record(buf, 117U, [(227U, 0U), (228U, 0U)])
   // move (4) -> moves = 42
   ev_record(buf, 114U, [(224U, 1U), (225U, 4U)])
-  write_varuint(buf, 118U)
-  write_varuint(buf, 227U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 229U)
-  write_f32(buf, 42.0)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 118U, [(227U, EvUint(1U)), (229U, EvF32(42.0))])
   // click (6) -> fire ClickEv (slot 7) + fire trigger "go" (input 2)
   ev_record(buf, 114U, [(224U, 1U), (225U, 6U)])
   ev_record(buf, 168U, [(389U, 7U)])
@@ -381,20 +332,17 @@ test "NestedTrigger 122 fires from parent timeline callback and parent listener"
   // Board 0 ("Host"): nests Board 1 ("Child") at slot 1 ("Sub"), NestedStateMachine at slot 2,
   // NestedTrigger at slot 3 (input_id=0), plus parent timeline firing slot 3 at frame 15 (0.25s).
   // Board 1 ("Child"): rect at slot 1, Clip 0 (x=10), Clip 1 (x=80), SM with trigger 0 switching 0 -> 1 and firing "Done" atStart.
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   // Board 0: Host
   ev_emit_artboard_named(buf, "Host", 200.0, 100.0)
   ev_emit_nested_named(buf, 0U, "Sub", 1U, 0.0, 0.0) // slot 1
   emit_nested_sm(buf, 1U, 0U) // slot 2: the child machine 0
   // NestedTrigger (122) -> child input 0
-  write_varuint(buf, 122U)
-  ev_write_str(buf, 4U, "Pulse")
-  write_varuint(buf, 5U)
-  write_varuint(buf, 2U)
-  write_varuint(buf, 237U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U) // slot 3
+  ev_emit(buf, 122U, [
+    (4U, EvText("Pulse")),
+    (5U, EvUint(2U)),
+    (237U, EvUint(0U)),
+  ]) // slot 3
 
   // Parent Clip 0: fires NestedTrigger (slot 3, prop 401) at frame 15 (0.25s)
   ev_emit_clip(buf, name="Drive")
@@ -417,10 +365,7 @@ test "NestedTrigger 122 fires from parent timeline callback and parent listener"
   ev_record(buf, 68U, [(155U, 0U)])
   ev_record(buf, 61U, [(149U, 1U)])
   ev_record(buf, 169U, [(392U, 5U), (393U, 0U)])
-  ev_record(buf, 62U, [])
-  ev_record(buf, 63U, [])
-  ev_record(buf, 65U, [(151U, 0U)])
-  ev_record(buf, 64U, [])
+  ev_close_layer(buf)
 
   let movie = @player.load(Bytes::from_array(buf))
   assert_eq(movie.info.boards[0].warnings.length(), 0)
@@ -451,8 +396,7 @@ test "chained instant transitions settle in one step, triggers do not rebounce, 
   //          One pulse of T must land on State 1 (never bounce back to State 0 in the same tick).
   // Layer 2: Same trigger T on a second layer must ALSO see T on the same tick!
   // Machine 1: Valid zero-layer Library state machine declaration (no fake layers/clips).
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   ev_emit_artboard_named(buf, "Chain", 100.0, 100.0)
   emit_rect(buf, 0U, 10.0, 50.0, 20.0, 20.0, 0xff2563ebU, 1U)
   emit_linear_slide_clip(buf, 1U, 10.0, 10.0, 60U, 0U) // Clip 0
@@ -471,10 +415,7 @@ test "chained instant transitions settle in one step, triggers do not rebounce, 
   ev_record(buf, 65U, [(151U, 1U)])
   ev_record(buf, 71U, [(155U, 0U), (156U, 1U)]) // flag == false
   ev_record(buf, 61U, [(149U, 1U)])
-  ev_record(buf, 62U, [])
-  ev_record(buf, 63U, [])
-  ev_record(buf, 65U, [(151U, 0U)])
-  ev_record(buf, 64U, [])
+  ev_close_layer(buf)
 
   // Layers 1 & 2: trigger toggle 0 <-> 1 (dur=0)
   for _ in 0..<2 {
@@ -485,10 +426,7 @@ test "chained instant transitions settle in one step, triggers do not rebounce, 
     ev_record(buf, 61U, [(149U, 1U)])
     ev_record(buf, 65U, [(151U, 0U)])
     ev_record(buf, 68U, [(155U, 1U)])
-    ev_record(buf, 62U, [])
-    ev_record(buf, 63U, [])
-    ev_record(buf, 65U, [(151U, 0U)])
-    ev_record(buf, 64U, [])
+    ev_close_layer(buf)
   }
 
   // Machine 1: valid zero-layer empty state machine declaration

@@ -4,16 +4,11 @@ fn files_with_dimensions(
   w_bits : UInt32,
   h_bits : UInt32,
 ) -> Bytes {
-  let buf : Array[Byte] = [
-    b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00',
-  ]
-  ev_record(buf, 23U, [])
+  let buf = riv_buf()
   for _ in 0..<count {
     write_varuint(buf, 1U)
-    write_varuint(buf, 7U)
-    write_u32(buf, w_bits)
-    write_varuint(buf, 8U)
-    write_u32(buf, h_bits)
+    ev_u32(buf, 7U, w_bits)
+    ev_u32(buf, 8U, h_bits)
     write_varuint(buf, 0U)
   }
   Bytes::from_array(buf)
@@ -24,12 +19,9 @@ test "artboard count limit allows 512 and rejects 513" {
   let f10 : UInt32 = 0x41200000U // 10.0f
   let ok = @player.load(files_with_dimensions(512, f10, f10))
   inspect(ok.info.boards.length(), content="512")
-  let err = try {
+  let err = ev_error(() => {
     ignore(@player.load(files_with_dimensions(513, f10, f10)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  })
   inspect(err.contains("artboard count"), content="true")
 }
 
@@ -51,12 +43,9 @@ test "0x0 asset artboard loads while negative, NaN, Inf and oversized artboards 
   ]
   for entry in bad_cases {
     let (wb, hb) = entry
-    let err = try {
+    let err = ev_error(() => {
       ignore(@player.load(files_with_dimensions(1, wb, hb)))
-      ""
-    } catch {
-      e => e.to_string()
-    }
+    })
     inspect(err.contains("artboard size"), content="true")
   }
 }
@@ -64,28 +53,18 @@ test "0x0 asset artboard loads while negative, NaN, Inf and oversized artboards 
 ///|
 test "high-density total component count across artboards is rejected safely" {
   // 10 artboards x 10500 Node components = 105010 > MAX_TOTAL_COMPONENTS (100000)
-  let buf : Array[Byte] = [
-    b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00',
-  ]
-  ev_record(buf, 23U, [])
+  let buf = riv_buf()
   let f10 : UInt32 = 0x41200000U
   for _ in 0..<10 {
     write_varuint(buf, 1U)
-    write_varuint(buf, 7U)
-    write_u32(buf, f10)
-    write_varuint(buf, 8U)
-    write_u32(buf, f10)
+    ev_u32(buf, 7U, f10)
+    ev_u32(buf, 8U, f10)
     write_varuint(buf, 0U)
     for _ in 0..<10500 {
       // Minimal Node (kind=2, default parentId=0)
       ev_record(buf, 2U, [])
     }
   }
-  let err = try {
-    ignore(@player.load(Bytes::from_array(buf)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  let err = ev_error(() => ignore(@player.load(Bytes::from_array(buf))))
   inspect(err.contains("total component count"), content="true")
 }

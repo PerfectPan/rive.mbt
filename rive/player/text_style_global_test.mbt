@@ -10,22 +10,10 @@ fn global_style_board(
   ev_emit_artboard_named(buf, name, 100.0, 100.0, vm~)
 
   // TextStylePaint: the authored size is replaced by the bound one.
-  write_varuint(buf, 137U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 274U)
-  write_f32(buf, 99.0)
-  write_varuint(buf, 279U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 137U, [(5U, EvUint(0U)), (274U, EvF32(99.0)), (279U, EvUint(0U))])
   vm_emit_bind(buf, 274U, [vm, 0U])
   ev_record(buf, 20U, [(5U, 1U)])
-  write_varuint(buf, 18U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 2U)
-  write_varuint(buf, 37U)
-  write_u32(buf, color)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 18U, [(5U, EvUint(2U)), (37U, EvColor(color))])
 }
 
 ///|
@@ -56,49 +44,30 @@ fn global_style_fixture(
   initial~ : UInt32 = 1U,
   authored~ : UInt32 = 1U,
 ) -> Bytes {
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   global_style_number_vm(buf, 0U, "HeadingVM", 17.0)
   let main_vm = if shared { 1U } else { 2U }
   if !shared {
     global_style_number_vm(buf, 1U, "BodyVM", 30.0)
   }
   vm_emit_model(buf, "MainVM")
-  write_varuint(buf, 598U)
-  ev_write_str(buf, 557U, "style")
-  write_varuint(buf, 0U)
+  ev_emit(buf, 598U, [(557U, EvText("style"))])
   vm_emit_prop(buf, 431U, "n")
   vm_emit_instance(buf, "Default", main_vm)
-  write_varuint(buf, 599U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 846U)
-  write_varuint(buf, initial)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 599U, [(554U, EvUint(0U)), (846U, EvUint(initial))])
   vm_emit_value(buf, 442U, 1U, @rive.Float32(7.0))
 
   ev_emit_artboard_named(buf, "Main", 200.0, 100.0, vm=main_vm)
   // Text
   ev_record(buf, 134U, [(5U, 0U)])
   // TextStyleGlobal: its artboardId binds to MainVM.style.
-  write_varuint(buf, 1101U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 493U)
-  write_varuint(buf, authored)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 1101U, [(5U, EvUint(1U)), (493U, EvUint(authored))])
   vm_emit_bind(buf, 493U, [main_vm, 0U])
   // The handle's child instance holds the exposed fontSize.
   vm_emit_instance(buf, "Custom", 0U, parent=2U)
   vm_emit_value(buf, 442U, 0U, @rive.Float32(48.0), parent=3U)
   // The only run, drawn with the handle.
-  write_varuint(buf, 135U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 1U)
-  ev_write_str(buf, 268U, "A")
-  write_varuint(buf, 272U)
-  write_varuint(buf, 2U)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 135U, [(5U, EvUint(1U)), (268U, EvText("A")), (272U, EvUint(2U))])
 
   global_style_board(buf, "Heading", 0U, 0xffb40000U)
   global_style_board(buf, "Body", if shared { 0U } else { 1U }, 0xff0000ffU)
@@ -158,29 +127,14 @@ test "a bound artboard property swaps a text style handle, keeps the current sty
 
   // An index outside the file raises and leaves the value alone.
   for bad in [-2, 4, 2147483647] {
-    let error = try {
-      p.vm_set_artboard("style", bad)
-      ""
-    } catch {
-      e => e.to_string()
-    }
+    let error = ev_error(() => p.vm_set_artboard("style", bad))
     assert_true(error.contains("out of range"))
     assert_eq(p.vm_get("style").unwrap().number, 0.0)
   }
-  let wrong_type = try {
-    p.vm_set_artboard("n", 1)
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  let wrong_type = ev_error(() => p.vm_set_artboard("n", 1))
   assert_true(wrong_type.contains("not an artboard"))
   assert_eq(p.vm_get("n").unwrap().number, 7.0)
-  let unknown = try {
-    p.vm_set_artboard("missing", 1)
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  let unknown = ev_error(() => p.vm_set_artboard("missing", 1))
   assert_true(unknown.contains("unknown"))
 
   // Another player of the same movie never sees the swap.

@@ -74,6 +74,53 @@ fn BinBuilder::write_string(self : BinBuilder, s : String) -> Unit {
 }
 
 ///|
+/// One authored property value on the wire. `Flag` is a single bool byte.
+enum Field {
+  Uint(Int32)
+  F32(Double)
+  Color(UInt32)
+  Text(String)
+  Blob(Bytes)
+  Flag(Bool)
+}
+
+///|
+fn BinBuilder::emit(
+  self : BinBuilder,
+  kind : Int32,
+  fields : Array[(Int32, Field)],
+) -> Unit {
+  self.write_varuint(kind)
+  for pair in fields {
+    let key = pair.0
+    self.write_varuint(key)
+    match pair.1 {
+      Uint(v) => self.write_varuint(v)
+      F32(v) => self.write_f32_le(v)
+      Color(v) => self.write_u32_le(v)
+      Text(v) => self.write_string(v)
+      Blob(v) => {
+        self.write_varuint(v.length())
+        self.write_bytes(v)
+      }
+      Flag(v) => self.write_byte(if v { 1 } else { 0 })
+    }
+  }
+  self.write_varuint(0)
+}
+
+///|
+fn BinBuilder::open_header(
+  self : BinBuilder,
+  major : Int32,
+  minor : Int32,
+) -> Unit {
+  self.write_ascii("RIVE")
+  self.write_varuint(major)
+  self.write_varuint(minor)
+}
+
+///|
 fn BinBuilder::write_header(
   self : BinBuilder,
   major : Int32,
@@ -81,9 +128,7 @@ fn BinBuilder::write_header(
   file_id : UInt64,
   toc_entries : Array[(Int32, Int32)],
 ) -> Unit {
-  self.write_ascii("RIVE")
-  self.write_varuint(major)
-  self.write_varuint(minor)
+  self.open_header(major, minor)
   self.write_varuint64(file_id)
   for entry in toc_entries {
     self.write_varuint(entry.0)
@@ -161,9 +206,7 @@ test "varuint boundary values and 64-bit file_id" {
 test "varuint overflow and int32 range overflow rejected" {
   // 10th byte = 0x02 exceeds 64-bit range
   let b1 = BinBuilder::new()
-  b1.write_ascii("RIVE")
-  b1.write_varuint(7)
-  b1.write_varuint(0)
+  b1.open_header(7, 0)
   for i = 0; i < 9; i = i + 1 {
     b1.write_byte(0xFF)
   }
@@ -175,9 +218,7 @@ test "varuint overflow and int32 range overflow rejected" {
 
   // 11-byte varuint (10th byte has continuation bit set)
   let b2 = BinBuilder::new()
-  b2.write_ascii("RIVE")
-  b2.write_varuint(7)
-  b2.write_varuint(0)
+  b2.open_header(7, 0)
   for i = 0; i < 10; i = i + 1 {
     b2.write_byte(0x80)
   }
@@ -219,18 +260,14 @@ test "malformed inputs: magic, version, truncation, malicious lengths, utf8, unk
 
   // Unsupported major versions (6 and 8)
   let b6 = BinBuilder::new()
-  b6.write_ascii("RIVE")
-  b6.write_varuint(6)
-  b6.write_varuint(1)
+  b6.open_header(6, 1)
   match expect_decode_err(b6.to_bytes()) {
     UnsupportedMajorVersion(6) => ()
     other => fail("expected UnsupportedMajorVersion(6), got \{other}")
   }
 
   let b8 = BinBuilder::new()
-  b8.write_ascii("RIVE")
-  b8.write_varuint(8)
-  b8.write_varuint(0)
+  b8.open_header(8, 0)
   match expect_decode_err(b8.to_bytes()) {
     UnsupportedMajorVersion(8) => ()
     other => fail("expected UnsupportedMajorVersion(8), got \{other}")
@@ -245,9 +282,7 @@ test "malformed inputs: magic, version, truncation, malicious lengths, utf8, unk
 
   // Truncated ToC u32 (only 2 bytes instead of 4)
   let b_eof2 = BinBuilder::new()
-  b_eof2.write_ascii("RIVE")
-  b_eof2.write_varuint(7)
-  b_eof2.write_varuint(0)
+  b_eof2.open_header(7, 0)
   b_eof2.write_varuint(0)
   b_eof2.write_varuint(9001)
   b_eof2.write_varuint(0)
@@ -346,23 +381,14 @@ test "ToC 8-bit-per-u32 packing, high 24 bits ignored, and unknown object preser
   b.write_u32_le(0x1234_5606U)
 
   // Unknown object kind 9090 carrying all 6 ToC properties
-  b.write_varuint(9090)
-  b.write_varuint(k0)
-  b.write_varuint(123456)
-  b.write_varuint(k1)
-  b.write_string("hello-toc")
-  b.write_varuint(k2)
-  b.write_f32_le(3.5)
-  b.write_varuint(k3)
-  b.write_u32_le(0xFF11_2233U)
-  b.write_varuint(k4)
-  b.write_f32_le(-12.25)
-  b.write_varuint(k5)
-  b.write_varuint(3)
-  b.write_byte(0xFF)
-  b.write_byte(0x00)
-  b.write_byte(0xFE)
-  b.write_varuint(0)
+  b.emit(9090, [
+    (k0, Uint(123456)),
+    (k1, Text("hello-toc")),
+    (k2, F32(3.5)),
+    (k3, Color(0xFF11_2233U)),
+    (k4, F32(-12.25)),
+    (k5, Blob(b"\xFF\x00\xFE")),
+  ])
 
   let file = @rive.decode(b.to_bytes())
   assert_eq(file.toc.get(k0), Some(0))
@@ -388,159 +414,75 @@ test "decode all schema value kinds and multi-artboard animations with interpola
   b.write_header(7, 0, 777UL, [])
 
   // Backboard (kind 23)
-  b.write_varuint(23)
-  b.write_varuint(0)
+  b.emit(23, [])
 
   // --- Artboard 0 ---
-  // slot 0: Artboard (kind 1)
-  b.write_varuint(1)
-  b.write_varuint(4) // Component.name (string)
-  b.write_string("BoardA")
-  b.write_varuint(0)
+  // slot 0: Artboard (kind 1), Component.name
+  b.emit(1, [(4, Text("BoardA"))])
 
-  // slot 1: Node (kind 2)
-  b.write_varuint(2)
-  b.write_varuint(13) // x (f32)
-  b.write_f32_le(10.0)
-  b.write_varuint(0)
+  // slot 1: Node (kind 2), x
+  b.emit(2, [(13, F32(10.0))])
 
   // DataBind (kind 446) MUST NOT increment artboard component slot!
-  b.write_varuint(446)
-  b.write_varuint(0)
+  b.emit(446, [])
 
   // slot 2: CubicEaseInterpolator (kind 28)
-  b.write_varuint(28)
-  b.write_varuint(63) // x1
-  b.write_f32_le(0.25)
-  b.write_varuint(64) // y1
-  b.write_f32_le(0.1)
-  b.write_varuint(65) // x2
-  b.write_f32_le(0.25)
-  b.write_varuint(66) // y2
-  b.write_f32_le(1.0)
-  b.write_varuint(0)
+  b.emit(28, [(63, F32(0.25)), (64, F32(0.1)), (65, F32(0.25)), (66, F32(1.0))])
 
   // slot 3: CubicValueInterpolator (kind 138)
-  b.write_varuint(138)
-  b.write_varuint(63)
-  b.write_f32_le(0.3)
-  b.write_varuint(64)
-  b.write_f32_le(20.0)
-  b.write_varuint(65)
-  b.write_f32_le(0.7)
-  b.write_varuint(66)
-  b.write_f32_le(80.0)
-  b.write_varuint(0)
+  b.emit(138, [(63, F32(0.3)), (64, F32(20.0)), (65, F32(0.7)), (66, F32(80.0))])
 
   // LinearAnimation 0 on Artboard 0 (tests multi-byte UTF-8 name, bool Flag, explicit values)
-  b.write_varuint(31)
-  b.write_varuint(55) // name
-  b.write_string("移动Move")
-  b.write_varuint(56) // fps
-  b.write_varuint(30)
-  b.write_varuint(57) // duration
-  b.write_varuint(60)
-  b.write_varuint(59) // loop
-  b.write_varuint(1)
-  b.write_varuint(62) // enableWorkArea (bool -> Flag)
-  b.write_byte(1)
-  b.write_varuint(0)
+  b.emit(31, [
+    (55, Text("移动Move")),
+    (56, Uint(30)),
+    (57, Uint(60)),
+    (59, Uint(1)),
+    (62, Flag(true)),
+  ])
 
   // KeyedObject target=1
-  b.write_varuint(25)
-  b.write_varuint(51)
-  b.write_varuint(1)
-  b.write_varuint(0)
+  b.emit(25, [(51, Uint(1))])
 
   // KeyedProperty prop=13 (x)
-  b.write_varuint(26)
-  b.write_varuint(53)
-  b.write_varuint(13)
-  b.write_varuint(0)
+  b.emit(26, [(53, Uint(13))])
 
   // Out-of-order keyframes to verify stable sorting: frame 30 before frame 0
   // KeyFrameDouble at frame 30 (value=100.0, linear)
-  b.write_varuint(30)
-  b.write_varuint(67)
-  b.write_varuint(30)
-  b.write_varuint(68)
-  b.write_varuint(1)
-  b.write_varuint(70)
-  b.write_f32_le(100.0)
-  b.write_varuint(0)
+  b.emit(30, [(67, Uint(30)), (68, Uint(1)), (70, F32(100.0))])
 
   // KeyFrameDouble at frame 0 (omitted frame=0 & value=0.0 defaults; cubic referencing slot 2)
-  b.write_varuint(30)
-  b.write_varuint(68)
-  b.write_varuint(2) // cubic
-  b.write_varuint(69)
-  b.write_varuint(2) // slot 2 = CubicEaseInterpolator
-  b.write_varuint(0)
+  b.emit(30, [(68, Uint(2)), (69, Uint(2))])
 
   // KeyFrameDouble at frame 60 (value=200.0)
-  b.write_varuint(30)
-  b.write_varuint(67)
-  b.write_varuint(60)
-  b.write_varuint(70)
-  b.write_f32_le(200.0)
-  b.write_varuint(0)
+  b.emit(30, [(67, Uint(60)), (70, F32(200.0))])
 
   // StateMachine (kind 53) closes the active LinearAnimation context
-  b.write_varuint(53)
-  b.write_varuint(55)
-  b.write_string("SM")
-  b.write_varuint(0)
+  b.emit(53, [(55, Text("SM"))])
   // Stray KeyedObject after StateMachine must NOT attach to the previous clip
-  b.write_varuint(25)
-  b.write_varuint(51)
-  b.write_varuint(99)
-  b.write_varuint(0)
+  b.emit(25, [(51, Uint(99))])
 
   // --- Artboard 1 ---
   // slot 0: Artboard 1
-  b.write_varuint(1)
-  b.write_varuint(4)
-  b.write_string("BoardB")
-  b.write_varuint(0)
+  b.emit(1, [(4, Text("BoardB"))])
 
   // LinearAnimation on Artboard 1 (omitted fps/duration/loop -> defaults 60/60/0)
-  b.write_varuint(31)
-  b.write_varuint(55)
-  b.write_string("Tint")
-  b.write_varuint(0)
+  b.emit(31, [(55, Text("Tint"))])
 
   // KeyedObject target=0 (default omitted)
-  b.write_varuint(25)
-  b.write_varuint(0)
+  b.emit(25, [])
 
   // KeyedProperty prop=37 (SolidColor.colorValue)
-  b.write_varuint(26)
-  b.write_varuint(53)
-  b.write_varuint(37)
-  b.write_varuint(0)
+  b.emit(26, [(53, Uint(37))])
 
   // KeyFrameColor at frame 0 -> red, linear
-  b.write_varuint(37)
-  b.write_varuint(68)
-  b.write_varuint(1)
-  b.write_varuint(88)
-  b.write_u32_le(0xFFFF_0000U)
-  b.write_varuint(0)
+  b.emit(37, [(68, Uint(1)), (88, Color(0xFFFF_0000U))])
 
   // KeyFrameColor at frame 10 -> blue
-  b.write_varuint(37)
-  b.write_varuint(67)
-  b.write_varuint(10)
-  b.write_varuint(88)
-  b.write_u32_le(0xFF00_00FFU)
-  b.write_varuint(0)
+  b.emit(37, [(67, Uint(10)), (88, Color(0xFF00_00FFU))])
 
   // FileAssetContents (bytes property 212 has field_kind == 5)
-  b.write_varuint(106)
-  b.write_varuint(212)
-  b.write_varuint(4)
-  b.write_bytes(b"\x89PNG")
-  b.write_varuint(0)
+  b.emit(106, [(212, Blob(b"\x89PNG"))])
 
   let file = @rive.decode(b.to_bytes())
   assert_eq(file.summary(), "RIVE 7.0 (file_id=777, toc=0, objects=21)")
@@ -601,27 +543,30 @@ test "decode all schema value kinds and multi-artboard animations with interpola
 }
 
 ///|
+fn make_track(
+  keys : Array[@rive.Key],
+  target~ : Int32 = 0,
+  property~ : Int32 = 13,
+) -> @rive.Track {
+  { target, property, keys, }
+}
+
+///|
 test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, discrete" {
   // Empty track & NaN
-  let empty : @rive.Track = { target: 0, property: 13, keys: [], }
+  let empty = make_track([])
   assert_true(@rive.sample(empty, 0.0) == None)
 
   // Single keyframe clamps everywhere except NaN
-  let single : @rive.Track = {
-    target: 0,
-    property: 13,
-    keys: [@rive.Key::new(10, Float32(42.0))],
-  }
+  let single = make_track([@rive.Key::new(10, Float32(42.0))])
   assert_true(@rive.sample(single, -5.0) == Some(Float32(42.0)))
   assert_true(@rive.sample(single, 10.0) == Some(Float32(42.0)))
   assert_true(@rive.sample(single, 99.0) == Some(Float32(42.0)))
   assert_true(@rive.sample(single, 0.0 / 0.0) == None)
 
   // Multi-segment: [10..20] Hold, [20..40] Linear, [40..60] CubicEase default
-  let multi : @rive.Track = {
-    target: 1,
-    property: 13,
-    keys: [
+  let multi = make_track(
+    [
       @rive.Key::new(10, Float32(10.0), interpolation=Hold),
       @rive.Key::new(20, Float32(50.0), interpolation=Linear),
       @rive.Key::new(
@@ -632,7 +577,8 @@ test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, d
       ),
       @rive.Key::new(60, Float32(190.0), interpolation=Hold),
     ],
-  }
+    target=1,
+  )
   // Clamping before first and after last
   assert_close(expect_float(@rive.sample(multi, 0.0)), 10.0)
   assert_close(expect_float(@rive.sample(multi, 10.0)), 10.0)
@@ -655,46 +601,36 @@ test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, d
   assert_close(expect_float(@rive.sample(multi, 120.0)), 190.0)
 
   // Flat-slope cubic triggers binary subdivision fallback without NaN
-  let flat_cubic : @rive.Track = {
-    target: 0,
-    property: 13,
-    keys: [
-      @rive.Key::new(
-        0,
-        Float32(0.0),
-        interpolation=Cubic,
-        interpolator=Some(CubicEase(x1=0.0, y1=0.0, x2=0.0, y2=1.0)),
-      ),
-      @rive.Key::new(10, Float32(100.0)),
-    ],
-  }
+  let flat_cubic = make_track([
+    @rive.Key::new(
+      0,
+      Float32(0.0),
+      interpolation=Cubic,
+      interpolator=Some(CubicEase(x1=0.0, y1=0.0, x2=0.0, y2=1.0)),
+    ),
+    @rive.Key::new(10, Float32(100.0)),
+  ])
   let v_flat = expect_float(@rive.sample(flat_cubic, 5.0))
   assert_true(!v_flat.is_nan() && v_flat > 50.0 && v_flat <= 100.0)
 
   // CubicValue uses absolute y1/y2 control points directly in value space
-  let cubic_val : @rive.Track = {
-    target: 0,
-    property: 13,
-    keys: [
-      @rive.Key::new(
-        0,
-        Float32(0.0),
-        interpolation=Cubic,
-        interpolator=Some(
-          CubicValue(x1=0.333333, y1=100.0, x2=0.666667, y2=100.0),
-        ),
+  let cubic_val = make_track([
+    @rive.Key::new(
+      0,
+      Float32(0.0),
+      interpolation=Cubic,
+      interpolator=Some(
+        CubicValue(x1=0.333333, y1=100.0, x2=0.666667, y2=100.0),
       ),
-      @rive.Key::new(10, Float32(0.0)),
-    ],
-  }
+    ),
+    @rive.Key::new(10, Float32(0.0)),
+  ])
   // B(0.5) = 0 + 3*0.25*0.5*100 + 3*0.25*0.5*100 + 0 = 75.0
   assert_close(expect_float(@rive.sample(cubic_val, 5.0)), 75.0, tol=1.0e-3)
 
   // Color overshoot from cubic y > 1.0 clamps channels cleanly to [0, 255]
-  let overshoot_color : @rive.Track = {
-    target: 0,
-    property: 37,
-    keys: [
+  let overshoot_color = make_track(
+    [
       @rive.Key::new(
         0,
         Color(0xFF00_8000U),
@@ -703,41 +639,34 @@ test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, d
       ),
       @rive.Key::new(10, Color(0xFFFF_FFFFU)),
     ],
-  }
+    property=37,
+  )
   let c_late = expect_color(@rive.sample(overshoot_color, 8.0))
   assert_eq((c_late >> 24) & 0xFFU, 0xFFU)
   assert_eq((c_late >> 8) & 0xFFU, 0xFFU)
 
   // Elastic interpolator: easeOut (period=0 fallback), easeIn, easeInOut, amplitude < 1
-  let elastic_out : @rive.Track = {
-    target: 0,
-    property: 13,
-    keys: [
-      @rive.Key::new(
-        0,
-        Float32(0.0),
-        interpolation=Elastic,
-        interpolator=Some(Elastic(easing=1, amplitude=1.0, period=0.0)),
-      ),
-      @rive.Key::new(10, Float32(100.0)),
-    ],
-  }
+  let elastic_out = make_track([
+    @rive.Key::new(
+      0,
+      Float32(0.0),
+      interpolation=Elastic,
+      interpolator=Some(Elastic(easing=1, amplitude=1.0, period=0.0)),
+    ),
+    @rive.Key::new(10, Float32(100.0)),
+  ])
   let e_mid = expect_float(@rive.sample(elastic_out, 5.0))
   assert_true(!e_mid.is_nan())
 
-  let elastic_in_out : @rive.Track = {
-    target: 0,
-    property: 13,
-    keys: [
-      @rive.Key::new(
-        0,
-        Float32(0.0),
-        interpolation=Elastic,
-        interpolator=Some(Elastic(easing=2, amplitude=0.5, period=0.4)),
-      ),
-      @rive.Key::new(10, Float32(100.0)),
-    ],
-  }
+  let elastic_in_out = make_track([
+    @rive.Key::new(
+      0,
+      Float32(0.0),
+      interpolation=Elastic,
+      interpolator=Some(Elastic(easing=2, amplitude=0.5, period=0.4)),
+    ),
+    @rive.Key::new(10, Float32(100.0)),
+  ])
   let e_q1 = expect_float(@rive.sample(elastic_in_out, 2.5))
   let e_q3 = expect_float(@rive.sample(elastic_in_out, 7.5))
   assert_true(!e_q1.is_nan() && !e_q3.is_nan())
@@ -747,28 +676,23 @@ test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, d
   assert_close(expect_float(@rive.sample(multi, 1.0 / 0.0)), 190.0)
 
   // Discrete value (Flag) holds even if interpolation is Linear
-  let discrete : @rive.Track = {
-    target: 0,
-    property: 62,
-    keys: [
+  let discrete = make_track(
+    [
       @rive.Key::new(0, Flag(false), interpolation=Linear),
       @rive.Key::new(10, Flag(true)),
     ],
-  }
+    property=62,
+  )
   assert_true(@rive.sample(discrete, 5.0) == Some(Flag(false)))
   assert_true(@rive.sample(discrete, 10.0) == Some(Flag(true)))
 
   // Duplicate-frame keyframes: segment (10, 20) interpolates from the LAST key at frame 10
-  let dup_frames : @rive.Track = {
-    target: 0,
-    property: 13,
-    keys: [
-      @rive.Key::new(0, Float32(0.0), interpolation=Linear),
-      @rive.Key::new(10, Float32(10.0), interpolation=Hold),
-      @rive.Key::new(10, Float32(100.0), interpolation=Linear),
-      @rive.Key::new(20, Float32(200.0)),
-    ],
-  }
+  let dup_frames = make_track([
+    @rive.Key::new(0, Float32(0.0), interpolation=Linear),
+    @rive.Key::new(10, Float32(10.0), interpolation=Hold),
+    @rive.Key::new(10, Float32(100.0), interpolation=Linear),
+    @rive.Key::new(20, Float32(200.0)),
+  ])
   assert_close(expect_float(@rive.sample(dup_frames, 15.0)), 150.0)
 }
 
@@ -776,74 +700,34 @@ test "sample boundaries, hold, linear, cubic ease/value, elastic, color clamp, d
 test "resolve keyframe curves per artboard and discard only damaged keyed objects" {
   let b = BinBuilder::new()
   b.write_header(7, 0, 0UL, [])
-  b.write_varuint(23)
-  b.write_varuint(0)
+  b.emit(23, [])
   // File-level ElasticInterpolator (must be ignored by artboard keyframes)
-  b.write_varuint(174)
-  b.write_varuint(405)
-  b.write_varuint(1)
-  b.write_varuint(406)
-  b.write_f32_le(2.0)
-  b.write_varuint(407)
-  b.write_f32_le(0.3)
-  b.write_varuint(0)
+  b.emit(174, [(405, Uint(1)), (406, F32(2.0)), (407, F32(0.3))])
 
   // Artboard (slot 0)
-  b.write_varuint(1)
-  b.write_varuint(7)
-  b.write_f32_le(320.0)
-  b.write_varuint(8)
-  b.write_f32_le(120.0)
-  b.write_varuint(0)
+  b.emit(1, [(7, F32(320.0)), (8, F32(120.0))])
   // Slots 1..4: Shapes
   for _ in 0..<4 {
-    b.write_varuint(3)
-    b.write_varuint(5)
-    b.write_varuint(0)
-    b.write_varuint(0)
+    b.emit(3, [(5, Uint(0))])
   }
   // Slot 5: Artboard ElasticInterpolator
-  b.write_varuint(174)
-  b.write_varuint(5)
-  b.write_varuint(0)
-  b.write_varuint(405)
-  b.write_varuint(1)
-  b.write_varuint(406)
-  b.write_f32_le(1.4)
-  b.write_varuint(407)
-  b.write_f32_le(0.35)
-  b.write_varuint(0)
+  b.emit(174, [(5, Uint(0)), (405, Uint(1)), (406, F32(1.4)), (407, F32(0.35))])
   // Slot 6: ScriptedInterpolator (972)
-  b.write_varuint(972)
-  b.write_varuint(5)
-  b.write_varuint(0)
-  b.write_varuint(0)
+  b.emit(972, [(5, Uint(0))])
 
   // Clip 0 (60fps, 60 frames)
-  b.write_varuint(31)
-  b.write_varuint(55)
-  b.write_string("Slide")
-  b.write_varuint(56)
-  b.write_varuint(60)
-  b.write_varuint(57)
-  b.write_varuint(60)
-  b.write_varuint(0)
+  b.emit(31, [(55, Text("Slide")), (56, Uint(60)), (57, Uint(60))])
 
   for target, curve in [None, Some(0), Some(5), Some(6)] {
-    for word in [25, 51, target + 1, 0, 26, 53, 13, 0, 30, 67, 0, 68, 4] {
-      b.write_varuint(word)
-    }
+    b.emit(25, [(51, Uint(target + 1))])
+    b.emit(26, [(53, Uint(13))])
+    let fields : Array[(Int32, Field)] = [(67, Uint(0)), (68, Uint(4))]
     if curve is Some(id) {
-      b.write_varuint(69)
-      b.write_varuint(id)
+      fields.push((69, Uint(id)))
     }
-    b.write_varuint(70)
-    b.write_f32_le(60.0)
-    for word in [0, 30, 67, 60, 68, 1, 70] {
-      b.write_varuint(word)
-    }
-    b.write_f32_le(180.0)
-    b.write_varuint(0)
+    fields.push((70, F32(60.0)))
+    b.emit(30, fields)
+    b.emit(30, [(67, Uint(60)), (68, Uint(1)), (70, F32(180.0))])
   }
 
   let file = @rive.decode(b.to_bytes())

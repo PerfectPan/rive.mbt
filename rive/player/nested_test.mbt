@@ -31,12 +31,90 @@ fn write_u32(buf : Array[Byte], value : UInt32) -> Unit {
 }
 
 ///|
+/// A varuint property: `key` followed by `value`.
+fn ev_varuint(buf : Array[Byte], key : UInt32, value : UInt32) -> Unit {
+  write_varuint(buf, key)
+  write_varuint(buf, value)
+}
+
+///|
+/// An f32 property: `key` followed by its little-endian bits.
+fn ev_f32(buf : Array[Byte], key : UInt32, value : Double) -> Unit {
+  write_varuint(buf, key)
+  write_f32(buf, value)
+}
+
+///|
+/// A u32 property: `key` followed by its little-endian bits.
+fn ev_u32(buf : Array[Byte], key : UInt32, value : UInt32) -> Unit {
+  write_varuint(buf, key)
+  write_u32(buf, value)
+}
+
+///|
+/// One authored property value on the wire.
+enum EvField {
+  EvUint(UInt32)
+  EvF32(Double)
+  EvColor(UInt32)
+  EvText(String)
+}
+
+///|
+/// A record of `kind` with typed `fields`, ended by key 0.
+fn ev_emit(
+  buf : Array[Byte],
+  kind : UInt32,
+  fields : Array[(UInt32, EvField)],
+) -> Unit {
+  write_varuint(buf, kind)
+  for pair in fields {
+    let key = pair.0
+    match pair.1 {
+      EvUint(v) => ev_varuint(buf, key, v)
+      EvF32(v) => ev_f32(buf, key, v)
+      EvColor(v) => ev_u32(buf, key, v)
+      EvText(v) => ev_write_str(buf, key, v)
+    }
+  }
+  write_varuint(buf, 0U)
+}
+
+///|
+/// Any, Entry -> State 0 and Exit, closing the active machine layer.
+fn ev_close_layer(buf : Array[Byte]) -> Unit {
+  ev_record(buf, 62U, [])
+  ev_record(buf, 63U, [])
+  ev_record(buf, 65U, [(151U, 0U)])
+  ev_record(buf, 64U, [])
+}
+
+///|
+/// The message of the error raised by `run`, or `""` if it returns normally.
+fn ev_error(run : () -> Unit raise) -> String {
+  try {
+    run()
+    ""
+  } catch {
+    e => e.to_string()
+  }
+}
+
+///|
 fn riv_header(buf : Array[Byte]) -> Unit {
   for b in [b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00'] {
     buf.push(b)
   }
   write_varuint(buf, 23U)
   write_varuint(buf, 0U)
+}
+
+///|
+/// A fresh Rive 7 file buffer with its header written.
+fn riv_buf() -> Array[Byte] {
+  let buf : Array[Byte] = []
+  riv_header(buf)
+  buf
 }
 
 ///|
@@ -56,12 +134,7 @@ fn ev_record(
 
 ///|
 fn emit_artboard(buf : Array[Byte], w : Double, h : Double) -> Unit {
-  write_varuint(buf, 1U)
-  write_varuint(buf, 7U)
-  write_f32(buf, w)
-  write_varuint(buf, 8U)
-  write_f32(buf, h)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 1U, [(7U, EvF32(w)), (8U, EvF32(h))])
 }
 
 ///|
@@ -76,35 +149,13 @@ fn emit_rect(
   shape_id : UInt32,
 ) -> Unit {
   // Shape (3)
-  write_varuint(buf, 3U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 13U)
-  write_f32(buf, x)
-  write_varuint(buf, 14U)
-  write_f32(buf, y)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 3U, [(5U, EvUint(parent)), (13U, EvF32(x)), (14U, EvF32(y))])
   // Rectangle (7)
-  write_varuint(buf, 7U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, shape_id)
-  write_varuint(buf, 20U)
-  write_f32(buf, w)
-  write_varuint(buf, 21U)
-  write_f32(buf, h)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 7U, [(5U, EvUint(shape_id)), (20U, EvF32(w)), (21U, EvF32(h))])
   // Fill (20)
-  write_varuint(buf, 20U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, shape_id)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 20U, [(5U, EvUint(shape_id))])
   // SolidColor (18)
-  write_varuint(buf, 18U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, shape_id + 2U)
-  write_varuint(buf, 37U)
-  write_u32(buf, color)
-  write_varuint(buf, 0U)
+  ev_emit(buf, 18U, [(5U, EvUint(shape_id + 2U)), (37U, EvColor(color))])
 }
 
 ///|
@@ -119,25 +170,18 @@ fn emit_nested(
   paused~ : Bool = false,
 ) -> Unit {
   write_varuint(buf, 92U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 13U)
-  write_f32(buf, x)
-  write_varuint(buf, 14U)
-  write_f32(buf, y)
-  write_varuint(buf, 197U)
-  write_varuint(buf, artboard_id)
+  ev_varuint(buf, 5U, parent)
+  ev_f32(buf, 13U, x)
+  ev_f32(buf, 14U, y)
+  ev_varuint(buf, 197U, artboard_id)
   if speed != 1.0 {
-    write_varuint(buf, 907U)
-    write_f32(buf, speed)
+    ev_f32(buf, 907U, speed)
   }
   if quantize >= 0.0 {
-    write_varuint(buf, 908U)
-    write_f32(buf, quantize)
+    ev_f32(buf, 908U, quantize)
   }
   if paused {
-    write_varuint(buf, 895U)
-    write_varuint(buf, 1U)
+    ev_varuint(buf, 895U, 1U)
   }
   write_varuint(buf, 0U)
 }
@@ -151,17 +195,13 @@ fn emit_nested_simple(
   speed : Double,
 ) -> Unit {
   write_varuint(buf, 96U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 198U)
-  write_varuint(buf, anim_id)
+  ev_varuint(buf, 5U, parent)
+  ev_varuint(buf, 198U, anim_id)
   if playing {
-    write_varuint(buf, 201U)
-    write_varuint(buf, 1U)
+    ev_varuint(buf, 201U, 1U)
   }
   if speed != 1.0 {
-    write_varuint(buf, 199U)
-    write_f32(buf, speed)
+    ev_f32(buf, 199U, speed)
   }
   write_varuint(buf, 0U)
 }
@@ -189,8 +229,7 @@ fn emit_linear_slide_clip(
 
 ///|
 fn chain_file(count : Int32, reverse : Bool) -> Bytes {
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   for i in 0..<count {
     emit_artboard(buf, 100.0, 100.0)
     if reverse {
@@ -217,27 +256,16 @@ test "nesting depth limit holds for both top-down and bottom-up artboard orders"
   assert_eq(p.picture().draws[0].id, -1)
 
   // 20 boards = depth 19 must be rejected in BOTH top-down and bottom-up order.
-  let top_down_err = try {
-    ignore(@player.load(chain_file(20, false)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  let top_down_err = ev_error(() => ignore(@player.load(chain_file(20, false))))
   assert_true(top_down_err.contains("depth"))
-  let bottom_up_err = try {
-    ignore(@player.load(chain_file(20, true)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  let bottom_up_err = ev_error(() => ignore(@player.load(chain_file(20, true))))
   assert_true(bottom_up_err.contains("depth"))
 }
 
 ///|
 test "cyclic and missing references are isolated while excessive expansion fails" {
   // Self cycle: board 0 -> board 0 (kept loadable, cyclic edge pruned with warning)
-  let self_cycle : Array[Byte] = []
-  riv_header(self_cycle)
+  let self_cycle = riv_buf()
   emit_artboard(self_cycle, 100.0, 100.0)
   emit_rect(self_cycle, 0U, 10.0, 10.0, 20.0, 20.0, 0xffff0000U, 1U)
   emit_nested(self_cycle, 0U, 0U, 0.0, 0.0)
@@ -248,8 +276,7 @@ test "cyclic and missing references are isolated while excessive expansion fails
   assert_eq(self_movie.play(board=0).picture().draws.length(), 1)
 
   // Mutual cycle: board 0 -> board 1 -> board 0 (both edges pruned; own shapes survive)
-  let mutual : Array[Byte] = []
-  riv_header(mutual)
+  let mutual = riv_buf()
   emit_artboard(mutual, 100.0, 100.0)
   emit_nested(mutual, 0U, 1U, 0.0, 0.0)
   emit_artboard(mutual, 100.0, 100.0)
@@ -267,8 +294,7 @@ test "cyclic and missing references are isolated while excessive expansion fails
 
   // Non-cyclic incoming edge into a self-looping board: board 0 -> board 1 -> board 1
   // Edge 0 -> 1 is preserved so board 0 renders board 1's shape; 1 -> 1 is pruned.
-  let incoming : Array[Byte] = []
-  riv_header(incoming)
+  let incoming = riv_buf()
   emit_artboard(incoming, 100.0, 100.0)
   emit_nested(incoming, 0U, 1U, 10.0, 20.0)
   emit_artboard(incoming, 50.0, 50.0)
@@ -290,8 +316,7 @@ test "cyclic and missing references are isolated while excessive expansion fails
   // Explicit out-of-range artboardId (197=5 on a 2-board file) is isolated as
   // an empty placeholder with "NestedArtboardMissing", preserving host draws
   // and sibling valid nested artboards without mapping to board 0 or expanding.
-  let oob : Array[Byte] = []
-  riv_header(oob)
+  let oob = riv_buf()
   emit_artboard(oob, 100.0, 100.0)
   emit_rect(oob, 0U, 20.0, 20.0, 10.0, 10.0, 0xffff0000U, 1U)
   emit_nested(oob, 0U, 5U, 0.0, 0.0)
@@ -310,8 +335,7 @@ test "cyclic and missing references are isolated while excessive expansion fails
   assert_eq(oob_pic.draws.filter(d => d.id == -1).length(), 1)
 
   // Exponential DAG: 9 layers where each board references the next twice = 1022 instances > 256.
-  let dag : Array[Byte] = []
-  riv_header(dag)
+  let dag = riv_buf()
   for i in 0..<10 {
     emit_artboard(dag, 50.0, 50.0)
     if i < 9 {
@@ -322,20 +346,14 @@ test "cyclic and missing references are isolated while excessive expansion fails
       emit_rect(dag, 0U, 5.0, 5.0, 4.0, 4.0, 0xff00ff00U, 1U)
     }
   }
-  let dag_err = try {
-    ignore(@player.load(Bytes::from_array(dag)))
-    ""
-  } catch {
-    e => e.to_string()
-  }
+  let dag_err = ev_error(() => ignore(@player.load(Bytes::from_array(dag))))
   assert_true(dag_err.contains("instance limit"))
 }
 
 ///|
 test "quantized seek preserves remainder for subsequent advance and picture stays read-only" {
   // Board 0 (static parent) nests Board 1 at quantize = 10 Hz (0.1s step) with a 1s linear slide 0 -> 100.
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   emit_artboard(buf, 200.0, 100.0)
   emit_nested(buf, 0U, 1U, 0.0, 0.0, quantize=10.0)
   emit_nested_simple(buf, 1U, 0U, true, 1.0)
@@ -369,8 +387,7 @@ test "quantized seek preserves remainder for subsequent advance and picture stay
 test "two instances of the same child keep isolated clocks and invalid nested refs warn" {
   // Board 0 mounts Board 1 twice: slot 1 at speed 2.0, slot 3 paused.
   // Also mounts an invalid NestedAnimation (id 9) and invalid NestedStateMachine (id 4).
-  let buf : Array[Byte] = []
-  riv_header(buf)
+  let buf = riv_buf()
   emit_artboard(buf, 300.0, 100.0)
   emit_nested(buf, 0U, 1U, 0.0, 0.0, speed=2.0) // id 1
   emit_nested_simple(buf, 1U, 0U, true, 1.0) // id 2
