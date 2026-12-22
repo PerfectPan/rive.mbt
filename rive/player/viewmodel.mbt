@@ -277,10 +277,7 @@ fn note_child_height(
   max_child_h : Int32,
 ) -> Int32 {
   if inst_id >= 0 {
-    let ch = match heights.get(inst_id) {
-      Some(h) => h
-      None => 0
-    }
+    let ch = heights.get(inst_id).unwrap_or(0)
     if ch > max_child_h {
       return ch
     }
@@ -377,24 +374,8 @@ fn is_vm_input_direction(component_props : Int32) -> Bool {
 ///|
 fn is_vm_property_kind(kind : Int32) -> Bool {
   match kind {
-    430
-    | 431
-    | 434
-    | 436
-    | 439
-    | 440
-    | 443
-    | 448
-    | 502
-    | 509
-    | 511
-    | 563
-    | 564
-    | 584
-    | 585
-    | 598
-    | 1034
-    | 1043 => true
+    430 | 431 | 434 | 436 | 439 | 440 | 443 | 448 | 502 => true
+    509 | 511 | 563 | 564 | 584 | 585 | 598 | 1034 | 1043 => true
     _ => false
   }
 }
@@ -402,23 +383,8 @@ fn is_vm_property_kind(kind : Int32) -> Bool {
 ///|
 fn is_vm_instance_value_kind(kind : Int32) -> Bool {
   match kind {
-    426
-    | 427
-    | 428
-    | 432
-    | 433
-    | 441
-    | 442
-    | 444
-    | 449
-    | 501
-    | 565
-    | 566
-    | 586
-    | 587
-    | 599
-    | 1035
-    | 1044 => true
+    426 | 427 | 428 | 432 | 433 | 441 | 442 | 444 | 449 => true
+    501 | 565 | 566 | 586 | 587 | 599 | 1035 | 1044 => true
     _ => false
   }
 }
@@ -426,43 +392,19 @@ fn is_vm_instance_value_kind(kind : Int32) -> Bool {
 ///|
 fn is_data_converter_kind(kind : Int32) -> Bool {
   match kind {
-    177
-    | 488
-    | 489
-    | 490
-    | 499
-    | 500
-    | 504
-    | 514
-    | 515
-    | 516
-    | 517
-    | 519
-    | 530
-    | 531
-    | 532
-    | 534
-    | 535
-    | 536
-    | 568
-    | 591
-    | 617
-    | 629 => true
+    177 | 488 | 489 | 490 | 499 | 500 | 504 | 514 | 515 | 516 | 517 => true
+    519 | 530 | 531 | 532 | 534 | 535 | 536 | 568 | 591 | 617 => true
+    629 => true
     _ => false
   }
 }
 
 ///|
 fn parse_converter(obj : @rive.RivObject) -> VmConverterDef {
-  let default_op_type = match obj.kind {
-    514 => 2 // multiply
-    515 => 3 // divide
-    _ => 0
-  }
-  let default_op_val = match obj.kind {
-    514 => @math.PI / 180.0
-    515 => 100.0
-    _ => 1.0
+  let (default_op_type, default_op_val) = match obj.kind {
+    514 => (2, @math.PI / 180.0) // multiply
+    515 => (3, 100.0) // divide
+    _ => (0, 1.0)
   }
   let open_delimiter = match obj.props.get(485) {
     Some(@rive.Text(s)) => s
@@ -584,20 +526,10 @@ fn references_missing_converter(conv : VmConverterDef, count : Int32) -> Bool {
 }
 
 ///|
-/// Mirror `resolveConverterDataBinds` and give every converter what a bind
-/// only needs to ask its own converter for. The graph is walked once per file:
-///
-/// - a bind whose converter leads back to the converter it is written on is
-///   left without one, since each bind clones the converter it uses;
-/// - `needs_scope` marks the chains that reach a string template, a formula,
-///   a group or a converter with binds. Each of them can call another
-///   converter, so a chain of groups fans out by its depth alone. Only those
-///   chains pay for evaluation state;
-/// - `chain_unsupported` marks the chains that reach a missing or unsupported
-///   converter, so a group cannot hide one;
-/// - `reaches_ease` marks the chains that reach an interpolator, so only they
-///   keep easing state, and `ease_unsupported` those that reach one whose
-///   interpolator slot only a script can ease with.
+/// Mirror `resolveConverterDataBinds`: a bind whose converter leads back to it
+/// loses that converter. `needs_scope`, `chain_unsupported`, `reaches_ease`
+/// and `ease_unsupported` mark every chain that reaches a template, formula,
+/// group, bound converter, unsupported converter or interpolator.
 fn resolve_converter_binds(
   converters : Array[VmConverterDef],
   interpolators : Array[@rive.Interpolator?],
@@ -864,10 +796,12 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
         let vm_id = int_field(obj, 566, models.length() - 1)
         let inst : VmInstanceTemplate = { name: text(obj, 4), values: [], }
         cur_list_val = None
-        if models.get(vm_id) is Some(m) {
-          m.instances.push(inst)
-          cur_inst = Some(inst)
-        } else if cur_model is Some(m) {
+        let target = if models.get(vm_id) is Some(m) {
+          Some(m)
+        } else {
+          cur_model
+        }
+        if target is Some(m) {
           m.instances.push(inst)
           cur_inst = Some(inst)
         } else {
@@ -1107,13 +1041,10 @@ fn VmStore::cell_changed(self : VmStore, cell : VmCell) -> Unit {
 }
 
 ///|
-/// Lets listener passes read the writes states and transitions reported in an
-/// earlier frame. Each takes a new number, past every cursor that read the
-/// changes written after it, so every listener still hears it.
-///
-/// A listener pass of a new frame calls this without `cell`, once the frame
-/// that reported is over. With `cell` it releases that cell's reports at
-/// once, for a machine that is about to be discarded and gets no new frame.
+/// Lets listener passes read the writes states and transitions reported in
+/// an earlier frame; each report takes a new number so every listener still
+/// hears it. With `cell` it releases that cell's reports for a machine about
+/// to be discarded; otherwise it releases the frame's reports.
 fn VmStore::release_state_reports(self : VmStore, cell? : VmCell) -> Unit {
   if self.state_reported.is_empty() {
     return
@@ -1159,10 +1090,7 @@ fn VmStore::enum_value_name(
   index : Int32,
 ) -> String {
   if self.catalog.enums.get(enum_id) is Some(e) {
-    match e.values.get(index) {
-      Some(s) => s
-      None => ""
-    }
+    e.values.get(index).unwrap_or("")
   } else {
     ""
   }
@@ -1288,10 +1216,7 @@ fn VmStore::instantiate_template_inner(
   // Memoized DAG heights keep depth verification O(1) on shared subgraphs.
   if memo.get(key) is Some(existing) {
     if existing >= 0 && limits.strict {
-      let h = match heights.get(existing) {
-        Some(v) => v
-        None => 0
-      }
+      let h = heights.get(existing).unwrap_or(0)
       if depth + h > MAX_VM_DEPTH {
         limit_error(limits, "view model nesting depth exceeded")
         return -1
@@ -1511,14 +1436,28 @@ fn VmStore::instantiate_sparse_override(
 
 ///|
 fn parse_name_path_parts(path : String) -> Array[String]? {
-  let parts : Array[String] = []
-  for seg in path.split("/") {
-    parts.push(seg.to_owned())
-  }
+  let parts : Array[String] = path
+    .split("/")
+    .map(seg => seg.to_owned())
+    .collect()
   if parts.is_empty() || parts.length() > MAX_VM_DEPTH * 2 + 2 {
     return None
   }
   Some(parts)
+}
+
+///|
+fn VmInstanceRuntime::cell_index_named(
+  self : VmInstanceRuntime,
+  name : String,
+  require_present : Bool,
+) -> Int32? {
+  for idx, cell in self.cells {
+    if cell.name == name && (!require_present || cell.present) {
+      return Some(idx)
+    }
+  }
+  None
 }
 
 ///|
@@ -1560,14 +1499,8 @@ fn VmStore::step_named_path(
 ) -> (Int32, Int32)? {
   guard self.get_inst(cur_id) is Some(cur) else { return None }
   let seg = parts[i]
-  let mut found : VmCell? = None
-  for cell in cur.cells {
-    if cell.name == seg {
-      found = Some(cell)
-      break
-    }
-  }
-  guard found is Some(cell) else { return None }
+  guard cur.cell_index_named(seg, false) is Some(idx) else { return None }
+  let cell = cur.cells[idx]
   if cell.kind == "viewModel" {
     if cell.ref_inst < 0 {
       return None
@@ -1590,6 +1523,28 @@ fn VmStore::step_named_path(
 }
 
 ///|
+fn VmStore::walk_id_cells(
+  self : VmStore,
+  root_id : Int32,
+  path : Array[Int32],
+  end_idx : Int32,
+) -> Int32? {
+  let mut cur_id = root_id
+  for i = 1; i < end_idx; i = i + 1 {
+    if i > MAX_VM_DEPTH {
+      return None
+    }
+    guard self.get_inst(cur_id) is Some(cur) else { return None }
+    guard cur.cells.get(path[i]) is Some(cell) else { return None }
+    if !cell.present || cell.kind != "viewModel" || cell.ref_inst < 0 {
+      return None
+    }
+    cur_id = cell.ref_inst
+  }
+  Some(cur_id)
+}
+
+///|
 /// Resolve a binary ViewModel path `[vmId, prop0, ..., propN]` against a
 /// context stack of runtime instances (closest first, matching `DataContext`).
 fn VmStore::resolve_id_path(
@@ -1601,40 +1556,20 @@ fn VmStore::resolve_id_path(
     return None
   }
   let target_vm_id = path[0]
+  let last_idx = path.length() - 1
   for root_id in context {
     guard self.get_inst(root_id) is Some(root_inst) else { continue }
     if root_inst.vm_id != target_vm_id {
       continue
     }
-    let mut cur_id = root_id
-    let mut ok = true
-    let last_idx = path.length() - 1
-    for i in 1..<last_idx {
-      if i > MAX_VM_DEPTH {
-        ok = false
-        break
-      }
-      guard self.get_inst(cur_id) is Some(cur) else {
-        ok = false
-        break
-      }
-      guard cur.cells.get(path[i]) is Some(cell) else {
-        ok = false
-        break
-      }
-      if !cell.present || cell.kind != "viewModel" || cell.ref_inst < 0 {
-        ok = false
-        break
-      }
-      cur_id = cell.ref_inst
+    guard self.walk_id_cells(root_id, path, last_idx) is Some(cur_id) else {
+      continue
     }
-    if ok {
-      let prop_idx = path[last_idx]
-      if self.get_inst(cur_id) is Some(final_inst) &&
-        final_inst.cells.get(prop_idx) is Some(leaf_cell) &&
-        leaf_cell.present {
-        return Some((cur_id, prop_idx))
-      }
+    let prop_idx = path[last_idx]
+    if self.get_inst(cur_id) is Some(final_inst) &&
+      final_inst.cells.get(prop_idx) is Some(leaf_cell) &&
+      leaf_cell.present {
+      return Some((cur_id, prop_idx))
     }
   }
   None
@@ -1659,10 +1594,8 @@ fn VmStore::resolve_relative_name_path(
     }
     guard self.get_inst(cur_id) is Some(final_inst) else { continue }
     let leaf = names[last_idx]
-    for idx, cell in final_inst.cells {
-      if cell.present && cell.name == leaf {
-        return Some((cur_id, idx))
-      }
+    if final_inst.cell_index_named(leaf, true) is Some(idx) {
+      return Some((cur_id, idx))
     }
   }
   None
@@ -1768,12 +1701,10 @@ fn VmStore::resolve_name_path_with_depth(
   }
   guard self.get_inst(cur_id) is Some(final_inst) else { return None }
   let leaf = parts[parts.length() - 1]
-  for idx, cell in final_inst.cells {
-    if cell.name == leaf {
-      return Some((cur_id, idx, depth))
-    }
+  guard final_inst.cell_index_named(leaf, false) is Some(idx) else {
+    return None
   }
-  None
+  Some((cur_id, idx, depth))
 }
 
 ///|

@@ -9,17 +9,13 @@ const MAX_TEMPLATE_OUTPUT_LEN : Int32 = 65536
 const MAX_TEMPLATE_SEGMENTS : Int32 = 4096
 
 ///|
-/// Work units of one evaluation of a converter chain, so nested templates,
-/// shared groups and formulas cannot repeat each other without bound. A
-/// formula step costs one, and no formula that fits the object limit of a
-/// file has more of them than this.
+/// Work units of one converter chain evaluation, bounding nested templates,
+/// shared groups and formulas. A template segment or formula step costs one,
+/// a binding costs `CONVERTER_BIND_COST`, and a converter step
+/// `CONVERTER_STEP_COST`; at most 128 converter steps fit.
 const MAX_CONVERTER_WORK : Int32 = 262144
 
 ///|
-/// A converter step costs 2048 and a bind 256, so a template segment or a
-/// formula step costs a fraction of one: a chain legitimately has a few steps
-/// and tens of thousands of segments or steps, and one evaluation gets at
-/// most 128 steps.
 const CONVERTER_STEP_COST : Int32 = 2048
 
 ///|
@@ -44,12 +40,15 @@ priv struct TemplateSegment {
 }
 
 ///|
-/// State of one evaluation of a converter chain that reads binds or eases.
-/// `once` holds the values its `Once` binds captured and belongs to the
-/// artboard instance; it is `None` when the caller keeps no instance state.
-/// `inputs` collects each cell the binds read with the change counter of the
-/// value it read, when the caller keeps them to tell whether a later frame
-/// must evaluate the chain again.
+fn TemplateSegment::literal(text : String) -> TemplateSegment {
+  { kind: Literal, text, index: 0, spec: "", }
+}
+
+///|
+/// State of one converter chain evaluation that reads binds or eases. `once`
+/// holds the artboard instance's `Once` captures when the caller keeps state;
+/// `inputs` collects each cell read with its change counter when kept, to tell
+/// whether a later frame must evaluate the chain again.
 priv struct ConverterScope {
   once : Map[(Int32, Int32, Int32), DataVal]?
   site : Int32
@@ -63,6 +62,15 @@ priv struct ConverterScope {
 }
 
 ///|
+fn ConverterScope::new(
+  site : Int32,
+  once : Map[(Int32, Int32, Int32), DataVal]?,
+  inputs : Array[(Int32, Int32, UInt64)]?,
+) -> ConverterScope {
+  { once, site, budget: MAX_CONVERTER_WORK, path: [], inputs, ease: None, }
+}
+
+///|
 /// The scope an evaluation of `conv` runs in: the caller's, or a temporary
 /// one when its chain reaches a template, a formula, a group or a bind and
 /// the caller keeps no instance state.
@@ -73,14 +81,7 @@ fn converter_scope(
   if scope is Some(_) || !conv.needs_scope {
     scope
   } else {
-    Some({
-      once: None,
-      site: -1,
-      budget: MAX_CONVERTER_WORK,
-      path: [],
-      inputs: None,
-      ease: None,
-    })
+    Some(ConverterScope::new(-1, None, None))
   }
 }
 
@@ -129,14 +130,10 @@ fn ConverterScope::spend(self : ConverterScope, cost : Int32) -> Bool {
 }
 
 ///|
-/// Step down to the chain node under `key`, where the evaluation runs the
-/// converter `used`, an instance of its own. Returns the node to return to
-/// with `leave_node`, or `None` when nothing there keeps interpolator state.
-///
-/// Why: a node is kept only for a converter that is evaluated and whose chain
-/// reaches an interpolator. A missing one, a chain past the depth limit and
-/// one with no clock of its own leave nothing behind, so a group of broken
-/// items cannot allocate a node per item.
+/// Step down to the chain node under `key` for `used`, returning the parent
+/// node for `leave_node`. Why: only an evaluated converter whose chain reaches
+/// an interpolator keeps a node, so a group of broken items cannot allocate
+/// one per item.
 fn ConverterScope::enter_node(
   self : ConverterScope,
   key : Int32,
@@ -208,7 +205,7 @@ fn parse_string_template(
   let segments : Array[TemplateSegment] = []
   if !is_valid_template_delimiter(open) || !is_valid_template_delimiter(close) {
     if template_text != "" {
-      segments.push({ kind: Literal, text: template_text, index: 0, spec: "", })
+      segments.push(TemplateSegment::literal(template_text))
     }
     return segments
   }
@@ -312,12 +309,7 @@ fn parse_string_template(
         break
       }
       if has_literal {
-        segments.push({
-          kind: Literal,
-          text: literal.to_string(),
-          index: 0,
-          spec: "",
-        })
+        segments.push(TemplateSegment::literal(literal.to_string()))
         literal.reset()
         has_literal = false
       }
@@ -355,12 +347,7 @@ fn parse_string_template(
     has_literal = true
   }
   if has_literal {
-    segments.push({
-      kind: Literal,
-      text: literal.to_string(),
-      index: 0,
-      spec: "",
-    })
+    segments.push(TemplateSegment::literal(literal.to_string()))
   }
   segments
 }
@@ -479,43 +466,30 @@ fn eval_string_template_converter(
   let mut open = tpl.open_delimiter
   let mut close = tpl.close_delimiter
   let arg_count = tpl.args.length()
-  let names : Array[String] = Array::makei(arg_count, fn(i) { tpl.args[i].name })
-  let numbers : Array[Double] = Array::makei(arg_count, fn(i) {
-    tpl.args[i].number_val
-  })
-  let texts : Array[String] = Array::makei(arg_count, fn(i) {
-    tpl.args[i].text_val
-  })
+  let names = tpl.args.map(fn(a) { a.name })
+  let numbers = tpl.args.map(fn(a) { a.number_val })
+  let texts = tpl.args.map(fn(a) { a.text_val })
   // Arguments are read on every convert.
   for slot, bind in binds {
     let value = eval_converter_bind(
       store, context, conv_id, slot, bind, depth, scope,
     )
     if bind.target < 0 {
-      if bind.property == 485 {
-        if value is Some(Text(s)) {
-          open = s
-        }
-      } else if bind.property == 486 {
-        if value is Some(Text(s)) {
-          close = s
-        }
+      match value {
+        Some(Text(s)) if bind.property == 485 => open = s
+        Some(Text(s)) if bind.property == 486 => close = s
+        _ => ()
       }
     } else if bind.target < arg_count {
       let arg = tpl.args[bind.target]
-      if bind.property == 481 {
-        if value is Some(Text(s)) {
-          names[bind.target] = s
-        }
-      } else if arg.kind == 176 && bind.property == 483 {
-        // Only a number source writes a number argument.
-        if value is Some(Number(v)) {
-          numbers[bind.target] = v
-        }
-      } else if arg.kind == 157 && bind.property == 482 {
-        if value is Some(Text(s)) {
+      match value {
+        Some(Text(s)) if bind.property == 481 => names[bind.target] = s
+        Some(Text(s)) if arg.kind == 157 && bind.property == 482 =>
           texts[bind.target] = s
-        }
+        // Only a number source writes a number argument.
+        Some(Number(v)) if arg.kind == 176 && bind.property == 483 =>
+          numbers[bind.target] = v
+        _ => ()
       }
     }
   }

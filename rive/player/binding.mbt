@@ -81,18 +81,11 @@ priv struct VmConditionSpec {
 
 ///|
 fn is_bindable_property_kind(kind : Int32) -> Bool {
-  kind == 471 ||
-  kind == 472 ||
-  kind == 473 ||
-  kind == 474 ||
-  kind == 475 ||
-  kind == 503 ||
-  kind == 567 ||
-  kind == 588 ||
-  kind == 590 ||
-  kind == 596 ||
-  kind == 597 ||
-  kind == 662
+  match kind {
+    471 | 472 | 473 | 474 | 475 | 503 => true
+    567 | 588 | 590 | 596 | 597 | 662 => true
+    _ => false
+  }
 }
 
 ///|
@@ -320,15 +313,14 @@ fn color_to_hsl_ints(argb : UInt32) -> (Int32, Int32, Int32) {
   let max_c = r.max(g).max(b)
   let min_c = r.min(g).min(b)
   let delta = max_c - min_c
-  let mut hue = 0.0
-  if delta != 0.0 {
-    if max_c == r {
-      hue = (g - b) / delta % 6.0
-    } else if max_c == g {
-      hue = (b - r) / delta + 2.0
-    } else {
-      hue = (r - g) / delta + 4.0
-    }
+  let hue = if delta == 0.0 {
+    0.0
+  } else if max_c == r {
+    (g - b) / delta % 6.0
+  } else if max_c == g {
+    (b - r) / delta + 2.0
+  } else {
+    (r - g) / delta + 4.0
   }
   let mut h = (hue * 60.0).round().to_int()
   if h < 0 {
@@ -487,15 +479,12 @@ fn converter_at(
 }
 
 ///|
-/// Run `input` through converter `conv_id`, backwards when `reverse` is set,
-/// as a bind writes to its source. A chain that reads binds (a string template,
-/// a formula or a bound parameter) gets a `scope`: it charges every step to one
-/// work budget and cuts a converter that is already on this path. Board
-/// bindings pass the artboard instance's, so their `Once` binds keep their
-/// captures and each group item or bound converter its own clock; callers
-/// without instance state share a temporary one across the whole chain, where
-/// an interpolator passes the value through. An interpolator eases the same way
-/// in both directions.
+/// Run `input` through converter `conv_id`, backwards when `reverse` is set.
+/// A chain that reads binds gets a `scope`, charging every step to one work
+/// budget and cutting a converter already on this path. Board bindings pass
+/// the artboard instance's so `Once` captures and interpolator clocks persist;
+/// others share a temporary one where an interpolator passes the value through.
+/// An interpolator eases the same way in both directions.
 fn apply_converter(
   store : VmStore,
   context : Array[Int32],
@@ -508,10 +497,8 @@ fn apply_converter(
 ) -> DataVal {
   guard converter_at(store, conv_id, depth) is Some(conv) else { return input }
   let scope = converter_scope(conv, scope)
-  if scope is Some(sc) {
-    if !sc.spend(CONVERTER_STEP_COST) {
-      return input
-    }
+  if scope is Some(sc) && !sc.spend(CONVERTER_STEP_COST) {
+    return input
   }
   match conv.kind {
     177 if !reverse =>
@@ -530,20 +517,12 @@ fn apply_converter(
         _ => Text("")
       }
     499 => {
-      let cyclic = match scope {
-        Some(sc) => !sc.enter(conv_id)
-        None => false
-      }
-      if cyclic {
+      if scope is Some(sc) && !sc.enter(conv_id) {
         return input
       }
       let parent : EaseNode? = match scope {
-        Some(sc) =>
-          match sc.ease {
-            Some(ease) => Some(ease.node)
-            None => None
-          }
-        None => None
+        Some({ ease: Some(ease), .. }) => Some(ease.node)
+        _ => None
       }
       let mut cur = input
       for step in 0..<conv.group_items.length() {
@@ -585,15 +564,9 @@ fn apply_converter(
     }
     534 =>
       match scope {
-        Some(sc) =>
-          match sc.ease {
-            Some(_) =>
-              apply_interpolator(
-                sc, store, context, conv_id, conv, input, depth,
-              )
-            None => input
-          }
-        None => input
+        Some(sc) if sc.ease is Some(_) =>
+          apply_interpolator(sc, store, context, conv_id, conv, input, depth)
+        _ => input
       }
     536 =>
       match conv.formula {
@@ -646,11 +619,14 @@ fn apply_converter(
     490 if !reverse =>
       match input {
         Number(v) => {
-          let mut out = if (conv.flags & 1) != 0 {
-            format_fixed_decimals_f32(v, conv.decimals)
-          } else {
-            format_fixed_decimals_f32(v, 6)
-          }
+          let mut out = format_fixed_decimals_f32(
+            v,
+            if (conv.flags & 1) != 0 {
+              conv.decimals
+            } else {
+              6
+            },
+          )
           if (conv.flags & 2) != 0 {
             out = remove_trailing_zeros_str(out)
           }
@@ -667,20 +643,18 @@ fn apply_converter(
         UintVal(u) => Text(u.to_string())
         _ => Text("")
       }
-    530 if !reverse =>
+    530 | 531 | 532 if !reverse =>
       match input {
         Text(s) =>
-          Text(pad_string(s, conv.pad_length, conv.pad_text, conv.pad_type))
-        _ => Text("")
-      }
-    531 if !reverse =>
-      match input {
-        Text(s) => Text(remove_trailing_zeros_str(s))
-        _ => Text("")
-      }
-    532 if !reverse =>
-      match input {
-        Text(s) => Text(trim_string(s, conv.trim_type))
+          Text(
+            if conv.kind == 530 {
+              pad_string(s, conv.pad_length, conv.pad_text, conv.pad_type)
+            } else if conv.kind == 531 {
+              remove_trailing_zeros_str(s)
+            } else {
+              trim_string(s, conv.trim_type)
+            },
+          )
         _ => Text("")
       }
     535 =>
@@ -977,27 +951,24 @@ fn bind_converter_scope(
     conv.needs_scope else {
     return None
   }
-  Some({
-    once: Some(frame.template_once),
-    site: bind_idx,
-    budget: MAX_CONVERTER_WORK,
-    path: [],
-    inputs: if track_inputs {
-      Some([])
-    } else {
-      None
-    },
-    ease: None,
-  })
+  Some(
+    ConverterScope::new(
+      bind_idx,
+      Some(frame.template_once),
+      if track_inputs {
+        Some([])
+      } else {
+        None
+      },
+    ),
+  )
 }
 
 ///|
-/// `scope` with the interpolator site of board binding `idx`, when its chain
-/// reaches an interpolator. The artboard instance's `frame` keeps the site, and
-/// it is the same whichever direction the bind writes. `to_source` tells that
-/// this evaluation writes the source: upstream then re-asserts that direction
-/// each frame until the tween lands, so the site remembers whether one is in
-/// flight.
+/// `scope` with the interpolator site of board binding `idx` when its chain
+/// reaches an interpolator. `to_source` marks an evaluation that writes the
+/// source; upstream re-asserts that direction each frame until the tween lands,
+/// so the site remembers whether one is in flight.
 fn bind_ease_scope(
   scope : ConverterScope?,
   frame : Frame,
@@ -1012,14 +983,9 @@ fn bind_ease_scope(
     conv.reaches_ease else {
     return scope
   }
-  let scope : ConverterScope = scope.unwrap_or({
-    once: None,
-    site: idx,
-    budget: MAX_CONVERTER_WORK,
-    path: [],
-    inputs: None,
-    ease: None,
-  })
+  let scope : ConverterScope = scope.unwrap_or(
+    ConverterScope::new(idx, None, None),
+  )
   let site = ease_site(frame.eases, bind_ease_key(idx), source)
   // Why: a read or a zero-time evaluation advances nothing, so it must not
   // clear what the last frame's advance marked either.
@@ -1105,13 +1071,10 @@ fn bind_inputs_union(earlier : BindInputs, later : BindInputs) -> BindInputs {
 }
 
 ///|
-/// The cells to remember after an evaluation of a binding: those it read and,
-/// for a chain with an interpolator, those an earlier evaluation in the same
-/// frame read.
-///
-/// Why: a frame evaluates a binding more than once and only the first
-/// evaluation reads a bound duration. A later one returning fewer cells must
-/// not make the binding forget what its duration depends on.
+/// The cells to remember after an evaluation: those it read and, for a chain
+/// with an interpolator, those an earlier evaluation in the same frame read.
+/// Why: only the first evaluation reads a bound duration, so a later one
+/// returning fewer cells must not forget what its duration depends on.
 fn bind_inputs_read(
   store : VmStore,
   synced : BindSync?,
@@ -1133,23 +1096,19 @@ fn bind_inputs_read(
 /// Whether every cell a converter chain read still holds the value it read.
 fn bind_inputs_current(store : VmStore, inputs : BindInputs) -> Bool {
   for (inst_id, prop_idx, seq) in inputs {
-    match store.get_inst(inst_id) {
-      Some(inst) =>
-        match inst.cells.get(prop_idx) {
-          Some(read) => if read.changed_seq != seq { return false }
-          None => return false
-        }
-      None => return false
+    guard store.get_inst(inst_id) is Some(inst) else { return false }
+    guard inst.cells.get(prop_idx) is Some(read) else { return false }
+    if read.changed_seq != seq {
+      return false
     }
   }
   true
 }
 
 ///|
-/// Write the converted source to the target. `dirty` tells that the source, a
-/// converter input or the target changed since the last evaluation; a chain
-/// with an interpolator applies for that or for an advance of its own, as
-/// upstream applies a bind only while it is dirty.
+/// Write the converted source to the target. A chain with an interpolator
+/// applies when `dirty` or over an advance of its own, as upstream applies a
+/// bind only while it is dirty.
 fn apply_bind_to_target(
   frame : Frame,
   store : VmStore,
@@ -1189,7 +1148,7 @@ fn apply_bind_to_target(
     ),
   )
   if !dirty && !bind_ease_dirtied(frame, bind_idx) {
-    return if scope is Some(sc) { sc.read_cells() } else { [] }
+    return scope_read_cells(scope)
   }
   // Solo (147) property 296 (activeComponentId) expects a component ID, while
   // data binding drives it by 0-based option index (number) or option name (string/enum).
@@ -1249,11 +1208,7 @@ fn apply_bind_to_target(
       }
     }
   }
-  if scope is Some(sc) {
-    sc.read_cells()
-  } else {
-    []
-  }
+  scope_read_cells(scope)
 }
 
 ///|
@@ -1353,14 +1308,10 @@ fn apply_bind_to_source(
     ),
   )
   if !dirty && !bind_ease_dirtied(frame, bind_idx) {
-    return if scope is Some(sc) { sc.read_cells() } else { [] }
+    return scope_read_cells(scope)
   }
   write_cell_data_val(store, inst_id, prop_idx, rev)
-  if scope is Some(sc) {
-    sc.read_cells()
-  } else {
-    []
-  }
+  scope_read_cells(scope)
 }
 
 ///|
@@ -1387,14 +1338,11 @@ fn board_target_value(
 }
 
 ///|
-/// Apply the board's bindings once. Upstream applies a bind only while it is
-/// dirty: its source, its target or a converter input changed, or an
-/// interpolator of its chain advanced with time still to cover. A chain
-/// without an interpolator answers the same for the same inputs, so a binding
-/// to the target only still runs every frame and keeps no record; one with an
-/// interpolator is evaluated when something changed or a tween is in flight.
-/// `defer_triggers` skips ordinary writes to triggers. A component trigger
-/// has its own change counter and can synchronize during the transition search.
+/// Apply the board's bindings once, only while a bind is dirty: its source,
+/// target or a converter input changed, or an interpolator advanced with time
+/// to cover. A chain without an interpolator answers the same for the same
+/// inputs and keeps no record. `defer_triggers` skips ordinary trigger writes;
+/// a component trigger synchronizes during the transition search.
 fn apply_board_bindings(
   board : Board,
   frame : Frame,
@@ -1702,12 +1650,10 @@ fn apply_board_bindings(
 }
 
 ///|
-/// The site of bindable `b` in the state machine instance's `table`, when its
-/// bind keeps state between evaluations: that of an interpolator its chain
-/// reaches, the captures of `Once` binds, or the value it last wrote. A
-/// converterless bind that is not `Once` answers the same for the same cell
-/// and needs none. One that now reads another cell starts over, as on a
-/// rebind.
+/// The site of bindable `b` in `table` when its bind keeps state: an
+/// interpolator its chain reaches, `Once` captures, or its last value. A
+/// converterless bind that is not `Once` needs none; one that reads another
+/// cell starts over, as on a rebind.
 fn bindable_site(
   table : Map[(Int32, Int32, Int32, Int32), EaseSite],
   b : BindableSpec,
@@ -1734,28 +1680,20 @@ fn bindable_site(
 }
 
 ///|
-/// The scope the chain of bindable `b` runs in at its `site`, stepping in
-/// `order` and collecting the cells its binds read. The chain's `Once` binds
-/// keep their captures in the site. A read takes none, as it changes no state,
-/// and then those binds read their cells.
+/// The scope of bindable `b` at `site`, stepping in `order` and collecting
+/// the cells its binds read. A read takes no captures and changes no state.
 fn bindable_scope(
   store : VmStore,
   site : EaseSite,
   b : BindableSpec,
   order~ : Int32,
 ) -> ConverterScope {
-  let scope : ConverterScope = {
-    once: if store.ease_clock.reading {
-      None
-    } else {
-      Some(site.bindable.unwrap().once)
-    },
-    site: b.site,
-    budget: MAX_CONVERTER_WORK,
-    path: [],
-    inputs: Some([]),
-    ease: None,
+  let once = if store.ease_clock.reading {
+    None
+  } else {
+    Some(site.bindable.unwrap().once)
   }
+  let scope = ConverterScope::new(b.site, once, Some([]))
   if converter_eases(store, b.to_target_conv) {
     scope.ease = Some({
       node: site.root,
@@ -1794,10 +1732,7 @@ fn apply_bindable_chain(
     0,
     scope~,
   )
-  match scope {
-    Some(sc) => (value, sc.read_cells())
-    None => (value, [])
-  }
+  (value, scope_read_cells(scope))
 }
 
 ///|
@@ -1826,12 +1761,9 @@ fn run_bindable_chain(
 /// frame, so a new value still animates once two with time have passed, and
 /// moves nothing.
 fn EaseNode::rest(self : EaseNode, clock : EaseClock) -> Unit {
-  match self.leaf {
-    Some(st) => {
-      st.count_frames(clock)
-      ignore(st.step_on(clock))
-    }
-    None => ()
+  if self.leaf is Some(st) {
+    st.count_frames(clock)
+    ignore(st.step_on(clock))
   }
   for _, node in self.items {
     node.rest(clock)
@@ -1861,9 +1793,8 @@ fn bind_inputs_differ(earlier : BindInputs, later : BindInputs) -> Bool {
 /// Let every interpolator of the node tree read its duration bind again in
 /// the clock step in progress.
 fn EaseNode::reread(self : EaseNode) -> Unit {
-  match self.leaf {
-    Some(st) => st.read_step = 0UL
-    None => ()
+  if self.leaf is Some(st) {
+    st.read_step = 0UL
   }
   for _, node in self.items {
     node.reread()
@@ -1871,27 +1802,16 @@ fn EaseNode::reread(self : EaseNode) -> Unit {
 }
 
 ///|
-/// The value of bindable `b` and its site, as the state machine instance that
-/// keeps `table` holds them: read from the cell `(inst_id, prop_idx)` its path
-/// resolves to and brought up to `order` of the clock step in progress. The
-/// site is `None` for a bind that keeps no state, whose chain then runs as it
-/// reads.
+/// The value of bindable `b` and its site, read from the cell
+/// `(inst_id, prop_idx)` and brought up to `order` of the clock step. The site
+/// is `None` for a bind that keeps no state.
 ///
-/// Upstream clones a bind for each state machine instance, and the bind writes
-/// the bindable only while it is dirty. It is dirty when it is bound, when its
-/// source changes (a `Once` bind hears none) or when a converter of its chain
-/// reads a new bound value, and then it applies at the start of the frame.
-/// It is dirty again while an interpolator of the chain advances with time
-/// still to cover, and then it applies after that advance, in the search that
-/// ends the frame. Its layers read the value between the two, and the
-/// transition conditions read it after the second.
-///
-/// So the first evaluation of a step, `ease_sweep`, converts and advances the
-/// chain and keeps both values: `frame`, from before the advance, which a
-/// blend state reads in a frame with time, and the stepped one, which a
-/// condition reads. A tween that lands because its duration shrank below the
-/// time it covered marks nothing, so its landed value waits for the next
-/// change. A read repeats the last evaluation and changes nothing.
+/// Upstream clones a bind per state machine instance and applies it while
+/// dirty: when bound, its source or converter input changes (`Once` hears no
+/// source change), or an interpolator advances with time to cover. It applies
+/// at the frame start and again after an advancing interpolator in the
+/// closing search; layers read the pre-advance `frame` value, conditions the
+/// stepped value. A read repeats the last evaluation and changes nothing.
 fn stored_bindable(
   b : BindableSpec,
   store : VmStore,
@@ -2055,13 +1975,10 @@ fn bindable_literal(store : VmStore, b : BindableSpec) -> DataVal {
 }
 
 ///|
-/// The value a blend state reads from bindable `b`: what its bind last wrote
-/// to the state machine instance's clone of it, as upstream's
-/// `BlendState1DInstance::advance` and `BlendStateDirectInstance::advance`
-/// read `propertyValue`. A frame with time shows the value from before the
-/// frame's advance of the binds, which `ease_sweep` runs first; a zero-time
-/// pass, as upstream's search after the advance, the stepped value. A read
-/// changes nothing and repeats what the layers last read.
+/// The value a blend state reads from bindable `b`, as upstream's
+/// `BlendState*::advance` reads `propertyValue`: the pre-advance value in a
+/// frame with time and the stepped value in a zero-time pass. A read changes
+/// nothing and repeats what the layers last read.
 fn read_stored_bindable(
   b : BindableSpec,
   store : VmStore,
@@ -2073,9 +1990,8 @@ fn read_stored_bindable(
     match
       store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
       None =>
-        match sites {
-          Some(table) => ease_forget(table, bindable_ease_key(b.site))
-          None => ()
+        if sites is Some(table) {
+          ease_forget(table, bindable_ease_key(b.site))
         }
       Some((inst_id, prop_idx)) => {
         if b.kind == 590 {
@@ -2094,11 +2010,8 @@ fn read_stored_bindable(
               prop_idx,
               order~,
             )
-            if !store.ease_clock.reading {
-              match site {
-                Some(s) => s.bindable.unwrap().shown = Some(value)
-                None => ()
-              }
+            if !store.ease_clock.reading && site is Some(s) {
+              s.bindable.unwrap().shown = Some(value)
             }
             return value
           }
@@ -2121,49 +2034,43 @@ fn eval_bindable_val(
   eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
 ) -> (DataVal, (Int32, Int32, UInt64)?) {
   if !b.to_target_path.is_empty() {
-    let resolved = store.resolve_bind_path(
-      context,
-      b.to_target_path,
-      b.to_target_flags,
-    )
-    if resolved is None {
-      if eases is Some(table) {
-        ease_forget(table, bindable_ease_key(b.site))
-      }
-    }
-    if resolved is Some((inst_id, prop_idx)) {
-      let cell = store.instances[inst_id].cells[prop_idx]
-      let trigger_info : (Int32, Int32, UInt64)? = if b.kind == 503 ||
-        cell.kind == "trigger" {
-        Some((inst_id, prop_idx, cell.changed_seq))
-      } else {
-        None
-      }
-      if b.kind == 503 {
-        let prev = match layer_consumed.get((inst_id, prop_idx)) {
-          Some(s) => s
-          None => 0UL
+    match
+      store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
+      None =>
+        if eases is Some(table) {
+          ease_forget(table, bindable_ease_key(b.site))
         }
-        let fired : UInt32 = if cell.changed_seq > prev { 1U } else { 0U }
-        return (Trigger(fired), trigger_info)
+      Some((inst_id, prop_idx)) => {
+        let cell = store.instances[inst_id].cells[prop_idx]
+        let trigger_info : (Int32, Int32, UInt64)? = if b.kind == 503 ||
+          cell.kind == "trigger" {
+          Some((inst_id, prop_idx, cell.changed_seq))
+        } else {
+          None
+        }
+        if b.kind == 503 {
+          let prev = layer_consumed.get((inst_id, prop_idx)).unwrap_or(0UL)
+          let fired : UInt32 = if cell.changed_seq > prev { 1U } else { 0U }
+          return (Trigger(fired), trigger_info)
+        }
+        if b.kind == 590 {
+          return (Empty, None)
+        }
+        let conv = match eases {
+          Some(table) =>
+            stored_bindable(
+              b,
+              store,
+              context,
+              table,
+              inst_id,
+              prop_idx,
+              order=EASE_CONDITION,
+            ).0
+          None => run_bindable_chain(b, store, context, inst_id, prop_idx)
+        }
+        return (conv, trigger_info)
       }
-      if b.kind == 590 {
-        return (Empty, None)
-      }
-      let conv = match eases {
-        Some(table) =>
-          stored_bindable(
-            b,
-            store,
-            context,
-            table,
-            inst_id,
-            prop_idx,
-            order=EASE_CONDITION,
-          ).0
-        None => run_bindable_chain(b, store, context, inst_id, prop_idx)
-      }
-      return (conv, trigger_info)
     }
   }
   (bindable_literal(store, b), None)
@@ -2351,10 +2258,9 @@ fn eval_vm_condition(
 
 ///|
 /// Resolve a non-zero `ListenerInputValue` (453) + `inputValueIndex` (454)
-/// against the triggering `InputSource` and the bindable property's core type.
-/// Mirrors `ListenerViewModelChange::applyInputValue`: returns `None` when the
-/// invocation cannot supply the requested value, the bindable type disagrees,
-/// or the code is unknown (`> 11`).
+/// against the triggering `InputSource` and the bindable's core type.
+/// Mirrors `ListenerViewModelChange::applyInputValue`, returning `None` when
+/// the value is unavailable, the type disagrees or the code is unknown.
 fn resolve_listener_input_value(
   input_value : UInt32,
   input_value_index : UInt32,
@@ -2404,13 +2310,9 @@ fn execute_vm_listener_change(
   }
   let mut val : DataVal = Empty
   if input_value != 0U {
-    let eff_source = match source {
-      SrcNone =>
-        match pointer_pos {
-          Some(p) => SrcPointer(p, p)
-          None => SrcNone
-        }
-      s => s
+    let eff_source = match (source, pointer_pos) {
+      (SrcNone, Some(p)) => SrcPointer(p, p)
+      (s, _) => s
     }
     guard resolve_listener_input_value(
         input_value,
@@ -2471,10 +2373,8 @@ fn execute_vm_listener_change(
 
 ///|
 /// Runs the listeners of this machine on the view model writes they watch.
-///
-/// `flush` is for a machine that is about to be discarded: it also reads what
-/// states and transitions reported in the frame running, which otherwise
-/// waits for a new frame.
+/// `flush` also reads what states and transitions reported in the running
+/// frame for a machine about to be discarded.
 fn check_vm_listeners(
   board : Board,
   frame : Frame,
@@ -2604,5 +2504,13 @@ fn riv_value_to_json(v : @rive.RivValue?) -> Json {
     Some(@rive.Color(c)) => Json::number(c.to_double())
     Some(@rive.Uint(u)) => Json::number(u.to_double())
     _ => Json::null()
+  }
+}
+
+///|
+fn scope_read_cells(scope : ConverterScope?) -> BindInputs {
+  match scope {
+    Some(sc) => sc.read_cells()
+    None => []
   }
 }

@@ -144,12 +144,16 @@ fn custom_prop_initial(kind : Int32, prop : Int32) -> @rive.RivValue? {
 }
 
 ///|
-fn Frame::num(f : Frame, id : Int32, key : Int32, fallback : Double) -> Double {
-  let value = match f.pose.get((id, key)) {
+fn Frame::prop(f : Frame, id : Int32, key : Int32) -> @rive.RivValue? {
+  match f.pose.get((id, key)) {
     Some(v) => Some(v)
     None => f.objects[id].props.get(key)
   }
-  number(value, fallback)
+}
+
+///|
+fn Frame::num(f : Frame, id : Int32, key : Int32, fallback : Double) -> Double {
+  number(f.prop(id, key), fallback)
 }
 
 ///|
@@ -161,11 +165,7 @@ fn Frame::str(f : Frame, id : Int32, key : Int32, fallback : String) -> String {
       return overridden
     }
   }
-  let value = match f.pose.get((id, key)) {
-    Some(v) => Some(v)
-    None => f.objects[id].props.get(key)
-  }
-  match value {
+  match f.prop(id, key) {
     Some(@rive.Text(s)) => s
     _ => fallback
   }
@@ -175,11 +175,7 @@ fn Frame::str(f : Frame, id : Int32, key : Int32, fallback : String) -> String {
 /// Read a full unsigned 32-bit field (e.g. packed 4-byte weight/index lanes)
 /// without truncating values whose high bit is set.
 fn Frame::uint(f : Frame, id : Int32, key : Int32, fallback : UInt32) -> UInt32 {
-  let value = match f.pose.get((id, key)) {
-    Some(v) => Some(v)
-    None => f.objects[id].props.get(key)
-  }
-  match value {
+  match f.prop(id, key) {
     Some(@rive.Uint(v)) => v
     _ => fallback
   }

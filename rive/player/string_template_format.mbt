@@ -27,6 +27,52 @@ fn st_is_float_conv(c : UInt16) -> Bool {
 }
 
 ///|
+fn st_blank_spec(precision : Int32, conversion : UInt16) -> NumberSpec {
+  {
+    left_align: false,
+    plus: false,
+    space: false,
+    zero_pad: false,
+    alternate: false,
+    thousands: false,
+    width: -1,
+    precision,
+    conversion,
+  }
+}
+
+///|
+fn st_strip_trailing_zeros(s : String) -> String {
+  let mut end = s.length()
+  while end > 0 && s[end - 1] == '0' {
+    end -= 1
+  }
+  s[:end].to_owned()
+}
+
+///|
+fn st_has_nonzero_from(digits : Array[Int32], start : Int32) -> Bool {
+  for i = start; i < digits.length(); i = i + 1 {
+    if digits[i] != 0 {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn st_finite_f32(value : Double) -> (Double, String?) {
+  let v = Float::from_double(value).to_double()
+  if v.is_finite() {
+    (v, None)
+  } else if v.is_nan() {
+    (v, Some("nan"))
+  } else {
+    (v, Some(if v < 0.0 { "-inf" } else { "inf" }))
+  }
+}
+
+///|
 fn st_read_two_digits(spec : String, index : Int32) -> (Bool, Int32, Int32) {
   let len = spec.length()
   let mut i = index
@@ -46,17 +92,7 @@ fn parse_number_spec(spec : String) -> NumberSpec? {
   if len == 0 {
     return None
   }
-  let out : NumberSpec = {
-    left_align: false,
-    plus: false,
-    space: false,
-    zero_pad: false,
-    alternate: false,
-    thousands: false,
-    width: -1,
-    precision: -1,
-    conversion: 0,
-  }
+  let out = st_blank_spec(-1, 0)
   let mut index : Int32 = 0
   if index < len && spec[index] == '%' {
     index += 1
@@ -281,14 +317,7 @@ fn st_round_decimal_digits(
   if keep <= 0 {
     if keep == 0 && n > 0 {
       let d0 = digits[0]
-      let mut has_tail = false
-      for i in 1..<n {
-        if digits[i] != 0 {
-          has_tail = true
-          break
-        }
-      }
-      if d0 > 5 || (d0 == 5 && has_tail) {
+      if d0 > 5 || (d0 == 5 && st_has_nonzero_from(digits, 1)) {
         return ([1], exp10 + 1)
       }
     }
@@ -307,14 +336,7 @@ fn st_round_decimal_digits(
     if next_d > 5 {
       round_up = true
     } else if next_d == 5 {
-      let mut has_tail = false
-      for i = keep + 1; i < n; i = i + 1 {
-        if digits[i] != 0 {
-          has_tail = true
-          break
-        }
-      }
-      if has_tail || out[keep - 1] % 2 == 1 {
+      if st_has_nonzero_from(digits, keep + 1) || out[keep - 1] % 2 == 1 {
         round_up = true
       }
     }
@@ -374,53 +396,38 @@ fn st_format_fixed_from_exact(
     return buf.to_string()
   }
   let int_digits = new_exp + 1
+  let frac = StringBuilder()
   if int_digits <= 0 {
     buf.write_char('0')
-    let frac = StringBuilder()
     frac.write_string("0".repeat(-int_digits))
     for d in rounded {
       frac.write_char((d + 48).unsafe_to_char())
-    }
-    let mut frac_str = frac.to_string()
-    if frac_str.length() < precision {
-      frac_str = frac_str + "0".repeat(precision - frac_str.length())
-    } else if frac_str.length() > precision {
-      frac_str = frac_str[:precision].to_owned()
-    }
-    if strip_zeros {
-      let mut end = frac_str.length()
-      while end > 0 && frac_str[end - 1] == '0' {
-        end -= 1
-      }
-      frac_str = frac_str[:end].to_owned()
-    }
-    if frac_str.length() > 0 || alternate {
-      buf.write_char('.')
-      buf.write_string(frac_str)
     }
   } else {
     for i in 0..<int_digits {
       let d = if i < rounded.length() { rounded[i] } else { 0 }
       buf.write_char((d + 48).unsafe_to_char())
     }
-    let frac = StringBuilder()
     for i in 0..<precision {
       let idx = int_digits + i
       let d = if idx < rounded.length() { rounded[idx] } else { 0 }
       frac.write_char((d + 48).unsafe_to_char())
     }
-    let mut frac_str = frac.to_string()
-    if strip_zeros {
-      let mut end = frac_str.length()
-      while end > 0 && frac_str[end - 1] == '0' {
-        end -= 1
-      }
-      frac_str = frac_str[:end].to_owned()
+  }
+  let mut frac_str = frac.to_string()
+  if int_digits <= 0 {
+    if frac_str.length() < precision {
+      frac_str = frac_str + "0".repeat(precision - frac_str.length())
+    } else if frac_str.length() > precision {
+      frac_str = frac_str[:precision].to_owned()
     }
-    if frac_str.length() > 0 || alternate {
-      buf.write_char('.')
-      buf.write_string(frac_str)
-    }
+  }
+  if strip_zeros {
+    frac_str = st_strip_trailing_zeros(frac_str)
+  }
+  if frac_str.length() > 0 || alternate {
+    buf.write_char('.')
+    buf.write_string(frac_str)
   }
   buf.to_string()
 }
@@ -443,11 +450,7 @@ fn st_format_sci_from_exact(
   }
   let mut frac_str = frac.to_string()
   if strip_zeros {
-    let mut end = frac_str.length()
-    while end > 0 && frac_str[end - 1] == '0' {
-      end -= 1
-    }
-    frac_str = frac_str[:end].to_owned()
+    frac_str = st_strip_trailing_zeros(frac_str)
   }
   if frac_str.length() > 0 || alternate {
     buf.write_char('.')
@@ -488,24 +491,7 @@ fn st_format_float(v_double : Double, spec : NumberSpec) -> String {
   let conv = spec.conversion
   let prec = if spec.precision < 0 { 6 } else { spec.precision }
   let body = if abs_v == 0.0 {
-    if conv == 'f' || conv == 'F' {
-      if prec > 0 {
-        "0." + "0".repeat(prec)
-      } else if spec.alternate {
-        "0."
-      } else {
-        "0"
-      }
-    } else if conv == 'e' || conv == 'E' {
-      let e_ch = if conv == 'E' { "E+00" } else { "e+00" }
-      if prec > 0 {
-        "0." + "0".repeat(prec) + e_ch
-      } else if spec.alternate {
-        "0." + e_ch
-      } else {
-        "0" + e_ch
-      }
-    } else {
+    if conv == 'g' || conv == 'G' {
       let p = if prec == 0 { 1 } else { prec }
       if spec.alternate {
         if p > 1 {
@@ -515,6 +501,23 @@ fn st_format_float(v_double : Double, spec : NumberSpec) -> String {
         }
       } else {
         "0"
+      }
+    } else {
+      let suffix = if conv == 'e' || conv == 'E' {
+        if conv == 'E' {
+          "E+00"
+        } else {
+          "e+00"
+        }
+      } else {
+        ""
+      }
+      if prec > 0 {
+        "0." + "0".repeat(prec) + suffix
+      } else if spec.alternate {
+        "0." + suffix
+      } else {
+        "0" + suffix
       }
     }
   } else {
@@ -564,17 +567,7 @@ fn st_format_float(v_double : Double, spec : NumberSpec) -> String {
 
 ///|
 fn st_format_default(v_double : Double) -> String {
-  let spec : NumberSpec = {
-    left_align: false,
-    plus: false,
-    space: false,
-    zero_pad: false,
-    alternate: false,
-    thousands: false,
-    width: -1,
-    precision: 6,
-    conversion: 'f',
-  }
+  let spec = st_blank_spec(6, 'f')
   let out = remove_trailing_zeros_str(st_format_float(v_double, spec))
   if out == "-0" {
     "0"
@@ -586,37 +579,20 @@ fn st_format_default(v_double : Double) -> String {
 ///|
 fn format_fixed_decimals_f32(value : Double, decimals : Int32) -> String {
   let d = if decimals < 0 { 0 } else if decimals > 99 { 99 } else { decimals }
-  let v = Float::from_double(value).to_double()
-  if !v.is_finite() {
-    if v.is_nan() {
-      return "nan"
-    }
-    return if v < 0.0 { "-inf" } else { "inf" }
+  let (v, non_finite) = st_finite_f32(value)
+  if non_finite is Some(text) {
+    return text
   }
-  let spec : NumberSpec = {
-    left_align: false,
-    plus: false,
-    space: false,
-    zero_pad: false,
-    alternate: false,
-    thousands: false,
-    width: -1,
-    precision: d,
-    conversion: 'f',
-  }
-  st_format_float(v, spec)
+  st_format_float(v, st_blank_spec(d, 'f'))
 }
 
 ///|
 fn format_template_number(value : Double, spec : String) -> String {
   // Why: upstream StringTemplateArgumentNumber stores a 32-bit float and widens
   // it to double for snprintf, so rounding through Float preserves exact digits.
-  let v = Float::from_double(value).to_double()
-  if !v.is_finite() {
-    if v.is_nan() {
-      return "nan"
-    }
-    return if v < 0.0 { "-inf" } else { "inf" }
+  let (v, non_finite) = st_finite_f32(value)
+  if non_finite is Some(text) {
+    return text
   }
   guard spec != "" && parse_number_spec(spec) is Some(parsed) else {
     return st_format_default(v)
