@@ -133,7 +133,7 @@ fn Frame::slice_outline(
         let index = 2 * i
         let source = to_node.apply(pt(segment[index], segment[index + 1]))
         let p = to_target.apply(pt(x_axis.map(source.x), y_axis.map(source.y)))
-        if p.x.is_finite() && p.y.is_finite() {
+        if p.is_finite() {
           segment[index] = p.x
           segment[index + 1] = p.y
         }

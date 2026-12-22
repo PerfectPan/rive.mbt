@@ -25,6 +25,11 @@ fn Point::length(p : Point) -> Double {
 }
 
 ///|
+fn Point::is_finite(p : Point) -> Bool {
+  p.x.is_finite() && p.y.is_finite()
+}
+
+///|
 fn Point::polar(p : Point, angle : Double, distance : Double) -> Point {
   p.plus(pt(@math.cos(angle), @math.sin(angle)), distance)
 }
@@ -136,14 +141,7 @@ fn Frame::vertices(
     }
   }
   if kind == 16 {
-    let nodes = []
-    for child in f.children[id] {
-      match f.objects[child].kind {
-        5 | 6 | 34 | 35 => nodes.push(f.path_vertex(child))
-        _ => ()
-      }
-    }
-    return rounded(nodes)
+    return rounded(f.raw_points_vertices(id))
   }
   let (w, h) = match path_sizes {
     Some(m) =>
@@ -293,21 +291,9 @@ fn compose_rotation(c : Decomposed, rotation : Double) -> Matrix {
 
 ///|
 fn Matrix::invert_or_identity(m : Matrix) -> Matrix {
-  let det = m.a * m.d - m.b * m.c
-  if !det.is_finite() || det == 0.0 {
-    return identity()
-  }
-  let inv = 1.0 / det
-  if !inv.is_finite() {
-    return identity()
-  }
-  {
-    a: m.d * inv,
-    b: -m.b * inv,
-    c: -m.c * inv,
-    d: m.a * inv,
-    x: (m.c * m.y - m.d * m.x) * inv,
-    y: (m.b * m.x - m.a * m.y) * inv,
+  match invert_matrix(m) {
+    Some(inv) => inv
+    None => identity()
   }
 }
 
@@ -326,22 +312,8 @@ fn rotation_scale(
 
 ///|
 fn Frame::transform(f : Frame, id : Int32) -> Matrix {
-  let (x, y) = match f.objects[id].kind {
-    41 => (f.num(id, 90, 0), f.num(id, 91, 0))
-    40 => {
-      let parent = int_field(f.objects[id], 5, 0)
-      let px = if parent > 0 &&
-        f.objects.get(parent) is Some(p) &&
-        (p.kind == 40 || p.kind == 41) {
-        f.num(parent, 89, 0)
-      } else {
-        0.0
-      }
-      (px, 0.0)
-    }
-    _ => (f.num(id, 13, 0), f.num(id, 14, 0))
-  }
-  rotation_scale(f.num(id, 15, 0), f.num(id, 16, 1), f.num(id, 17, 1), x, y)
+  let p = f.component_xy(id)
+  rotation_scale(f.num(id, 15, 0), f.num(id, 16, 1), f.num(id, 17, 1), p.x, p.y)
 }
 
 ///|

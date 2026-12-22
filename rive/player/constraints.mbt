@@ -24,6 +24,39 @@ fn compose_decomposed(c : Decomposed) -> Matrix {
 }
 
 ///|
+// Why: X keys are min 183/max 184 and Y 186/187; each enables at limit + 7
+// (190/191 and 193/194).
+fn clamp_axis(f : Frame, cid : Int32, v : Double, min_key : Int32) -> Double {
+  let max_key = min_key + 1
+  let mut out = v
+  if f.num(cid, max_key + 7, 0.0) != 0.0 {
+    let limit = f.num(cid, max_key, 0.0)
+    if out > limit {
+      out = limit
+    }
+  }
+  if f.num(cid, min_key + 7, 0.0) != 0.0 {
+    let limit = f.num(cid, min_key, 0.0)
+    if out < limit {
+      out = limit
+    }
+  }
+  out
+}
+
+///|
+fn shortest_diff(from : Double, to : Double) -> Double {
+  let two_pi = @math.PI * 2.0
+  let mut diff = to - from
+  if diff > @math.PI {
+    diff -= two_pi
+  } else if diff < -@math.PI {
+    diff += two_pi
+  }
+  diff
+}
+
+///|
 fn Frame::component_xy(f : Frame, id : Int32) -> Point {
   match f.objects[id].kind {
     41 => pt(f.num(id, 90, 0.0), f.num(id, 91, 0.0))
@@ -139,30 +172,8 @@ fn apply_translation_constraint(
     bx = p.x
     by = p.y
   }
-  if f.num(cid, 191, 0.0) != 0.0 {
-    let max_x = f.num(cid, 184, 0.0)
-    if bx > max_x {
-      bx = max_x
-    }
-  }
-  if f.num(cid, 190, 0.0) != 0.0 {
-    let min_x = f.num(cid, 183, 0.0)
-    if bx < min_x {
-      bx = min_x
-    }
-  }
-  if f.num(cid, 194, 0.0) != 0.0 {
-    let max_y = f.num(cid, 187, 0.0)
-    if by > max_y {
-      by = max_y
-    }
-  }
-  if f.num(cid, 193, 0.0) != 0.0 {
-    let min_y = f.num(cid, 186, 0.0)
-    if by < min_y {
-      by = min_y
-    }
-  }
+  bx = clamp_axis(f, cid, bx, 183)
+  by = clamp_axis(f, cid, by, 186)
   if clamp_local {
     let p = parent_world_of(f, owner, worlds).apply(pt(bx, by))
     bx = p.x
@@ -245,32 +256,8 @@ fn apply_scale_constraint(
     }
     comp_b = inv.concat(compose_decomposed(comp_b)).decompose()
   }
-  let mut sx = comp_b.scale_x
-  let mut sy = comp_b.scale_y
-  if f.num(cid, 191, 0.0) != 0.0 {
-    let max_x = f.num(cid, 184, 0.0)
-    if sx > max_x {
-      sx = max_x
-    }
-  }
-  if f.num(cid, 190, 0.0) != 0.0 {
-    let min_x = f.num(cid, 183, 0.0)
-    if sx < min_x {
-      sx = min_x
-    }
-  }
-  if f.num(cid, 194, 0.0) != 0.0 {
-    let max_y = f.num(cid, 187, 0.0)
-    if sy > max_y {
-      sy = max_y
-    }
-  }
-  if f.num(cid, 193, 0.0) != 0.0 {
-    let min_y = f.num(cid, 186, 0.0)
-    if sy < min_y {
-      sy = min_y
-    }
-  }
+  let sx = clamp_axis(f, cid, comp_b.scale_x, 183)
+  let sy = clamp_axis(f, cid, comp_b.scale_y, 186)
   comp_b = { ..comp_b, scale_x: sx, scale_y: sy, }
   if clamp_local {
     let m = parent_world_of(f, owner, worlds).concat(compose_decomposed(comp_b))
@@ -343,12 +330,10 @@ fn apply_rotation_constraint(
   if has_min || has_max {
     let min_v = f.num(cid, 183, 0.0)
     let max_v = f.num(cid, 184, 0.0)
-    let center = if has_min && has_max {
-      (min_v + max_v) * 0.5
-    } else if has_max {
-      max_v
-    } else {
-      min_v
+    let center = match (has_min, has_max) {
+      (true, true) => (min_v + max_v) * 0.5
+      (false, true) => max_v
+      _ => min_v
     }
     let two_pi = @math.PI * 2.0
     let mut rot = comp_b.rotation - center
@@ -366,15 +351,10 @@ fn apply_rotation_constraint(
     let m = parent_world_of(f, owner, worlds).concat(compose_decomposed(comp_b))
     comp_b = m.decompose()
   }
-  let two_pi = @math.PI * 2.0
-  let angle_a = comp_a.rotation % two_pi
-  let angle_b = comp_b.rotation % two_pi
-  let mut diff = angle_b - angle_a
-  if diff > @math.PI {
-    diff -= two_pi
-  } else if diff < -@math.PI {
-    diff += two_pi
-  }
+  let diff = shortest_diff(
+    comp_a.rotation % (@math.PI * 2.0),
+    comp_b.rotation % (@math.PI * 2.0),
+  )
   let rot = if diff.is_finite() {
     comp_a.rotation + diff * f.num(cid, 172, 1.0)
   } else {
@@ -407,15 +387,8 @@ fn apply_transform_constraint(
   }
   let comp_a = world_a.decompose()
   let comp_b = tb.decompose()
-  let two_pi = @math.PI * 2.0
-  let angle_a = comp_a.rotation % two_pi
-  let angle_b = comp_b.rotation % two_pi
-  let mut diff = angle_b - angle_a
-  if diff > @math.PI {
-    diff -= two_pi
-  } else if diff < -@math.PI {
-    diff += two_pi
-  }
+  let angle_a = comp_a.rotation % (@math.PI * 2.0)
+  let diff = shortest_diff(angle_a, comp_b.rotation % (@math.PI * 2.0))
   let t = f.num(cid, 172, 1.0)
   let ti = 1.0 - t
   let rot = if diff.is_finite() { angle_a + diff * t } else { comp_a.rotation }
@@ -448,10 +421,7 @@ fn apply_distance_constraint(
   let current_dist = to_target.length()
   let dist = f.num(cid, 177, 100.0)
   let mode = f.num(cid, 178, 0.0).to_int()
-  if mode == 0 && current_dist < dist {
-    return
-  }
-  if mode == 1 && current_dist > dist {
+  if (mode == 0 && current_dist < dist) || (mode == 1 && current_dist > dist) {
     return
   }
   if current_dist < 0.001 || !current_dist.is_finite() {
@@ -485,18 +455,12 @@ priv struct ConstraintStep {
 
 ///|
 fn is_supported_constraint(kind : Int32) -> Bool {
-  match kind {
-    81 | 82 | 83 | 87 | 88 | 89 | 165 => true
-    _ => false
-  }
+  kind is (81 | 82 | 83 | 87 | 88 | 89 | 165)
 }
 
 ///|
 fn constraint_requires_target(kind : Int32) -> Bool {
-  match kind {
-    81 | 82 | 83 | 165 => true
-    _ => false
-  }
+  kind is (81 | 82 | 83 | 165)
 }
 
 ///|
@@ -585,10 +549,7 @@ fn build_constraints(
       }
     }
     let bones : Array[Int32] = if kind == 81 {
-      let raw_parent_count : UInt32 = match obj.props.get(175) {
-        Some(@rive.Uint(v)) => v
-        _ => 0U
-      }
+      let raw_parent_count = uint_field(obj, 175, 0U)
       build_ik_chain(objects, owner, raw_parent_count)
     } else {
       []
@@ -656,27 +617,21 @@ fn build_constraints(
           let ck = objects[cur].kind
           if ck == 16 {
             for sub in children[cur] {
-              if objects[sub].kind == 43 {
-                for t in children[sub] {
-                  if objects[t].kind == 44 {
-                    let bid = int_field(objects[t], 95, -1)
-                    if bone_ik_tips.get(bid) is Some(tips) {
-                      for tip in tips {
-                        add_dep_edge(dependents, indegree, tip, u)
-                      }
-                    }
+              guard objects[sub].kind == 43 else { continue }
+              for t in children[sub] {
+                guard objects[t].kind == 44 else { continue }
+                let bid = int_field(objects[t], 95, -1)
+                if bone_ik_tips.get(bid) is Some(tips) {
+                  for tip in tips {
+                    add_dep_edge(dependents, indegree, tip, u)
                   }
                 }
               }
             }
-          } else if ck == 3 || ck == 2 || ck == 40 || ck == 41 || ck == 147 {
+          } else if ck is (3 | 2 | 40 | 41 | 147) {
             for sub in children[cur] {
               let sk = objects[sub].kind
-              if is_path_kind(sk) ||
-                sk == 2 ||
-                sk == 40 ||
-                sk == 41 ||
-                sk == 147 {
+              if is_path_kind(sk) || sk is (2 | 40 | 41 | 147) {
                 q.push(sub)
               }
             }

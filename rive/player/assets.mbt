@@ -55,10 +55,7 @@ fn is_image_asset(assets : Array[FileAsset], slot : Int32) -> Bool {
 ///|
 /// These belong to the file, never to an artboard, and claim no component slot.
 fn is_file_asset_record(kind : Int32) -> Bool {
-  match kind {
-    105 | 106 | 141 | 406 | 529 | 642 | 649 | 970 | 1071 => true
-    _ => false
-  }
+  kind is (105 | 106 | 141 | 406 | 529 | 642 | 649 | 970 | 1071)
 }
 
 ///|
@@ -77,22 +74,16 @@ fn collect_assets(objects : Array[@rive.RivObject]) -> Array[FileAsset] {
       105 | 141 | 406 | 649 | 529 | 1071 | 970 =>
         if backboard {
           let image = obj.kind == 105
+          let width = if image { number(obj.props.get(208), 0.0) } else { 0.0 }
+          let height = if image { number(obj.props.get(207), 0.0) } else { 0.0 }
           assets.push({
             kind: obj.kind,
             info: {
               asset_id: uint_field(obj, 204, 0U),
               name: text(obj, 203),
               image,
-              width: if image {
-                number(obj.props.get(208), 0.0)
-              } else {
-                0.0
-              },
-              height: if image {
-                number(obj.props.get(207), 0.0)
-              } else {
-                0.0
-              },
+              width,
+              height,
               bytes: 0,
             },
             data: b"",
@@ -104,11 +95,8 @@ fn collect_assets(objects : Array[@rive.RivObject]) -> Array[FileAsset] {
           bound = true
         }
       106 =>
-        if bound {
-          match obj.props.get(212) {
-            Some(@rive.Blob(data)) => contents[contents.length() - 1] = data
-            _ => ()
-          }
+        if bound && obj.props.get(212) is Some(@rive.Blob(data)) {
+          contents[contents.length() - 1] = data
         }
       1 | 31 | 53 | 642 => bound = false
       _ => ()

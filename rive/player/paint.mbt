@@ -22,24 +22,12 @@ fn empty_draw_order() -> DrawOrderPlan {
 
 ///|
 fn is_drawable_kind(kind : Int32) -> Bool {
-  kind == 3 ||
-  kind == 92 ||
-  kind == 100 ||
-  kind == 134 ||
-  kind == 409 ||
-  kind == 451 ||
-  kind == 452 ||
-  kind == 513 ||
-  kind == 559 ||
-  kind == 569
+  kind is (3 | 92 | 100 | 134 | 409 | 451 | 452 | 513 | 559 | 569)
 }
 
 ///|
 fn is_clip_source_kind(kind : Int32) -> Bool {
-  match kind {
-    1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 | 508 => true
-    _ => false
-  }
+  kind is (1 | 2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 | 508)
 }
 
 ///|
@@ -51,8 +39,13 @@ fn build_draw_order(
   children : Array[Array[Int32]],
   warnings : Set[String],
 ) -> DrawOrderPlan {
-  let drawables : Array[Int32] = []
-  let id_to_slot : Map[Int32, Int32] = Map([])
+  let plan = empty_draw_order()
+  let drawables = plan.drawables
+  let id_to_slot = plan.id_to_slot
+  let flattened_rules = plan.flattened_rules
+  let targets = plan.targets
+  let target_set = plan.target_set
+  let target_drawable = plan.target_drawable
   let component_rules : Map[Int32, Int32] = Map([])
   let owned_pairs : Array[(Int32, Int32)] = []
 
@@ -92,7 +85,6 @@ fn build_draw_order(
     }
     collect(0)
   }
-  let flattened_rules : Map[Int32, Int32] = Map([])
   if !component_rules.is_empty() {
     for d in drawables {
       let mut at = d
@@ -111,18 +103,8 @@ fn build_draw_order(
     }
   }
 
-  let targets : Array[Int32] = []
-  let target_set : Set[Int32] = Set([])
-  let target_drawable : Map[Int32, Int32] = Map([])
   if owned_pairs.is_empty() {
-    return {
-      drawables,
-      id_to_slot,
-      flattened_rules,
-      targets,
-      target_set,
-      target_drawable,
-    }
+    return plan
   }
 
   // Keep only the last DrawRules per owner, ordered by owner index.
@@ -216,14 +198,7 @@ fn build_draw_order(
     }
   }
 
-  {
-    drawables,
-    id_to_slot,
-    flattened_rules,
-    targets,
-    target_set,
-    target_drawable,
-  }
+  plan
 }
 
 ///|
@@ -248,11 +223,6 @@ fn Frame::ordered_drawables(f : Frame, plan : DrawOrderPlan) -> Array[Int32] {
   let next : Array[Int32] = Array::make(n, -1)
   let t_first : Map[Int32, Int32] = Map([])
   let t_last : Map[Int32, Int32] = Map([])
-  for t in plan.targets {
-    t_first[t] = -1
-    t_last[t] = -1
-  }
-
   let mut main_first : Int32 = -1
   let mut main_last : Int32 = -1
   for slot in 0..<n {
@@ -386,12 +356,10 @@ fn Frame::collect_clip_source(
     // then map to root artboard space (matching ClippingShape::addFillPaths).
     let mut added_effected = false
     let mut needs_raw = false
-    let mut has_fill = false
     for child in f.children[source_id] {
       if is_collapsed(collapsed, child) || f.objects[child].kind != 20 {
         continue
       }
-      has_fill = true
       let fill_cw = f.num(child, 40, 0) == 2
       let mut trimmed : Array[Contour]? = None
       for sub in f.children[child] {
@@ -448,7 +416,7 @@ fn Frame::collect_clip_source(
         None => needs_raw = true
       }
     }
-    if !has_fill || needs_raw || !added_effected {
+    if !added_effected || needs_raw {
       let world_contours = if clockwise {
         f.outline(
           source_id,
@@ -462,9 +430,7 @@ fn Frame::collect_clip_source(
       } else {
         f.outline(source_id, matrix, offset, overrides, collapsed)
       }
-      for c in world_contours {
-        out.push(c)
-      }
+      out.append(world_contours)
     }
   }
   for child in f.children[source_id] {
@@ -501,10 +467,9 @@ fn Frame::ancestor_masks(
   for i = chain.length() - 1; i >= 0; i = i - 1 {
     let owner = chain[i]
     for child in f.children[owner] {
-      if is_collapsed(collapsed, child) || f.objects[child].kind != 42 {
-        continue
-      }
-      if f.num(child, 94, 1) == 0 {
+      if is_collapsed(collapsed, child) ||
+        f.objects[child].kind != 42 ||
+        f.num(child, 94, 1) == 0 {
         continue
       }
       let source = int_field(f.objects[child], 92, -1)

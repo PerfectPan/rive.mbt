@@ -80,17 +80,7 @@ fn dash_contours(
   if paths.is_empty() || dashes.is_empty() {
     return []
   }
-  let measured : Array[MeasuredContour] = []
-  let mut total_len = 0.0
-  for path in paths {
-    match measure_contour(path) {
-      Some(c) => {
-        total_len += c.length
-        measured.push(c)
-      }
-      None => ()
-    }
-  }
+  let (measured, total_len) = measure_contour_list(paths)
   if total_len <= TRIM_EPS {
     return []
   }

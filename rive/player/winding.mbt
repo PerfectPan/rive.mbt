@@ -138,9 +138,8 @@ fn measure_vertices_winding(vs : Array[Vertex], closed : Bool) -> Int32 {
 fn Frame::raw_points_vertices(f : Frame, path_id : Int32) -> Array[Vertex] {
   let nodes : Array[Vertex] = []
   for child in f.children[path_id] {
-    match f.objects[child].kind {
-      5 | 6 | 34 | 35 => nodes.push(f.path_vertex(child))
-      _ => ()
+    if f.objects[child].kind is (5 | 6 | 34 | 35) {
+      nodes.push(f.path_vertex(child))
     }
   }
   nodes
@@ -217,12 +216,9 @@ fn Frame::path_draws_backwards_clockwise(
   overrides : Map[Int32, Matrix],
 ) -> Bool {
   let is_hole = f.num(path_id, 770, 0.0) != 0.0
-  let is_not_cw = if f.objects[path_id].kind == 16 {
+  let is_not_cw = f.objects[path_id].kind == 16 &&
     matrix_det(local_transform) *
     f.points_path_winding(path_id, closed, overrides).to_double() <
     0.0
-  } else {
-    false
-  }
   is_not_cw != is_hole
 }

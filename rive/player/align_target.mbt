@@ -2,16 +2,8 @@
 /// Core types inheriting `rive::Node` (which owns `x` property 13 and `y`
 /// property 14). Matches `Core::is<Node>()` used by `ListenerAlignTarget`.
 fn is_node_kind(kind : Int32) -> Bool {
-  kind == 2 ||
-  kind == 147 ||
-  kind == 465 ||
-  is_drawable_base_kind(kind) ||
-  kind == 4 ||
-  kind == 7 ||
-  kind == 8 ||
-  kind == 16 ||
-  kind == 51 ||
-  kind == 52
+  kind is (2 | 147 | 465 | 4 | 7 | 8 | 16 | 51 | 52) ||
+  is_drawable_base_kind(kind)
 }
 
 ///|
@@ -73,10 +65,7 @@ fn apply_listener_align_target(
     SrcPointer(p, prev_p) => (p, prev_p)
     _ => (pt(0.0, 0.0), pt(0.0, 0.0))
   }
-  if !pos.x.is_finite() ||
-    !pos.y.is_finite() ||
-    !prev.x.is_finite() ||
-    !prev.y.is_finite() {
+  if !pos.is_finite() || !prev.is_finite() {
     return false
   }
   let parent_world = align_target_parent_world(frame, target_id, overrides)

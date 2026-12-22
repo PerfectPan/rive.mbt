@@ -109,10 +109,7 @@ fn Frame::collect_bones(
       continue
     }
     let tip = bone_world.apply(pt(f.num(bone_id, 89, 0), 0.0))
-    if bone_world.x.is_finite() &&
-      bone_world.y.is_finite() &&
-      tip.x.is_finite() &&
-      tip.y.is_finite() {
+    if pt(bone_world.x, bone_world.y).is_finite() && tip.is_finite() {
       out.push({ x: bone_world.x, y: bone_world.y, tip_x: tip.x, tip_y: tip.y, })
     }
   }
@@ -196,10 +193,7 @@ fn Frame::paint(
           if mode != 1 && mode != 2 {
             continue
           }
-          let before = match trimmed {
-            Some(contours) => contours
-            None => base_paths
-          }
+          let before = trimmed.unwrap_or(base_paths)
           trimmed = Some(
             trim_contours(
               before,
@@ -219,10 +213,7 @@ fn Frame::paint(
               )
             }
           }
-          let before = match trimmed {
-            Some(contours) => contours
-            None => base_paths
-          }
+          let before = trimmed.unwrap_or(base_paths)
           trimmed = Some(
             dash_contours(
               before,
@@ -288,81 +279,40 @@ fn Frame::collect_outline(
     }
     let kind = f.objects[child].kind
     match kind {
-      16 | 619 => {
+      16 | 619 | 4 | 7 | 8 | 51 | 52 => {
         if (f.uint(child, 128, 0U) & 1U) != 0U {
           continue
         }
-        match f.path_skin(child) {
-          Some(skin_id) => {
-            let vertices = f.skinned_vertices(child, skin_id, overrides)
-            let closed = f.num(child, 32, 0) != 0
-            if vertices.length() > 1 {
-              let c = contour(vertices, closed, world_to_target)
-              let oriented = match clockwise_turn {
-                Some(turn_around) =>
-                  if f.path_draws_backwards_clockwise(
-                      child, inv_shape, closed, overrides,
-                    ) !=
-                    turn_around {
-                    reverse_contour(c)
-                  } else {
-                    c
-                  }
-                None => c
-              }
-              paths.push(oriented)
-            }
-          }
-          None => {
-            let vertices = f.vertices(child, path_sizes?)
-            let closed = f.num(child, 32, 0) != 0
-            if vertices.length() > 1 {
+        let is_points = kind is (16 | 619)
+        let skin : Int32? = if is_points { f.path_skin(child) } else { None }
+        let vertices = match skin {
+          Some(skin_id) => f.skinned_vertices(child, skin_id, overrides)
+          None => f.vertices(child, path_sizes?)
+        }
+        if vertices.length() > 1 {
+          let closed = if is_points { f.num(child, 32, 0) != 0 } else { true }
+          let c = match skin {
+            Some(_) => contour(vertices, closed, world_to_target)
+            None => {
               let child_m = match overrides.get(child) {
                 Some(w) => world_to_target.concat(w)
                 None => shape_to_target.concat(f.transform(child))
               }
-              let c = contour(vertices, closed, child_m, list_path=kind == 619)
-              let oriented = match clockwise_turn {
-                Some(turn_around) => {
-                  let local_m = match overrides.get(child) {
+              contour(vertices, closed, child_m, list_path=kind == 619)
+            }
+          }
+          let oriented = match clockwise_turn {
+            Some(turn_around) => {
+              let local_m = match skin {
+                Some(_) => inv_shape
+                None =>
+                  match overrides.get(child) {
                     Some(w) => inv_shape.concat(w)
                     None => cur_local.concat(f.transform(child))
                   }
-                  if f.path_draws_backwards_clockwise(
-                      child, local_m, closed, overrides,
-                    ) !=
-                    turn_around {
-                    reverse_contour(c)
-                  } else {
-                    c
-                  }
-                }
-                None => c
-              }
-              paths.push(oriented)
-            }
-          }
-        }
-      }
-      4 | 7 | 8 | 51 | 52 => {
-        if (f.uint(child, 128, 0U) & 1U) != 0U {
-          continue
-        }
-        let vertices = f.vertices(child, path_sizes?)
-        if vertices.length() > 1 {
-          let child_m = match overrides.get(child) {
-            Some(w) => world_to_target.concat(w)
-            None => shape_to_target.concat(f.transform(child))
-          }
-          let c = contour(vertices, true, child_m)
-          let oriented = match clockwise_turn {
-            Some(turn_around) => {
-              let local_m = match overrides.get(child) {
-                Some(w) => inv_shape.concat(w)
-                None => cur_local.concat(f.transform(child))
               }
               if f.path_draws_backwards_clockwise(
-                  child, local_m, true, overrides,
+                  child, local_m, closed, overrides,
                 ) !=
                 turn_around {
                 reverse_contour(c)
@@ -378,13 +328,12 @@ fn Frame::collect_outline(
       // Why: groups can contain paths, but nested shapes own their contours.
       2 | 40 | 41 | 147 | 508 =>
         if id != 0 {
-          let next_shape_to_target = match overrides.get(child) {
-            Some(w) => world_to_target.concat(w)
-            None => shape_to_target.concat(f.transform(child))
-          }
-          let next_local = match overrides.get(child) {
-            Some(w) => inv_shape.concat(w)
-            None => cur_local.concat(f.transform(child))
+          let (next_shape_to_target, next_local) = match overrides.get(child) {
+            Some(w) => (world_to_target.concat(w), inv_shape.concat(w))
+            None => {
+              let m = f.transform(child)
+              (shape_to_target.concat(m), cur_local.concat(m))
+            }
           }
           f.collect_outline(
             child,

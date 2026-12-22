@@ -71,13 +71,13 @@ fn Frame::solo_update_by_name(
 }
 
 ///|
-fn Frame::solo_active_child_index(f : Frame, solo_id : Int32) -> Int32 {
+fn Frame::solo_active_entry(f : Frame, solo_id : Int32) -> (Int32, Int32)? {
   if solo_id < 0 || solo_id >= f.objects.length() {
-    return -1
+    return None
   }
   let raw = f.uint(solo_id, 296, 0U)
   if raw > 2147483647U {
-    return -1
+    return None
   }
   let active_id = raw.reinterpret_as_int()
   let mut solo_idx = 0
@@ -86,41 +86,32 @@ fn Frame::solo_active_child_index(f : Frame, solo_id : Int32) -> Int32 {
       continue
     }
     if child == active_id {
-      return solo_idx
+      return Some((child, solo_idx))
     }
     solo_idx += 1
   }
-  -1
+  None
+}
+
+///|
+fn Frame::solo_active_child_index(f : Frame, solo_id : Int32) -> Int32 {
+  match f.solo_active_entry(solo_id) {
+    Some(entry) => entry.1
+    None => -1
+  }
 }
 
 ///|
 fn Frame::solo_active_child_name(f : Frame, solo_id : Int32) -> String {
-  if solo_id < 0 || solo_id >= f.objects.length() {
-    return ""
+  match f.solo_active_entry(solo_id) {
+    Some(entry) => text(f.objects[entry.0], 4)
+    None => ""
   }
-  let raw = f.uint(solo_id, 296, 0U)
-  if raw > 2147483647U {
-    return ""
-  }
-  let active_id = raw.reinterpret_as_int()
-  for child in f.children[solo_id] {
-    if is_solo_property_child(f.objects[child].kind) {
-      continue
-    }
-    if child == active_id {
-      return text(f.objects[child], 4)
-    }
-  }
-  ""
 }
 
 ///|
 fn is_collapsed(collapsed : Array[Bool], id : Int32) -> Bool {
-  if collapsed.is_empty() || id < 0 || id >= collapsed.length() {
-    false
-  } else {
-    collapsed[id]
-  }
+  collapsed.get(id).unwrap_or(false)
 }
 
 ///|

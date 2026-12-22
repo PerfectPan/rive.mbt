@@ -183,73 +183,58 @@ fn mesh_plans(
     }
     let mesh = obj
     let host = int_field(mesh, 5, 0)
-    let mut plan : MeshSpec? = None
-    if host > 0 &&
+    guard host > 0 &&
       host < f.objects.length() &&
       f.objects[host].kind is (100 | 92) &&
-      mesh.props.get(223) is Some(@rive.Blob(data)) {
-      let vertices : Array[Int32] = []
-      let weights : Array[Int32] = []
-      let mut skin = -1
-      for child in f.children[id] {
-        match f.objects[child].kind {
-          108 | 111 =>
-            match f.vertex_weight(child, false) {
-              Some(weight) => {
-                vertices.push(child)
-                weights.push(weight)
-              }
-              None => {
-                vertices.push(child)
-                weights.push(-1)
-              }
-            }
-          43 => skin = child
-          _ => ()
+      mesh.props.get(223) is Some(@rive.Blob(data)) else {
+      warnings.insert("Mesh")
+      continue
+    }
+    let vertices : Array[Int32] = []
+    let weights : Array[Int32] = []
+    let mut skin = -1
+    for child in f.children[id] {
+      match f.objects[child].kind {
+        108 | 111 => {
+          vertices.push(child)
+          weights.push(f.vertex_weight(child, false).unwrap_or(-1))
         }
-      }
-      if triangle_indices(data) is Some(triangles) &&
-        !triangles.is_empty() &&
-        triangles.length() % 3 == 0 {
-        if triangles.iter().all(i => i >= 0 && i < vertices.length()) {
-          plan = Some({ vertices, weights, skin, triangles, })
-        }
+        43 => skin = child
+        _ => ()
       }
     }
-    if plan is Some(spec) {
-      plans[host] = Vertices(spec)
-      // Why: Canvas clips samples beyond the texture instead of extending
-      // an artboard's edge or repeating an image.
-      let outside_uv = spec.vertices
-        .iter()
-        .any(vertex => {
-          let u = f.num(vertex, 215, 0)
-          let v = f.num(vertex, 216, 0)
-          u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0
-        })
-      if !outside_uv {
-        continue
-      }
+    guard triangle_indices(data) is Some(triangles) &&
+      !triangles.is_empty() &&
+      triangles.length() % 3 == 0 &&
+      triangles.iter().all(i => i >= 0 && i < vertices.length()) else {
+      warnings.insert("Mesh")
+      continue
+    }
+    plans[host] = Vertices({ vertices, weights, skin, triangles, })
+    // Why: Canvas clips samples beyond the texture instead of extending
+    // an artboard's edge or repeating an image.
+    let outside_uv = vertices
+      .iter()
+      .any(vertex => {
+        let u = f.num(vertex, 215, 0)
+        let v = f.num(vertex, 216, 0)
+        u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0
+      })
+    if outside_uv {
       if f.objects[host].kind == 92 {
         warnings.insert("MeshUV")
       } else {
         let image = f.objects[host]
         let asset = assets.get(int_field(image, 206, -1))
-        let wrap = fn(own, key) {
-          sampler(
-            int_field(image, own, 0),
-            match asset {
-              Some(a) => key(a)
-              None => 0
-            },
-          )
+        let (wrap_x, wrap_y) = match asset {
+          Some(a) => (a.wrap_x, a.wrap_y)
+          None => (0, 0)
         }
-        if wrap(1077, a => a.wrap_x) != 0 || wrap(1078, a => a.wrap_y) != 0 {
+        if sampler(int_field(image, 1077, 0), wrap_x) != 0 ||
+          sampler(int_field(image, 1078, 0), wrap_y) != 0 {
           warnings.insert("ImageWrap")
         }
       }
-    } else {
-      warnings.insert("Mesh")
     }
   }
   plans
@@ -451,13 +436,10 @@ fn Frame::image_draw(
     }
     None => (None, offset.concat(local_world))
   }
+  let out_id = if is_root { id } else { -1 }
   Some({
     masks,
-    id: if is_root {
-      id
-    } else {
-      -1
-    },
+    id: out_id,
     transform,
     opacity,
     paths: [],

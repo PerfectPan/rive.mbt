@@ -10,10 +10,8 @@ fn is_bone(kind : Int32) -> Bool {
 /// Match rive::TransformComponent subclasses supported as constraint owners
 /// and targets, excluding Artboard (1) and non-transform components.
 fn is_transform_target(kind : Int32) -> Bool {
-  match kind {
-    2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 | 508 => true
-    _ => is_path_kind(kind)
-  }
+  kind is (2 | 3 | 40 | 41 | 92 | 100 | 134 | 147 | 409 | 451 | 452 | 508) ||
+  is_path_kind(kind)
 }
 
 ///|
@@ -43,23 +41,16 @@ fn build_ik_chain(
 
 ///|
 fn clamped_acos(num : Double, den : Double) -> Double {
-  if den <= 0.0 || !den.is_finite() {
-    if num < 0.0 {
-      @math.PI
-    } else {
-      0.0
-    }
-  } else {
+  if den > 0.0 && den.is_finite() {
     let ratio = num / den
-    if !ratio.is_finite() {
-      if num < 0.0 {
-        @math.PI
-      } else {
-        0.0
-      }
-    } else {
-      @math.acos(ratio.clamp(min=-1.0, max=1.0))
+    if ratio.is_finite() {
+      return @math.acos(ratio.clamp(min=-1.0, max=1.0))
     }
+  }
+  if num < 0.0 {
+    @math.PI
+  } else {
+    0.0
   }
 }
 

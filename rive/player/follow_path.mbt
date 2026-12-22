@@ -1,9 +1,6 @@
 ///|
 fn is_path_kind(kind : Int32) -> Bool {
-  match kind {
-    4 | 7 | 8 | 16 | 51 | 52 | 619 => true
-    _ => false
-  }
+  kind is (4 | 7 | 8 | 16 | 51 | 52 | 619)
 }
 
 ///|
@@ -121,10 +118,9 @@ fn sample_measured_contours_at_pct(
     // Degenerate zero-length contour: land on first finite vertex if present.
     for c in contours {
       if c.segments.length() > 0 && c.segments[0].length() >= 2 {
-        let sx = c.segments[0][0]
-        let sy = c.segments[0][1]
-        if sx.is_finite() && sy.is_finite() {
-          return (pt(sx, sy), pt(0.0, 0.0))
+        let p = pt(c.segments[0][0], c.segments[0][1])
+        if p.is_finite() {
+          return (p, pt(0.0, 0.0))
         }
       }
     }
@@ -253,15 +249,8 @@ fn follow_path_target_transform(
     )
     if orient {
       let comp_b = tb.decompose()
-      let two_pi = @math.PI * 2.0
-      let tan_rot = @math.atan2(tan.y, tan.x)
-      let angle_b = comp_b.rotation % two_pi
-      let mut diff = tan_rot - angle_b
-      if diff > @math.PI {
-        diff -= two_pi
-      } else if diff < -@math.PI {
-        diff += two_pi
-      }
+      let angle_b = comp_b.rotation % (@math.PI * 2.0)
+      let diff = shortest_diff(angle_b, @math.atan2(tan.y, tan.x))
       let rot = if diff.is_finite() {
         angle_b + diff * strength
       } else {
@@ -390,14 +379,12 @@ fn add_follow_path_deps(
     }
     if kind == 16 {
       for sub in children[cur] {
-        if objects[sub].kind == 43 {
-          for t in children[sub] {
-            if objects[t].kind == 44 {
-              let bone_id = int_field(objects[t], 95, -1)
-              if bone_id > 0 && bone_id < objects.length() && is_node[bone_id] {
-                add_dep_edge(dependents, indegree, bone_id, owner)
-              }
-            }
+        guard objects[sub].kind == 43 else { continue }
+        for t in children[sub] {
+          guard objects[t].kind == 44 else { continue }
+          let bone_id = int_field(objects[t], 95, -1)
+          if bone_id > 0 && bone_id < objects.length() && is_node[bone_id] {
+            add_dep_edge(dependents, indegree, bone_id, owner)
           }
         }
       }

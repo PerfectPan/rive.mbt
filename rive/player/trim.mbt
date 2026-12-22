@@ -219,32 +219,6 @@ fn push_line_edge(
 }
 
 ///|
-fn push_cubic_edge(
-  edges : Array[TrimEdge],
-  acc : Double,
-  p0 : Point,
-  p1 : Point,
-  p2 : Point,
-  p3 : Point,
-) -> Double {
-  let poly = point_dist(p0, p1) + point_dist(p1, p2) + point_dist(p2, p3)
-  if poly <= TRIM_EPS {
-    return acc
-  }
-  let tol = CUBIC_FLAT_TOL_ABS.max(poly * CUBIC_FLAT_TOL_REL)
-  let samples : Array[ArcSample] = []
-  let len = sample_cubic_recursive(
-    p0, p1, p2, p3, 0.0, 1.0, 0, tol, samples, 0.0,
-  )
-  if len <= TRIM_EPS {
-    return acc
-  }
-  let next_acc = acc + len
-  edges.push({ kind: Cubic(p0, p1, p2, p3, samples), len, cum_end: next_acc, })
-  next_acc
-}
-
-///|
 const WANG_MAX_CUBIC_SEGMENTS : Int32 = 100
 
 ///|
@@ -293,45 +267,51 @@ fn eval_cubic_point(
 // Why: FollowPath/ListFollowPath match `ContourMeasureIter::addCubicSegs`
 // (Wang's formula at default tolerance 0.5 -> term 1.5, cap 100), while
 // TrimPath/DashPath keep adaptive subdivision via `measure_contour`.
-fn push_cubic_edge_wang(
+fn push_cubic_edge(
   edges : Array[TrimEdge],
   acc : Double,
   p0 : Point,
   p1 : Point,
   p2 : Point,
   p3 : Point,
+  use_wang : Bool,
   tolerance~ : Double = 0.5,
 ) -> Double {
   let poly = point_dist(p0, p1) + point_dist(p1, p2) + point_dist(p2, p3)
   if poly <= TRIM_EPS {
     return acc
   }
-  let raw_n = cubic_segments(p0, p1, p2, p3, tolerance~)
-  let n = if raw_n <= 0 {
-    if point_dist(p0, p3) > TRIM_EPS {
-      1
-    } else {
-      0
-    }
-  } else {
-    raw_n
-  }
-  if n == 0 {
-    return acc
-  }
   let samples : Array[ArcSample] = []
-  let dt = 1.0 / n.to_double()
-  let mut prev = p0
   let mut len = 0.0
-  for i in 1..<n {
-    let t = i.to_double() * dt
-    let next = eval_cubic_point(p0, p1, p2, p3, t)
-    len += point_dist(prev, next)
-    samples.push({ t, dist: len, })
-    prev = next
+  if use_wang {
+    let raw_n = cubic_segments(p0, p1, p2, p3, tolerance~)
+    let n = if raw_n <= 0 {
+      if point_dist(p0, p3) > TRIM_EPS {
+        1
+      } else {
+        0
+      }
+    } else {
+      raw_n
+    }
+    if n == 0 {
+      return acc
+    }
+    let dt = 1.0 / n.to_double()
+    let mut prev = p0
+    for i in 1..<n {
+      let t = i.to_double() * dt
+      let next = eval_cubic_point(p0, p1, p2, p3, t)
+      len += point_dist(prev, next)
+      samples.push({ t, dist: len, })
+      prev = next
+    }
+    len += point_dist(prev, p3)
+    samples.push({ t: 1.0, dist: len, })
+  } else {
+    let tol = CUBIC_FLAT_TOL_ABS.max(poly * CUBIC_FLAT_TOL_REL)
+    len = sample_cubic_recursive(p0, p1, p2, p3, 0.0, 1.0, 0, tol, samples, 0.0)
   }
-  len += point_dist(prev, p3)
-  samples.push({ t: 1.0, dist: len, })
   if len <= TRIM_EPS {
     return acc
   }
@@ -350,7 +330,7 @@ fn measure_contour_with(
     return None
   }
   let start = pt(src.segments[0][0], src.segments[0][1])
-  if !start.x.is_finite() || !start.y.is_finite() {
+  if !start.is_finite() {
     return None
   }
   let edges : Array[TrimEdge] = []
@@ -360,7 +340,7 @@ fn measure_contour_with(
     let seg = src.segments[i]
     if seg.length() == 2 {
       let next = pt(seg[0], seg[1])
-      if !next.x.is_finite() || !next.y.is_finite() {
+      if !next.is_finite() {
         return None
       }
       acc = push_line_edge(edges, acc, cur, next)
@@ -369,19 +349,10 @@ fn measure_contour_with(
       let c1 = pt(seg[0], seg[1])
       let c2 = pt(seg[2], seg[3])
       let next = pt(seg[4], seg[5])
-      if !c1.x.is_finite() ||
-        !c1.y.is_finite() ||
-        !c2.x.is_finite() ||
-        !c2.y.is_finite() ||
-        !next.x.is_finite() ||
-        !next.y.is_finite() {
+      if !c1.is_finite() || !c2.is_finite() || !next.is_finite() {
         return None
       }
-      acc = if use_wang {
-        push_cubic_edge_wang(edges, acc, cur, c1, c2, next, tolerance~)
-      } else {
-        push_cubic_edge(edges, acc, cur, c1, c2, next)
-      }
+      acc = push_cubic_edge(edges, acc, cur, c1, c2, next, use_wang, tolerance~)
       cur = next
     }
   }
@@ -407,6 +378,21 @@ fn measure_contour_wang(
   tolerance~ : Double = 0.5,
 ) -> MeasuredContour? {
   measure_contour_with(src, true, tolerance~)
+}
+
+///|
+fn measure_contour_list(
+  paths : Array[Contour],
+) -> (Array[MeasuredContour], Double) {
+  let measured : Array[MeasuredContour] = []
+  let mut total = 0.0
+  for path in paths {
+    if measure_contour(path) is Some(c) {
+      total += c.length
+      measured.push(c)
+    }
+  }
+  (measured, total)
 }
 
 ///|
@@ -576,6 +562,32 @@ fn is_full_closed_coverage(contour : MeasuredContour, drawn : Double) -> Bool {
 }
 
 ///|
+fn trim_range(
+  length : Double,
+  start : Double,
+  end : Double,
+  render_offset : Double,
+) -> (Double, Double) {
+  let mut start_length = length * (start + render_offset)
+  let mut end_length = length * (end + render_offset)
+  if end_length < start_length {
+    let tmp = start_length
+    start_length = end_length
+    end_length = tmp
+  }
+  if start_length >= length {
+    let wrapped = wrap_mod(start_length, length)
+    end_length -= start_length - wrapped
+    start_length = wrapped
+  }
+  let clamp_start = if start_length > 0.0 { start_length } else { 0.0 }
+  if end_length > clamp_start + length {
+    end_length = clamp_start + length
+  }
+  (start_length, end_length)
+}
+
+///|
 fn trim_contours(
   paths : Array[Contour],
   start : Double,
@@ -591,42 +603,19 @@ fn trim_contours(
     (mode != 1 && mode != 2) {
     return []
   }
-  let measured : Array[MeasuredContour] = []
-  for path in paths {
-    match measure_contour(path) {
-      Some(c) => measured.push(c)
-      None => ()
-    }
-  }
+  let (measured, total_length) = measure_contour_list(paths)
   if measured.length() == 0 {
     return []
   }
   let render_offset = wrap_unit(offset)
   let builder = PathBuilder::new(fill)
   if mode == 1 {
-    let mut total_length = 0.0
-    for c in measured {
-      total_length += c.length
-    }
     if total_length <= TRIM_EPS {
       return []
     }
-    let mut start_length = total_length * (start + render_offset)
-    let mut end_length = total_length * (end + render_offset)
-    if end_length < start_length {
-      let tmp = start_length
-      start_length = end_length
-      end_length = tmp
-    }
-    if start_length >= total_length {
-      let wrapped = wrap_mod(start_length, total_length)
-      end_length -= start_length - wrapped
-      start_length = wrapped
-    }
-    let clamp_start = if start_length > 0.0 { start_length } else { 0.0 }
-    if end_length > clamp_start + total_length {
-      end_length = clamp_start + total_length
-    }
+    let (start0, end0) = trim_range(total_length, start, end, render_offset)
+    let mut start_length = start0
+    let mut end_length = end0
     if end_length <= TRIM_EPS {
       return []
     }
@@ -703,22 +692,9 @@ fn trim_contours(
   } else {
     for contour in measured {
       let c_len = contour.length
-      let mut start_length = c_len * (start + render_offset)
-      let mut end_length = c_len * (end + render_offset)
-      if end_length < start_length {
-        let tmp = start_length
-        start_length = end_length
-        end_length = tmp
-      }
-      if start_length >= c_len {
-        let wrapped = wrap_mod(start_length, c_len)
-        end_length -= start_length - wrapped
-        start_length = wrapped
-      }
-      let clamp_start = if start_length > 0.0 { start_length } else { 0.0 }
-      if end_length > clamp_start + c_len {
-        end_length = clamp_start + c_len
-      }
+      let (start_length, end_length) = trim_range(
+        c_len, start, end, render_offset,
+      )
       if end_length <= TRIM_EPS {
         continue
       }
