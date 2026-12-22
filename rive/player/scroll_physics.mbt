@@ -125,6 +125,46 @@ fn ElasticAxisHelper::clamp(
 }
 
 ///|
+fn nearest_snap_candidate(
+  end_target : Double,
+  section : Double,
+  points : Array[Double],
+  infinite : Bool,
+  initial_best : Double,
+) -> (Double, Double, Double) {
+  let multiple = if infinite { (end_target / section).floor() } else { 0.0 }
+  let mod_end = if infinite {
+    let rem = end_target - multiple * section
+    if rem < 0.0 {
+      rem + section
+    } else if rem >= section {
+      rem - section
+    } else {
+      rem
+    }
+  } else {
+    end_target
+  }
+  let mut closest = 1.0e30
+  let mut best = initial_best
+  for p in points {
+    let diff = (p - mod_end).abs()
+    if diff < closest {
+      closest = diff
+      best = p + multiple * section
+    }
+    if infinite {
+      let next_diff = (p + section - mod_end).abs()
+      if next_diff < closest {
+        closest = next_diff
+        best = p + (multiple + 1.0) * section
+      }
+    }
+  }
+  (best, closest, mod_end)
+}
+
+///|
 fn ElasticAxisHelper::run(
   self : ElasticAxisHelper,
   acceleration : Double,
@@ -154,53 +194,22 @@ fn ElasticAxisHelper::run(
     } else {
       1.0
     }
-    let multiple = if is_infinite {
-      (end_target / section).floor()
-    } else {
-      0.0
-    }
-    let mod_end = if is_infinite {
-      let rem = end_target - multiple * section
-      if rem < 0.0 {
-        rem + section
-      } else if rem >= section {
-        rem - section
-      } else {
-        rem
-      }
-    } else {
-      end_target
-    }
-    let mut closest = 1.0e30
-    let mut best = 0.0
-    for p in snap_points {
-      let diff = (p - mod_end).abs()
-      if diff < closest {
-        closest = diff
-        best = p + multiple * section
-      }
-      if is_infinite {
-        let next_diff = (p + section - mod_end).abs()
-        if next_diff < closest {
-          closest = next_diff
-          best = p + (multiple + 1.0) * section
-        }
-      }
-    }
+    let (snap_best, closest, mod_end) = nearest_snap_candidate(
+      end_target, section, snap_points, is_infinite, 0.0,
+    )
+    let mut best = snap_best
     // Include the padded end-of-scroll as a snap candidate so a fling past the
     // last item does not snap backward and drop trailing viewport padding.
-    let clamped_snap = if !is_infinite && range_min.is_finite() {
+    if !is_infinite && range_min.is_finite() {
       let max_target = -range_min
       let end_diff = (max_target - mod_end).abs()
       if end_diff < closest {
         best = max_target
       }
-      best.clamp(min=0.0, max=max_target)
-    } else {
-      best
+      best = best.clamp(min=0.0, max=max_target)
     }
-    self.speed = -(clamped_snap + self.current) * self.friction
-    self.snap_target = Some(-clamped_snap)
+    self.speed = -(best + self.current) * self.friction
+    self.snap_target = Some(-best)
   } else {
     self.snap_target = None
   }

@@ -81,6 +81,47 @@ fn resolve_virtual_grid_axis(
 }
 
 ///|
+fn add_virtual_item(
+  vl : VirtualLayout,
+  w : Double,
+  h : Double,
+  is_horz : Bool,
+) -> Unit {
+  if is_horz {
+    vl.add_item(w, raw_flow_extent=h)
+  } else {
+    vl.add_item(h, raw_flow_extent=w)
+  }
+}
+
+///|
+fn collect_virtual_items(
+  f : Frame,
+  sol : LayoutSolution,
+  vl : VirtualLayout,
+  children : Array[Int32],
+  lists : Array[ComponentListState],
+  lists_by_id : Map[Int32, Int32],
+  is_horz : Bool,
+) -> Unit {
+  for cid in children {
+    vl.begin_segment()
+    if f.objects[cid].kind == 559 {
+      if lists_by_id.get(cid) is Some(lidx) {
+        let ls = lists[lidx]
+        for i in 0..<ls.items.length() {
+          let (iw, ih) = ls.item_size_at(i)
+          add_virtual_item(vl, iw, ih, is_horz)
+        }
+      }
+    } else {
+      let (bw, bh) = scroll_box_size(f, sol, cid)
+      add_virtual_item(vl, bw, bh, is_horz)
+    }
+  }
+}
+
+///|
 fn ScrollState::content_main_axis_is_column(
   self : ScrollState,
   f : Frame,
@@ -209,21 +250,7 @@ fn ScrollState::refresh_virtual_layout(
     let row_count = t_rows.length()
     // First pass: collect per-row and per-column content contributions across all items.
     vl.begin_grid(gap_v, col_count, cross_align, column_gap=gap_h, row_count~)
-    for cid in children {
-      vl.begin_segment()
-      if f.objects[cid].kind == 559 {
-        if lists_by_id.get(cid) is Some(lidx) {
-          let ls = lists[lidx]
-          for i in 0..<ls.items.length() {
-            let (iw, ih) = ls.item_size_at(i)
-            vl.add_item(ih, raw_flow_extent=iw)
-          }
-        }
-      } else {
-        let (bw, bh) = scroll_box_size(f, sol, cid)
-        vl.add_item(bh, raw_flow_extent=bw)
-      }
-    }
+    collect_virtual_items(f, sol, vl, children, lists, lists_by_id, false)
     vl.end()
     let inner_w = (cw - cp_l - cp_r).max(0.0)
     let inner_h = (ch - cp_t - cp_b).max(0.0)
@@ -251,21 +278,7 @@ fn ScrollState::refresh_virtual_layout(
     for s in row_starts {
       vl.row_starts.push(s)
     }
-    for cid in children {
-      vl.begin_segment()
-      if f.objects[cid].kind == 559 {
-        if lists_by_id.get(cid) is Some(lidx) {
-          let ls = lists[lidx]
-          for i in 0..<ls.items.length() {
-            let (iw, ih) = ls.item_size_at(i)
-            vl.add_item(ih, raw_flow_extent=iw)
-          }
-        }
-      } else {
-        let (bw, bh) = scroll_box_size(f, sol, cid)
-        vl.add_item(bh, raw_flow_extent=bw)
-      }
-    }
+    collect_virtual_items(f, sol, vl, children, lists, lists_by_id, false)
     vl.end()
     vl.flow_from_layout = false
   } else if wraps {
@@ -305,57 +318,13 @@ fn ScrollState::refresh_virtual_layout(
       hugs_lines=hugs,
     )
     vl.flow_from_layout = false
-    for cid in children {
-      vl.begin_segment()
-      if f.objects[cid].kind == 559 {
-        if lists_by_id.get(cid) is Some(lidx) {
-          let ls = lists[lidx]
-          for i in 0..<ls.items.length() {
-            let (iw, ih) = ls.item_size_at(i)
-            if is_horz {
-              vl.add_item(iw, raw_flow_extent=ih)
-            } else {
-              vl.add_item(ih, raw_flow_extent=iw)
-            }
-          }
-        }
-      } else {
-        let (bw, bh) = scroll_box_size(f, sol, cid)
-        if is_horz {
-          vl.add_item(bw, raw_flow_extent=bh)
-        } else {
-          vl.add_item(bh, raw_flow_extent=bw)
-        }
-      }
-    }
+    collect_virtual_items(f, sol, vl, children, lists, lists_by_id, is_horz)
     vl.end()
   } else {
     let line_gap = if is_horz { gap_h } else { gap_v }
     vl.begin_linear(line_gap)
     vl.flow_from_layout = true
-    for cid in children {
-      vl.begin_segment()
-      if f.objects[cid].kind == 559 {
-        if lists_by_id.get(cid) is Some(lidx) {
-          let ls = lists[lidx]
-          for i in 0..<ls.items.length() {
-            let (iw, ih) = ls.item_size_at(i)
-            if is_horz {
-              vl.add_item(iw, raw_flow_extent=ih)
-            } else {
-              vl.add_item(ih, raw_flow_extent=iw)
-            }
-          }
-        }
-      } else {
-        let (bw, bh) = scroll_box_size(f, sol, cid)
-        if is_horz {
-          vl.add_item(bw, raw_flow_extent=bh)
-        } else {
-          vl.add_item(bh, raw_flow_extent=bw)
-        }
-      }
-    }
+    collect_virtual_items(f, sol, vl, children, lists, lists_by_id, is_horz)
     vl.end()
   }
 
@@ -560,6 +529,135 @@ fn virtual_scroll_hug_size(
 }
 
 ///|
+priv struct VirtualColumnWindow {
+  windows_cols : Bool
+  loops_cols : Bool
+  win : VirtualWindow
+}
+
+///|
+fn VirtualColumnWindow::window_col(
+  self : VirtualColumnWindow,
+  vl : VirtualLayout,
+  line : Int32,
+  item : Int32,
+) -> Int32 {
+  let col = item - vl.line_first_item(line)
+  if self.loops_cols {
+    self.win.start + vl.wrap_column(col - self.win.start)
+  } else {
+    col
+  }
+}
+
+///|
+fn VirtualColumnWindow::first_visible_item(
+  self : VirtualColumnWindow,
+  vl : VirtualLayout,
+  line : Int32,
+) -> Int32 {
+  let first = vl.line_first_item(line)
+  let last = vl.line_last_item(line)
+  if !self.windows_cols {
+    return if first <= last { first } else { -1 }
+  }
+  for raw in self.win.visible_start..<=self.win.visible_end {
+    let col = if self.loops_cols { vl.wrap_column(raw) } else { raw }
+    if first + col <= last {
+      return first + col
+    }
+  }
+  -1
+}
+
+///|
+fn VirtualColumnWindow::line_items(
+  self : VirtualColumnWindow,
+  vl : VirtualLayout,
+  line : Int32,
+) -> Array[Int32] {
+  let items : Array[Int32] = []
+  let first = vl.line_first_item(line)
+  let last = vl.line_last_item(line)
+  if first > last {
+    return items
+  }
+  if self.loops_cols {
+    for c in self.win.start..<=self.win.end {
+      let item = first + vl.wrap_column(c)
+      if item <= last {
+        items.push(item)
+      }
+    }
+  } else {
+    for item in first..<=last {
+      let col = self.window_col(vl, line, item)
+      if !self.windows_cols || (col >= self.win.start && col <= self.win.end) {
+        items.push(item)
+      }
+    }
+  }
+  items
+}
+
+///|
+fn build_virtual_window(
+  f : Frame,
+  sol : LayoutSolution,
+  s : ScrollState,
+  vl : VirtualLayout,
+  is_col : Bool,
+  is_horz : Bool,
+  is_inf : Bool,
+  vp_w : Double,
+  vp_h : Double,
+  cw : Double,
+  ch : Double,
+) -> (VirtualWindow, Double, Double, VirtualColumnWindow) {
+  let content_size = if is_horz { cw } else { ch }
+  let (ox, oy) = s.clamped_offsets(f, sol)
+  let scroll_offset = if is_col { oy } else { ox }
+  let norm_off = normalize_virtual_offset(scroll_offset, content_size, is_inf)
+  let vp_size = if is_horz { vp_w } else { vp_h }
+  let buf = s.virtualize_buffer(f).min(vl.item_count)
+  let win = vl.window(norm_off, vp_size, is_inf, buf)
+  let windows_cols = s.virtual_windows_columns && vl.is_grid
+  let loops_cols = windows_cols && is_inf
+  if win.is_empty() {
+    return (
+      win,
+      norm_off,
+      0.0,
+      { windows_cols, loops_cols, win: VirtualWindow::empty(), },
+    )
+  }
+  let (content_x_in_vp, _, _, _) = match sol.boxes.get(s.spec.content) {
+    Some(b) => b
+    None => (0.0, 0.0, cw, ch)
+  }
+  let scrolls_flow = if is_col { s.constrains_x(f) } else { s.constrains_y(f) }
+  let mut flow_offset = if scrolls_flow {
+    -(if is_col { ox } else { oy })
+  } else {
+    0.0
+  }
+  let mut col_start = flow_offset - content_x_in_vp
+  let col_cycle = vl.column_cycle_extent()
+  if loops_cols && col_cycle > 0.0 {
+    let cycles = (col_start / col_cycle).floor() * col_cycle
+    flow_offset -= cycles
+    col_start -= cycles
+  }
+  let (vp_full_w, _) = scroll_box_size(f, sol, s.spec.viewport)
+  let cols_win = if windows_cols {
+    vl.column_window(col_start, vp_full_w, buf, loops_cols)
+  } else {
+    VirtualWindow::empty()
+  }
+  (win, norm_off, flow_offset, { windows_cols, loops_cols, win: cols_win, })
+}
+
+///|
 /// Pure read-only virtual row placement used by `apply_scroll_offsets` during
 /// `solve_layout` so `picture()`, hit-testing, focus bounds, and semantics all
 /// observe exact scrolled/wrapped/looped row boxes without mutating player state.
@@ -583,69 +681,19 @@ fn apply_virtual_scroll_placements(
   if content_size <= 0.0 {
     return
   }
-  let (ox, oy) = state.clamped_offsets(f, sol)
-  let scroll_offset = if is_col { oy } else { ox }
-  let norm_offset = normalize_virtual_offset(
-    scroll_offset, content_size, is_inf,
+  let (win, norm_offset, flow_offset, cols) = build_virtual_window(
+    f, sol, state, vl, is_col, is_horz, is_inf, vp_w, vp_h, cw, ch,
   )
-  let vp_size = if is_horz { vp_w } else { vp_h }
-  let buf = state.virtualize_buffer(f).min(vl.item_count)
-  let win = vl.window(norm_offset, vp_size, is_inf, buf)
   if win.is_empty() {
     return
   }
 
-  let (content_x_in_vp, _, _, _) = match sol.boxes.get(state.spec.content) {
-    Some(b) => b
-    None => (0.0, 0.0, cw, ch)
-  }
   let (cp_l, cp_r, cp_t, cp_b) = scroll_layout_padding(
     f,
     state.spec.content,
     cw,
     ch,
   )
-  let scrolls_flow = if is_col {
-    state.constrains_x(f)
-  } else {
-    state.constrains_y(f)
-  }
-  let mut flow_offset = if scrolls_flow {
-    -(if is_col { ox } else { oy })
-  } else {
-    0.0
-  }
-  let windows_cols = state.virtual_windows_columns && vl.is_grid
-  let loops_cols = windows_cols && is_inf
-  let mut col_start = flow_offset - content_x_in_vp
-  let col_cycle = vl.column_cycle_extent()
-  if loops_cols && col_cycle > 0.0 {
-    let cycles = (col_start / col_cycle).floor() * col_cycle
-    flow_offset -= cycles
-    col_start -= cycles
-  }
-  let (vp_full_w, _) = scroll_box_size(f, sol, state.spec.viewport)
-  let cols_win = if windows_cols {
-    vl.column_window(col_start, vp_full_w, buf, loops_cols)
-  } else {
-    VirtualWindow::empty()
-  }
-  let window_col = fn(line : Int32, item : Int32) -> Int32 {
-    let col = item - vl.line_first_item(line)
-    if loops_cols {
-      cols_win.start + vl.wrap_column(col - cols_win.start)
-    } else {
-      col
-    }
-  }
-  let in_cols = fn(line : Int32, item : Int32) -> Bool {
-    if !windows_cols {
-      return true
-    }
-    let col = window_col(line, item)
-    col >= cols_win.start && col <= cols_win.end
-  }
-
   let style = f.read_layout_style(state.spec.content)
   let is_ltr = scroll_viewport_is_ltr(f, state.spec.content)
   let is_row_dir = style.flex_direction == 2 || style.flex_direction == 3
@@ -665,27 +713,7 @@ fn apply_virtual_scroll_placements(
 
   for line in win.start..<=win.end {
     let pos = vl.line_start(line) - norm_offset + scroll_pad
-    let first = vl.line_first_item(line)
-    let last = vl.line_last_item(line)
-    if first > last {
-      continue
-    }
-    let line_items : Array[Int32] = []
-    if loops_cols {
-      for c in cols_win.start..<=cols_win.end {
-        let item = first + vl.wrap_column(c)
-        if item <= last {
-          line_items.push(item)
-        }
-      }
-    } else {
-      for item in first..<=last {
-        if in_cols(line, item) {
-          line_items.push(item)
-        }
-      }
-    }
-    for item in line_items {
+    for item in cols.line_items(vl, line) {
       let seg = vl.segment_of(item)
       if seg < 0 || seg >= state.virtual_segment_hosts.length() {
         continue
@@ -729,9 +757,10 @@ fn apply_virtual_scroll_placements(
         vl.item_flow_offset(item) + (if vl.is_grid { cp_l } else { 0.0 })
       }
       flow -= flow_offset
-      if loops_cols {
+      if cols.loops_cols {
         let col = item - vl.line_first_item(line)
-        flow += vl.column_start(window_col(line, item)) - vl.column_start(col)
+        flow += vl.column_start(cols.window_col(vl, line, item)) -
+          vl.column_start(col)
       }
       let scroll_p = pos + vl.item_line_offset(item)
       let (fx, fy) = if is_horz { (scroll_p, flow) } else { (flow, scroll_p) }
@@ -972,19 +1001,22 @@ fn sync_virtual_scrolls_artboard(
     }
   }
 
-  let mut layout = frame.solve_layout(
-    w,
-    h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media~,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-  )
+  let solve = fn() {
+    frame.solve_layout(
+      w,
+      h,
+      nested,
+      nested_by_id,
+      collapsed~,
+      media~,
+      scroll=scrolls,
+      scroll_bars~,
+      lists~,
+      lists_by_id~,
+      parent_is_ltr~,
+    )
+  }
+  let mut layout = solve()
 
   if has_virt {
     let mut pass = 0
@@ -1018,87 +1050,25 @@ fn sync_virtual_scrolls_artboard(
           }
         }
 
-        let mut win = VirtualWindow::empty()
-        let mut cols_win = VirtualWindow::empty()
         let windows_cols = s.virtual_windows_columns && vl.is_grid
         let loops_cols = windows_cols && is_inf
+        let mut win = VirtualWindow::empty()
+        let mut cols : VirtualColumnWindow = {
+          windows_cols,
+          loops_cols,
+          win: VirtualWindow::empty(),
+        }
 
         if content_size > 0.0 && vl.item_count > 0 && vl.line_count > 0 {
-          let (ox, oy) = s.clamped_offsets(frame, layout)
-          let scroll_offset = if is_col { oy } else { ox }
-          let norm_off = normalize_virtual_offset(
-            scroll_offset, content_size, is_inf,
+          let (w, _, _, c) = build_virtual_window(
+            frame, layout, s, vl, is_col, is_horz, is_inf, vp_w, vp_h, cw, ch,
           )
-          let vp_size = if is_horz { vp_w } else { vp_h }
-          let buf = s.virtualize_buffer(frame).min(vl.item_count)
-          win = vl.window(norm_off, vp_size, is_inf, buf)
-
-          let (content_x_in_vp, _, _, _) = match
-            layout.boxes.get(s.spec.content) {
-            Some(b) => b
-            None => (0.0, 0.0, cw, ch)
-          }
-          let scrolls_flow = if is_col {
-            s.constrains_x(frame)
-          } else {
-            s.constrains_y(frame)
-          }
-          let mut flow_offset = if scrolls_flow {
-            -(if is_col { ox } else { oy })
-          } else {
-            0.0
-          }
-          let mut col_start = flow_offset - content_x_in_vp
-          let col_cycle = vl.column_cycle_extent()
-          if loops_cols && col_cycle > 0.0 {
-            let cycles = (col_start / col_cycle).floor() * col_cycle
-            flow_offset -= cycles
-            col_start -= cycles
-          }
-          let (vp_full_w, _) = scroll_box_size(frame, layout, s.spec.viewport)
-          if windows_cols {
-            cols_win = vl.column_window(col_start, vp_full_w, buf, loops_cols)
-          }
-          let window_col = fn(line : Int32, item : Int32) -> Int32 {
-            let col = item - vl.line_first_item(line)
-            if loops_cols {
-              cols_win.start + vl.wrap_column(col - cols_win.start)
-            } else {
-              col
-            }
-          }
-          let in_cols = fn(line : Int32, item : Int32) -> Bool {
-            if !windows_cols {
-              return true
-            }
-            let col = window_col(line, item)
-            col >= cols_win.start && col <= cols_win.end
-          }
-
+          win = w
+          cols = c
           if !win.is_empty() {
             for line in win.start..<=win.end {
               let line_vis = win.is_visible(line)
-              let first = vl.line_first_item(line)
-              let last = vl.line_last_item(line)
-              if first > last {
-                continue
-              }
-              let line_items : Array[Int32] = []
-              if loops_cols {
-                for c in cols_win.start..<=cols_win.end {
-                  let item = first + vl.wrap_column(c)
-                  if item <= last {
-                    line_items.push(item)
-                  }
-                }
-              } else {
-                for item in first..<=last {
-                  if in_cols(line, item) {
-                    line_items.push(item)
-                  }
-                }
-              }
-              for item in line_items {
+              for item in cols.line_items(vl, line) {
                 let seg = vl.segment_of(item)
                 if seg < 0 || seg >= s.virtual_segment_hosts.length() {
                   continue
@@ -1109,7 +1079,10 @@ fn sync_virtual_scrolls_artboard(
                 }
                 let child_idx = item - vl.segment_start[seg]
                 let item_vis = line_vis &&
-                  (!windows_cols || cols_win.is_visible(window_col(line, item)))
+                  (
+                    !windows_cols ||
+                    cols.win.is_visible(cols.window_col(vl, line, item))
+                  )
                 if used_by_host.get(hid) is Some(uset) {
                   if !uset.contains(child_idx) {
                     uset.insert(child_idx)
@@ -1259,30 +1232,7 @@ fn sync_virtual_scrolls_artboard(
             if !vl.line_laid_out(line) {
               break
             }
-            let first = vl.line_first_item(line)
-            let last = vl.line_last_item(line)
-            let cols_shown = if windows_cols {
-              cols_win.visible_end - cols_win.visible_start + 1
-            } else {
-              1
-            }
-            let mut picked = -1
-            for sh in 0..<cols_shown {
-              let col = if windows_cols {
-                let raw_c = cols_win.visible_start + sh
-                if loops_cols {
-                  vl.wrap_column(raw_c)
-                } else {
-                  raw_c
-                }
-              } else {
-                0
-              }
-              if first + col <= last {
-                picked = first + col
-                break
-              }
-            }
+            let picked = cols.first_visible_item(vl, line)
             if picked >= 0 {
               s.anchor_item = picked
               s.anchor_start = vl.line_start(line)
@@ -1313,19 +1263,7 @@ fn sync_virtual_scrolls_artboard(
       // Re-solve layout with the newly mounted window and report measured sizes
       // back ONLY for uncollapsed, visible items (never while collapsed under
       // display:none, matching `ArtboardComponentList::updateLayoutBounds`).
-      layout = frame.solve_layout(
-        w,
-        h,
-        nested,
-        nested_by_id,
-        collapsed~,
-        media~,
-        scroll=scrolls,
-        scroll_bars~,
-        lists~,
-        lists_by_id~,
-        parent_is_ltr~,
-      )
+      layout = solve()
       for s in scrolls {
         if !s.virtualize(frame) ||
           !s.is_active_in_frame(frame, layout, collapsed) {
@@ -1362,6 +1300,38 @@ fn sync_virtual_scrolls_artboard(
     }
   }
 
+  let sync_inst = fn(
+    inst : NestedInstance,
+    path : String,
+    ctx : Array[Int32],
+    size : (Double, Double)?,
+    ltr : Bool,
+  ) -> Bool {
+    sync_virtual_scrolls_artboard(
+      boards,
+      inst.frame,
+      inst.board.media,
+      inst.scrolls,
+      inst.scroll_bars,
+      inst.nested,
+      inst.nested_by_id,
+      inst.lists,
+      inst.lists_by_id,
+      path,
+      store,
+      ctx,
+      depth + 1,
+      budget,
+      focus,
+      queue,
+      next_scope,
+      next_row_key,
+      ancestors,
+      reclaim_vm,
+      size_override?=size,
+      parent_is_ltr=ltr,
+    )
+  }
   // Recurse into static nested artboards and mounted list rows.
   for inst in nested {
     let hid = inst.spec.id
@@ -1384,29 +1354,7 @@ fn sync_virtual_scrolls_artboard(
     }
     let child_ctx = inst.effective_vm_context(store, parent_ctx)
     let child_path = join_source_path(parent_path, nested_path_label(inst))
-    if sync_virtual_scrolls_artboard(
-        boards,
-        inst.frame,
-        inst.board.media,
-        inst.scrolls,
-        inst.scroll_bars,
-        inst.nested,
-        inst.nested_by_id,
-        inst.lists,
-        inst.lists_by_id,
-        child_path,
-        store,
-        child_ctx,
-        depth + 1,
-        budget,
-        focus,
-        queue,
-        next_scope,
-        next_row_key,
-        ancestors,
-        reclaim_vm,
-        size_override?=child_size,
-      ) {
+    if sync_inst(inst, child_path, child_ctx, child_size, true) {
       any_changed = true
     }
   }
@@ -1429,30 +1377,7 @@ fn sync_virtual_scrolls_artboard(
       let row_ctx = row.inst.effective_vm_context(store, parent_ctx)
       let row_path = list_row_source_path(parent_path, list_state, row_idx)
       ancestors.push((row.board_id, list_source))
-      if sync_virtual_scrolls_artboard(
-          boards,
-          row.inst.frame,
-          row.inst.board.media,
-          row.inst.scrolls,
-          row.inst.scroll_bars,
-          row.inst.nested,
-          row.inst.nested_by_id,
-          row.inst.lists,
-          row.inst.lists_by_id,
-          row_path,
-          store,
-          row_ctx,
-          depth + 1,
-          budget,
-          focus,
-          queue,
-          next_scope,
-          next_row_key,
-          ancestors,
-          reclaim_vm,
-          size_override?=row_size,
-          parent_is_ltr=row_ltr,
-        ) {
+      if sync_inst(row.inst, row_path, row_ctx, row_size, row_ltr) {
         any_changed = true
       }
       ignore(ancestors.pop())

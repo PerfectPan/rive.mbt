@@ -1,13 +1,23 @@
 ///|
+fn scroll_box_rect(
+  f : Frame,
+  sol : LayoutSolution,
+  id : Int32,
+) -> (Double, Double, Double, Double) {
+  match sol.boxes.get(id) {
+    Some(b) => b
+    None => (0.0, 0.0, f.num(id, 7, 0.0).max(0.0), f.num(id, 8, 0.0).max(0.0))
+  }
+}
+
+///|
 fn scroll_box_size(
   f : Frame,
   sol : LayoutSolution,
   id : Int32,
 ) -> (Double, Double) {
-  match sol.boxes.get(id) {
-    Some((_, _, w, h)) => (w, h)
-    None => (f.num(id, 7, 0.0).max(0.0), f.num(id, 8, 0.0).max(0.0))
-  }
+  let (_, _, w, h) = scroll_box_rect(f, sol, id)
+  (w, h)
 }
 
 ///|
@@ -68,16 +78,7 @@ fn ScrollState::extents(
 ) -> (Double, Double, Double, Double, Double, Double) {
   let dir = self.direction(f)
   let (vw, vh) = scroll_box_size(f, sol, self.spec.viewport)
-  let (cx, cy, raw_cw, raw_ch) = match sol.boxes.get(self.spec.content) {
-    Some(b) => b
-    None =>
-      (
-        0.0,
-        0.0,
-        f.num(self.spec.content, 7, 0.0).max(0.0),
-        f.num(self.spec.content, 8, 0.0).max(0.0),
-      )
-  }
+  let (cx, cy, raw_cw, raw_ch) = scroll_box_rect(f, sol, self.spec.content)
   let vp_w = if dir == 1 { vw } else { (vw - cx).max(0.0) }
   let vp_h = if dir == 0 { vh } else { (vh - cy).max(0.0) }
   let mut cw = raw_cw
@@ -468,29 +469,9 @@ fn nearest_snap_offset(
       1.0
     }
     let end_target = -current_offset
-    let multiple = (end_target / section).floor()
-    let rem = end_target - multiple * section
-    let mod_end = if rem < 0.0 {
-      rem + section
-    } else if rem >= section {
-      rem - section
-    } else {
-      rem
-    }
-    let mut closest = 1.0e30
-    let mut best = end_target
-    for p in points {
-      let diff = (p - mod_end).abs()
-      if diff < closest {
-        closest = diff
-        best = p + multiple * section
-      }
-      let next_diff = (p + section - mod_end).abs()
-      if next_diff < closest {
-        closest = next_diff
-        best = p + (multiple + 1.0) * section
-      }
-    }
+    let (best, _, _) = nearest_snap_candidate(
+      end_target, section, points, true, end_target,
+    )
     return -best
   }
   let max_target = -max_offset
@@ -600,16 +581,11 @@ fn ScrollBarState::track_metrics(
   let inner_w = (tw - pad_l - pad_r).max(0.0)
   let inner_h = (th - pad_t - pad_b).max(0.0)
   let (vis_x, vis_y) = target.visible_ratios(f, sol)
-  let (_, _, raw_thumb_w, raw_thumb_h) = match sol.boxes.get(self.spec.thumb) {
-    Some(b) => b
-    None =>
-      (
-        0.0,
-        0.0,
-        f.num(self.spec.thumb, 7, 0.0).max(0.0),
-        f.num(self.spec.thumb, 8, 0.0).max(0.0),
-      )
-  }
+  let (_, _, raw_thumb_w, raw_thumb_h) = scroll_box_rect(
+    f,
+    sol,
+    self.spec.thumb,
+  )
   let auto = self.auto_size(f)
   let thumb_w = if auto { inner_w * vis_x } else { raw_thumb_w }
   let thumb_h = if auto { inner_h * vis_y } else { raw_thumb_h }

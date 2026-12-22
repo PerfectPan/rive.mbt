@@ -98,12 +98,8 @@ fn insert_merged_interval(
       }
       out.push(iv)
     } else {
-      if iv.0 < ns {
-        ns = iv.0
-      }
-      if iv.1 > ne {
-        ne = iv.1
-      }
+      ns = ns.min(iv.0)
+      ne = ne.max(iv.1)
     }
   }
   if !inserted {
@@ -224,13 +220,7 @@ fn read_signed_grid_line(f : Frame, id : Int32, key : Int32) -> Int32 {
     Some(@rive.Uint(u)) => zigzag_decode_u32(u)
     _ => 0
   }
-  if v > MAX_GRID_LINE {
-    MAX_GRID_LINE
-  } else if v < -MAX_GRID_LINE {
-    -MAX_GRID_LINE
-  } else {
-    v
-  }
+  v.max(-MAX_GRID_LINE).min(MAX_GRID_LINE)
 }
 
 ///|
@@ -306,18 +296,10 @@ fn place_grid_items(
       raw_col[i] = c
       raw_row[i] = r
       is_placed[i] = true
-      if c < min_col {
-        min_col = c
-      }
-      if c_end > max_col {
-        max_col = c_end
-      }
-      if r < min_row {
-        min_row = r
-      }
-      if r_end > max_row {
-        max_row = r_end
-      }
+      min_col = min_col.min(c)
+      max_col = max_col.max(c_end)
+      min_row = min_row.min(r)
+      max_row = max_row.max(r_end)
     }
   }
 
@@ -342,18 +324,10 @@ fn place_grid_items(
       raw_col[i] = c
       raw_row[i] = r
       is_placed[i] = true
-      if c < min_col {
-        min_col = c
-      }
-      if c_end > max_col {
-        max_col = c_end
-      }
-      if r < min_row {
-        min_row = r
-      }
-      if r_end > max_row {
-        max_row = r_end
-      }
+      min_col = min_col.min(c)
+      max_col = max_col.max(c_end)
+      min_row = min_row.min(r)
+      max_row = max_row.max(r_end)
     }
   }
 
@@ -362,22 +336,14 @@ fn place_grid_items(
   for p in placements {
     match p.col {
       Some(c) => {
-        if c < min_col {
-          min_col = c
-        }
-        if c + p.col_span > max_col {
-          max_col = c + p.col_span
-        }
+        min_col = min_col.min(c)
+        max_col = max_col.max(c + p.col_span)
       }
-      None => if p.col_span > largest_col_span { largest_col_span = p.col_span }
+      None => largest_col_span = largest_col_span.max(p.col_span)
     }
   }
-  if largest_col_span > max_col - min_col {
-    max_col = min_col + largest_col_span
-  }
-  if max_col <= min_col {
-    max_col = min_col + 1
-  }
+  max_col = max_col.max(min_col + largest_col_span)
+  max_col = max_col.max(min_col + 1)
 
   // Step 4: Position remaining items (definite column only, or fully auto)
   // using a single monotonic auto-placement cursor `(cur_c, cur_r)`.
@@ -387,32 +353,25 @@ fn place_grid_items(
     if is_placed[i] {
       continue
     }
-    match p.col {
+    let col = match p.col {
       Some(c) => {
         let c_end = c + p.col_span
         if c < cur_c {
           cur_r += 1
         }
         cur_c = c
-        let mut guard_steps = 0
-        while guard_steps < MAX_GRID_TRACKS &&
+        let mut steps = 0
+        while steps < MAX_GRID_TRACKS &&
               occ.has_overlap(cur_r, cur_r + p.row_span, c, c_end) {
           cur_r += 1
-          guard_steps += 1
+          steps += 1
         }
-        let r_end = cur_r + p.row_span
-        occ.mark(cur_r, r_end, c, c_end)
-        raw_col[i] = c
-        raw_row[i] = cur_r
-        is_placed[i] = true
-        if r_end > max_row {
-          max_row = r_end
-        }
+        c
       }
       None => {
-        let mut guard_steps = 0
+        let mut steps = 0
         let max_steps = MAX_GRID_TRACKS * (max_col - min_col).max(1)
-        while guard_steps < max_steps {
+        while steps < max_steps {
           if cur_c + p.col_span > max_col {
             cur_c = min_col
             cur_r += 1
@@ -426,36 +385,31 @@ fn place_grid_items(
             break
           }
           cur_c += 1
-          guard_steps += 1
+          steps += 1
         }
-        let c_end = cur_c + p.col_span
-        let r_end = cur_r + p.row_span
-        occ.mark(cur_r, r_end, cur_c, c_end)
-        raw_col[i] = cur_c
-        raw_row[i] = cur_r
-        is_placed[i] = true
-        if r_end > max_row {
-          max_row = r_end
-        }
-        cur_c = c_end
-        if cur_c >= max_col {
-          cur_c = min_col
-          cur_r += 1
-        }
+        cur_c
+      }
+    }
+    let c_end = col + p.col_span
+    let r_end = cur_r + p.row_span
+    occ.mark(cur_r, r_end, col, c_end)
+    raw_col[i] = col
+    raw_row[i] = cur_r
+    is_placed[i] = true
+    max_row = max_row.max(r_end)
+    if p.col is None {
+      cur_c = c_end
+      if cur_c >= max_col {
+        cur_c = min_col
+        cur_r += 1
       }
     }
   }
 
   // Clamp total implicit track span to MAX_GRID_TRACKS for safety.
-  if max_col - min_col > MAX_GRID_TRACKS {
-    max_col = min_col + MAX_GRID_TRACKS
-  }
-  if max_row - min_row > MAX_GRID_TRACKS {
-    max_row = min_row + MAX_GRID_TRACKS
-  }
-  if max_row <= min_row {
-    max_row = min_row + 1
-  }
+  max_col = max_col.min(min_col + MAX_GRID_TRACKS)
+  max_row = max_row.min(min_row + MAX_GRID_TRACKS)
+  max_row = max_row.max(min_row + 1)
 
   let total_cols = max_col - min_col
   let total_rows = max_row - min_row

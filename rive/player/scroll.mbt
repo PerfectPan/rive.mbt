@@ -272,6 +272,20 @@ fn ScrollState::sync_to_pose(self : ScrollState, f : Frame) -> Unit {
 }
 
 ///|
+fn scroll_metric_ratio(offset : Double, max_offset : Double) -> Double {
+  if max_offset.is_finite() && max_offset != 0.0 {
+    let pct = offset / max_offset
+    if pct.is_finite() {
+      pct
+    } else {
+      0.0
+    }
+  } else {
+    0.0
+  }
+}
+
+///|
 fn ScrollState::sync_metrics_to_pose(
   self : ScrollState,
   f : Frame,
@@ -279,29 +293,11 @@ fn ScrollState::sync_metrics_to_pose(
 ) -> Unit {
   self.sync_to_pose(f)
   let (max_x, max_y) = self.max_offsets(f, sol)
-  let pct_x = if max_x.is_finite() && max_x != 0.0 {
-    self.offset_x / max_x
-  } else {
-    0.0
-  }
-  let pct_y = if max_y.is_finite() && max_y != 0.0 {
-    self.offset_y / max_y
-  } else {
-    0.0
-  }
   f.pose[(self.spec.id, 761)] = @rive.Float32(
-    if pct_x.is_finite() {
-      pct_x
-    } else {
-      0.0
-    },
+    scroll_metric_ratio(self.offset_x, max_x),
   )
   f.pose[(self.spec.id, 762)] = @rive.Float32(
-    if pct_y.is_finite() {
-      pct_y
-    } else {
-      0.0
-    },
+    scroll_metric_ratio(self.offset_y, max_y),
   )
 }
 
@@ -396,24 +392,16 @@ fn extract_scroll(
     // instantiate a physics object when physicsId is unset (-1 / 0xFFFFFFFF).
     let phys_kind : ScrollPhysicsKind = match objects[id].props.get(726) {
       None | Some(@rive.Uint(0xFFFF_FFFFU)) => PhysicsNone
-      Some(@rive.Uint(v)) if v <= 2147483647U => {
-        let pid = v.reinterpret_as_int()
-        match physics.get(pid) {
-          Some(p) =>
-            if p.kind == 524 {
-              PhysicsClamped
-            } else if p.kind == 525 {
-              PhysicsElastic(p.friction, p.speed_multiplier, p.elastic_factor)
-            } else {
-              warnings.insert("ScrollPhysics")
-              PhysicsNone
-            }
-          None => {
+      Some(@rive.Uint(v)) if v <= 2147483647U =>
+        match physics.get(v.reinterpret_as_int()) {
+          Some(p) if p.kind == 524 => PhysicsClamped
+          Some(p) if p.kind == 525 =>
+            PhysicsElastic(p.friction, p.speed_multiplier, p.elastic_factor)
+          _ => {
             warnings.insert("ScrollPhysics")
             PhysicsNone
           }
         }
-      }
       _ => {
         warnings.insert("ScrollPhysics")
         PhysicsNone
