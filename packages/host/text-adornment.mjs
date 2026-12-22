@@ -630,26 +630,16 @@ export function drawTextDecorations(ctx, shape, helpers, state, fontMetricsMap, 
       const isStrike = dec.kind === 1;
       if (isStrike !== overGlyphs) continue;
       const rawThick = Number.isFinite(dec.thickness) ? dec.thickness : -1;
-      let height = rawThick;
-      let position;
-      if (isStrike) {
-        if (ot && ot.strikeoutThickness > 0) {
-          position = ot.strikeoutPosition * fontSize;
-          if (height < 0) height = ot.strikeoutThickness * fontSize;
-        } else {
-          const fallbackThick = FALLBACK_FRAC * fontSize;
-          const xHeight = -sm.em.ex * fontSize;
-          position = xHeight * 0.5 - fallbackThick * 0.5;
-          if (height < 0) height = fallbackThick;
-        }
-      } else if (ot && ot.underlineThickness > 0) {
-        position = ot.underlinePosition * fontSize;
-        if (height < 0) height = ot.underlineThickness * fontSize;
-      } else {
-        const fallbackThick = FALLBACK_FRAC * fontSize;
-        position = fallbackThick;
-        if (height < 0) height = fallbackThick;
-      }
+      const fallbackThick = FALLBACK_FRAC * fontSize;
+      const [positionKey, thicknessKey] = isStrike
+        ? ["strikeoutPosition", "strikeoutThickness"]
+        : ["underlinePosition", "underlineThickness"];
+      const font = ot?.[thicknessKey] > 0 ? ot : null;
+      // Why: without strikeout metrics upstream centres the bar in the x height.
+      const position = font
+        ? font[positionKey] * fontSize
+        : isStrike ? -sm.em.ex * fontSize * 0.5 - fallbackThick * 0.5 : fallbackThick;
+      const height = rawThick >= 0 ? rawThick : font ? font[thicknessKey] * fontSize : fallbackThick;
       if (!(height > 0)) continue;
       const offset = Number.isFinite(dec.offset) ? dec.offset : 0;
       const barRect = (span) => {

@@ -19,96 +19,28 @@ if (!["", "js", "wasm-gc", "auto"].includes(requested)) {
   throw Error(`Unknown backend: ${requested}`);
 }
 const wanted = requested || "auto";
-let selected;
-if (wanted === "js") {
-  selected = { backend: "js", api: jsBridge };
-} else if (wanted === "wasm-gc") {
+let selected = { backend: "js", api: jsBridge };
+if (wanted !== "js") {
   try {
-    selected = {
-      backend: "wasm-gc",
-      api: await createWasmBridge(decodeBase64(wasmSource)),
-    };
+    selected = { backend: "wasm-gc", api: await createWasmBridge(decodeBase64(wasmSource)) };
   } catch (error) {
-    throw new Error(`Wasm-GC backend is unavailable: ${error.message}`, {
-      cause: error,
-    });
-  }
-} else {
-  try {
-    selected = {
-      backend: "wasm-gc",
-      api: await createWasmBridge(decodeBase64(wasmSource)),
-    };
-  } catch {
-    selected = { backend: "js", api: jsBridge };
+    if (wanted === "wasm-gc") {
+      throw new Error(`Wasm-GC backend is unavailable: ${error.message}`, { cause: error });
+    }
   }
 }
 export const backend = selected.backend;
-const {
-  advanceRive,
-  assetBytesRive,
-  clearFocusRive,
-  componentPropRive,
-  currentRive,
-  describeRive,
-  eventsRive,
-  fireComponentTriggerRive,
-  fireNestedTriggerRive,
-  focusBoundsRive,
-  focusNextRive,
-  focusPreviousRive,
-  focusSemanticRive,
-  focusTargetRive,
-  fontBytesRive,
-  frameRive,
-  hasFocusNodesRive,
-  hasFocusRive,
-  inputRive,
-  inputsRive,
-  keyInputWithSystemRive,
-  loadRive,
-  nestedInputRive,
-  pointerDownRive,
-  pointerExitRive,
-  pointerMoveRive,
-  pointerRive,
-  pointerUpRive,
-  resetViewModelRive,
-  scrollRive,
-  selectRive,
-  selectStaticRive,
-  semanticActionRive,
-  semanticNodesRive,
-  setJoystickRive,
-  setNestedInputRive,
-  setTextRunByIdRive,
-  setTextRunRive,
-  submitGamepadsRive,
-  takeEventsRive,
-  textInputRive,
-  textRunRive,
-  textRunsByIdsRive,
-  vmGetRive,
-  vmListInsertRive,
-  vmListLengthRive,
-  vmListRemoveRive,
-  vmListSwapRive,
-  vmPropertiesRive,
-  vmSetArtboardRive,
-  vmSetBooleanRive,
-  vmSetColorRive,
-  vmSetEnumNameRive,
-  vmSetEnumRive,
-  vmSetImageRive,
-  vmSetNumberRive,
-  vmSetStringRive,
-  vmTriggerRive,
-} = selected.api;
+const api = selected.api;
 
 function decodeResult(text) {
   const result = JSON.parse(text);
   if (result.error) throw Error(result.error);
   return result;
+}
+
+// Both bridges report a failed call as a string instead of throwing.
+function checked(error) {
+  if (error) throw Error(error);
 }
 
 function requireInt32(value, label) {
@@ -150,11 +82,11 @@ export class Movie {
     if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_FILE_BYTES) {
       throw Error("请选择 16 MiB 以内的 .riv 文件");
     }
-    this.#handle = loadRive(bytes);
-    this.info = decodeResult(describeRive(this.#handle));
+    this.#handle = api.loadRive(bytes);
+    this.info = decodeResult(api.describeRive(this.#handle));
     this.images = new ImageStore(
       this.info.assets ?? [],
-      (id) => assetBytesRive(this.#handle, id),
+      (id) => api.assetBytesRive(this.#handle, id),
       options?.images,
     );
     if (typeof options?.onImageReady === "function") {
@@ -162,70 +94,67 @@ export class Movie {
     }
   }
   select(board = 0, clip = -1, machine = -1) {
-    const error = selectRive(this.#handle, board, clip, machine);
-    if (error) throw Error(error);
+    checked(api.selectRive(this.#handle, board, clip, machine));
     this.board = this.info.boards[board];
     this.machine = this.board.machines[machine];
   }
   selectStatic(board = 0) {
-    const error = selectStaticRive(this.#handle, board);
-    if (error) throw Error(error);
+    checked(api.selectStaticRive(this.#handle, board));
     this.board = this.info.boards[board];
     this.machine = undefined;
   }
   advance(seconds) {
-    const error = advanceRive(this.#handle, seconds);
-    if (error) throw Error(error);
+    checked(api.advanceRive(this.#handle, seconds));
   }
   inputs() {
-    return decodeResult(inputsRive(this.#handle));
+    return decodeResult(api.inputsRive(this.#handle));
   }
   picture(seconds, seek = false) {
     const result = seconds === undefined
-      ? decodeResult(currentRive(this.#handle))
-      : decodeResult(frameRive(this.#handle, seconds, seek));
+      ? decodeResult(api.currentRive(this.#handle))
+      : decodeResult(api.frameRive(this.#handle, seconds, seek));
     return attachStore(result, this.images);
   }
   pointer(target, event) {
-    return !!pointerRive(this.#handle, target, event);
+    return !!api.pointerRive(this.#handle, target, event);
   }
   pointerDown(x, y, button = 0) {
-    return !!pointerDownRive(this.#handle, x, y, button);
+    return !!api.pointerDownRive(this.#handle, x, y, button);
   }
   pointerUp(x, y, button = 0) {
-    return !!pointerUpRive(this.#handle, x, y, button);
+    return !!api.pointerUpRive(this.#handle, x, y, button);
   }
   pointerMove(x, y) {
-    return !!pointerMoveRive(this.#handle, x, y);
+    return !!api.pointerMoveRive(this.#handle, x, y);
   }
   pointerExit(x, y) {
-    return !!pointerExitRive(this.#handle, x, y);
+    return !!api.pointerExitRive(this.#handle, x, y);
   }
   semanticNodes() {
-    return decodeResult(semanticNodesRive(this.#handle));
+    return decodeResult(api.semanticNodesRive(this.#handle));
   }
   semanticAction(key, action) {
     if (typeof key !== "string" || typeof action !== "string") return false;
-    return !!semanticActionRive(this.#handle, key, action);
+    return !!api.semanticActionRive(this.#handle, key, action);
   }
   focusSemantic(key) {
     if (typeof key !== "string") return false;
-    return !!focusSemanticRive(this.#handle, key);
+    return !!api.focusSemanticRive(this.#handle, key);
   }
   focusNext() {
-    return !!focusNextRive(this.#handle);
+    return !!api.focusNextRive(this.#handle);
   }
   focusPrevious() {
-    return !!focusPreviousRive(this.#handle);
+    return !!api.focusPreviousRive(this.#handle);
   }
   clearFocus() {
-    clearFocusRive(this.#handle);
+    api.clearFocusRive(this.#handle);
   }
   hasFocus() {
-    return !!hasFocusRive(this.#handle);
+    return !!api.hasFocusRive(this.#handle);
   }
   hasFocusNodes() {
-    return !!hasFocusNodesRive(this.#handle);
+    return !!api.hasFocusNodesRive(this.#handle);
   }
   focusTarget(target, path = "") {
     if (!Number.isInteger(target) || target < 0 || target > 0x7fffffff) {
@@ -234,10 +163,10 @@ export class Movie {
     if (typeof path !== "string") {
       return false;
     }
-    return !!focusTargetRive(this.#handle, target, path);
+    return !!api.focusTargetRive(this.#handle, target, path);
   }
   focusBounds() {
-    return decodeResult(focusBoundsRive(this.#handle)).bounds;
+    return decodeResult(api.focusBoundsRive(this.#handle)).bounds;
   }
   keyInput(key, modifiers = 0, isDown = true, repeat = false) {
     if (!Number.isInteger(key) || key <= 0 || key > 0xffff) {
@@ -249,7 +178,7 @@ export class Movie {
     if (typeof isDown !== "boolean" || typeof repeat !== "boolean") {
       return false;
     }
-    return !!keyInputWithSystemRive(
+    return !!api.keyInputWithSystemRive(
       this.#handle,
       key,
       modifiers,
@@ -260,7 +189,7 @@ export class Movie {
   }
   textInput(text) {
     if (typeof text !== "string") return false;
-    return !!textInputRive(this.#handle, text);
+    return !!api.textInputRive(this.#handle, text);
   }
   scroll(x, y, dx, dy) {
     if (
@@ -271,23 +200,22 @@ export class Movie {
     ) {
       return false;
     }
-    return !!scrollRive(this.#handle, x, y, dx, dy);
+    return !!api.scrollRive(this.#handle, x, y, dx, dy);
   }
   submitGamepadsFromBuffer(data) {
     if (!(data instanceof Uint8Array) || data.byteLength < 4 || data.byteLength > 65536) {
       return false;
     }
-    return !!submitGamepadsRive(this.#handle, data);
+    return !!api.submitGamepadsRive(this.#handle, data);
   }
   events() {
-    return decodeResult(eventsRive(this.#handle));
+    return decodeResult(api.eventsRive(this.#handle));
   }
   takeEvents() {
-    return decodeResult(takeEventsRive(this.#handle));
+    return decodeResult(api.takeEventsRive(this.#handle));
   }
   input(index, value) {
-    const error = inputRive(this.#handle, index, value);
-    if (error) throw Error(error);
+    checked(api.inputRive(this.#handle, index, value));
   }
   setImage(id, source) {
     this.images.set(id, source);
@@ -306,12 +234,10 @@ export class Movie {
     releaseHandle(this.#handle);
   }
   nestedInput(path, name) {
-    const result = decodeResult(nestedInputRive(this.#handle, path, name));
-    return result.value;
+    return decodeResult(api.nestedInputRive(this.#handle, path, name)).value;
   }
   setNestedInput(path, name, value) {
-    const error = setNestedInputRive(this.#handle, path, name, value);
-    if (error) throw Error(error);
+    checked(api.setNestedInputRive(this.#handle, path, name, value));
   }
   setJoystick(id, x, y, path = "") {
     if (!Number.isInteger(id) || id < 0 || id > 0x7fffffff) {
@@ -328,122 +254,93 @@ export class Movie {
     if (typeof path !== "string") {
       return false;
     }
-    return !!setJoystickRive(this.#handle, id, x, y, path);
+    return !!api.setJoystickRive(this.#handle, id, x, y, path);
   }
   fireNestedTrigger(path, name) {
-    const error = fireNestedTriggerRive(this.#handle, path, name);
-    if (error) throw Error(error);
+    checked(api.fireNestedTriggerRive(this.#handle, path, name));
   }
   fireComponentTrigger(name, path = "") {
     if (typeof name !== "string" || typeof path !== "string") {
       throw TypeError("name and path must be strings");
     }
-    const error = fireComponentTriggerRive(this.#handle, name, path);
-    if (error) throw Error(error);
+    checked(api.fireComponentTriggerRive(this.#handle, name, path));
   }
   vmProperties(path = "") {
-    return decodeResult(vmPropertiesRive(this.#handle, path));
+    return decodeResult(api.vmPropertiesRive(this.#handle, path));
   }
   vmGet(path) {
-    return decodeResult(vmGetRive(this.#handle, path)).value;
+    return decodeResult(api.vmGetRive(this.#handle, path)).value;
   }
   vmSetNumber(path, value) {
-    const error = vmSetNumberRive(this.#handle, path, value);
-    if (error) throw Error(error);
+    checked(api.vmSetNumberRive(this.#handle, path, value));
   }
   vmSetString(path, value) {
-    const error = vmSetStringRive(this.#handle, path, value);
-    if (error) throw Error(error);
+    checked(api.vmSetStringRive(this.#handle, path, value));
   }
   vmSetBoolean(path, value) {
-    const error = vmSetBooleanRive(this.#handle, path, !!value);
-    if (error) throw Error(error);
+    checked(api.vmSetBooleanRive(this.#handle, path, !!value));
   }
   vmSetColor(path, argb) {
-    const error = vmSetColorRive(this.#handle, path, argb >>> 0);
-    if (error) throw Error(error);
+    checked(api.vmSetColorRive(this.#handle, path, argb >>> 0));
   }
   vmSetEnum(path, indexOrName) {
-    const error =
-      typeof indexOrName === "string"
-        ? vmSetEnumNameRive(this.#handle, path, indexOrName)
-        : vmSetEnumRive(this.#handle, path, indexOrName);
-    if (error) throw Error(error);
+    checked(typeof indexOrName === "string"
+      ? api.vmSetEnumNameRive(this.#handle, path, indexOrName)
+      : api.vmSetEnumRive(this.#handle, path, indexOrName));
   }
   vmSetArtboard(path, index) {
-    const error = vmSetArtboardRive(
-      this.#handle,
-      path,
-      requireInt32(index, "index"),
-    );
-    if (error) throw Error(error);
+    checked(api.vmSetArtboardRive(this.#handle, path, requireInt32(index, "index")));
   }
   vmSetImage(path, index) {
     if (typeof path !== "string") throw TypeError("path must be a string");
     if (index !== null && requireInt32(index, "index") < 0) {
       throw RangeError("index must be a non-negative integer or null");
     }
-    const error = vmSetImageRive(this.#handle, path, index ?? -1);
-    if (error) throw Error(error);
+    checked(api.vmSetImageRive(this.#handle, path, index ?? -1));
   }
   vmTrigger(path) {
-    const error = vmTriggerRive(this.#handle, path);
-    if (error) throw Error(error);
+    checked(api.vmTriggerRive(this.#handle, path));
   }
   vmListLength(path) {
-    return decodeResult(vmListLengthRive(this.#handle, path)).length;
+    return decodeResult(api.vmListLengthRive(this.#handle, path)).length;
   }
   vmListInsert(path, index, model, instance = "") {
     return decodeResult(
-      vmListInsertRive(
-        this.#handle,
-        path,
-        requireInt32(index, "index"),
-        model,
-        instance,
-      ),
+      api.vmListInsertRive(this.#handle, path, requireInt32(index, "index"), model, instance),
     ).ok;
   }
   vmListRemove(path, index) {
-    return decodeResult(
-      vmListRemoveRive(this.#handle, path, requireInt32(index, "index")),
-    ).ok;
+    return decodeResult(api.vmListRemoveRive(this.#handle, path, requireInt32(index, "index"))).ok;
   }
   vmListSwap(path, first, second) {
-    return decodeResult(
-      vmListSwapRive(
-        this.#handle,
-        path,
-        requireInt32(first, "first"),
-        requireInt32(second, "second"),
-      ),
-    ).ok;
+    return decodeResult(api.vmListSwapRive(
+      this.#handle, path, requireInt32(first, "first"), requireInt32(second, "second"),
+    )).ok;
   }
   resetViewModel({ name = "", blank = false } = {}) {
-    const error = resetViewModelRive(this.#handle, name, !!blank);
-    if (error) throw Error(error);
+    checked(api.resetViewModelRive(this.#handle, name, !!blank));
   }
   componentProp(name, property, path = "") {
-    return decodeResult(componentPropRive(this.#handle, name, property, path)).value;
+    return decodeResult(api.componentPropRive(this.#handle, name, property, path)).value;
   }
   fontBytes(index) {
-    return fontBytesRive(this.#handle, index);
+    return api.fontBytesRive(this.#handle, index);
   }
   textRun(name, path = []) {
     const encoded = encodeNestedPath(path);
-    const res = decodeResult(textRunRive(this.#handle, name, encoded));
+    const res = decodeResult(api.textRunRive(this.#handle, name, encoded));
     return res.found ? res.value : null;
   }
   setTextRun(name, value, path = []) {
     const encoded = encodeNestedPath(path);
-    return !!setTextRunRive(this.#handle, name, String(value), encoded);
+    return !!api.setTextRunRive(this.#handle, name, String(value), encoded);
   }
   setTextRunById(id, value) {
-    return !!setTextRunByIdRive(this.#handle, id, String(value));
+    return !!api.setTextRunByIdRive(this.#handle, id, String(value));
   }
   textRunsByIds(ids) {
     if (!Array.isArray(ids) || ids.length === 0) return [];
-    return decodeResult(textRunsByIdsRive(this.#handle, JSON.stringify(ids)));
+    return decodeResult(api.textRunsByIdsRive(this.#handle, JSON.stringify(ids)));
   }
 }
 
