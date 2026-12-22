@@ -26,4 +26,5 @@ English documentation is canonical, with paired Simplified Chinese translations.
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
+| How will repeated code be reduced? / 如何精简重复代码？ | [Code reduction / 代码精简](plans/0018-code-reduction.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
