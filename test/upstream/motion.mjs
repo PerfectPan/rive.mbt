@@ -1,173 +1,9 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
-import { mat, mul, validPixels } from "../rig-helpers.mjs";
-
-const FALLBACK_KIND = new Map([
-  // 0=uint/bool, 1=string/bytes, 2=float32, 3=color
-  [4, 1], [5, 0], [7, 2], [8, 2], [9, 2], [10, 2], [11, 2], [12, 2],
-  [13, 2], [14, 2], [15, 2], [16, 2], [17, 2], [18, 2], [20, 2], [21, 2],
-  [23, 0], [24, 2], [25, 2], [26, 2], [31, 2], [32, 0], [37, 3], [38, 3],
-  [40, 0], [41, 0], [46, 2], [47, 2], [48, 0], [49, 0], [51, 0], [53, 0],
-  [55, 1], [56, 0], [57, 0], [59, 0], [67, 0], [68, 0], [69, 0], [70, 2],
-  [89, 2], [90, 2], [91, 2], [95, 0], [102, 0], [103, 0], [129, 0],
-  [172, 2], [173, 0], [174, 0], [175, 0], [177, 2], [178, 0], [179, 0],
-  [180, 0], [181, 0], [182, 2], [183, 2], [184, 2], [185, 2], [186, 2],
-  [187, 2], [188, 0], [189, 0], [190, 0], [191, 0], [192, 0], [193, 0],
-  [194, 0], [195, 0], [196, 0], [197, 0], [198, 0], [236, 0], [372, 2],
-  [373, 2],
-]);
-
-function varuintBytes(n) {
-  const out = [];
-  let v = n >>> 0;
-  do {
-    const b = v & 0x7f;
-    v >>>= 7;
-    out.push(v ? b | 0x80 : b);
-  } while (v);
-  return out;
-}
-
-function f32Bytes(value) {
-  const buf = new ArrayBuffer(4);
-  new DataView(buf).setFloat32(0, value, true);
-  return [...new Uint8Array(buf)];
-}
-
-function u32Bytes(value) {
-  const buf = new ArrayBuffer(4);
-  new DataView(buf).setUint32(0, value >>> 0, true);
-  return [...new Uint8Array(buf)];
-}
-
-function parseArtboard0(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const decoder = new TextDecoder();
-  let pos = 4;
-  function readVarUint() {
-    let result = 0;
-    let shift = 0;
-    while (pos < bytes.length) {
-      const b = bytes[pos++];
-      result += (b & 0x7f) * 2 ** shift;
-      if ((b & 0x80) === 0) return result;
-      shift += 7;
-    }
-    throw Error("Unexpected EOF reading varuint");
-  }
-  const major = readVarUint();
-  assert.equal(major, 7, "expected Rive v7");
-  readVarUint(); // minor
-  readVarUint(); // fileId
-
-  const tocKeys = [];
-  while (true) {
-    const k = readVarUint();
-    if (k === 0) break;
-    tocKeys.push(k);
-  }
-  const toc = new Map();
-  let word = 0;
-  let bit = 8;
-  for (const k of tocKeys) {
-    if (bit === 8) {
-      word = view.getUint32(pos, true);
-      pos += 4;
-      bit = 0;
-    }
-    toc.set(k, (word >>> bit) & 3);
-    bit += 2;
-  }
-
-  const components = [];
-  let inBoard0 = false;
-  let componentsEnd = bytes.length;
-  while (pos < bytes.length) {
-    const recStart = pos;
-    const kind = readVarUint();
-    if (kind === 1) {
-      if (inBoard0) {
-        componentsEnd = recStart;
-        break;
-      }
-      inBoard0 = true;
-    } else if (inBoard0 && (kind === 31 || kind === 53)) {
-      componentsEnd = recStart;
-      break;
-    }
-    const props = new Map();
-    let termOffset = pos;
-    while (true) {
-      const pKey = readVarUint();
-      if (pKey === 0) {
-        termOffset = pos - 1;
-        break;
-      }
-      const fk = toc.has(pKey) ? toc.get(pKey) : FALLBACK_KIND.get(pKey);
-      assert.notEqual(fk, undefined, `unknown field kind for key ${pKey}`);
-      const valStart = pos;
-      let value;
-      if (fk === 0) {
-        value = readVarUint();
-      } else if (fk === 1) {
-        const len = readVarUint();
-        value = decoder.decode(bytes.subarray(pos, pos + len));
-        pos += len;
-      } else if (fk === 2) {
-        value = view.getFloat32(pos, true);
-        pos += 4;
-      } else if (fk === 3) {
-        value = view.getUint32(pos, true);
-        pos += 4;
-      }
-      props.set(pKey, { fk, value, valStart, valEnd: pos });
-    }
-    if (inBoard0 && kind !== 446 && kind !== 447 && kind !== 643) {
-      components.push({
-        id: components.length,
-        kind,
-        name: props.get(4)?.value ?? "",
-        parent: props.get(5)?.value ?? 0,
-        props,
-        termOffset,
-      });
-    }
-  }
-  return { components, componentsEnd };
-}
-
-function findByName(parsed, name) {
-  const obj = parsed.components.find((c) => c.name === name);
-  assert.ok(obj, `missing component "${name}"`);
-  return obj;
-}
-
-function numProp(obj, key, fallback = 0) {
-  return obj.props.has(key) ? obj.props.get(key).value : fallback;
-}
-
-function authoredWorld(parsed, id) {
-  let m = [1, 0, 0, 1, 0, 0];
-  let at = id;
-  while (at > 0) {
-    const obj = parsed.components[at];
-    let x = numProp(obj, 13, 0);
-    let y = numProp(obj, 14, 0);
-    if (obj.kind === 41) {
-      x = numProp(obj, 90, 0);
-      y = numProp(obj, 91, 0);
-    } else if (obj.kind === 40) {
-      const p = parsed.components[obj.parent];
-      x = p && (p.kind === 40 || p.kind === 41) ? numProp(p, 89, 0) : 0;
-      y = 0;
-    }
-    const local = mat(x, y, numProp(obj, 15, 0), numProp(obj, 16, 1), numProp(obj, 17, 1));
-    m = mul(local, m);
-    at = obj.parent;
-  }
-  return m;
-}
+import { encode } from "../riv-writer.mjs";
+import { validPixels } from "../rig-helpers.mjs";
+import { findByName, near, numProp, parseArtboard0, patchProps, authoredWorld } from "./components.mjs";
 
 function decomposeMat(t) {
   const rotation = Math.atan2(t.b, t.a);
@@ -177,87 +13,29 @@ function decomposeMat(t) {
   return { x: t.x, y: t.y, rotation, scaleX, scaleY };
 }
 
-function near(actual, expected, tol, label = "") {
-  assert.ok(
-    Math.abs(actual - expected) <= tol,
-    `${label}: expected ${expected} +/- ${tol}, got ${actual}`,
-  );
-}
-
-function patchFloatProps(bytes, edits) {
-  // edits: [{ obj, key, value }]
-  const replacements = [];
-  for (const { obj, key, value } of edits) {
-    const existing = obj.props.get(key);
-    if (existing) {
-      replacements.push({
-        start: existing.valStart,
-        end: existing.valEnd,
-        data: f32Bytes(value),
-      });
-    } else {
-      replacements.push({
-        start: obj.termOffset,
-        end: obj.termOffset,
-        data: [...varuintBytes(key), ...f32Bytes(value)],
-      });
-    }
-  }
-  replacements.sort((a, b) => a.start - b.start);
-  const chunks = [];
-  let cursor = 0;
-  for (const r of replacements) {
-    chunks.push(bytes.subarray(cursor, r.start));
-    chunks.push(Uint8Array.from(r.data));
-    cursor = r.end;
-  }
-  chunks.push(bytes.subarray(cursor));
-  const total = chunks.reduce((acc, c) => acc + c.length, 0);
-  const out = new Uint8Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
-}
-
+// Adds a filled marker shape under each parent so an invisible node's
+// transform can be read from the drawn picture. Each marker takes four ids:
+// shape, rectangle, fill and color.
 function appendMarkerShapes(bytes, parentIds) {
-  const parsed = parseArtboard0(bytes);
-  let nextId = parsed.components.length;
-  const extra = [];
-  const shapeIds = [];
+  const { components, componentsEnd } = parseArtboard0(bytes);
   const colors = [0xffef4444, 0xff3b82f6, 0xff10b981, 0xfff59e0b];
-  for (let i = 0; i < parentIds.length; i++) {
-    const shapeId = nextId++;
-    const rectId = nextId++;
-    const fillId = nextId++;
-    nextId++; // solid color
-    shapeIds.push(shapeId);
-    // Shape (3): parent = parentIds[i]
-    extra.push(...varuintBytes(3), ...varuintBytes(5), ...varuintBytes(parentIds[i]), 0);
-    // Rectangle (7): parent = shapeId, width = 36, height = 10
-    extra.push(
-      ...varuintBytes(7),
-      ...varuintBytes(5), ...varuintBytes(shapeId),
-      ...varuintBytes(20), ...f32Bytes(36),
-      ...varuintBytes(21), ...f32Bytes(10),
-      0,
+  const records = [];
+  const shapeIds = parentIds.map((parent, i) => {
+    const shape = components.length + i * 4;
+    records.push(
+      [3, { 5: parent }],
+      [7, { 5: shape, 20: 36, 21: 10 }],
+      [20, { 5: shape }],
+      [18, { 5: shape + 2, 37: colors[i % colors.length] }],
     );
-    // Fill (20): parent = shapeId
-    extra.push(...varuintBytes(20), ...varuintBytes(5), ...varuintBytes(shapeId), 0);
-    // SolidColor (18): parent = fillId, colorValue (37)
-    extra.push(
-      ...varuintBytes(18),
-      ...varuintBytes(5), ...varuintBytes(fillId),
-      ...varuintBytes(37), ...u32Bytes(colors[i % colors.length]),
-      0,
-    );
-  }
-  const head = bytes.subarray(0, parsed.componentsEnd);
-  const tail = bytes.subarray(parsed.componentsEnd);
+    return shape;
+  });
+  const head = bytes.subarray(0, componentsEnd);
+  const tail = bytes.subarray(componentsEnd);
+  // The file header is not repeated inside the artboard.
+  const extra = encode(records).subarray(8);
   const out = new Uint8Array(head.length + extra.length + tail.length);
-  out.set(head, 0);
+  out.set(head);
   out.set(extra, head.length);
   out.set(tail, head.length + extra.length);
   return { bytes: out, shapeIds };
@@ -273,10 +51,10 @@ export async function verify(load) {
   // 1. translation_constraint_test.cpp
   {
     const bytes = load("translation_constraint.riv");
-    const parsed = parseArtboard0(bytes);
-    const target = findByName(parsed, "target");
-    const rect = findByName(parsed, "rect");
-    const targetW = authoredWorld(parsed, target.id);
+    const { components } = parseArtboard0(bytes);
+    const target = findByName(components, "target");
+    const rect = findByName(components, "rect");
+    const targetW = authoredWorld(components, target.id);
 
     const m = new Movie(bytes);
     assert.deepEqual(m.info.boards[0].warnings, []);
@@ -291,10 +69,10 @@ export async function verify(load) {
   // 2. rotation_constraint_test.cpp (world transform)
   {
     const bytes = load("rotation_constraint.riv");
-    const parsed = parseArtboard0(bytes);
-    const target = findByName(parsed, "target");
-    const rect = findByName(parsed, "rect");
-    const targetW = authoredWorld(parsed, target.id);
+    const { components } = parseArtboard0(bytes);
+    const target = findByName(components, "target");
+    const rect = findByName(components, "rect");
+    const targetW = authoredWorld(components, target.id);
     const targetRot = Math.atan2(targetW[1], targetW[0]);
 
     const m = new Movie(bytes);
@@ -312,14 +90,14 @@ export async function verify(load) {
     const mRaw = new Movie(raw);
     assert.deepEqual(mRaw.info.boards[0].warnings, []);
 
-    const parsed = parseArtboard0(raw);
+    const { components } = parseArtboard0(raw);
     const names = [
       "min_at_half_turn",
       "range_across_half_turn",
       "max_zero_clamped",
       "max_zero_free",
     ];
-    const nodeIds = names.map((name) => findByName(parsed, name).id);
+    const nodeIds = names.map((name) => findByName(components, name).id);
     const { bytes, shapeIds } = appendMarkerShapes(raw, nodeIds);
 
     const m = new Movie(bytes);
@@ -338,10 +116,10 @@ export async function verify(load) {
   // 4. scale_constraint_test.cpp
   {
     const bytes = load("scale_constraint.riv");
-    const parsed = parseArtboard0(bytes);
-    const target = findByName(parsed, "target");
-    const rect = findByName(parsed, "rect");
-    const targetW = authoredWorld(parsed, target.id);
+    const { components } = parseArtboard0(bytes);
+    const target = findByName(components, "target");
+    const rect = findByName(components, "rect");
+    const targetW = authoredWorld(components, target.id);
     const tComp = decomposeMat({
       a: targetW[0], b: targetW[1], c: targetW[2], d: targetW[3], x: targetW[4], y: targetW[5],
     });
@@ -359,10 +137,10 @@ export async function verify(load) {
   // 5. transform_constraint_test.cpp
   {
     const bytes = load("transform_constraint.riv");
-    const parsed = parseArtboard0(bytes);
-    const target = findByName(parsed, "Target");
-    const rect = findByName(parsed, "Rectangle");
-    const targetW = authoredWorld(parsed, target.id);
+    const { components } = parseArtboard0(bytes);
+    const target = findByName(components, "Target");
+    const rect = findByName(components, "Rectangle");
+    const targetW = authoredWorld(components, target.id);
 
     const m = new Movie(bytes);
     assert.deepEqual(m.info.boards[0].warnings, []);
@@ -381,10 +159,10 @@ export async function verify(load) {
   // 6. distance_constraint_test.cpp (default + B=(259.31, 137.87) => A≈(259.28088, 62.87000))
   {
     const raw = load("distance_constraint.riv");
-    const parsed = parseArtboard0(raw);
-    const a = findByName(parsed, "A");
-    const b = findByName(parsed, "B");
-    const distC = parsed.components.find((c) => c.kind === 82 && c.parent === a.id);
+    const { components } = parseArtboard0(raw);
+    const a = findByName(components, "A");
+    const b = findByName(components, "B");
+    const distC = components.find((c) => c.kind === 82 && c.parent === a.id);
     assert.ok(distC, "missing DistanceConstraint on A");
     assert.equal(numProp(distC, 178, 0), 1, "expected Further modeValue == 1");
 
@@ -392,7 +170,7 @@ export async function verify(load) {
     assert.deepEqual(mRaw.info.boards[0].warnings, []);
     validPixels(await compare(raw, { clip: 0, steps: [{}] }));
 
-    const patched = patchFloatProps(raw, [
+    const patched = patchProps(raw, [
       { obj: b, key: 13, value: 259.31 },
       { obj: b, key: 14, value: 137.87 },
     ]);
@@ -451,11 +229,11 @@ export async function verify(load) {
   // 8. ik_constraint_stacking_test.cpp — ik_stacked_constraints.riv
   {
     const raw = load("ik_stacked_constraints.riv");
-    const parsed = parseArtboard0(raw);
-    const root = findByName(parsed, "Root Bone");
-    const tip = findByName(parsed, "Bone 1");
-    const ikTarget = findByName(parsed, "IK Target");
-    const targetW = authoredWorld(parsed, ikTarget.id);
+    const { components } = parseArtboard0(raw);
+    const root = findByName(components, "Root Bone");
+    const tip = findByName(components, "Bone 1");
+    const ikTarget = findByName(components, "IK Target");
+    const targetW = authoredWorld(components, ikTarget.id);
 
     const m = new Movie(raw);
     assert.deepEqual(m.info.boards[0].warnings, []);
@@ -465,7 +243,7 @@ export async function verify(load) {
     const d0 = Math.hypot(pic.bones[1].tip_x - targetW[4], pic.bones[1].tip_y - targetW[5]);
     assert.ok(d0 < 0.5, `ik_stacked_constraints initial tip error ${d0}`);
 
-    const moved = patchFloatProps(raw, [
+    const moved = patchProps(raw, [
       { obj: ikTarget, key: 13, value: 300.0 },
       { obj: ikTarget, key: 14, value: 160.0 },
     ]);
@@ -482,9 +260,9 @@ export async function verify(load) {
   // 9. ik_constraint_stacking_test.cpp — ik_over_rotation_constraint.riv
   {
     const raw = load("ik_over_rotation_constraint.riv");
-    const parsed = parseArtboard0(raw);
-    const root = findByName(parsed, "Root Bone");
-    const tip = findByName(parsed, "Bone 1");
+    const { components } = parseArtboard0(raw);
+    const root = findByName(components, "Root Bone");
+    const tip = findByName(components, "Bone 1");
 
     const m = new Movie(raw);
     assert.deepEqual(m.info.boards[0].warnings, []);
@@ -504,14 +282,14 @@ export async function verify(load) {
   // 10. ik_over_distance_constraint_test.cpp — ik_over_distance_constraint.riv
   {
     const raw = load("ik_over_distance_constraint.riv");
-    const parsed = parseArtboard0(raw);
-    const main = findByName(parsed, "main");
-    const root = findByName(parsed, "Root Bone");
-    const tip = findByName(parsed, "Bone 1");
-    const distTarget = findByName(parsed, "Distance Target");
-    const ikTarget = findByName(parsed, "IK Target");
-    const distW = authoredWorld(parsed, distTarget.id);
-    const ikW = authoredWorld(parsed, ikTarget.id);
+    const { components } = parseArtboard0(raw);
+    const main = findByName(components, "main");
+    const root = findByName(components, "Root Bone");
+    const tip = findByName(components, "Bone 1");
+    const distTarget = findByName(components, "Distance Target");
+    const ikTarget = findByName(components, "IK Target");
+    const distW = authoredWorld(components, distTarget.id);
+    const ikW = authoredWorld(components, ikTarget.id);
 
     const m = new Movie(raw);
     assert.deepEqual(m.info.boards[0].warnings, []);
@@ -525,7 +303,7 @@ export async function verify(load) {
 
     const beforeX = pic.bones[0].x;
     const beforeY = pic.bones[0].y;
-    const moved = patchFloatProps(raw, [
+    const moved = patchProps(raw, [
       { obj: main, key: 13, value: numProp(main, 13, 0) + 100.0 },
     ]);
     const mMoved = new Movie(moved);

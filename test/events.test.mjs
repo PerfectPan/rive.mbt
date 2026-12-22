@@ -1,52 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
+import { encode } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
-
-const STR_PROPS = new Set([4, 55, 138, 246, 248]);
-const COLOR_PROPS = new Set([37, 38, 88]);
-const UINT_PROPS = new Set([
-  5, 23, 32, 40, 41, 48, 49, 51, 53, 56, 57, 59, 67, 68, 69, 92, 93, 94, 129, 141, 149,
-  151, 152, 155, 156, 158, 160, 181, 196, 197, 198, 201, 224, 225, 227, 228,
-  236, 237, 238, 245, 249, 389, 392, 393, 399, 400, 408, 468, 535, 962, 965,
-  980,
-]);
-
-function encodeRiv(records) {
-  const data = [82, 73, 86, 69, 7, 0, 0, 0];
-  const f32 = Buffer.alloc(4);
-  const uint = (n) => {
-    let v = n >>> 0;
-    do {
-      const b = v & 127;
-      v >>>= 7;
-      data.push(v ? b | 128 : b);
-    } while (v);
-  };
-  for (const [kind, props = {}] of records) {
-    uint(kind);
-    for (const [k, value] of Object.entries(props)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      uint(id);
-      if (STR_PROPS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        uint(s.length);
-        data.push(...s);
-      } else if (UINT_PROPS.has(id)) {
-        uint(value);
-      } else if (COLOR_PROPS.has(id)) {
-        f32.writeUInt32LE(value >>> 0);
-        data.push(...f32);
-      } else {
-        f32.writeFloatLE(value);
-        data.push(...f32);
-      }
-    }
-    uint(0);
-  }
-  return Uint8Array.from(data);
-}
+import { opened } from "./movie-scope.mjs";
 
 class Builder {
   records = [];
@@ -73,7 +30,7 @@ class Builder {
 function pack(boards) {
   const all = [[23, {}]];
   for (const b of boards) all.push(...b.records);
-  return encodeRiv(all);
+  return encode(all);
 }
 
 test("button pointer enter/exit/down/up/click and OpenURL/Audio events match official pixels", async () => {
@@ -344,15 +301,11 @@ test("capture observes a press from the artboard towards the target before norma
         b.raw(118, { 227: id, 229: id + 1 });
         b.raw(118, { 227: 3, 229: id + 1 });
       }
-      const m = new Movie(pack([b]));
-      try {
-        m.select(0, -1, 0);
-        m.picture(0);
-        assert.equal(m.pointerDown(60, 60), true);
-        assert.deepEqual(m.picture(0.016).inputs, [order.includes(0) ? 1 : 0, 2, 3, order.includes(3) ? 4 : 3]);
-      } finally {
-        m.dispose();
-      }
+      using m = opened(pack([b]));
+      m.select(0, -1, 0);
+      m.picture(0);
+      assert.equal(m.pointerDown(60, 60), true);
+      assert.deepEqual(m.picture(0.016).inputs, [order.includes(0) ? 1 : 0, 2, 3, order.includes(3) ? 4 : 3]);
     }
   }
 });

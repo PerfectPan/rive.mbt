@@ -27,6 +27,26 @@ export function mul(m, n) {
   ];
 }
 
+// Mirror clip_test.cpp::contourWindings in y-down screen space: 1 clockwise, -1 counter-clockwise.
+export function contourWindings(contours) {
+  const windings = [];
+  for (const c of contours) {
+    const pts = c.segments.map((seg) =>
+      seg.length === 6 ? [seg[4], seg[5]] : [seg[0], seg[1]],
+    );
+    if (pts.length > 2) {
+      let area = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % pts.length];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+      windings.push(area > 0 ? 1 : -1);
+    }
+  }
+  return windings;
+}
+
 // Rive property keys order xx, yx, xy, yy, tx, ty while Mat2D stores [xx, xy, yx, yy, tx, ty].
 export function skinProps(parent, m) {
   return { 5: parent, 104: m[0], 105: m[2], 106: m[1], 107: m[3], 108: m[4], 109: m[5] };

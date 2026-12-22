@@ -1,38 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { collectEdgeHints, edgePictureCandidates, MAX_EDGE_CANDIDATES } from "../packages/lab/edges.mjs";
+import { directory, failure, invoke, json } from "./lab-cli.mjs";
 import { load } from "./upstream/snapshot.mjs";
-
-const cli = fileURLToPath(new URL("../tools/lab.mjs", import.meta.url));
-
-function directory(t) {
-  const dir = mkdtempSync(join(tmpdir(), "rive-lab-edges-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-function invoke(args) {
-  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
-}
-
-function json(args, status = 0) {
-  const result = invoke(args);
-  assert.equal(result.status, status, result.stderr || result.stdout);
-  return JSON.parse(result.stdout);
-}
-
-function failure(args) {
-  const result = invoke(args);
-  assert.equal(result.status, 2, args.join(" ") + "\n" + (result.stderr || result.stdout));
-  assert.match(result.stderr, /"error":/, args.join(" "));
-  return result.stderr;
-}
 
 function clickAsset(dir) {
   const path = join(dir, "click_event.riv");

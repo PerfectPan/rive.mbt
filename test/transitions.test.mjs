@@ -1,68 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
+import { encode } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
-
-const STR_PROPS = new Set([4, 55, 138, 557]);
-const COLOR_PROPS = new Set([37, 38, 88]);
-const BLOB_PROPS = new Set([588]);
-const UINT_PROPS = new Set([
-  5, 51, 53, 56, 57, 59, 67, 68, 69, 141, 149, 151, 152, 155, 156, 158, 160,
-  165, 167, 168, 236, 298, 349, 350, 405, 536, 554, 566, 583, 586, 587,
-]);
-
-function varuintBytes(ids) {
-  const out = [];
-  for (const n of ids) {
-    let v = n >>> 0;
-    do {
-      const b = v & 127;
-      v >>>= 7;
-      out.push(v ? b | 128 : b);
-    } while (v);
-  }
-  return Uint8Array.from(out);
-}
-
-function encodeRiv(records) {
-  const data = [82, 73, 86, 69, 7, 0, 0, 0];
-  const f32 = Buffer.alloc(4);
-  const uint = (n) => {
-    let v = n >>> 0;
-    do {
-      const b = v & 127;
-      v >>>= 7;
-      data.push(v ? b | 128 : b);
-    } while (v);
-  };
-  for (const [kind, props = {}] of records) {
-    uint(kind);
-    for (const [k, value] of Object.entries(props)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      uint(id);
-      if (STR_PROPS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        uint(s.length);
-        data.push(...s);
-      } else if (BLOB_PROPS.has(id)) {
-        const b = value instanceof Uint8Array ? value : varuintBytes(value);
-        uint(b.length);
-        data.push(...b);
-      } else if (UINT_PROPS.has(id)) {
-        uint(value);
-      } else if (COLOR_PROPS.has(id)) {
-        f32.writeUInt32LE(value >>> 0);
-        data.push(...f32);
-      } else {
-        f32.writeFloatLE(value);
-        data.push(...f32);
-      }
-    }
-    uint(0);
-  }
-  return Uint8Array.from(data);
-}
 
 test("cubic and elastic transition curves with early-exit reversal match official pixels", async () => {
   for (const mode of ["cubic", "elastic"]) {
@@ -110,7 +50,7 @@ test("cubic and elastic transition curves with early-exit reversal match officia
       [65, { 151: 0 }],
       [64, {}],
     ];
-    const bytes = encodeRiv(records);
+    const bytes = encode(records);
     const m = new Movie(bytes);
     assert.deepEqual(m.info.boards[0].warnings, []);
     assert.equal(m.info.boards[0].machines[0].unsupported, "");
@@ -195,7 +135,7 @@ test("BlendState1DViewModel (528) and direct VM blend (77 source=2) match offici
     [64, {}],
   ];
 
-  const bytes = encodeRiv(records);
+  const bytes = encode(records);
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   assert.equal(m.info.boards[0].machines[0].unsupported, "");
@@ -253,7 +193,7 @@ test("chained instant transitions settle on the very first step and match offici
     [61, { 149: 0 }], [65, { 151: i + 2 }],
   ]).flat();
   for (const extra of [[], chain]) {
-    const bytes = encodeRiv([...records.slice(0, target), ...extra, ...records.slice(target)]);
+    const bytes = encode([...records.slice(0, target), ...extra, ...records.slice(target)]);
     const movie = new Movie(bytes);
     movie.select(0, -1, 0);
     assert.deepEqual(movie.picture().clips, [1]);
@@ -314,7 +254,7 @@ test("transition 349=4 resolves ElasticInterpolator with visible overshoot, bad 
       [65, { 151: 0 }],
       [64, {}],
     );
-    return encodeRiv(records);
+    return encode(records);
   }
 
   // 1. 349=4 + #350=7 (ElasticInterpolator): real elastic overshoot past 180 while staying inside board, matching official pixels
@@ -383,7 +323,7 @@ test("keyframes distinguish omitted curves from missing or foreign references", 
   // An unrelated file-level ElasticInterpolator sits right after Backboard so bad #69
   // references (0 or 99) can be tested against accidental cross-scope lookup.
   function buildKfScene({ interpType, interpolatorId }) {
-    return encodeRiv([
+    return encode([
       [23, {}],
       // Unrelated file-level ElasticInterpolator (must NEVER be hit by artboard keyframe #69!)
       [174, { 405: 1, 406: 1.8, 407: 0.3 }],

@@ -2,56 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../packages/host/runtime.mjs";
-import { drawFrame, hit } from "../packages/host/canvas.mjs";
+import { hit } from "../packages/host/canvas.mjs";
+import { encode } from "./riv-writer.mjs";
 import { compare, official } from "./reference.mjs";
 import { validPixels } from "./rig-helpers.mjs";
 
-const STRINGS = new Set([4, 55, 138]);
-const COLORS = new Set([37, 38, 88]);
-const UNSIGNED = new Set([
-  5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69,
-  92, 93, 94, 95, 117, 119, 120, 121, 122, 125, 129, 181, 196, 197, 198, 201,
-  236, 376, 691, 693,
-]);
 const BOOL_PROPS = new Set([94, 201, 691, 693]);
 const ID_PROPS = new Set([121]);
-
-function pushVaruint(out, n) {
-  if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) throw Error("Invalid uint: " + n);
-  do {
-    const v = n & 127;
-    n >>>= 7;
-    out.push(n ? v | 128 : v);
-  } while (n);
-}
-
-function encodeRiv(records) {
-  const out = [82, 73, 86, 69, 7, 0, 0, 0];
-  const buf = Buffer.alloc(4);
-  for (const [kind, props] of records) {
-    pushVaruint(out, kind);
-    for (const [k, value] of Object.entries(props)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      pushVaruint(out, id);
-      if (STRINGS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        pushVaruint(out, s.length);
-        out.push(...s);
-      } else if (UNSIGNED.has(id)) {
-        pushVaruint(out, value);
-      } else if (COLORS.has(id)) {
-        buf.writeUInt32LE(value >>> 0);
-        out.push(...buf);
-      } else {
-        buf.writeFloatLE(value);
-        out.push(...buf);
-      }
-    }
-    pushVaruint(out, 0);
-  }
-  return Uint8Array.from(out);
-}
 
 class PaintBoard {
   records = [];
@@ -95,14 +52,14 @@ class PaintBoard {
     }
   }
   bytes() {
-    return encodeRiv([[23, {}], ...this.records]);
+    return encode([[23, {}], ...this.records]);
   }
 }
 
 function packAll(boards) {
   const records = [[23, {}]];
   for (const b of boards) records.push(...b.records);
-  return encodeRiv(records);
+  return encode(records);
 }
 
 test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accurately", async () => {

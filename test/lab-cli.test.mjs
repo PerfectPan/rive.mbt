@@ -1,23 +1,10 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { load } from "./upstream/snapshot.mjs";
+import { directory, invoke } from "./lab-cli.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-
-const cli = fileURLToPath(new URL("../tools/lab.mjs", import.meta.url));
-function directory(t) {
-  const dir = mkdtempSync(join(tmpdir(), "rive-lab-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-function invoke(args, input, cwd) {
-  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", input, cwd });
-}
 
 function run(args, status = 0, input) {
   const result = invoke(args, input);

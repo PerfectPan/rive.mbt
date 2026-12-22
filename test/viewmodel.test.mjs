@@ -1,75 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
+import { encode } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
 
-const STR_PROPS = new Set([4, 55, 138, 246, 248, 268, 557, 561, 572, 578, 579, 635, 654, 744, 766]);
-const COLOR_PROPS = new Set([37, 38, 88, 555, 638, 651]);
-const BLOB_PROPS = new Set([582, 588, 711, 868, 871, 920, 963]);
-const UINT_PROPS = new Set([
-  5, 23, 32, 40, 41, 48, 49, 51, 53, 56, 57, 59, 67, 68, 69, 129, 141, 149,
-  151, 152, 155, 156, 158, 160, 181, 196, 197, 198, 201, 224, 225, 227, 228,
-  236, 237, 238, 245, 249, 296, 389, 392, 393, 399, 400, 408, 453, 468, 494,
-  535, 554, 560, 565, 566, 574, 577, 583, 586, 587, 593, 634, 637, 647, 650,
-  653, 655, 656, 660, 667, 668, 669, 679, 682, 687, 689, 713, 714, 715, 743, 745, 746,
-  764, 765, 962, 965, 980,
-]);
-
-function varuintBytes(ids) {
-  const out = [];
-  for (const n of ids) {
-    let v = n >>> 0;
-    do {
-      const b = v & 127;
-      v >>>= 7;
-      out.push(v ? b | 128 : b);
-    } while (v);
-  }
-  return Uint8Array.from(out);
-}
-
-function encodeRiv(records) {
-  const data = [82, 73, 86, 69, 7, 0, 0, 0];
-  const f32 = Buffer.alloc(4);
-  const uint = (n) => {
-    let v = n >>> 0;
-    do {
-      const b = v & 127;
-      v >>>= 7;
-      data.push(v ? b | 128 : b);
-    } while (v);
-  };
-  for (const [kind, props = {}] of records) {
-    uint(kind);
-    for (const [k, value] of Object.entries(props)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      uint(id);
-      if (STR_PROPS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        uint(s.length);
-        data.push(...s);
-      } else if (BLOB_PROPS.has(id)) {
-        const b = value instanceof Uint8Array ? value : varuintBytes(value);
-        uint(b.length);
-        data.push(...b);
-      } else if (UINT_PROPS.has(id)) {
-        uint(value);
-      } else if (COLOR_PROPS.has(id)) {
-        f32.writeUInt32LE(value >>> 0);
-        data.push(...f32);
-      } else {
-        f32.writeFloatLE(value);
-        data.push(...f32);
-      }
-    }
-    uint(0);
-  }
-  return Uint8Array.from(data);
-}
-
 function boundCard(...fileObjects) {
-  return encodeRiv([
+  return encode([
     [23, {}],
     ...fileObjects,
     // ViewModel 0 ("Card"): x (number), fill (color)
@@ -193,7 +129,7 @@ test("ViewModel pointer listener and nested VM sharing isolate separate Movie ha
     [130, { 4: "Out", 5: 0, 246: "orig" }],
     [447, { 586: 246, 587: 0, 588: [0, 0] }],
   ];
-  const bytes = encodeRiv(records);
+  const bytes = encode(records);
   const m1 = new Movie(bytes);
   const m2 = new Movie(bytes);
   m1.select(0);
@@ -264,7 +200,7 @@ test("Solo data binding resolves index/name/enum in both directions and relayout
     [20, { 5: 2 }],
     [18, { 5: 3, 37: 0xff00ff00 }],
   ];
-  const m = new Movie(encodeRiv(records));
+  const m = new Movie(encode(records));
   m.select(0);
   const p0 = m.picture(0);
   assert.equal(p0.draws.length, 1);
@@ -300,7 +236,7 @@ test("rebinding refreshes deeply nested bindings without restarting the active m
     [61, { 149: clip }], [65, { 151: to }], [482, { 650: 0 }], [503],
     [447, { 586: 688, 588: [0, 1] }], [479], [593],
   ];
-  const m = new Movie(encodeRiv([
+  const m = new Movie(encode([
     [23],
     [435, { 557: "Root" }], [443, { 557: "title" }], [502, { 557: "go" }], [443, { 557: "status" }],
     [437, { 4: "A", 566: 0 }], [433, { 554: 0, 561: "initial" }], [433, { 554: 2, 561: "first" }],
@@ -364,7 +300,7 @@ function listenerScene() {
   const listen = (property, event) => [
     [654, { 224: 0 }], [660, { 965: 11, 963: [0, property] }], [168, { 389: event }],
   ];
-  const movie = new Movie(encodeRiv([
+  const movie = new Movie(encode([
     [23], [435, { 557: "Root" }], [502, { 557: "go" }], [502, { 557: "reset" }],
     [431, { 557: "level" }], [437, { 566: 0 }],
     [501, { 554: 0 }], [501, { 554: 1 }], [442, { 554: 2 }],

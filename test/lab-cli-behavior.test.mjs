@@ -1,36 +1,9 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-
-const cli = fileURLToPath(new URL("../tools/lab.mjs", import.meta.url));
-
-function directory(t) {
-  const dir = mkdtempSync(join(tmpdir(), "rive-lab-behavior-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-function invoke(args, input, cwd) {
-  return spawnSync(process.execPath, [cli, ...args], { encoding: "utf8", input, cwd });
-}
-
-function json(args, status = 0) {
-  const result = invoke(args);
-  assert.equal(result.status, status, result.stderr || result.stdout);
-  return JSON.parse(result.stdout);
-}
-
-function failure(args) {
-  const result = invoke(args);
-  assert.equal(result.status, 2, args.join(" ") + "\n" + (result.stderr || result.stdout));
-  assert.match(result.stderr, /"error":/, args.join(" "));
-  return result.stderr;
-}
+import { directory, failure, invoke, json } from "./lab-cli.mjs";
 
 function boardBytes(color = "FF0000") {
   const board = new Board("Pixel", 120, 90);

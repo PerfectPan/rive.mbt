@@ -4,67 +4,11 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame, hit } from "../packages/host/canvas.mjs";
 import { ImageStore, inspectImageBytes } from "../packages/host/images.mjs";
+import { varuints } from "../tools/artboards/format.mjs";
+import { encode } from "./riv-writer.mjs";
 import { compare, official } from "./reference.mjs";
-import { mat, mul, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
-
-// Minimal .riv v7 writer supporting image assets, blobs and meshes for tests.
-const STRINGS = new Set([4, 55, 138, 203]);
-const COLORS = new Set([37, 38, 88]);
-const BLOBS = new Set([212, 223, 359]);
-const UNSIGNED = new Set([
-  5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69,
-  92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 129, 141, 149, 151,
-  152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 181, 196,
-  197, 198, 201, 204, 206, 224, 225, 227, 228, 236, 237, 238, 298, 376, 536,
-  672, 673, 895, 1073, 1074, 1075, 1076, 1077, 1078,
-]);
-
-function pushVaruint(out, n) {
-  if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) throw Error("Invalid uint: " + n);
-  do {
-    const v = n & 127;
-    n >>>= 7;
-    out.push(n ? v | 128 : v);
-  } while (n);
-}
-
-function encodeVaruints(values) {
-  const out = [];
-  for (const v of values) pushVaruint(out, v);
-  return Uint8Array.from(out);
-}
-
-function encodeRiv(records) {
-  const out = [82, 73, 86, 69, 7, 0, 0, 0];
-  const buf = Buffer.alloc(4);
-  for (const [kind, props] of records) {
-    pushVaruint(out, kind);
-    for (const [k, value] of Object.entries(props)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      pushVaruint(out, id);
-      if (STRINGS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        pushVaruint(out, s.length);
-        out.push(...s);
-      } else if (BLOBS.has(id)) {
-        const b = value instanceof Uint8Array ? value : Uint8Array.from(value);
-        pushVaruint(out, b.length);
-        for (let i = 0; i < b.length; i++) out.push(b[i]);
-      } else if (UNSIGNED.has(id)) {
-        pushVaruint(out, value);
-      } else if (COLORS.has(id)) {
-        buf.writeUInt32LE(value >>> 0);
-        out.push(...buf);
-      } else {
-        buf.writeFloatLE(value);
-        out.push(...buf);
-      }
-    }
-    pushVaruint(out, 0);
-  }
-  return Uint8Array.from(out);
-}
+import { mat, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
+import { opened } from "./movie-scope.mjs";
 
 class MediaBoard {
   records = [];
@@ -115,7 +59,7 @@ function packRiv(boards, assets = []) {
       records.push([106, { 212: a.bytes }]);
     }
   }
-  return encodeRiv(records);
+  return encode(records);
 }
 
 // Generate small 4-quadrant test images (red TL, green TR, blue BL, yellow BR).
@@ -322,37 +266,33 @@ test("sliced quadrants keep fixed corners, repeat the center and mirror the hole
   const hole = slicedImage(board, { 13: 60, 14: 40, 16: 3, 17: 2 }, 2);
   const tiles = slicedImage(board, { 13: 240, 14: 40, 16: 3, 17: 2 }, 1);
   const mirror = slicedImage(board, { 13: 60, 14: 120, 16: -3, 17: 2 }, 2);
-  const movie = new Movie(packRiv([board], [{ kind: 105, width: 40, height: 40, bytes }]));
-  try {
-    await movie.ready();
-    movie.select(0);
-    const picture = movie.picture();
-    const canvas = createCanvas(320, 160);
-    const ctx = canvas.getContext("2d");
-    drawFrame(ctx, movie.board, picture);
-    const ids = new Set([hole, tiles, mirror]);
-    const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
-    const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
-    const check = (x, y, color, id) => {
-      assert.deepEqual(pixelAt(canvas, x, y), color, "pixel at " + [x, y]);
-      assert.equal(hit(ctx, picture, ids, x, y), id, "hit at " + [x, y]);
-    };
-    check(4, 4, red, hole);
-    check(116, 76, yellow, hole);
-    check(5, 85, green, mirror);
-    check(115, 155, blue, mirror);
-    for (const y of [40, 120]) check(60, y, [0, 0, 0, 0], -1);
-    // Five by three 20-pixel tiles fill the area between the fixed borders.
-    for (let x = 190; x < 290; x += 20) {
-      for (let y = 10; y < 70; y += 20) {
-        check(x + 4, y + 4, red, tiles);
-        check(x + 16, y + 4, green, tiles);
-        check(x + 4, y + 16, blue, tiles);
-        check(x + 16, y + 16, yellow, tiles);
-      }
+  using movie = opened(packRiv([board], [{ kind: 105, width: 40, height: 40, bytes }]));
+  await movie.ready();
+  movie.select(0);
+  const picture = movie.picture();
+  const canvas = createCanvas(320, 160);
+  const ctx = canvas.getContext("2d");
+  drawFrame(ctx, movie.board, picture);
+  const ids = new Set([hole, tiles, mirror]);
+  const red = [255, 0, 0, 255], green = [0, 255, 0, 255];
+  const blue = [0, 0, 255, 255], yellow = [255, 255, 0, 255];
+  const check = (x, y, color, id) => {
+    assert.deepEqual(pixelAt(canvas, x, y), color, "pixel at " + [x, y]);
+    assert.equal(hit(ctx, picture, ids, x, y), id, "hit at " + [x, y]);
+  };
+  check(4, 4, red, hole);
+  check(116, 76, yellow, hole);
+  check(5, 85, green, mirror);
+  check(115, 155, blue, mirror);
+  for (const y of [40, 120]) check(60, y, [0, 0, 0, 0], -1);
+  // Five by three 20-pixel tiles fill the area between the fixed borders.
+  for (let x = 190; x < 290; x += 20) {
+    for (let y = 10; y < 70; y += 20) {
+      check(x + 4, y + 4, red, tiles);
+      check(x + 16, y + 4, green, tiles);
+      check(x + 4, y + 16, blue, tiles);
+      check(x + 16, y + 16, yellow, tiles);
     }
-  } finally {
-    movie.dispose();
   }
 });
 
@@ -362,23 +302,19 @@ test("coincident slice axes stretch one texture coordinate across a visible cent
   for (const filter of [1, 2]) {
     const board = new MediaBoard("Slice", 80, 80);
     const image = slicedImage(board, { 13: 40, 14: 40, 16: 2, 17: 2, 1076: filter }, 0, [16, 16]);
-    const movie = new Movie(packRiv([board], [{ kind: 105, width: 32, height: 32, bytes }]));
-    try {
-      await movie.ready();
-      movie.select(0);
-      const frame = movie.picture();
-      const canvas = createCanvas(80, 80);
-      const ctx = canvas.getContext("2d");
-      drawFrame(ctx, movie.board, frame);
-      // Linear filtering averages the four adjacent texels. Nearest picks yellow.
-      const expected = filter === 1 ? [128, 128, 64, 255] : [255, 255, 0, 255];
-      for (const x of [26, 40, 54]) {
-        const pixel = pixelAt(canvas, x, 37);
-        assert.equal(hit(ctx, frame, new Set([image]), x, 37), image);
-        assert.ok(pixel.every((v, i) => Math.abs(v - expected[i]) <= 1), "filter " + filter + " got " + pixel);
-      }
-    } finally {
-      movie.dispose();
+    using movie = opened(packRiv([board], [{ kind: 105, width: 32, height: 32, bytes }]));
+    await movie.ready();
+    movie.select(0);
+    const frame = movie.picture();
+    const canvas = createCanvas(80, 80);
+    const ctx = canvas.getContext("2d");
+    drawFrame(ctx, movie.board, frame);
+    // Linear filtering averages the four adjacent texels. Nearest picks yellow.
+    const expected = filter === 1 ? [128, 128, 64, 255] : [255, 255, 0, 255];
+    for (const x of [26, 40, 54]) {
+      const pixel = pixelAt(canvas, x, 37);
+      assert.equal(hit(ctx, frame, new Set([image]), x, 37), image);
+      assert.ok(pixel.every((v, i) => Math.abs(v - expected[i]) <= 1), "filter " + filter + " got " + pixel);
     }
   }
 });
@@ -391,7 +327,7 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
   const child = new MediaBoard("MeshChild", 100, 100);
   const img = child.add(100, { 5: 0, 13: 50, 14: 50, 206: 0 });
   // 4 corners + 1 collinear vertex for a degenerate triangle [0,1,4] that must be skipped safely.
-  const mesh = child.add(109, { 5: img, 223: encodeVaruints([0, 1, 2, 0, 2, 3, 0, 1, 4]) });
+  const mesh = child.add(109, { 5: img, 223: varuints([0, 1, 2, 0, 2, 3, 0, 1, 4]) });
   const v0 = child.add(111, { 5: mesh, 24: -40, 25: -40, 215: 0, 216: 0 }); // TL red
   const v1 = child.add(111, { 5: mesh, 24: 40, 25: -40, 215: 1, 216: 0 });  // TR green
   const v2 = child.add(111, { 5: mesh, 24: 40, 25: 40, 215: 1, 216: 1 });   // BR yellow
@@ -407,7 +343,7 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
   const mRoot = mat(60, 70, 0);
   const bone = root.add(41, { 5: 0, 89: 50, 90: 60, 91: 70, 15: 0 });
   const skImg = root.add(100, { 5: 0, 13: 0, 14: 0, 206: 0 });
-  const skMesh = root.add(109, { 5: skImg, 223: encodeVaruints([0, 1, 2, 0, 2, 3]) });
+  const skMesh = root.add(109, { 5: skImg, 223: varuints([0, 1, 2, 0, 2, 3]) });
   const skin = root.add(43, skinProps(skMesh, mat(0, 0, 0)));
   root.add(44, tendonProps(skin, bone, mRoot)); // bone slot 1
 

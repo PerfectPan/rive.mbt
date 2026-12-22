@@ -2,65 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
+import { bytesOf, packBytes } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
 import { mat, mul, pack, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
-
-const STRINGS = new Set([4, 55, 138]);
-const COLORS = new Set([37, 38, 88]);
-const UNSIGNED = new Set([
-  5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69,
-  92, 93, 94, 95, 102, 103, 110, 111, 112, 113, 117, 125, 129, 141, 149, 151,
-  152, 155, 156, 158, 160, 164, 165, 167, 168, 171, 173, 174, 175, 178, 179,
-  180, 181, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 201, 224,
-  225, 227, 228, 236, 237, 238, 298, 376, 536, 895,
-]);
-
-function encodeRecords(records) {
-  const data = [82, 73, 86, 69, 7, 0, 0, 0];
-  function uint(n) {
-    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) {
-      throw Error("Invalid integer " + n);
-    }
-    do {
-      const v = n & 127;
-      n >>>= 7;
-      data.push(n ? v | 128 : v);
-    } while (n);
-  }
-  const buf = Buffer.alloc(4);
-  for (const [kind, values] of records) {
-    uint(kind);
-    for (const [k, value] of Object.entries(values)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      uint(id);
-      if (STRINGS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        uint(s.length);
-        data.push(...s);
-      } else if (UNSIGNED.has(id)) {
-        uint(typeof value === "boolean" ? (value ? 1 : 0) : value);
-      } else {
-        if (!Number.isFinite(value)) throw Error("Invalid property " + k);
-        if (COLORS.has(id)) buf.writeUInt32LE(value);
-        else buf.writeFloatLE(value);
-        data.push(...buf);
-      }
-    }
-    uint(0);
-  }
-  return Uint8Array.from(data);
-}
-
-function bytesOf(board) {
-  return encodeRecords(board.records);
-}
-
-function packBytes(boards) {
-  const combined = [[23, {}]];
-  for (const b of boards) combined.push(...b.records.slice(1));
-  return encodeRecords(combined);
-}
 
 test("TranslationConstraint (87) matches official pixels across spaces, per-axis copy, offset, limits and strength", async () => {
   const b = new Board("TranslationConstraint", 320, 240);

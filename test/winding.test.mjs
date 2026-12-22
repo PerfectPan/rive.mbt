@@ -4,55 +4,11 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { Board } from "../tools/artboards/format.mjs";
+import { bytesOf } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
-import { validPixels } from "./rig-helpers.mjs";
+import { contourWindings, validPixels } from "./rig-helpers.mjs";
 
-const STRINGS = new Set([4, 55, 138]);
-const COLORS = new Set([37, 38, 88]);
-const UNSIGNED = new Set([
-  5, 23, 32, 40, 41, 48, 49, 50, 51, 53, 56, 57, 59, 60, 61, 62, 67, 68, 69,
-  92, 93, 94, 95, 117, 125, 128, 129, 141, 149, 151, 152, 155, 156, 158, 160,
-  164, 181, 196, 224, 225, 227, 228, 236, 770,
-]);
 const BOOL_PROPS = new Set([32, 94, 164, 770]);
-
-function encodeRecords(records) {
-  const data = [82, 73, 86, 69, 7, 0, 0, 0];
-  function uint(n) {
-    if (!Number.isSafeInteger(n) || n < 0 || n > 0xffffffff) {
-      throw Error("Invalid integer " + n);
-    }
-    do {
-      const v = n & 127;
-      n >>>= 7;
-      data.push(n ? v | 128 : v);
-    } while (n);
-  }
-  const buf = Buffer.alloc(4);
-  for (const [kind, values] of records) {
-    uint(kind);
-    for (const [k, value] of Object.entries(values)) {
-      if (value === undefined) continue;
-      const id = Number(k);
-      uint(id);
-      if (STRINGS.has(id)) {
-        const s = new TextEncoder().encode(value);
-        uint(s.length);
-        data.push(...s);
-      } else if (UNSIGNED.has(id)) {
-        uint(typeof value === "boolean" ? (value ? 1 : 0) : value);
-      } else if (COLORS.has(id)) {
-        buf.writeUInt32LE(value >>> 0);
-        data.push(...buf);
-      } else {
-        buf.writeFloatLE(value);
-        data.push(...buf);
-      }
-    }
-    uint(0);
-  }
-  return Uint8Array.from(data);
-}
 
 function addClipWithBools(board, name, duration, tracks, loop = 0) {
   board.add(31, { 55: name, 56: 60, 57: duration, 59: loop });
@@ -67,23 +23,6 @@ function addClipWithBools(board, name, duration, tracks, loop = 0) {
       }
     }
   }
-}
-
-function contourWindings(contours) {
-  const out = [];
-  for (const c of contours) {
-    const pts = c.segments.map((s) => (s.length === 6 ? [s[4], s[5]] : [s[0], s[1]]));
-    if (pts.length > 2) {
-      let area = 0;
-      for (let i = 0; i < pts.length; i++) {
-        const a = pts[i];
-        const b = pts[(i + 1) % pts.length];
-        area += a[0] * b[1] - b[0] * a[1];
-      }
-      out.push(area > 0 ? 1 : -1);
-    }
-  }
-  return out;
 }
 
 test("ClockwiseFill handles CW/CCW paths, animated isHole, curves, open paths and unreversed stroked TrimPath with matching canvas/MoonBit hits", async () => {
@@ -151,7 +90,7 @@ test("ClockwiseFill handles CW/CCW paths, animated isHole, curves, open paths an
   b.add(114, { 224: clipped.id, 225: 6 });
   b.add(117, { 227: 1, 228: 1 });
 
-  const bytes = encodeRecords(b.records);
+  const bytes = bytesOf(b);
   validPixels(
     await compare(bytes, {
       machine: 0,
@@ -208,7 +147,7 @@ test("unknown fillRule > 2 emits honest FillRule warning without crashing", () =
   b.add(7, { 5: s, 20: 40, 21: 40 });
   const fill = b.add(20, { 5: s, 40: 3 });
   b.add(18, { 5: fill, 37: 0xffef4444 });
-  const m = new Movie(encodeRecords(b.records));
+  const m = new Movie(bytesOf(b));
   assert.ok(m.info.boards[0].warnings.includes("FillRule"));
   m.select();
   assert.equal(m.picture().draws.length, 1);
