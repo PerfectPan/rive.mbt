@@ -2,44 +2,41 @@ import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const ITEM_TRIGGER = "property of ItemVM/ItemTrigger";
 
 // view_model_change_window_test.cpp uses repeated input pairs to distinguish
 // a pending press from the nonzero count left by a previous frame.
 export function verifyComponentWindow(load) {
-  const m = new Movie(load("component_trigger_condition.riv"));
-  try {
-    assert.throws(() => m.fireComponentTrigger("Press"), /No active artboard/);
-    m.select(0, -1, 0);
-    const state = () => m.board.timelines[m.picture().clips[0]].name;
-    const count = (name) => m.componentProp(name, 870);
-    for (const [name, path] of [[null], ["Press", null], ["Press", 42], [["Press"]]]) {
-      assert.throws(() => m.fireComponentTrigger(name, path), /name and path must be strings/);
-    }
-    assert.throws(() => m.fireComponentTrigger(""), /unknown component trigger/);
-    assert.throws(() => m.fireComponentTrigger("Missing"), /unknown component trigger/);
-    assert.throws(() => m.fireComponentTrigger("Triggers"), /not a component trigger/);
-    assert.throws(() => m.fireComponentTrigger("Press", "Missing"), /unknown nested artboard path/);
-    assert.deepEqual([state(), count("Press"), count("Release")], ["idle", 0, 0]);
-
-    for (let round = 1; round <= 2; round++) {
-      m.fireComponentTrigger("Press");
-      assert.deepEqual([state(), count("Press")], ["idle", round]);
-      m.picture(0.016);
-      assert.equal(state(), "pressed");
-      m.picture(0.016);
-      assert.equal(state(), "pressed");
-      m.fireComponentTrigger("Release");
-      m.picture(0.016);
-      assert.equal(state(), "idle");
-      m.picture(0.016);
-      assert.deepEqual([state(), count("Release")], ["idle", round]);
-    }
-    assert.deepEqual(m.board.warnings, []);
-  } finally {
-    m.dispose();
+  using m = opened(load("component_trigger_condition.riv"));
+  assert.throws(() => m.fireComponentTrigger("Press"), /No active artboard/);
+  m.select(0, -1, 0);
+  const state = () => m.board.timelines[m.picture().clips[0]].name;
+  const count = (name) => m.componentProp(name, 870);
+  for (const [name, path] of [[null], ["Press", null], ["Press", 42], [["Press"]]]) {
+    assert.throws(() => m.fireComponentTrigger(name, path), /name and path must be strings/);
   }
+  assert.throws(() => m.fireComponentTrigger(""), /unknown component trigger/);
+  assert.throws(() => m.fireComponentTrigger("Missing"), /unknown component trigger/);
+  assert.throws(() => m.fireComponentTrigger("Triggers"), /not a component trigger/);
+  assert.throws(() => m.fireComponentTrigger("Press", "Missing"), /unknown nested artboard path/);
+  assert.deepEqual([state(), count("Press"), count("Release")], ["idle", 0, 0]);
+
+  for (let round = 1; round <= 2; round++) {
+    m.fireComponentTrigger("Press");
+    assert.deepEqual([state(), count("Press")], ["idle", round]);
+    m.picture(0.016);
+    assert.equal(state(), "pressed");
+    m.picture(0.016);
+    assert.equal(state(), "pressed");
+    m.fireComponentTrigger("Release");
+    m.picture(0.016);
+    assert.equal(state(), "idle");
+    m.picture(0.016);
+    assert.deepEqual([state(), count("Release")], ["idle", round]);
+  }
+  assert.deepEqual(m.board.warnings, []);
 }
 
 export async function verifyBoundTrigger(load) {

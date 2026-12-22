@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 const bind = (property, path, flags = 0, converter) =>
   [447, { 586: property, 587: flags, 588: path, 660: converter }];
@@ -51,38 +51,30 @@ const read = (m) => {
 };
 
 test("delimiters and arguments bind to view model strings and keep UTF-8 text", () => {
-  const m = new Movie(sample([
+  using m = opened(sample([
     template("{{", "}}"), bind(485, [0, 3]), bind(486, [0, 4]),
     ...number("score", [0, 1]),
     ...string("player", [0, 2]),
   ], model("中文{{player}}☃️🌏🥕{{0:+.2E}}", 8.6, "李⚡️", [["open", "{{"], ["close", "}}"]])));
-  try {
-    m.select(0);
-    assert.deepEqual(read(m), ["中文李⚡️☃️🌏🥕+8.60E+00", "中文李⚡️☃️🌏🥕+8.60E+00"]);
-    // Only the opening delimiter changed: nothing is a placeholder any more.
-    m.vmSetString("open", "[");
-    assert.deepEqual(read(m), ["中文{{player}}☃️🌏🥕{{0:+.2E}}", "中文{{player}}☃️🌏🥕{{0:+.2E}}"]);
-    m.vmSetString("close", "]]");
-    m.vmSetString("message", "[player]] [score:%.1f]] {{score}}");
-    assert.deepEqual(read(m), ["李⚡️ 8.6 {{score}}", "李⚡️ 8.6 {{score}}"]);
-  } finally {
-    m.dispose();
-  }
+  m.select(0);
+  assert.deepEqual(read(m), ["中文李⚡️☃️🌏🥕+8.60E+00", "中文李⚡️☃️🌏🥕+8.60E+00"]);
+  // Only the opening delimiter changed: nothing is a placeholder any more.
+  m.vmSetString("open", "[");
+  assert.deepEqual(read(m), ["中文{{player}}☃️🌏🥕{{0:+.2E}}", "中文{{player}}☃️🌏🥕{{0:+.2E}}"]);
+  m.vmSetString("close", "]]");
+  m.vmSetString("message", "[player]] [score:%.1f]] {{score}}");
+  assert.deepEqual(read(m), ["李⚡️ 8.6 {{score}}", "李⚡️ 8.6 {{score}}"]);
 });
 
 test("long output stops at the output cap on a whole character", () => {
-  const m = new Movie(sample([template(), ...string("u", [0, 2])], model("{}", 0, "")));
-  try {
-    m.select(0);
-    const dolphins = "🐬".repeat(40000);
-    for (const [text, units] of [[dolphins, 65536], ["a" + dolphins, 65535], ["🐬" + "a".repeat(80000), 65536]]) {
-      m.vmSetString("player", text);
-      const result = read(m)[0];
-      assert.equal(result.length, units);
-      assert.ok(result.isWellFormed());
-    }
-  } finally {
-    m.dispose();
+  using m = opened(sample([template(), ...string("u", [0, 2])], model("{}", 0, "")));
+  m.select(0);
+  const dolphins = "🐬".repeat(40000);
+  for (const [text, units] of [[dolphins, 65536], ["a" + dolphins, 65535], ["🐬" + "a".repeat(80000), 65536]]) {
+    m.vmSetString("player", text);
+    const result = read(m)[0];
+    assert.equal(result.length, units);
+    assert.ok(result.isWellFormed());
   }
 });
 
@@ -118,27 +110,23 @@ function labelList() {
 }
 
 test("a one-time template argument follows its row without leaking to a replacement", () => {
-  const m = new Movie(labelList());
-  try {
-    m.select(0, -1, 0);
-    const labels = () => m.picture(0.016).draws
-      .filter(d => d.text).sort((a, b) => a.transform.y - b.transform.y)
-      .map(d => d.text.paragraphs[0].lines[0].segments[0].text);
-    assert.ok(m.vmListInsert("rows", 0, "Row", "Red"));
-    assert.deepEqual(labels(), ["#Red"]);
-    m.vmSetString("rows/0/name", "later");
-    m.vmSetString("rows/0/message", "<{name}>");
-    assert.deepEqual(labels(), ["<Red>"]);
-    assert.ok(m.vmListRemove("rows", 0));
-    assert.deepEqual(labels(), []);
-    assert.ok(m.vmListInsert("rows", 0, "Row", "Blue"));
-    assert.deepEqual(labels(), ["#Blue"]);
-    assert.ok(m.vmListInsert("rows", 1, "Row", "Red"));
-    assert.deepEqual(labels(), ["#Blue", "#Red"]);
-    m.vmSetString("rows/1/name", "later");
-    assert.ok(m.vmListSwap("rows", 0, 1));
-    assert.deepEqual(labels(), ["#Red", "#Blue"]);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(labelList());
+  m.select(0, -1, 0);
+  const labels = () => m.picture(0.016).draws
+    .filter(d => d.text).sort((a, b) => a.transform.y - b.transform.y)
+    .map(d => d.text.paragraphs[0].lines[0].segments[0].text);
+  assert.ok(m.vmListInsert("rows", 0, "Row", "Red"));
+  assert.deepEqual(labels(), ["#Red"]);
+  m.vmSetString("rows/0/name", "later");
+  m.vmSetString("rows/0/message", "<{name}>");
+  assert.deepEqual(labels(), ["<Red>"]);
+  assert.ok(m.vmListRemove("rows", 0));
+  assert.deepEqual(labels(), []);
+  assert.ok(m.vmListInsert("rows", 0, "Row", "Blue"));
+  assert.deepEqual(labels(), ["#Blue"]);
+  assert.ok(m.vmListInsert("rows", 1, "Row", "Red"));
+  assert.deepEqual(labels(), ["#Blue", "#Red"]);
+  m.vmSetString("rows/1/name", "later");
+  assert.ok(m.vmListSwap("rows", 0, 1));
+  assert.deepEqual(labels(), ["#Red", "#Blue"]);
 });

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Movie } from "../packages/host/runtime.mjs";
 import { load } from "./upstream/snapshot.mjs";
+import { opened } from "./movie-scope.mjs";
 
 test("advancing without drawing preserves zero-time delivery and the observable frame", () => {
   const bytes = load("state_transition_fire_trigger.riv");
@@ -24,17 +25,13 @@ test("advancing without drawing preserves zero-time delivery and the observable 
 });
 
 test("a headless host can observe inputs between pointer events without releasing reports", () => {
-  const m = new Movie(load("light_switch.riv"));
-  try {
-    m.select(0, -1, 0);
-    const values = m.inputs();
-    values[0] = 0;
-    assert.deepEqual(m.inputs(), [1]);
-    m.pointerDown(150, 258);
-    assert.deepEqual(m.inputs(), [0]);
-    m.advance(0);
-    assert.deepEqual(m.inputs(), [0]);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(load("light_switch.riv"));
+  m.select(0, -1, 0);
+  const values = m.inputs();
+  values[0] = 0;
+  assert.deepEqual(m.inputs(), [1]);
+  m.pointerDown(150, 258);
+  assert.deepEqual(m.inputs(), [0]);
+  m.advance(0);
+  assert.deepEqual(m.inputs(), [0]);
 });

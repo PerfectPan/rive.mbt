@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // A click changes only the active view model. No binding writes it back
 // to the parent, so a newly allocated model cannot recover the clicked value.
@@ -44,25 +44,21 @@ function buttons(local) {
 
 test("a slot keeps its local model across incompatible and empty sources but releases owned defaults", () => {
   for (const local of [true, false]) {
-    const m = new Movie(buttons(local));
-    try {
-      m.select(0, -1, 0);
-      const values = [];
-      for (const action of [1, "click", 3, 1, 2, 1, "click", -1, 1, 2, 3]) {
-        if (action === "click") {
-          m.pointerDown(40, 40);
-          m.pointerUp(40, 40);
-        } else {
-          m.vmSetArtboard("item", action);
-        }
-        m.picture(values.length === 0 ? 0 : 0.016);
-        values.push(m.componentProp("Value", 243, "Slot"));
+    using m = opened(buttons(local));
+    m.select(0, -1, 0);
+    const values = [];
+    for (const action of [1, "click", 3, 1, 2, 1, "click", -1, 1, 2, 3]) {
+      if (action === "click") {
+        m.pointerDown(40, 40);
+        m.pointerUp(40, 40);
+      } else {
+        m.vmSetArtboard("item", action);
       }
-      assert.deepEqual(values, local
-        ? [5, 8, 8, 8, 1, 8, 8, null, 8, 1, 8]
-        : [3, 8, 8, 8, 1, 3, 8, null, 3, 1, 3]);
-    } finally {
-      m.dispose();
+      m.picture(values.length === 0 ? 0 : 0.016);
+      values.push(m.componentProp("Value", 243, "Slot"));
     }
+    assert.deepEqual(values, local
+      ? [5, 8, 8, 8, 1, 8, 8, null, 8, 1, 8]
+      : [3, 8, 8, 8, 1, 3, 8, null, 3, 1, 3]);
   }
 });

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function pair(row, parentScale, instanceScale) {
   const child = new Board("Card", 63, 41);
@@ -38,20 +38,16 @@ test("a nested instance defaults to fixed size even when its artboard fills", ()
     [true, 2, undefined, 126, 63], [true, 2, 1, 46, 23],
     [true, 1, undefined, 193, 63], [true, 1, 1, 153, 76.5],
   ]) {
-    const m = new Movie(pair(row, parent, scale));
-    try {
-      m.select(0);
-      const boxes = m.picture(0).layouts;
-      const box = name => boxes.find(b => b.name === name);
-      const length = row ? "width" : "height";
-      const start = row ? "x" : "y";
-      assert.equal(box("Box")[length], extent);
-      assert.equal(box("End")[start], extent);
-      assert.equal(box("A")[length], size);
-      assert.equal(box("B")[start], size);
-      assert.equal(box("B")[length], size);
-    } finally {
-      m.dispose();
-    }
+    using m = opened(pair(row, parent, scale));
+    m.select(0);
+    const boxes = m.picture(0).layouts;
+    const box = name => boxes.find(b => b.name === name);
+    const length = row ? "width" : "height";
+    const start = row ? "x" : "y";
+    assert.equal(box("Box")[length], extent);
+    assert.equal(box("End")[start], extent);
+    assert.equal(box("A")[length], size);
+    assert.equal(box("B")[start], size);
+    assert.equal(box("B")[length], size);
   }
 });

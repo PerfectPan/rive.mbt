@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function loopingScene(speed = 2) {
   const board = new Board("Clock", 320, 90);
@@ -78,23 +78,19 @@ test("a late remap replays the following pose without moving its clock or firing
   host.add(53, { 55: "Machine" });
   host.add(57);
   host.add(63);
-  const m = new Movie(packBoards([host, loopingScene()], models));
-  try {
-    m.select(0, -1, 0);
-    const fires = () => m.componentProp("Fire", 870, "Child");
-    for (let step = 1; step <= 61; step++) {
-      m.vmSetNumber("t", step % 2 * 0.5);
-      const frame = m.picture(1 / 60);
-      if (step === 60) {
-        assert.ok(Math.abs(frame.draws[0].transform.x - 296) < 0.001);
-        assert.equal(fires(), 5);
-      }
+  using m = opened(packBoards([host, loopingScene()], models));
+  m.select(0, -1, 0);
+  const fires = () => m.componentProp("Fire", 870, "Child");
+  for (let step = 1; step <= 61; step++) {
+    m.vmSetNumber("t", step % 2 * 0.5);
+    const frame = m.picture(1 / 60);
+    if (step === 60) {
+      assert.ok(Math.abs(frame.draws[0].transform.x - 296) < 0.001);
+      assert.equal(fires(), 5);
     }
-    assert.equal(fires(), 7);
-    m.picture(0.8, true);
-    assert.equal(fires(), 7);
-    assert.deepEqual(m.events(), []);
-  } finally {
-    m.dispose();
   }
+  assert.equal(fires(), 7);
+  m.picture(0.8, true);
+  assert.equal(fires(), 7);
+  assert.deepEqual(m.events(), []);
 });

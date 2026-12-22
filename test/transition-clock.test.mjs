@@ -3,7 +3,7 @@ import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function chain({ gate = false, exit = 100, speed = 1, loop = 0 } = {}) {
   const b = new Board("Timing", 450, 90);
@@ -35,20 +35,16 @@ function chain({ gate = false, exit = 100, speed = 1, loop = 0 } = {}) {
 }
 
 function check(options, steps) {
-  const m = new Movie(chain(options));
-  try {
-    m.select(0, -1, 0);
-    for (const [dt, clip, x, ...events] of steps) {
-      if (dt === "run") m.input(0, 1);
-      const p = dt === "run" ? m.picture() : m.picture(dt);
-      assert.deepEqual(p.clips, [clip]);
-      const actual = p.draws.find(d => d.id === 1).transform.x;
-      assert.ok(Math.abs(actual - x) < 0.001, actual + " vs " + x);
-      assert.deepEqual(m.picture(), p);
-      assert.deepEqual(m.takeEvents().map(e => e.name), events);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(chain(options));
+  m.select(0, -1, 0);
+  for (const [dt, clip, x, ...events] of steps) {
+    if (dt === "run") m.input(0, 1);
+    const p = dt === "run" ? m.picture() : m.picture(dt);
+    assert.deepEqual(p.clips, [clip]);
+    const actual = p.draws.find(d => d.id === 1).transform.x;
+    assert.ok(Math.abs(actual - x) < 0.001, actual + " vs " + x);
+    assert.deepEqual(m.picture(), p);
+    assert.deepEqual(m.takeEvents().map(e => e.name), events);
   }
 }
 
@@ -192,23 +188,19 @@ test("rebinding while nested durations are changing preserves the running mixes"
     [19, [200, 200]], [20, [187.73007, 200]],
     [31, [80, 117.60735]], [32, [98.604652, 108.71846]],
   ]);
-  const movie = new Movie(recurring({ nested: true, tween: true }));
-  try {
-    movie.select(0, -1, 0);
-    for (let i = 0; i <= 32; i++) {
-      if (i === 18 || i === 31) movie.resetViewModel();
-      for (const [key, value] of Object.entries(localEdits[i] ?? {})) movie.vmSetNumber(key, value);
-      const frame = movie.picture(0.05);
-      if (!expected.has(i)) continue;
-      assert.deepEqual(movie.picture(), frame);
-      const boxes = [...frame.draws].sort((a, b) => a.transform.y - b.transform.y);
-      assert.equal(boxes.length, 2);
-      for (const [index, x] of expected.get(i).entries()) {
-        const actual = boxes[index].transform.x;
-        assert.ok(Math.abs(actual - x) < 0.002, `frame ${i}, row ${index}: ${actual} vs ${x}`);
-      }
+  using movie = opened(recurring({ nested: true, tween: true }));
+  movie.select(0, -1, 0);
+  for (let i = 0; i <= 32; i++) {
+    if (i === 18 || i === 31) movie.resetViewModel();
+    for (const [key, value] of Object.entries(localEdits[i] ?? {})) movie.vmSetNumber(key, value);
+    const frame = movie.picture(0.05);
+    if (!expected.has(i)) continue;
+    assert.deepEqual(movie.picture(), frame);
+    const boxes = [...frame.draws].sort((a, b) => a.transform.y - b.transform.y);
+    assert.equal(boxes.length, 2);
+    for (const [index, x] of expected.get(i).entries()) {
+      const actual = boxes[index].transform.x;
+      assert.ok(Math.abs(actual - x) < 0.002, `frame ${i}, row ${index}: ${actual} vs ${x}`);
     }
-  } finally {
-    movie.dispose();
   }
 });

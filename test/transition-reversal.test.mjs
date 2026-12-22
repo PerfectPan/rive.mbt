@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // Two poses and the transitions between them. Each transition takes 500 ms
 // and fires once `go` holds the value the other pose was left for. Flag 32 on
@@ -71,24 +71,20 @@ test("only the transition in progress may allow a reversal", async () => {
 
 test("a blocked reversal reports completion before the return starts", () => {
   for (const early of [false, true]) {
-    const movie = new Movie(reversible(early, !early));
-    try {
-      movie.select(0, -1, 0);
-      movie.input(0, 1);
-      movie.picture(0.125);
-      movie.input(0, 0);
-      // Input can start the return before another timed advance.
-      const events = () => movie.takeEvents().map(e => e.name);
-      assert.deepEqual(events(), early ? ["Left started"] : []);
-      for (let step = 1; step <= 4; step++) {
-        const frame = movie.picture(0.125);
-        assert.deepEqual(movie.picture(), frame);
-        const expected = !early && step === 3 ? ["Right complete", "Left started"] : [];
-        assert.deepEqual(events(), expected);
-        assert.deepEqual(events(), []);
-      }
-    } finally {
-      movie.dispose();
+    using movie = opened(reversible(early, !early));
+    movie.select(0, -1, 0);
+    movie.input(0, 1);
+    movie.picture(0.125);
+    movie.input(0, 0);
+    // Input can start the return before another timed advance.
+    const events = () => movie.takeEvents().map(e => e.name);
+    assert.deepEqual(events(), early ? ["Left started"] : []);
+    for (let step = 1; step <= 4; step++) {
+      const frame = movie.picture(0.125);
+      assert.deepEqual(movie.picture(), frame);
+      const expected = !early && step === 3 ? ["Right complete", "Left started"] : [];
+      assert.deepEqual(events(), expected);
+      assert.deepEqual(events(), []);
     }
   }
 });

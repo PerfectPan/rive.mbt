@@ -10,6 +10,7 @@ import {
 } from "../packages/host/text-adornment.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { load } from "./upstream/snapshot.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function render(movie, dt) {
   const w = Math.round(movie.board.width);
@@ -98,33 +99,29 @@ test("text contours join shared edges, round corners and preserve holes", () => 
 });
 
 test("an absent strike thickness leaves the font's underline metrics intact", () => {
-  const globalMovie = new Movie(load("text_style_global_decoration.riv"));
-  try {
-    const interBytes = Uint8Array.from(globalMovie.fontBytes(0));
-    const metrics = readDecorationMetrics(interBytes);
-    assert.ok(Math.abs(metrics.underlinePosition - 317 / 2048) < 1e-6);
-    assert.ok(Math.abs(metrics.underlineThickness - 140 / 2048) < 1e-6);
-    assert.ok(Math.abs(metrics.strikeoutPosition + 663 / 2048) < 1e-6);
-    assert.ok(Math.abs(metrics.strikeoutThickness - 140 / 2048) < 1e-6);
+  using globalMovie = opened(load("text_style_global_decoration.riv"));
+  const interBytes = Uint8Array.from(globalMovie.fontBytes(0));
+  const metrics = readDecorationMetrics(interBytes);
+  assert.ok(Math.abs(metrics.underlinePosition - 317 / 2048) < 1e-6);
+  assert.ok(Math.abs(metrics.underlineThickness - 140 / 2048) < 1e-6);
+  assert.ok(Math.abs(metrics.strikeoutPosition + 663 / 2048) < 1e-6);
+  assert.ok(Math.abs(metrics.strikeoutThickness - 140 / 2048) < 1e-6);
 
-    const view = new DataView(interBytes.buffer, interBytes.byteOffset, interBytes.byteLength);
-    const numTables = view.getUint16(4, false);
-    for (let i = 0; i < numTables; i++) {
-      const rec = 12 + i * 16;
-      if (view.getUint32(rec, false) === 0x4f532f32) {
-        const off = view.getUint32(rec + 8, false);
-        view.setInt16(off + 26, 0, false);
-        break;
-      }
+  const view = new DataView(interBytes.buffer, interBytes.byteOffset, interBytes.byteLength);
+  const numTables = view.getUint16(4, false);
+  for (let i = 0; i < numTables; i++) {
+    const rec = 12 + i * 16;
+    if (view.getUint32(rec, false) === 0x4f532f32) {
+      const off = view.getUint32(rec + 8, false);
+      view.setInt16(off + 26, 0, false);
+      break;
     }
-    const patched = readDecorationMetrics(interBytes);
-    assert.ok(Math.abs(patched.underlineThickness - 140 / 2048) < 1e-6);
-    assert.equal(patched.strikeoutThickness, undefined);
-    assert.equal(patched.strikeoutPosition, undefined);
-    assert.equal(readDecorationMetrics(new Uint8Array([1, 2, 3, 4])), null);
-  } finally {
-    globalMovie.dispose();
   }
+  const patched = readDecorationMetrics(interBytes);
+  assert.ok(Math.abs(patched.underlineThickness - 140 / 2048) < 1e-6);
+  assert.equal(patched.strikeoutThickness, undefined);
+  assert.equal(patched.strikeoutPosition, undefined);
+  assert.equal(readDecorationMetrics(new Uint8Array([1, 2, 3, 4])), null);
 });
 
 test("each style paints its own text, background and lines in order", () => {
@@ -383,32 +380,28 @@ test("trimming the top shifts glyphs, background and strike by the same distance
   b.paint(b.add(1069, { 5: style }), "00ff00");
   b.paint(b.add(207, { 5: style, 1149: 1, 1150: 3 }), "ff0000");
   b.add(135, { 5: text, 272: style, 268: "Head" });
-  const m = new Movie(b.bytes());
-  try {
-    m.select(0);
-    const pic = m.picture();
-    const canvas = createCanvas(220, 120);
-    const ctx = canvas.getContext("2d");
-    function firstRows(trim) {
-      pic.draws[0].text.vertical_trim_top = trim;
-      drawFrame(ctx, m.board, pic);
-      const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      return [0, 1, 2].map(channel => {
-        for (let i = 0; i < data.length; i += 4) {
-          if (data[i + channel] > 225 && data[i + 3] > 150) {
-            return Math.floor(i / 4 / canvas.width);
-          }
+  using m = opened(b.bytes());
+  m.select(0);
+  const pic = m.picture();
+  const canvas = createCanvas(220, 120);
+  const ctx = canvas.getContext("2d");
+  function firstRows(trim) {
+    pic.draws[0].text.vertical_trim_top = trim;
+    drawFrame(ctx, m.board, pic);
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return [0, 1, 2].map(channel => {
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i + channel] > 225 && data[i + 3] > 150) {
+          return Math.floor(i / 4 / canvas.width);
         }
-        assert.fail("missing channel " + channel);
-      });
-    }
-    const full = firstRows(0), trimmed = firstRows(2);
-    const shifts = full.map((y, i) => y - trimmed[i]);
-    assert.ok(Math.min(...shifts) > 2);
-    assert.ok(Math.max(...shifts) - Math.min(...shifts) <= 1);
-  } finally {
-    m.dispose();
+      }
+      assert.fail("missing channel " + channel);
+    });
   }
+  const full = firstRows(0), trimmed = firstRows(2);
+  const shifts = full.map((y, i) => y - trimmed[i]);
+  assert.ok(Math.min(...shifts) > 2);
+  assert.ok(Math.max(...shifts) - Math.min(...shifts) <= 1);
 });
 
 // The opaque pixels of one ink: how many, their box and their centre.

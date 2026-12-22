@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const PIXEL_MEAN_LIMIT = 0.12;
 const PIXEL_FRACTION_LIMIT = 0.003;
@@ -165,15 +166,11 @@ export function verifyGrid(load) {
     ]],
     ["grid_track_types", [[0, 0, 60, 50], [60, 0, 50, 50], [110, 0, 90, 50]]],
   ]) {
-    const movie = new Movie(load(`layout/${file}.riv`));
-    try {
-      movie.select(0);
-      assert.deepEqual(boxes(movie).slice(1), expected, file);
-      for (const kind of ["LayoutGrid", "GridTrack", "GridItemPlacement"]) {
-        assert.ok(!movie.board.warnings.includes(kind), `${file}: ${kind}`);
-      }
-    } finally {
-      movie.dispose();
+    using movie = opened(load(`layout/${file}.riv`));
+    movie.select(0);
+    assert.deepEqual(boxes(movie).slice(1), expected, file);
+    for (const kind of ["LayoutGrid", "GridTrack", "GridItemPlacement"]) {
+      assert.ok(!movie.board.warnings.includes(kind), `${file}: ${kind}`);
     }
   }
 
@@ -197,16 +194,12 @@ export function verifyGrid(load) {
     content.dispose();
   }
 
-  const bound = new Movie(load("layout/grid_placement_bound.riv"));
-  try {
-    bound.select(0);
-    assert.ok(!bound.board.warnings.includes("LayoutGrid"));
-    for (const [column, span, x, width] of [[1, 2, 0, 200], [2, 1, 100, 100], [-2, 1, 0, 100], [-1, 1, 100, 100]]) {
-      bound.vmSetNumber("column", column);
-      bound.vmSetNumber("span", span);
-      assert.deepEqual(boxes(bound)[1], [x, 0, width, 50]);
-    }
-  } finally {
-    bound.dispose();
+  using bound = opened(load("layout/grid_placement_bound.riv"));
+  bound.select(0);
+  assert.ok(!bound.board.warnings.includes("LayoutGrid"));
+  for (const [column, span, x, width] of [[1, 2, 0, 200], [2, 1, 100, 100], [-2, 1, 0, 100], [-1, 1, 100, 100]]) {
+    bound.vmSetNumber("column", column);
+    bound.vmSetNumber("span", span);
+    assert.deepEqual(boxes(bound)[1], [x, 0, width, 50]);
   }
 }

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const gray = 0xff747474, red = 0xffb20000, blue = 0xff2b00b2;
 
@@ -89,14 +90,10 @@ export function verifyLists(load) {
     menu.dispose();
   }
 
-  const forest = new Movie(load("recursive_lists.riv"));
-  try {
-    forest.select(forest.info.boards.findIndex(b => b.name === "Forest"), -1, 0);
-    assert.equal(forest.vmListLength("roots"), 1);
-    assert.equal(forest.vmListLength("roots/0/children"), 2);
-    assert.equal(forest.vmListLength("roots/0/children/0/children"), 1);
-    assert.equal(forest.vmListLength("roots/0/children/1/children"), 0);
-  } finally {
-    forest.dispose();
-  }
+  using forest = opened(load("recursive_lists.riv"));
+  forest.select(forest.info.boards.findIndex(b => b.name === "Forest"), -1, 0);
+  assert.equal(forest.vmListLength("roots"), 1);
+  assert.equal(forest.vmListLength("roots/0/children"), 2);
+  assert.equal(forest.vmListLength("roots/0/children/0/children"), 1);
+  assert.equal(forest.vmListLength("roots/0/children/1/children"), 0);
 }

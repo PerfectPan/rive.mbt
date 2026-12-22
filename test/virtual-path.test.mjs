@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Board,packBoards} from "../tools/artboards/format.mjs";
-import {Movie} from "../packages/host/runtime.mjs";
 import {compare} from "./reference.mjs";
 import {addLayoutBox,assertStrictPixels} from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function cards(virtual, buffer, path) {
   const host = new Board("Host", 160, 120, { 583: 1 });
@@ -46,29 +46,25 @@ for (const [virtual, buffer, path, count, x, y] of [
 ]) {
   test(`list placement with virtualization=${virtual}, buffer=${buffer}, path=${path}`, async () => {
     const bytes = cards(virtual, buffer, path);
-    const m = new Movie(bytes);
-    try {
-      m.select(0, -1, 0);
-      const drawn = m.picture(0.064).draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xffef804d);
-      assert.equal(drawn.length, count);
-      const t = drawn[0].transform;
-      assert.deepEqual([t.x, t.y], [x, y]);
-      if (virtual) {
-        assert.deepEqual([t.a, t.b, t.c, t.d], [1, 0, 0, 1]);
-        assert.deepEqual(drawn[0].paths[0].segments[2], path ? [60, 20] : [160, 30]);
-        assert.ok(m.focusNext());
-        assert.deepEqual(m.focusBounds(), [0, 0, 32, 18]);
-        assert.equal(m.semanticNodes()[0].y, 0);
-      }
-      assertStrictPixels("list placement", await compare(bytes, {
-        bind: true, machine: 0,
-        steps: [{ dt: 0.064 }, { dt: 0.016, update(_, movie, state) {
-          state.pointerScroll(65, 40, 0, -90, 1, false, 0, 0);
-          assert.ok(movie.scroll(65, 40, 0, -90));
-        } }, { dt: 0.25 }],
-      }));
-    } finally {
-      m.dispose();
+    using m = opened(bytes);
+    m.select(0, -1, 0);
+    const drawn = m.picture(0.064).draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xffef804d);
+    assert.equal(drawn.length, count);
+    const t = drawn[0].transform;
+    assert.deepEqual([t.x, t.y], [x, y]);
+    if (virtual) {
+      assert.deepEqual([t.a, t.b, t.c, t.d], [1, 0, 0, 1]);
+      assert.deepEqual(drawn[0].paths[0].segments[2], path ? [60, 20] : [160, 30]);
+      assert.ok(m.focusNext());
+      assert.deepEqual(m.focusBounds(), [0, 0, 32, 18]);
+      assert.equal(m.semanticNodes()[0].y, 0);
     }
+    assertStrictPixels("list placement", await compare(bytes, {
+      bind: true, machine: 0,
+      steps: [{ dt: 0.064 }, { dt: 0.016, update(_, movie, state) {
+        state.pointerScroll(65, 40, 0, -90, 1, false, 0, 0);
+        assert.ok(movie.scroll(65, 40, 0, -90));
+      } }, { dt: 0.25 }],
+    }));
   });
 }

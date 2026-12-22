@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { opened } from "../movie-scope.mjs";
 
 export async function verifyDrag(load) {
   const bytes = load("drag_event.riv");
@@ -74,40 +75,32 @@ export async function verifyDrag(load) {
 }
 
 export function verifyOrder(load) {
-  const m = new Movie(load("sorted_listeners.riv"));
-  try {
-    m.select(0, -1, 0);
-    for (const [event, xy, expected] of [
-      ["pointerDown", 250, "down"], ["pointerUp", 250, "click"], ["pointerMove", 0, "exit"],
-      ["pointerDown", 250, "down"], ["pointerMove", 251, "drag"], ["pointerUp", 251, "up"],
-      ["pointerMove", 0, "exit"], ["pointerMove", 251, "move"],
-    ]) {
-      m[event](xy, xy);
-      m.picture(0.016);
-      assert.equal(m.vmGet("str").text, expected);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(load("sorted_listeners.riv"));
+  m.select(0, -1, 0);
+  for (const [event, xy, expected] of [
+    ["pointerDown", 250, "down"], ["pointerUp", 250, "click"], ["pointerMove", 0, "exit"],
+    ["pointerDown", 250, "down"], ["pointerMove", 251, "drag"], ["pointerUp", 251, "up"],
+    ["pointerMove", 0, "exit"], ["pointerMove", 251, "move"],
+  ]) {
+    m[event](xy, xy);
+    m.picture(0.016);
+    assert.equal(m.vmGet("str").text, expected);
   }
 }
 
 export function verifyButtons(load) {
-  const m = new Movie(load("pointer_button_nested.riv"));
-  try {
-    for (const button of [0, 1, 2]) {
-      m.select(0, -1, 0);
-      const expected = button === 1 ? [["Drag", "Inner"]] : [];
-      m.pointerDown(150, 150, button);
-      assert.deepEqual(m.events(), []);
-      m.pointerMove(170, 170);
-      assert.deepEqual(m.takeEvents().map(e => [e.name, e.source_path]), expected);
-      m.pointerUp(180, 180, button);
-      assert.deepEqual(m.takeEvents().map(e => [e.name, e.source_path]), expected);
-      m.pointerMove(160, 160);
-      assert.deepEqual(m.events(), []);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(load("pointer_button_nested.riv"));
+  for (const button of [0, 1, 2]) {
+    m.select(0, -1, 0);
+    const expected = button === 1 ? [["Drag", "Inner"]] : [];
+    m.pointerDown(150, 150, button);
+    assert.deepEqual(m.events(), []);
+    m.pointerMove(170, 170);
+    assert.deepEqual(m.takeEvents().map(e => [e.name, e.source_path]), expected);
+    m.pointerUp(180, 180, button);
+    assert.deepEqual(m.takeEvents().map(e => [e.name, e.source_path]), expected);
+    m.pointerMove(160, 160);
+    assert.deepEqual(m.events(), []);
   }
 }
 
@@ -116,18 +109,14 @@ export function verifyHosts(load) {
     ["capture_listeners.riv", "slotADragged", 100, 44],
     ["nested_mesh_pointers.riv", "HostDragged", 430, 300],
   ]) {
-    const m = new Movie(load(file));
-    try {
-      m.select(0, -1, 0);
-      m.picture(0);
-      const idx = m.board.machines[0].inputs.findIndex(i => i.name === name);
-      m.pointerDown(x, y);
-      assert.equal(m.picture().inputs[idx], 0);
-      m.pointerMove(x + 10, y);
-      assert.equal(m.picture().inputs[idx], 1);
-      m.pointerUp(x + 10, y);
-    } finally {
-      m.dispose();
-    }
+    using m = opened(load(file));
+    m.select(0, -1, 0);
+    m.picture(0);
+    const idx = m.board.machines[0].inputs.findIndex(i => i.name === name);
+    m.pointerDown(x, y);
+    assert.equal(m.picture().inputs[idx], 0);
+    m.pointerMove(x + 10, y);
+    assert.equal(m.picture().inputs[idx], 1);
+    m.pointerUp(x + 10, y);
   }
 }

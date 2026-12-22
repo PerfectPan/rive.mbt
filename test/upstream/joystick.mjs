@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function near(actual, expected) {
   assert.ok(Math.abs(actual - expected) < 0.001, `${actual} should be close to ${expected}`);
@@ -65,16 +66,12 @@ export function verifyAxes(load) {
   } finally {
     nested.dispose();
   }
-  const chain = new Movie(load("nested_remap_time_lag.riv"));
-  try {
-    chain.select(chain.info.boards.findIndex(b => b.name === "joystick_chain"), -1, 0);
-    for (const axis of [-0.5, 0, 0.5, 1]) {
-      chain.vmSetNumber("x", axis);
-      chain.picture(1 / 60);
-      near(chain.componentProp("dot", 13, "middle/leaf"), (axis + 1) * 50);
-    }
-  } finally {
-    chain.dispose();
+  using chain = opened(load("nested_remap_time_lag.riv"));
+  chain.select(chain.info.boards.findIndex(b => b.name === "joystick_chain"), -1, 0);
+  for (const axis of [-0.5, 0, 0.5, 1]) {
+    chain.vmSetNumber("x", axis);
+    chain.picture(1 / 60);
+    near(chain.componentProp("dot", 13, "middle/leaf"), (axis + 1) * 50);
   }
 }
 
@@ -119,27 +116,23 @@ export async function verifyBoundAxes(load) {
 }
 
 export function verifyBoundFrames(load) {
-  const m = new Movie(load("data_bind_keyframes_test.riv"));
-  try {
-    for (const [clip, machine] of [[-1, 0], [0, -1]]) {
-      m.select(0, clip, machine);
-      assert.ok(!m.board.warnings.includes("DataBind"));
-      const x = dt => m.picture(dt).draws.find(d => d.id === 12).transform.x;
-      m.vmSetString("keyfTextStart", "A🐬");
-      m.vmSetNumber("startX", 424.25);
-      near(x(0), 424.25);
-      assert.deepEqual(m.textRunsByIds([6]), ["A🐬"]);
-      m.vmSetString("keyfTextStart", "B");
-      m.vmSetNumber("startX", 120);
-      near(x(0), 120);
-      assert.deepEqual(m.textRunsByIds([6]), ["B"]);
-      near(x(0.25), 120);
-      near(x(0.25), 195.524384);
-      near(x(0.25), 298.512207);
-      m.picture(0.1);
-      assert.deepEqual(m.textRunsByIds([6]), ["global text end"]);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(load("data_bind_keyframes_test.riv"));
+  for (const [clip, machine] of [[-1, 0], [0, -1]]) {
+    m.select(0, clip, machine);
+    assert.ok(!m.board.warnings.includes("DataBind"));
+    const x = dt => m.picture(dt).draws.find(d => d.id === 12).transform.x;
+    m.vmSetString("keyfTextStart", "A🐬");
+    m.vmSetNumber("startX", 424.25);
+    near(x(0), 424.25);
+    assert.deepEqual(m.textRunsByIds([6]), ["A🐬"]);
+    m.vmSetString("keyfTextStart", "B");
+    m.vmSetNumber("startX", 120);
+    near(x(0), 120);
+    assert.deepEqual(m.textRunsByIds([6]), ["B"]);
+    near(x(0.25), 120);
+    near(x(0.25), 195.524384);
+    near(x(0.25), 298.512207);
+    m.picture(0.1);
+    assert.deepEqual(m.textRunsByIds([6]), ["global text end"]);
   }
 }

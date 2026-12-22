@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 test("list length feeds converters and conditions while an unrelated binding stays unsupported", () => {
   const host = new Board("Main", 100, 100, { 583: 1 });
@@ -91,18 +92,14 @@ test("list length feeds converters and conditions while an unrelated binding sta
     [437, { 4: "Default", 566: 0 }],
     [441, { 554: 0 }],
   ]);
-  const bad = new Movie(bad590);
-  try {
-    assert.ok(bad.info.boards[0].warnings.includes("DataConverter"));
-    assert.equal(bad.info.boards[0].machines[0].unsupported, "BindablePropertyList");
-  } finally {
-    bad.dispose();
-  }
+  using bad = opened(bad590);
+  assert.ok(bad.info.boards[0].warnings.includes("DataConverter"));
+  assert.equal(bad.info.boards[0].machines[0].unsupported, "BindablePropertyList");
 });
 
 test("list edits reject invalid names, paths and indices without changing the first row", () => {
   const b = new Board("Names", 100, 100, { 583: 1 });
-  const m = new Movie(packBoards([b], [
+  using m = opened(packBoards([b], [
     [435, { 557: "child" }],
     [435, { 557: "root" }],
     [434, { 557: "lis" }],
@@ -110,25 +107,21 @@ test("list edits reject invalid names, paths and indices without changing the fi
     [437, { 566: 1 }],
     [441, { 554: 0 }],
   ]));
-  try {
-    m.select(0);
-    assert.ok(m.vmListInsert("lis", 0, "child"));
-    assert.equal(m.vmListLength("num"), null);
-    assert.equal(m.vmListLength("missing"), null);
-    assert.throws(() => m.vmListInsert("num", 0, "child"), /not a list/);
-    assert.throws(() => m.vmListRemove("num", 0), /not a list/);
-    assert.throws(() => m.vmListSwap("num", 0, 0), /not a list/);
-    assert.throws(() => m.vmListInsert("missing", 0, "child"), /unknown view model property/);
-    assert.throws(() => m.vmListInsert("lis", 0, "missing"), /unknown view model/);
-    assert.throws(() => m.vmListInsert("lis", 0, "child", "missing"), /unknown view model instance/);
-    for (const i of [NaN, Infinity, -Infinity, 0.5, "0", null, undefined, {}, 2147483648, -2147483649]) {
-      assert.throws(() => m.vmListInsert("lis", i, "child"), RangeError);
-      assert.throws(() => m.vmListRemove("lis", i), RangeError);
-      assert.throws(() => m.vmListSwap("lis", i, 0), RangeError);
-      assert.throws(() => m.vmListSwap("lis", 0, i), RangeError);
-    }
-    assert.equal(m.vmListLength("lis"), 1);
-  } finally {
-    m.dispose();
+  m.select(0);
+  assert.ok(m.vmListInsert("lis", 0, "child"));
+  assert.equal(m.vmListLength("num"), null);
+  assert.equal(m.vmListLength("missing"), null);
+  assert.throws(() => m.vmListInsert("num", 0, "child"), /not a list/);
+  assert.throws(() => m.vmListRemove("num", 0), /not a list/);
+  assert.throws(() => m.vmListSwap("num", 0, 0), /not a list/);
+  assert.throws(() => m.vmListInsert("missing", 0, "child"), /unknown view model property/);
+  assert.throws(() => m.vmListInsert("lis", 0, "missing"), /unknown view model/);
+  assert.throws(() => m.vmListInsert("lis", 0, "child", "missing"), /unknown view model instance/);
+  for (const i of [NaN, Infinity, -Infinity, 0.5, "0", null, undefined, {}, 2147483648, -2147483649]) {
+    assert.throws(() => m.vmListInsert("lis", i, "child"), RangeError);
+    assert.throws(() => m.vmListRemove("lis", i), RangeError);
+    assert.throws(() => m.vmListSwap("lis", i, 0), RangeError);
+    assert.throws(() => m.vmListSwap("lis", 0, i), RangeError);
   }
+  assert.equal(m.vmListLength("lis"), 1);
 });

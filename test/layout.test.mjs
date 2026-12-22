@@ -6,6 +6,7 @@ import { drawFrame } from "../packages/host/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 test("flex row/column, reverse, RTL, gap, percent, fill, padding, margin, alignment, wrap, absolute, display:none, rounded clip match official pixels", async () => {
   // 1. Flex row with padding, gap, fill weights, spaceBetween, absolute badge, display:none, rounded background + clip
@@ -408,20 +409,16 @@ test("Grid uses the last column for both a painted cell and its listener", async
   board.add(117, { 227: 0, 228: 1 });
 
   const bytes = board.bytes();
-  const movie = new Movie(bytes);
-  try {
-    movie.select(0, -1, 0);
-    const { x, y, width, height } = movie.picture(0).layouts[1];
-    assert.deepEqual([x, y, width, height], [88, 60, 112, 60]);
-    assertStrictPixels("Grid input", await compare(bytes, { machine: 0 }));
-    assert.equal(movie.pointerDown(84, 90), false);
-    movie.pointerUp(84, 90);
-    assert.equal(movie.picture().inputs[0], 0);
-    assert.equal(movie.pointerDown(90, 90), true);
-    assert.equal(movie.picture().inputs[0], 1);
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(bytes);
+  movie.select(0, -1, 0);
+  const { x, y, width, height } = movie.picture(0).layouts[1];
+  assert.deepEqual([x, y, width, height], [88, 60, 112, 60]);
+  assertStrictPixels("Grid input", await compare(bytes, { machine: 0 }));
+  assert.equal(movie.pointerDown(84, 90), false);
+  movie.pointerUp(84, 90);
+  assert.equal(movie.picture().inputs[0], 0);
+  assert.equal(movie.pointerDown(90, 90), true);
+  assert.equal(movie.picture().inputs[0], 1);
 });
 
 test("layout clips apply to direct paints and stop before the foreground layer", async () => {
@@ -443,17 +440,13 @@ test("layout clips apply to direct paints and stop before the foreground layer",
   board.records.length = end;
   const foreground = board.add(513, { 5: cell.id });
   board.paint(foreground, "d65658", 4);
-  const movie = new Movie(board.bytes());
-  try {
-    movie.select(0);
-    assert.ok(!movie.board.warnings.includes("ForegroundLayoutDrawable"));
-    const draws = movie.picture(0).draws.filter(d => d.id === cell.id || d.id === foreground);
-    assert.deepEqual(draws.map(d => [d.paints[0].width, d.masks.length]), [[0, 2], [4, 1]]);
-    assert.deepEqual(draws[0].masks[0], draws[1].masks[0]);
-    assertStrictPixels("Foreground stroke", await compare(board.bytes()));
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(board.bytes());
+  movie.select(0);
+  assert.ok(!movie.board.warnings.includes("ForegroundLayoutDrawable"));
+  const draws = movie.picture(0).draws.filter(d => d.id === cell.id || d.id === foreground);
+  assert.deepEqual(draws.map(d => [d.paints[0].width, d.masks.length]), [[0, 2], [4, 1]]);
+  assert.deepEqual(draws[0].masks[0], draws[1].masks[0]);
+  assertStrictPixels("Foreground stroke", await compare(board.bytes()));
 });
 
 test("orphan scrollbars and unknown physics keep diagnostics", () => {
@@ -464,13 +457,9 @@ test("orphan scrollbars and unknown physics keep diagnostics", () => {
   const viewport = board.add(409, { 5: 0, 7: 200, 8: 200 });
   const content = board.add(409, { 5: viewport, 7: 200, 8: 500 });
   board.add(521, { 5: content, 726: 7 });
-  const movie = new Movie(board.bytes());
-  try {
-    assert.ok(movie.info.boards[0].warnings.includes("ScrollBarConstraint"));
-    assert.ok(movie.info.boards[0].warnings.includes("ScrollPhysics"));
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(board.bytes());
+  assert.ok(movie.info.boards[0].warnings.includes("ScrollBarConstraint"));
+  assert.ok(movie.info.boards[0].warnings.includes("ScrollPhysics"));
 });
 
 test("a grid without tracks and scroll without a constraint retain their warnings", () => {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { drawFrame } from "../../packages/host/canvas.mjs";
-import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const follower = { X: 13, Y: 14 };
 const paths = { Deep: "Card/Deep" };
@@ -20,14 +20,10 @@ function field(m, key) {
 }
 
 function scene(bytes, check) {
-  const m = new Movie(bytes);
-  try {
-    m.select(0, -1, 0);
-    m.picture(0);
-    check(m);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(bytes);
+  m.select(0, -1, 0);
+  m.picture(0);
+  check(m);
 }
 
 // Each step is an input and the fields it sets. A field keeps the value an

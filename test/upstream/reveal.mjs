@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function checkRows(m, firstY, focused) {
   const rows = m.semanticNodes().filter(n => n.role === 11);
@@ -113,22 +114,18 @@ export function verifyReveal(load) {
 }
 
 export function verifyFocusVisibility(load) {
-  const m = new Movie(load("semantic/nested_collapse.riv"));
-  try {
-    const focused = () => m.semanticNodes().filter(n => n.state_flags & 128).map(n => n.label);
-    for (const [stops, label, survives] of [[1, "Hide or show", true], [2, "Middle", false]]) {
-      m.select(0, -1, 0);
-      m.picture(0);
-      for (let i = 0; i < stops; i++) assert.ok(m.focusNext());
-      assert.deepEqual(focused(), [label]);
-      for (const visible of [false, true]) {
-        m.vmSetBoolean("visible", visible);
-        m.picture(0.016);
-        assert.equal(m.hasFocus(), survives);
-        assert.deepEqual(focused(), survives ? [label] : []);
-      }
+  using m = opened(load("semantic/nested_collapse.riv"));
+  const focused = () => m.semanticNodes().filter(n => n.state_flags & 128).map(n => n.label);
+  for (const [stops, label, survives] of [[1, "Hide or show", true], [2, "Middle", false]]) {
+    m.select(0, -1, 0);
+    m.picture(0);
+    for (let i = 0; i < stops; i++) assert.ok(m.focusNext());
+    assert.deepEqual(focused(), [label]);
+    for (const visible of [false, true]) {
+      m.vmSetBoolean("visible", visible);
+      m.picture(0.016);
+      assert.equal(m.hasFocus(), survives);
+      assert.deepEqual(focused(), survives ? [label] : []);
     }
-  } finally {
-    m.dispose();
   }
 }

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function wrappedCards(row, outer, nested, count, spacing) {
   const padding = spacing ? { 512: 8, 513: 12, 514: 6, 515: 4, 617: 1, 618: 1, 619: 1, 620: 1 } : {};
@@ -51,21 +51,17 @@ test("content-sized flex parents include every wrapped line and cross-axis gap",
       [false, 2, 5, 262, 260, 14, 89, "reverse"],
     ]) {
       const data = wrappedCards(row, outer, nested, count, spacing);
-      const m = new Movie(data);
+      using m = opened(data);
       const tag = JSON.stringify({ row, outer, count, nested, spacing });
-      try {
-        m.select(0);
-        const boxes = m.picture(0).layouts;
-        const box = name => boxes.find(b => b.name === name);
-        for (const name of ["List", "Parent"]) {
-          assert.deepEqual([box(name).width, box(name).height], [width, height], tag);
-        }
-        const last = box("Item" + (count - 1));
-        assert.deepEqual([last.x, last.y, last.width, last.height], [x, y, 112, 70], tag);
-        assertStrictPixels(tag, await compare(data));
-      } finally {
-        m.dispose();
+      m.select(0);
+      const boxes = m.picture(0).layouts;
+      const box = name => boxes.find(b => b.name === name);
+      for (const name of ["List", "Parent"]) {
+        assert.deepEqual([box(name).width, box(name).height], [width, height], tag);
       }
+      const last = box("Item" + (count - 1));
+      assert.deepEqual([last.x, last.y, last.width, last.height], [x, y, 112, 70], tag);
+      assertStrictPixels(tag, await compare(data));
     }
   }
 });
@@ -96,31 +92,23 @@ function withRail(row, count) {
 test("a fixed sibling reduces the line length before the parent measures the wrapped child", async () => {
   for (const row of [true, false]) {
     const bytes = withRail(row, 1);
-    const m = new Movie(bytes);
-    try {
-      m.select(0);
-      const boxes = m.picture().layouts;
-      const box = name => boxes.find(b => b.name === name);
-      assert.equal(box("List")[row ? "width" : "height"], 300);
-      assert.equal(box("Parent")[row ? "height" : "width"], 148);
-      assert.equal(box("After")[row ? "y" : "x"], 148);
-      assertStrictPixels("wrapped child with a rail", await compare(bytes));
-    } finally {
-      m.dispose();
-    }
+    using m = opened(bytes);
+    m.select(0);
+    const boxes = m.picture().layouts;
+    const box = name => boxes.find(b => b.name === name);
+    assert.equal(box("List")[row ? "width" : "height"], 300);
+    assert.equal(box("Parent")[row ? "height" : "width"], 148);
+    assert.equal(box("After")[row ? "y" : "x"], 148);
+    assertStrictPixels("wrapped child with a rail", await compare(bytes));
   }
 });
 
 test("repeated independent rows keep their measured height throughout the board", () => {
-  const m = new Movie(withRail(true, 70));
-  try {
-    m.select(0);
-    const rows = m.picture().layouts.filter(b => b.name === "Parent");
-    assert.equal(rows.length, 70);
-    for (const [i, box] of rows.entries()) {
-      assert.deepEqual([box.y, box.height], [i * 148, 148], "row " + i);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(withRail(true, 70));
+  m.select(0);
+  const rows = m.picture().layouts.filter(b => b.name === "Parent");
+  assert.equal(rows.length, 70);
+  for (const [i, box] of rows.entries()) {
+    assert.deepEqual([box.y, box.height], [i * 148, 148], "row " + i);
   }
 });

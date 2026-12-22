@@ -12,11 +12,11 @@
 
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { assertTextPlacement } from "../text-ink.mjs";
 import { coverage as coverageAt, prepareTextModifiers } from "../../packages/host/text-modifier.mjs";
 import { compare } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const FRAME = 0.03125;
 const steps = (count) => Array.from({ length: count }, (_, step) => ({ dt: step ? FRAME : 0 }));
@@ -74,58 +74,54 @@ function firstInkRow(pixels, bare, width) {
 
 export async function verifyOpacity(load) {
   const bytes = load("text_opacity_modifier.riv");
-  const peer = new Movie(bytes);
-  try {
-    peer.select(0, -1, 0);
-    let first;
-    let frame = 0;
-    // compare() only inspects a step through the step's own `inspect`.
-    const inspect = ({ movie, picture, pixels, fonts }) => {
-      const at = frame++;
-      assert.deepEqual(movie.board.warnings, []);
-      assert.deepEqual(movie.picture(), picture, "reading a frame again changes nothing");
-      const modifiers = textOf(picture, 1).modifiers;
-      assert.ok(modifiers, "the text must report its modifiers");
-      assert.deepEqual(modifiers.line_breaks, [0]);
-      const [group] = modifiers.groups;
-      assert.deepEqual([group.id, group.flags, group.opacity], [7, 32, 1]);
-      assert.deepEqual(
-        [group.x, group.y, group.rotation, group.scale_x, group.scale_y, group.origin_x, group.origin_y],
-        [0, 0, 0, 1, 1, 0, 0],
-      );
-      const [range] = group.ranges;
-      assert.deepEqual(
-        [range.units, range.measure, range.mode, range.clamp, range.run, range.ease],
-        [0, 0, 0, false, [], []],
-      );
-      // The file stores single-precision values.
-      near(
-        [range.modify_from, range.modify_to, range.falloff_from, range.falloff_to, range.strength],
-        [0, 1, 0.465, 0.5775, 1],
-        "range",
-        1e-6,
-      );
-      // The timeline eases the range across "text", holds, then returns.
-      if (at in NATIVE_OPACITY) near(coverageOf(modifiers, ["text"]), NATIVE_OPACITY[at], `frame ${at}`);
-      if (at >= TEXTLESS[0] && at <= TEXTLESS[1]) {
-        assert.deepEqual(pixels, withoutText(movie, picture, fonts), `frame ${at} must not draw the text`);
-      } else {
-        assert.notDeepEqual(pixels, withoutText(movie, picture, fonts), `frame ${at} must draw the text`);
-      }
-      first ??= textOf(picture, 1);
-      assert.deepEqual(textOf(peer.picture(), 1), first, "another player of the file keeps its own frame");
-    };
-    const frames = await compare(bytes, {
-      machine: 0, embeddedFonts: true, steps: steps(65).map((step) => ({ ...step, inspect })),
-    });
-    assert.equal(frames.length, 65);
-    assert.equal(frame, 65, "every frame must be inspected");
-    frames.forEach((metrics, at) => {
-      assert.ok(metrics.mean < 0.06 && metrics.fraction < 0.0015, `frame ${at} ${JSON.stringify(metrics)}`);
-    });
-  } finally {
-    peer.dispose();
-  }
+  using peer = opened(bytes);
+  peer.select(0, -1, 0);
+  let first;
+  let frame = 0;
+  // compare() only inspects a step through the step's own `inspect`.
+  const inspect = ({ movie, picture, pixels, fonts }) => {
+    const at = frame++;
+    assert.deepEqual(movie.board.warnings, []);
+    assert.deepEqual(movie.picture(), picture, "reading a frame again changes nothing");
+    const modifiers = textOf(picture, 1).modifiers;
+    assert.ok(modifiers, "the text must report its modifiers");
+    assert.deepEqual(modifiers.line_breaks, [0]);
+    const [group] = modifiers.groups;
+    assert.deepEqual([group.id, group.flags, group.opacity], [7, 32, 1]);
+    assert.deepEqual(
+      [group.x, group.y, group.rotation, group.scale_x, group.scale_y, group.origin_x, group.origin_y],
+      [0, 0, 0, 1, 1, 0, 0],
+    );
+    const [range] = group.ranges;
+    assert.deepEqual(
+      [range.units, range.measure, range.mode, range.clamp, range.run, range.ease],
+      [0, 0, 0, false, [], []],
+    );
+    // The file stores single-precision values.
+    near(
+      [range.modify_from, range.modify_to, range.falloff_from, range.falloff_to, range.strength],
+      [0, 1, 0.465, 0.5775, 1],
+      "range",
+      1e-6,
+    );
+    // The timeline eases the range across "text", holds, then returns.
+    if (at in NATIVE_OPACITY) near(coverageOf(modifiers, ["text"]), NATIVE_OPACITY[at], `frame ${at}`);
+    if (at >= TEXTLESS[0] && at <= TEXTLESS[1]) {
+      assert.deepEqual(pixels, withoutText(movie, picture, fonts), `frame ${at} must not draw the text`);
+    } else {
+      assert.notDeepEqual(pixels, withoutText(movie, picture, fonts), `frame ${at} must draw the text`);
+    }
+    first ??= textOf(picture, 1);
+    assert.deepEqual(textOf(peer.picture(), 1), first, "another player of the file keeps its own frame");
+  };
+  const frames = await compare(bytes, {
+    machine: 0, embeddedFonts: true, steps: steps(65).map((step) => ({ ...step, inspect })),
+  });
+  assert.equal(frames.length, 65);
+  assert.equal(frame, 65, "every frame must be inspected");
+  frames.forEach((metrics, at) => {
+    assert.ok(metrics.mean < 0.06 && metrics.fraction < 0.0015, `frame ${at} ${JSON.stringify(metrics)}`);
+  });
 }
 
 export async function verifyTranslation(load) {

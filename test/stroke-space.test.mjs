@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { drawFrame, hit } from "../packages/host/canvas.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function tile({ nested = false, effect, interactive = false } = {}) {
   const root = new Board("Root", 400, 260);
@@ -68,25 +68,21 @@ test("a stroke keeps the enclosing artboard's rotation and scale", async () => {
 
 test("a compressed shape has a ten-unit stroke on both axes for drawing and both hit paths", () => {
   const { bytes, id } = tile({ interactive: true });
-  const m = new Movie(bytes);
-  try {
-    m.select(0, -1, 0);
-    const ctx = createCanvas(400, 260).getContext("2d");
-    const picture = m.picture();
-    drawFrame(ctx, m.board, picture);
-    // Left and top edges are at x=70 and y=100. A point four units
-    // away belongs to the stroke, one seven units away does not.
-    for (const [x, y, inside] of [
-      [66, 120, true], [63, 120, false], [190, 96, true], [190, 93, false], [190, 120, false],
-    ]) {
-      assert.equal(ctx.getImageData(x, y, 1, 1).data[3], inside ? 255 : 0);
-      assert.equal(hit(ctx, picture, new Set([id]), x, y), inside ? id : -1);
-      m.input(0, 0);
-      m.pointerDown(x, y);
-      m.pointerUp(x, y);
-      assert.equal(Boolean(m.picture(0).inputs[0]), inside);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(bytes);
+  m.select(0, -1, 0);
+  const ctx = createCanvas(400, 260).getContext("2d");
+  const picture = m.picture();
+  drawFrame(ctx, m.board, picture);
+  // Left and top edges are at x=70 and y=100. A point four units
+  // away belongs to the stroke, one seven units away does not.
+  for (const [x, y, inside] of [
+    [66, 120, true], [63, 120, false], [190, 96, true], [190, 93, false], [190, 120, false],
+  ]) {
+    assert.equal(ctx.getImageData(x, y, 1, 1).data[3], inside ? 255 : 0);
+    assert.equal(hit(ctx, picture, new Set([id]), x, y), inside ? id : -1);
+    m.input(0, 0);
+    m.pointerDown(x, y);
+    m.pointerUp(x, y);
+    assert.equal(Boolean(m.picture(0).inputs[0]), inside);
   }
 });

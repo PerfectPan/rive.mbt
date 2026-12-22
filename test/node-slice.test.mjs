@@ -4,6 +4,7 @@ import { Board } from "../tools/artboards/format.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function slice(board, parent, props) {
   const id = board.add(508, { 5: parent, 697: 100, 698: 80, 699: 185, 700: 135, ...props });
@@ -39,21 +40,17 @@ test("the nearest sliced node determines the pointer target and semantic bounds"
     const node = slice(b, outer, { 13: left, 14: 36, 699: width });
     const shape = b.shape(node, 50, 40, "aa0000", 8, { 20: 100, 21: 80 });
     target(b, shape.id);
-    const m = new Movie(b.bytes());
-    try {
-      m.select(0, -1, 0);
-      if (width === 0) {
-        assert.equal(hit(m, left, 85), false);
-        continue;
-      }
-      const [button] = m.semanticNodes();
-      assert.deepEqual([button.x, button.y, button.width, button.height],
-        [left + Math.min(0, width), 36, Math.abs(width), 135]);
-      assert.equal(hit(m, width > 0 ? 205 : 95, 155), true);
-      assert.equal(hit(m, width > 0 ? 80 : 265, 95), false);
-    } finally {
-      m.dispose();
+    using m = opened(b.bytes());
+    m.select(0, -1, 0);
+    if (width === 0) {
+      assert.equal(hit(m, left, 85), false);
+      continue;
     }
+    const [button] = m.semanticNodes();
+    assert.deepEqual([button.x, button.y, button.width, button.height],
+      [left + Math.min(0, width), 36, Math.abs(width), 135]);
+    assert.equal(hit(m, width > 0 ? 205 : 95, 155), true);
+    assert.equal(hit(m, width > 0 ? 80 : 265, 95), false);
   }
 });
 

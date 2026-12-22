@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function eventSurface(listenerType) {
   const b = new Board("Phase", 200, 120);
@@ -31,36 +31,32 @@ function eventSurface(listenerType) {
 
 test("a drag starts once, refreshes hover on release and cancels on exit", () => {
   for (const type of [114, 658, 155]) {
-    const m = new Movie(eventSurface(type));
-    try {
-      for (const cancel of [false, true]) {
-        m.select(0, -1, 0);
-        const button = type === 155 ? 1 : 0;
-        const expect = (...names) => assert.deepEqual(m.takeEvents().map(e => e.name), names);
-        m.pointerDown(60, 60, button);
-        expect("In", "Down");
-        m.pointerMove(70, 60);
-        expect("Move", "Start", "Drag");
-        if (cancel) {
-          m.pointerExit(150, 60);
-          expect("Out");
-          m.pointerMove(65, 60);
-          expect("In", "Move");
-          m.pointerUp(65, 60, button);
-          expect("Up");
-        } else {
-          m.pointerMove(80, 60);
-          expect("Move", "Drag");
-          // Why: the drag owner can still receive its own click. A click
-          // on a nested control under the drag is suppressed separately.
-          m.pointerUp(80, 60, button);
-          expect("Up", "Click", "End", "Move");
-          m.pointerMove(5, 60);
-          expect("Out");
-        }
+    using m = opened(eventSurface(type));
+    for (const cancel of [false, true]) {
+      m.select(0, -1, 0);
+      const button = type === 155 ? 1 : 0;
+      const expect = (...names) => assert.deepEqual(m.takeEvents().map(e => e.name), names);
+      m.pointerDown(60, 60, button);
+      expect("In", "Down");
+      m.pointerMove(70, 60);
+      expect("Move", "Start", "Drag");
+      if (cancel) {
+        m.pointerExit(150, 60);
+        expect("Out");
+        m.pointerMove(65, 60);
+        expect("In", "Move");
+        m.pointerUp(65, 60, button);
+        expect("Up");
+      } else {
+        m.pointerMove(80, 60);
+        expect("Move", "Drag");
+        // Why: the drag owner can still receive its own click. A click
+        // on a nested control under the drag is suppressed separately.
+        m.pointerUp(80, 60, button);
+        expect("Up", "Click", "End", "Move");
+        m.pointerMove(5, 60);
+        expect("Out");
       }
-    } finally {
-      m.dispose();
     }
   }
 });
@@ -91,22 +87,18 @@ test("an action fired only by drag start or end is reported to the host", () => 
     host.add(117, { 227: index, 228: 1 });
   }
   for (const nested of [false, true]) {
-    const m = new Movie(nested ? packBoards([host, b]) : b.bytes());
-    try {
-      m.select(0, -1, 0);
-      m.pointerDown(60, 45);
-      for (const [op, x, name, inputs] of [
-        ["pointerMove", 62, "Started", [1, 0]],
-        ["pointerUp", 70, "Ended", [1, 1]],
-      ]) {
-        const handled = m[op](x, 45);
-        const events = m.takeEvents().map(e => [e.name, e.source_path]);
-        assert.deepEqual(events, [[name, nested ? "Slot" : ""]]);
-        if (nested) assert.deepEqual(m.picture().inputs, inputs);
-        assert.ok(handled);
-      }
-    } finally {
-      m.dispose();
+    using m = opened(nested ? packBoards([host, b]) : b.bytes());
+    m.select(0, -1, 0);
+    m.pointerDown(60, 45);
+    for (const [op, x, name, inputs] of [
+      ["pointerMove", 62, "Started", [1, 0]],
+      ["pointerUp", 70, "Ended", [1, 1]],
+    ]) {
+      const handled = m[op](x, 45);
+      const events = m.takeEvents().map(e => [e.name, e.source_path]);
+      assert.deepEqual(events, [[name, nested ? "Slot" : ""]]);
+      if (nested) assert.deepEqual(m.picture().inputs, inputs);
+      assert.ok(handled);
     }
   }
 });
@@ -122,18 +114,14 @@ test("an out-of-range button cannot become a primary pointer listener", () => {
     b.add(654, { 224: shape });
     b.add(155, { 965: 6, 468: button });
     b.add(168, { 389: event });
-    const m = new Movie(b.bytes());
-    try {
-      m.select(0, -1, 0);
-      for (const value of [0, 1, 2]) {
-        m.pointerDown(50, 50, value);
-        m.pointerUp(50, 50, value);
-        assert.deepEqual(m.takeEvents(), []);
-      }
-      assert.ok(m.board.warnings.includes("Listener"));
-    } finally {
-      m.dispose();
+    using m = opened(b.bytes());
+    m.select(0, -1, 0);
+    for (const value of [0, 1, 2]) {
+      m.pointerDown(50, 50, value);
+      m.pointerUp(50, 50, value);
+      assert.deepEqual(m.takeEvents(), []);
     }
+    assert.ok(m.board.warnings.includes("Listener"));
   }
 });
 
@@ -164,29 +152,25 @@ function dragTarget(wholeBoard) {
 
 test("a collapsed artboard cancels a drag and a temporarily missed shape keeps it", () => {
   for (const wholeBoard of [true, false]) {
-    const m = new Movie(dragTarget(wholeBoard));
-    try {
-      m.select(0, -1, 0);
-      m.picture(0.1);
-      const send = (op, x, names) => {
-        m[op](x, 60);
-        assert.deepEqual(m.takeEvents().map(e => e.name), names);
-        m.picture(0);
-      };
-      send("pointerDown", 80, ["Down"]);
-      send("pointerMove", 85, ["Move", "Drag"]);
-      m.vmSetNumber("scale", 0);
+    using m = opened(dragTarget(wholeBoard));
+    m.select(0, -1, 0);
+    m.picture(0.1);
+    const send = (op, x, names) => {
+      m[op](x, 60);
+      assert.deepEqual(m.takeEvents().map(e => e.name), names);
       m.picture(0);
-      send("pointerMove", 90, wholeBoard ? ["Exit"] : ["Drag", "Exit"]);
-      m.vmSetNumber("scale", 1);
-      m.picture(0);
-      send("pointerMove", 95, wholeBoard ? ["Move"] : ["Move", "Drag"]);
-      send("pointerUp", 90, wholeBoard ? ["Up"] : ["Done", "Move", "Up"]);
-      send("pointerDown", 80, ["Down"]);
-      send("pointerUp", 80, ["Up", "Click"]);
-    } finally {
-      m.dispose();
-    }
+    };
+    send("pointerDown", 80, ["Down"]);
+    send("pointerMove", 85, ["Move", "Drag"]);
+    m.vmSetNumber("scale", 0);
+    m.picture(0);
+    send("pointerMove", 90, wholeBoard ? ["Exit"] : ["Drag", "Exit"]);
+    m.vmSetNumber("scale", 1);
+    m.picture(0);
+    send("pointerMove", 95, wholeBoard ? ["Move"] : ["Move", "Drag"]);
+    send("pointerUp", 90, wholeBoard ? ["Up"] : ["Done", "Move", "Up"]);
+    send("pointerDown", 80, ["Down"]);
+    send("pointerUp", 80, ["Up", "Click"]);
   }
 });
 
@@ -216,35 +200,31 @@ function scrollable() {
 }
 
 test("a collapsed artboard rejects capture and cancels an active scroll drag", () => {
-  const m = new Movie(scrollable());
-  try {
-    m.select(0, -1, 0);
-    const setScale = scale => {
-      m.vmSetNumber("scale", scale);
-      m.picture(0);
-    };
-    const y = () => m.picture().layouts.find(l => l.name === "A").y;
-    setScale(0);
-    m.pointerDown(50, 70);
-    assert.deepEqual(m.takeEvents(), []);
-    m.pointerMove(50, 30);
-    m.pointerUp(50, 30);
-    assert.equal(y(), 0);
-    setScale(1);
-    m.pointerDown(50, 70);
-    assert.deepEqual(m.takeEvents().map(e => e.name), ["Capture"]);
-    m.pointerMove(50, 60);
-    assert.equal(y(), -10);
-    setScale(0);
-    m.pointerMove(50, 35);
-    assert.equal(y(), -10);
-    setScale(1);
-    m.pointerMove(50, 20);
-    m.pointerUp(50, 20);
-    assert.equal(y(), -10);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(scrollable());
+  m.select(0, -1, 0);
+  const setScale = scale => {
+    m.vmSetNumber("scale", scale);
+    m.picture(0);
+  };
+  const y = () => m.picture().layouts.find(l => l.name === "A").y;
+  setScale(0);
+  m.pointerDown(50, 70);
+  assert.deepEqual(m.takeEvents(), []);
+  m.pointerMove(50, 30);
+  m.pointerUp(50, 30);
+  assert.equal(y(), 0);
+  setScale(1);
+  m.pointerDown(50, 70);
+  assert.deepEqual(m.takeEvents().map(e => e.name), ["Capture"]);
+  m.pointerMove(50, 60);
+  assert.equal(y(), -10);
+  setScale(0);
+  m.pointerMove(50, 35);
+  assert.equal(y(), -10);
+  setScale(1);
+  m.pointerMove(50, 20);
+  m.pointerUp(50, 20);
+  assert.equal(y(), -10);
 });
 
 // Why: an ancestor and a descendant can share a hit. An overlapping sibling
@@ -276,21 +256,17 @@ test("drag phases follow hit groups and preserve the order of simultaneous start
     ["pad", "group", "pad", ["Start", "Drag", "Start", "Extra"], ["Drag", "Extra"], ["End"]],
     ["background", "pad", "pad", ["Start", "Extra", "Start", "Drag"], ["Extra", "Drag"], ["End"]],
   ]) {
-    const m = new Movie(groupedDrags(drag, phases, second));
-    try {
-      m.select(0, -1, 0);
-      const events = () => m.takeEvents().map(e => e.name);
-      m.pointerDown(50, 50);
-      assert.deepEqual(events(), []);
-      m.pointerMove(51, 50);
-      assert.deepEqual(events(), firstMove, drag + " to " + phases);
-      m.pointerMove(57, 50);
-      assert.deepEqual(events(), nextMove);
-      m.pointerUp(59, 50);
-      assert.deepEqual(events(), release);
-    } finally {
-      m.dispose();
-    }
+    using m = opened(groupedDrags(drag, phases, second));
+    m.select(0, -1, 0);
+    const events = () => m.takeEvents().map(e => e.name);
+    m.pointerDown(50, 50);
+    assert.deepEqual(events(), []);
+    m.pointerMove(51, 50);
+    assert.deepEqual(events(), firstMove, drag + " to " + phases);
+    m.pointerMove(57, 50);
+    assert.deepEqual(events(), nextMove);
+    m.pointerUp(59, 50);
+    assert.deepEqual(events(), release);
   }
 });
 
@@ -305,17 +281,13 @@ test("the drag-start limit preserves complete passes and later drag actions", ()
     b.add(114, { 224: id, 225: type });
     b.add(168, { 389: events[index] });
   }
-  const m = new Movie(b.bytes());
-  try {
-    m.select(0, -1, 0);
-    m.pointerDown(50, 50);
-    m.pointerMove(51, 50);
-    assert.deepEqual(m.takeEvents().map(e => e.name), [
-      ...Array(64).fill(["Start", "Drag"]).flat(), "Drag",
-    ]);
-    m.pointerUp(51, 50);
-    assert.deepEqual(m.takeEvents().map(e => e.name), ["End"]);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(b.bytes());
+  m.select(0, -1, 0);
+  m.pointerDown(50, 50);
+  m.pointerMove(51, 50);
+  assert.deepEqual(m.takeEvents().map(e => e.name), [
+    ...Array(64).fill(["Start", "Drag"]).flat(), "Drag",
+  ]);
+  m.pointerUp(51, 50);
+  assert.deepEqual(m.takeEvents().map(e => e.name), ["End"]);
 });

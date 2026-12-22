@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function nestedControls(flags) {
   const boards = [], models = [];
@@ -48,35 +48,31 @@ test("a grandchild writes through a two-way parent without replaying stale value
     [6, 7, 26, 52, 38, 26], // two-way, child first, once
     [14, 12, 26, 52, 38, 26], // two-way, parent first, once
   ]) {
-    const m = new Movie(nestedControls(flags));
-    try {
-      m.select(0, -1, 0);
-      const check = (n) => {
-        assert.equal(m.vmGet("n").number, n, "flags=" + flags);
-        m.picture(0.1);
-        assert.equal(m.vmGet("n").number, n, "after advance, flags=" + flags);
-      };
-      const click = (xy) => {
-        m.pointerDown(xy, xy);
-        m.pointerUp(xy, xy);
-      };
-      check(initial);
-      click(30);
-      check(first);
-      click(70);
-      check(second);
-      m.picture(0.25, true);
-      check(second);
-      m.vmSetNumber("n", 38);
-      check(38);
-      m.picture(0, true);
-      check(38);
-      click(70);
-      check(afterHost);
-      click(30);
-      check(last);
-    } finally {
-      m.dispose();
-    }
+    using m = opened(nestedControls(flags));
+    m.select(0, -1, 0);
+    const check = (n) => {
+      assert.equal(m.vmGet("n").number, n, "flags=" + flags);
+      m.picture(0.1);
+      assert.equal(m.vmGet("n").number, n, "after advance, flags=" + flags);
+    };
+    const click = (xy) => {
+      m.pointerDown(xy, xy);
+      m.pointerUp(xy, xy);
+    };
+    check(initial);
+    click(30);
+    check(first);
+    click(70);
+    check(second);
+    m.picture(0.25, true);
+    check(second);
+    m.vmSetNumber("n", 38);
+    check(38);
+    m.picture(0, true);
+    check(38);
+    click(70);
+    check(afterHost);
+    click(30);
+    check(last);
   }
 });

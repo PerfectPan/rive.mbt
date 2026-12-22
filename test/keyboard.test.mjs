@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // A v2 connect for device 0 followed by a single change to button 0.
 const press = Uint8Array.of(
@@ -31,17 +31,13 @@ test("an invalid filter never becomes a wildcard or disables valid siblings", ()
     board.add(kind === 17 ? 973 : 665, { 965: kind });
     for (const spec of specs) board.add(kind === 17 ? 974 : 664, spec);
     board.add(117, { 227: 0, 228: 1 });
-    const movie = new Movie(board.bytes());
-    try {
-      movie.select(0, -1, 0);
-      assert.equal(movie.board.warnings.includes("Listener"), specs[0][971] !== max);
-      assert.ok(movie.focusNext());
-      if (kind === 17) assert.ok(movie.submitGamepadsFromBuffer(press));
-      else assert.equal(movie.keyInput(65), !!fired);
-      assert.deepEqual(movie.picture().inputs, [fired]);
-    } finally {
-      movie.dispose();
-    }
+    using movie = opened(board.bytes());
+    movie.select(0, -1, 0);
+    assert.equal(movie.board.warnings.includes("Listener"), specs[0][971] !== max);
+    assert.ok(movie.focusNext());
+    if (kind === 17) assert.ok(movie.submitGamepadsFromBuffer(press));
+    else assert.equal(movie.keyInput(65), !!fired);
+    assert.deepEqual(movie.picture().inputs, [fired]);
   }
 });
 
@@ -61,20 +57,16 @@ test("out-of-range input selectors cannot write a constant or alias button zero"
   board.add(473);
   board.add(447, { 586: 636, 587: 1, 588: [0, 1] });
   board.add(487, { 453: 9, 454: 0xffffffff });
-  const movie = new Movie(packBoards([board], [
+  using movie = opened(packBoards([board], [
     [435, { 557: "VM" }], [448, { 557: "badSource" }], [431, { 557: "badIndex" }],
     [437, { 566: 0 }], [449, { 554: 0 }], [442, { 554: 1, 575: 9 }],
   ]));
-  try {
-    movie.select(0, -1, 0);
-    assert.ok(movie.board.warnings.includes("Listener"));
-    assert.ok(movie.focusNext());
-    assert.ok(movie.submitGamepadsFromBuffer(press));
-    assert.equal(movie.vmGet("badSource").boolean, false);
-    assert.equal(movie.vmGet("badIndex").number, 0);
-  } finally {
-    movie.dispose();
-  }
+  movie.select(0, -1, 0);
+  assert.ok(movie.board.warnings.includes("Listener"));
+  assert.ok(movie.focusNext());
+  assert.ok(movie.submitGamepadsFromBuffer(press));
+  assert.equal(movie.vmGet("badSource").boolean, false);
+  assert.equal(movie.vmGet("badIndex").number, 0);
 });
 
 test("capture owns a key through release while unhandled keys reach the parent", () => {
@@ -120,32 +112,28 @@ test("capture owns a key through release while unhandled keys reach the parent",
     board.add(664, { 971: key, 972: 1 });
     board.add(117, { 227: input, 228: 1 });
   }
-  const m = new Movie(packBoards([board], model));
-  try {
-    m.select(0, -1, 0);
-    assert.deepEqual(m.board.warnings, []);
-    assert.ok(m.focusNext());
-    assert.equal(m.vmGet("isFocused").boolean, true);
-    assert.ok(m.keyInput(65));
-    assert.equal(m.vmGet("keyCount").number, 1);
-    assert.equal(m.vmGet("lastKeyDown").boolean, true);
-    assert.equal(m.keyInput(65, 0, true, true), false);
-    assert.equal(m.vmGet("keyCount").number, 1);
-    assert.ok(m.keyInput(65, 0, false));
-    assert.equal(m.vmGet("keyCount").number, 2);
-    assert.equal(m.vmGet("lastKeyDown").boolean, false);
-    assert.ok(m.keyInput(88));
-    assert.deepEqual(m.picture().inputs, [1, 0]);
-    // Why: changing Shift after the press bypasses the original key filter.
-    // Only the captured press can claim the repeat and first release.
-    assert.ok(m.keyInput(88, 1, true, true));
-    assert.ok(m.keyInput(88, 1, false));
-    assert.equal(m.keyInput(88, 1, false), false);
-    assert.ok(m.keyInput(32));
-    assert.deepEqual(m.picture().inputs, [1, 1]);
-    m.clearFocus();
-    assert.equal(m.vmGet("isFocused").boolean, false);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(packBoards([board], model));
+  m.select(0, -1, 0);
+  assert.deepEqual(m.board.warnings, []);
+  assert.ok(m.focusNext());
+  assert.equal(m.vmGet("isFocused").boolean, true);
+  assert.ok(m.keyInput(65));
+  assert.equal(m.vmGet("keyCount").number, 1);
+  assert.equal(m.vmGet("lastKeyDown").boolean, true);
+  assert.equal(m.keyInput(65, 0, true, true), false);
+  assert.equal(m.vmGet("keyCount").number, 1);
+  assert.ok(m.keyInput(65, 0, false));
+  assert.equal(m.vmGet("keyCount").number, 2);
+  assert.equal(m.vmGet("lastKeyDown").boolean, false);
+  assert.ok(m.keyInput(88));
+  assert.deepEqual(m.picture().inputs, [1, 0]);
+  // Why: changing Shift after the press bypasses the original key filter.
+  // Only the captured press can claim the repeat and first release.
+  assert.ok(m.keyInput(88, 1, true, true));
+  assert.ok(m.keyInput(88, 1, false));
+  assert.equal(m.keyInput(88, 1, false), false);
+  assert.ok(m.keyInput(32));
+  assert.deepEqual(m.picture().inputs, [1, 1]);
+  m.clearFocus();
+  assert.equal(m.vmGet("isFocused").boolean, false);
 });

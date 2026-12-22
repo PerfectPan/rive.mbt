@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
+import { opened } from "./movie-scope.mjs";
 
 test("a discarded target, interleaved machine and duplicate out-of-order keys do not redirect a binding", () => {
   const b = new Board("Host", 200, 120, { 583: 0 });
@@ -26,24 +26,20 @@ test("a discarded target, interleaved machine and duplicate out-of-order keys do
       b.add(63);
     }
   }
-  const movie = new Movie(packBoards([b], [
+  using movie = opened(packBoards([b], [
     [435, { 557: "VM" }], [431, { 557: "first" }], [431, { 557: "second" }],
     [431, { 557: "later" }],
     [437, { 4: "Default", 566: 0 }], [442, { 554: 0, 575: 23 }], [442, { 554: 1, 575: 77 }],
     [442, { 554: 2, 575: 150 }],
   ]));
-  try {
-    // Why: the first duplicate supplies the value at frame zero, but the
-    // second is the left endpoint of the segment that follows.
-    for (const [clip, first, middle] of [[0, 23, 139.5], [1, 77, 103]]) {
-      movie.select(0, clip);
-      const at = dt => movie.picture(dt).draws[0].transform;
-      const start = at(0);
-      assert.deepEqual([start.x, start.y], [first, 40]);
-      assert.equal(at(0.5).x, middle);
-    }
-  } finally {
-    movie.dispose();
+  // Why: the first duplicate supplies the value at frame zero, but the
+  // second is the left endpoint of the segment that follows.
+  for (const [clip, first, middle] of [[0, 23, 139.5], [1, 77, 103]]) {
+    movie.select(0, clip);
+    const at = dt => movie.picture(dt).draws[0].transform;
+    const start = at(0);
+    assert.deepEqual([start.x, start.y], [first, 40]);
+    assert.equal(at(0.5).x, middle);
   }
 });
 
@@ -57,23 +53,19 @@ test("two named instances of one board keep same-named joysticks independent", (
   const host = new Board("Host", 400, 100);
   host.add(92, { 4: "left", 5: 0, 197: 0 });
   host.add(92, { 4: "right", 5: 0, 13: 200, 197: 0 });
-  const m = new Movie(packBoards([child, host]));
-  try {
-    m.select(1);
-    const xy = path => [13, 14].map(id => m.componentProp("dot", id, path));
-    assert.deepEqual(xy("left"), [50, 50]);
-    assert.ok(m.setJoystick(horizontal, 1, 0, "left"));
-    assert.deepEqual(xy("left"), [90, 50]);
-    assert.ok(m.setJoystick(vertical, -1, 0, "left"));
-    assert.deepEqual(xy("left"), [90, 20]);
-    assert.deepEqual(xy("right"), [50, 50]);
-    assert.equal(m.setJoystick(horizontal, 0, 0, "left/missing"), false);
-    assert.deepEqual(xy("left"), [90, 20]);
-    assert.ok(m.setJoystick(horizontal, -1, 0, "right"));
-    m.picture(0);
-    assert.deepEqual(xy("right"), [10, 50]);
-    assert.deepEqual(xy("left"), [90, 20]);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(packBoards([child, host]));
+  m.select(1);
+  const xy = path => [13, 14].map(id => m.componentProp("dot", id, path));
+  assert.deepEqual(xy("left"), [50, 50]);
+  assert.ok(m.setJoystick(horizontal, 1, 0, "left"));
+  assert.deepEqual(xy("left"), [90, 50]);
+  assert.ok(m.setJoystick(vertical, -1, 0, "left"));
+  assert.deepEqual(xy("left"), [90, 20]);
+  assert.deepEqual(xy("right"), [50, 50]);
+  assert.equal(m.setJoystick(horizontal, 0, 0, "left/missing"), false);
+  assert.deepEqual(xy("left"), [90, 20]);
+  assert.ok(m.setJoystick(horizontal, -1, 0, "right"));
+  m.picture(0);
+  assert.deepEqual(xy("right"), [10, 50]);
+  assert.deepEqual(xy("left"), [90, 20]);
 });

@@ -4,6 +4,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // One view model with `n` and `sink`, and four converters: 0 eases over a
 // second, 1 over half a second, 2 is a group that runs 1 twice, and 3 eases
@@ -43,67 +44,59 @@ const near = (actual, expected) =>
 
 test("a group that uses one interpolator twice gives each item its own clock", () => {
   const { bytes, second, twice } = easedBoard();
-  const m = new Movie(bytes);
-  try {
-    m.select(0);
-    assert.deepEqual(m.board.warnings, []);
-    const x = (p, id) => p.draws.find(d => d.id === id).transform.x;
-    // The first frames with time take the value as it is.
-    m.picture(1 / 60);
-    m.picture(1 / 60);
-    m.vmSetNumber("n", 100);
-    const frames = [];
-    for (let i = 0; i <= 61; i++) {
-      const p = m.picture(1 / 60);
-      assert.deepEqual(m.picture(), p);
-      frames.push([x(p, second), x(p, twice)]);
-    }
-    // The frame that takes 100 shows the old value.
-    assert.deepEqual(frames[0], [0, 0]);
-    // The second item has only the first one's output to ease toward, so it
-    // shows the old value once more and then a thirtieth of a thirtieth.
-    near(frames[1][0], 100 / 60);
-    assert.equal(frames[1][1], 0);
-    near(frames[2][1], 100 / 900);
-    near(frames[27][1], 30.037971);
-    near(frames[59][1], 99.819351);
-    // In float32, sixty steps are just short of one second.
-    near(frames[60][0], 100);
-    assert.equal(frames[60][1], 100);
-    assert.deepEqual(frames[61], [100, 100]);
-  } finally {
-    m.dispose();
+  using m = opened(bytes);
+  m.select(0);
+  assert.deepEqual(m.board.warnings, []);
+  const x = (p, id) => p.draws.find(d => d.id === id).transform.x;
+  // The first frames with time take the value as it is.
+  m.picture(1 / 60);
+  m.picture(1 / 60);
+  m.vmSetNumber("n", 100);
+  const frames = [];
+  for (let i = 0; i <= 61; i++) {
+    const p = m.picture(1 / 60);
+    assert.deepEqual(m.picture(), p);
+    frames.push([x(p, second), x(p, twice)]);
   }
+  // The frame that takes 100 shows the old value.
+  assert.deepEqual(frames[0], [0, 0]);
+  // The second item has only the first one's output to ease toward, so it
+  // shows the old value once more and then a thirtieth of a thirtieth.
+  near(frames[1][0], 100 / 60);
+  assert.equal(frames[1][1], 0);
+  near(frames[2][1], 100 / 900);
+  near(frames[27][1], 30.037971);
+  near(frames[59][1], 99.819351);
+  // In float32, sixty steps are just short of one second.
+  near(frames[60][0], 100);
+  assert.equal(frames[60][1], 100);
+  assert.deepEqual(frames[61], [100, 100]);
 });
 
 test("a to-source interpolator eases what an animated property writes", () => {
-  const m = new Movie(easedBoard().bytes);
-  try {
-    m.select(0, 0);
-    assert.deepEqual(m.board.warnings, []);
-    // Two frames first: they take a value without easing.
-    m.picture(1 / 60);
-    m.picture(1 / 60);
-    const frames = [];
-    for (let i = 0; i < 95; i++) {
-      const p = m.picture(1 / 60);
-      assert.deepEqual(m.picture(), p);
-      frames.push([m.componentProp("out", 243), m.vmGet("sink").number]);
-    }
-    // `out` steps to 100; the write eases there over a second although `out`
-    // does not change again.
-    const start = frames.findIndex(([out]) => out === 100);
-    assert.ok(start > 0 && frames[start - 1][0] === 0);
-    assert.equal(frames[start][1], 0);
-    near(frames[start + 1][1], 100 / 60);
-    near(frames[start + 10][1], 100 / 6);
-    near(frames[start + 59][1], 100 * 59 / 60);
-    near(frames[start + 60][1], 100);
-    assert.equal(frames[start + 61][1], 100);
-    assert.equal(frames.at(-1)[1], 100);
-  } finally {
-    m.dispose();
+  using m = opened(easedBoard().bytes);
+  m.select(0, 0);
+  assert.deepEqual(m.board.warnings, []);
+  // Two frames first: they take a value without easing.
+  m.picture(1 / 60);
+  m.picture(1 / 60);
+  const frames = [];
+  for (let i = 0; i < 95; i++) {
+    const p = m.picture(1 / 60);
+    assert.deepEqual(m.picture(), p);
+    frames.push([m.componentProp("out", 243), m.vmGet("sink").number]);
   }
+  // `out` steps to 100; the write eases there over a second although `out`
+  // does not change again.
+  const start = frames.findIndex(([out]) => out === 100);
+  assert.ok(start > 0 && frames[start - 1][0] === 0);
+  assert.equal(frames[start][1], 0);
+  near(frames[start + 1][1], 100 / 60);
+  near(frames[start + 10][1], 100 / 6);
+  near(frames[start + 59][1], 100 * 59 / 60);
+  near(frames[start + 60][1], 100);
+  assert.equal(frames[start + 61][1], 100);
+  assert.equal(frames.at(-1)[1], 100);
 });
 
 test("players of one file ease independently", () => {
@@ -138,26 +131,22 @@ test("players of one file ease independently", () => {
 
 test("seeking the timeline does not spend time on a bound tween", () => {
   const { bytes, second, twice } = easedBoard();
-  const movie = new Movie(bytes);
-  try {
-    movie.select(0);
-    const read = picture => [second, twice].map(id =>
-      picture.draws.find(d => d.id === id).transform.x);
-    movie.picture(0.05);
-    movie.picture(0.05);
-    movie.vmSetNumber("n", 100);
-    assert.deepEqual(read(movie.picture(0)), [0, 0]);
-    assert.deepEqual(read(movie.picture(0.25)), [25, 0]);
-    for (const position of [0.77, 0, 0.17]) {
-      assert.deepEqual(read(movie.picture(position, true)), [25, 0]);
-      assert.deepEqual(read(movie.picture()), [25, 0]);
-    }
-    assert.deepEqual(read(movie.picture(0)), [25, 0]);
-    assert.deepEqual(read(movie.picture(0.25)), [50, 25]);
-    assert.deepEqual(read(movie.picture(0.125)), [62.5, 43.75]);
-  } finally {
-    movie.dispose();
+  using movie = opened(bytes);
+  movie.select(0);
+  const read = picture => [second, twice].map(id =>
+    picture.draws.find(d => d.id === id).transform.x);
+  movie.picture(0.05);
+  movie.picture(0.05);
+  movie.vmSetNumber("n", 100);
+  assert.deepEqual(read(movie.picture(0)), [0, 0]);
+  assert.deepEqual(read(movie.picture(0.25)), [25, 0]);
+  for (const position of [0.77, 0, 0.17]) {
+    assert.deepEqual(read(movie.picture(position, true)), [25, 0]);
+    assert.deepEqual(read(movie.picture()), [25, 0]);
   }
+  assert.deepEqual(read(movie.picture(0)), [25, 0]);
+  assert.deepEqual(read(movie.picture(0.25)), [50, 25]);
+  assert.deepEqual(read(movie.picture(0.125)), [62.5, 43.75]);
 });
 
 function boundPosition(converters) {
@@ -296,13 +285,9 @@ test("nested conversion failures stay visible on properties and conditions", () 
     thresholdBoard([]),
     thresholdBoard([[499, {}], [498, { 679: 1 }], [629, {}]]),
   ]) {
-    const movie = new Movie(bytes);
-    try {
-      movie.select(0, -1, movie.info.boards[0].machines.length ? 0 : -1);
-      assert.ok(movie.board.warnings.includes("DataConverter"));
-      assert.ok(Number.isFinite(movie.picture(0.1).draws[0].transform.x));
-    } finally {
-      movie.dispose();
-    }
+    using movie = opened(bytes);
+    movie.select(0, -1, movie.info.boards[0].machines.length ? 0 : -1);
+    assert.ok(movie.board.warnings.includes("DataConverter"));
+    assert.ok(Number.isFinite(movie.picture(0.1).draws[0].transform.x));
   }
 });

@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // The upper box blends two poses by position. The lower one blends a moving
 // clip directly. Both drivers refer to the same converter definition.
@@ -85,13 +85,9 @@ test("one-dimensional and direct blend drivers retain separate converter progres
 
 test("a broken blend driver keeps its converter diagnostic", () => {
   for (const records of [[], [[499, {}], [498, { 679: 1 }], [629, {}]]]) {
-    const movie = new Movie(blended(records));
-    try {
-      movie.select(0, -1, 0);
-      assert.ok(movie.board.warnings.includes("DataConverter"));
-      assert.ok(movie.picture(0.1).draws.every(d => Number.isFinite(d.transform.x)));
-    } finally {
-      movie.dispose();
-    }
+    using movie = opened(blended(records));
+    movie.select(0, -1, 0);
+    assert.ok(movie.board.warnings.includes("DataConverter"));
+    assert.ok(movie.picture(0.1).draws.every(d => Number.isFinite(d.transform.x)));
   }
 });

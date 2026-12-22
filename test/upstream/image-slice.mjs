@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { official } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const targets = ["Direct", "Group", "Meshed", "Sliced", "Hidden", "Transparent"];
 
@@ -23,35 +23,31 @@ export async function verify(load) {
   for (const minor of [5, 4]) {
     const copy = new Uint8Array(bytes);
     copy[5] = minor;
-    const m = new Movie(copy);
-    try {
-      await m.ready();
-      m.select(0, -1, 0);
-      assert.deepEqual(m.machine.inputs.map(input => input.name), targets);
-      const totals = targets.map(() => 0);
-      for (let y = 0.5; y < 100; y += 5) {
-        for (let x = 0.5; x < 600; x += 5) {
-          press(m, x, y).forEach((hit, i) => { totals[i] += hit; });
-        }
+    using m = opened(copy);
+    await m.ready();
+    m.select(0, -1, 0);
+    assert.deepEqual(m.machine.inputs.map(input => input.name), targets);
+    const totals = targets.map(() => 0);
+    for (let y = 0.5; y < 100; y += 5) {
+      for (let x = 0.5; x < 600; x += 5) {
+        press(m, x, y).forEach((hit, i) => { totals[i] += hit; });
       }
-      if (minor === 4) {
-        assert.deepEqual(totals, [0, 0, 0, 0, 0, 0]);
-        continue;
-      }
-      // The mesh includes its diagonal. A transparent image still takes hits.
-      assert.deepEqual(totals, [400, 400, 210, 300, 0, 400]);
-      for (const [x, y, name] of [
-        [50, 50, "Direct"], [150, 50, "Group"], [210, 90, "Meshed"], [290, 10],
-        [305, 5, "Sliced"], [324, 50, "Sliced"], [376, 50, "Sliced"], [350, 24, "Sliced"], [350, 76, "Sliced"],
-        [326, 50], [374, 50], [350, 26], [350, 74], [350, 50], [450, 50], [550, 50, "Transparent"],
-      ]) {
-        assert.deepEqual(press(m, x, y), targets.map(n => Number(n === name)), "press at " + [x, y]);
-      }
-      checkPixels(m);
-      assert.deepEqual(m.board.warnings, []);
-    } finally {
-      m.dispose();
     }
+    if (minor === 4) {
+      assert.deepEqual(totals, [0, 0, 0, 0, 0, 0]);
+      continue;
+    }
+    // The mesh includes its diagonal. A transparent image still takes hits.
+    assert.deepEqual(totals, [400, 400, 210, 300, 0, 400]);
+    for (const [x, y, name] of [
+      [50, 50, "Direct"], [150, 50, "Group"], [210, 90, "Meshed"], [290, 10],
+      [305, 5, "Sliced"], [324, 50, "Sliced"], [376, 50, "Sliced"], [350, 24, "Sliced"], [350, 76, "Sliced"],
+      [326, 50], [374, 50], [350, 26], [350, 74], [350, 50], [450, 50], [550, 50, "Transparent"],
+    ]) {
+      assert.deepEqual(press(m, x, y), targets.map(n => Number(n === name)), "press at " + [x, y]);
+    }
+    checkPixels(m);
+    assert.deepEqual(m.board.warnings, []);
   }
 }
 

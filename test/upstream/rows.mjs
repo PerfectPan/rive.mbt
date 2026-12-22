@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function scene(bytes, check, board = 0) {
-  const movie = new Movie(bytes);
-  try {
-    movie.select(board, -1, 0);
-    check(movie, movie.picture(0));
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(bytes);
+  movie.select(board, -1, 0);
+  check(movie, movie.picture(0));
 }
 
 const labels = frame => frame.draws.filter(d => d.text).map(d => d.text.paragraphs

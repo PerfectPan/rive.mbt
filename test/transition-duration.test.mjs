@@ -4,6 +4,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // Two static poses, 2 s and 1 s long, and the transitions between them. Both
 // durations are bound to the view model's `duration` number. The file authors
@@ -41,24 +42,20 @@ function toggled({
 // Run a script and return x after each numeric step. `go` toggles the input,
 // `set` writes the bound number and `reset` binds a new default instance.
 function play(bytes, script) {
-  const m = new Movie(bytes);
-  try {
-    m.select(0, -1, 0);
-    const seen = [];
-    for (const cmd of script) {
-      if (cmd === "reset") m.resetViewModel();
-      else if (typeof cmd === "string") m.input(0, +cmd.slice(3));
-      else if (Array.isArray(cmd)) m.vmSetNumber("duration", cmd[1]);
-      else {
-        const picture = m.picture(cmd);
-        assert.deepEqual(m.picture(), picture);
-        seen.push(picture.draws[0].transform.x);
-      }
+  using m = opened(bytes);
+  m.select(0, -1, 0);
+  const seen = [];
+  for (const cmd of script) {
+    if (cmd === "reset") m.resetViewModel();
+    else if (typeof cmd === "string") m.input(0, +cmd.slice(3));
+    else if (Array.isArray(cmd)) m.vmSetNumber("duration", cmd[1]);
+    else {
+      const picture = m.picture(cmd);
+      assert.deepEqual(m.picture(), picture);
+      seen.push(picture.draws[0].transform.x);
     }
-    return seen;
-  } finally {
-    m.dispose();
   }
+  return seen;
 }
 
 function checkPositions(actual, expected) {
@@ -205,14 +202,10 @@ test("duration bindings report converters that are missing or disabled", () => {
     [[629, {}]],
     [[499, {}], [498, { 679: 1 }], [629, {}]],
   ]) {
-    const movie = new Movie(toggled({ converters, converter: 0 }));
-    try {
-      movie.select(0, -1, 0);
-      assert.ok(movie.board.warnings.includes("DataConverter"));
-      movie.input(0, 1);
-      assert.equal(movie.picture(0.125).draws[0].transform.x, 80);
-    } finally {
-      movie.dispose();
-    }
+    using movie = opened(toggled({ converters, converter: 0 }));
+    movie.select(0, -1, 0);
+    assert.ok(movie.board.warnings.includes("DataConverter"));
+    movie.input(0, 1);
+    assert.equal(movie.picture(0.125).draws[0].transform.x, 80);
   }
 });

@@ -4,6 +4,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame, hit } from "../packages/host/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 const IDENTITY = { a: 1, b: 0, c: 0, d: 1, x: 0, y: 0 };
 const BLACK = 0xff000000;
@@ -235,25 +236,21 @@ test("a world offset follows the child artboard while the hit area stays on the 
   const paint = child.add(20, { 5: tile });
   child.add(18, { 5: paint, 37: BLACK });
   child.add(533, { 5: paint, 749: 0, 750: 20 });
-  const m = new Movie(packBoards([root, child]));
-  try {
-    m.select(0);
-    const frame = m.picture();
-    const [draw] = frame.draws;
-    const fx = draw.paints[0].feather;
-    assert.ok(fx);
-    assert.ok(Math.abs(fx.offset_x) < 0.001 && Math.abs(fx.offset_y - 40) < 0.001);
-    const ctx = createCanvas(240, 200).getContext("2d");
-    drawFrame(ctx, m.board, frame);
-    assert.equal(ctx.getImageData(120, 110, 1, 1).data[3], 255);
-    assert.equal(ctx.getImageData(120, 70, 1, 1).data[3], 0);
-    // A nested draw has ID -1. Give just this copy a host target.
-    const target = { ...frame, draws: [{ ...draw, id: 7 }] };
-    assert.equal(hit(ctx, target, new Set([7]), 120, 70), 7);
-    assert.equal(hit(ctx, target, new Set([7]), 120, 110), -1);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(packBoards([root, child]));
+  m.select(0);
+  const frame = m.picture();
+  const [draw] = frame.draws;
+  const fx = draw.paints[0].feather;
+  assert.ok(fx);
+  assert.ok(Math.abs(fx.offset_x) < 0.001 && Math.abs(fx.offset_y - 40) < 0.001);
+  const ctx = createCanvas(240, 200).getContext("2d");
+  drawFrame(ctx, m.board, frame);
+  assert.equal(ctx.getImageData(120, 110, 1, 1).data[3], 255);
+  assert.equal(ctx.getImageData(120, 70, 1, 1).data[3], 0);
+  // A nested draw has ID -1. Give just this copy a host target.
+  const target = { ...frame, draws: [{ ...draw, id: 7 }] };
+  assert.equal(hit(ctx, target, new Set([7]), 120, 70), 7);
+  assert.equal(hit(ctx, target, new Set([7]), 120, 110), -1);
 });
 
 test("an animated feather switches sides on time and cannot change another player", () => {
@@ -310,16 +307,12 @@ function textAlpha(kind, inner, shift = 0) {
     b.add(158, { 5: group });
   }
   b.add(135, { 5: text, 272: style, 268: "Hello world" });
-  const m = new Movie(b.bytes());
-  try {
-    m.select(0);
-    const ctx = createCanvas(360, 110).getContext("2d");
-    drawFrame(ctx, m.board, m.picture());
-    const data = ctx.getImageData(0, 0, 360, 110).data;
-    return data.filter((_, i) => i % 4 === 3);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(b.bytes());
+  m.select(0);
+  const ctx = createCanvas(360, 110).getContext("2d");
+  drawFrame(ctx, m.board, m.picture());
+  const data = ctx.getImageData(0, 0, 360, 110).data;
+  return data.filter((_, i) => i % 4 === 3);
 }
 
 test("outer glyph feathers spread across the run while inner ones stay within its ink", () => {

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 test("semantic focus actions use the selected nested instance even when component IDs collide", () => {
   function focusBox(board, width) {
@@ -32,19 +32,15 @@ test("semantic focus actions use the selected nested instance even when componen
   card.add(669, { 965: 16 });
   card.add(670);
   card.add(652, { 952: child });
-  const movie = new Movie(packBoards([host, card]));
-  try {
-    movie.select(0, -1, 0);
-    const buttons = movie.semanticNodes();
-    assert.deepEqual(buttons.map(n => n.x), [100, 220]);
-    for (const node of buttons) {
-      assert.equal(movie.semanticAction(node.key, "tap"), true);
-      assert.deepEqual(movie.focusBounds(), [node.x, 0, node.x + 80, 40]);
-      assert.equal(movie.focusTarget(root), true);
-      assert.deepEqual(movie.focusBounds(), [0, 0, 40, 40]);
-    }
-  } finally {
-    movie.dispose();
+  using movie = opened(packBoards([host, card]));
+  movie.select(0, -1, 0);
+  const buttons = movie.semanticNodes();
+  assert.deepEqual(buttons.map(n => n.x), [100, 220]);
+  for (const node of buttons) {
+    assert.equal(movie.semanticAction(node.key, "tap"), true);
+    assert.deepEqual(movie.focusBounds(), [node.x, 0, node.x + 80, 40]);
+    assert.equal(movie.focusTarget(root), true);
+    assert.deepEqual(movie.focusBounds(), [0, 0, 40, 40]);
   }
 });
 
@@ -82,30 +78,26 @@ test("semantic dispatch isolates sibling nodes, pointer listeners and unknown ac
   b.add(658, { 965: 6 });
   b.add(118, { 227: 1, 229: 99 });
 
-  const movie = new Movie(b.bytes());
-  try {
-    movie.select(0, -1, 0);
-    const nodes = new Map(movie.semanticNodes().map(n => [n.label, n]));
-    const act = (name, action) => movie.semanticAction(nodes.get(name).key, action);
-    assert.deepEqual(nodes.get("Volume").actions, ["increase", "decrease"]);
-    assert.deepEqual(nodes.get("Wildcard").actions, ["tap", "increase", "decrease"]);
-    for (const name of ["Pointer only", "Secondary", "Unknown"]) {
-      assert.deepEqual(nodes.get(name).actions, []);
-      assert.equal(act(name, "tap"), false);
-    }
-    assert.equal(act("Secondary", "increase"), false);
-    assert.equal(act("Volume", "tap"), false);
-    assert.deepEqual(movie.picture().inputs, [5, 0]);
-    assert.equal(act("Volume", "increase"), true);
-    assert.equal(movie.picture().inputs[0], 10);
-    movie.semanticNodes();
-    assert.equal(act("Wildcard", "bogus"), false);
-    assert.deepEqual(movie.takeEvents().map(e => e.name), ["Louder"]);
-    assert.equal(act("Volume", "decrease"), true);
-    assert.deepEqual(movie.picture().inputs, [1, 0]);
-    assert.equal(act("Wildcard", "decrease"), true);
-    assert.deepEqual(movie.picture().inputs, [1, 7]);
-  } finally {
-    movie.dispose();
+  using movie = opened(b.bytes());
+  movie.select(0, -1, 0);
+  const nodes = new Map(movie.semanticNodes().map(n => [n.label, n]));
+  const act = (name, action) => movie.semanticAction(nodes.get(name).key, action);
+  assert.deepEqual(nodes.get("Volume").actions, ["increase", "decrease"]);
+  assert.deepEqual(nodes.get("Wildcard").actions, ["tap", "increase", "decrease"]);
+  for (const name of ["Pointer only", "Secondary", "Unknown"]) {
+    assert.deepEqual(nodes.get(name).actions, []);
+    assert.equal(act(name, "tap"), false);
   }
+  assert.equal(act("Secondary", "increase"), false);
+  assert.equal(act("Volume", "tap"), false);
+  assert.deepEqual(movie.picture().inputs, [5, 0]);
+  assert.equal(act("Volume", "increase"), true);
+  assert.equal(movie.picture().inputs[0], 10);
+  movie.semanticNodes();
+  assert.equal(act("Wildcard", "bogus"), false);
+  assert.deepEqual(movie.takeEvents().map(e => e.name), ["Louder"]);
+  assert.equal(act("Volume", "decrease"), true);
+  assert.deepEqual(movie.picture().inputs, [1, 0]);
+  assert.equal(act("Wildcard", "decrease"), true);
+  assert.deepEqual(movie.picture().inputs, [1, 7]);
 });

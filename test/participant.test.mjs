@@ -5,6 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function assertBoxClose(actual, expected, label, tol = 0.01) {
   assert.ok(actual, `${label}: missing layout box`);
@@ -74,45 +75,41 @@ test("painted shape participants in grid, group, solo and display:none match off
   b.add(117, { 227: 4, 228: 1 });
 
   const bytes = b.bytes();
-  const movie = new Movie(bytes);
-  try {
-    assert.deepEqual(movie.info.boards[0].warnings, []);
-    movie.select(0, -1, 0);
-    const pic = movie.picture(0);
-    const fixedBox = pic.layouts.find((l) => l.name === "FixedHit");
-    const activeBox = pic.layouts.find((l) => l.name === "SoloActive");
-    assertBoxClose(fixedBox && boxTuple(fixedBox), [100, 0, 60, 40], "FixedHit box");
-    assertBoxClose(activeBox && boxTuple(activeBox), [0, 0, 100, 120], "SoloActive box");
-    assert.ok(!pic.layouts.some((l) => l.name === "HiddenPart" || l.name === "SoloInactive"));
+  using movie = opened(bytes);
+  assert.deepEqual(movie.info.boards[0].warnings, []);
+  movie.select(0, -1, 0);
+  const pic = movie.picture(0);
+  const fixedBox = pic.layouts.find((l) => l.name === "FixedHit");
+  const activeBox = pic.layouts.find((l) => l.name === "SoloActive");
+  assertBoxClose(fixedBox && boxTuple(fixedBox), [100, 0, 60, 40], "FixedHit box");
+  assertBoxClose(activeBox && boxTuple(activeBox), [0, 0, 100, 120], "SoloActive box");
+  assert.ok(!pic.layouts.some((l) => l.name === "HiddenPart" || l.name === "SoloInactive"));
 
-    const fixedDraw = pic.draws.find((d) => d.id === fixedShape.id);
-    assert.ok(fixedDraw);
-    assert.ok(Math.abs(fixedDraw.transform.x - 130) < 0.01 && Math.abs(fixedDraw.transform.y - 20) < 0.01);
-    assert.ok(Math.abs(fixedDraw.transform.a - 6) < 0.01 && Math.abs(fixedDraw.transform.d - 4) < 0.01);
+  const fixedDraw = pic.draws.find((d) => d.id === fixedShape.id);
+  assert.ok(fixedDraw);
+  assert.ok(Math.abs(fixedDraw.transform.x - 130) < 0.01 && Math.abs(fixedDraw.transform.y - 20) < 0.01);
+  assert.ok(Math.abs(fixedDraw.transform.a - 6) < 0.01 && Math.abs(fixedDraw.transform.d - 4) < 0.01);
 
-    assertStrictPixels("participant-visual", await compare(bytes, { machine: 0 }));
+  assertStrictPixels("participant-visual", await compare(bytes, { machine: 0 }));
 
-    assert.equal(movie.pointerDown(2, 2), false);
-    movie.pointerUp(2, 2);
-    assert.equal(movie.pointerDown(50, 60), false);
-    movie.pointerUp(50, 60);
-    assert.deepEqual(movie.picture().inputs, [0, 0, 0, 0, 0]);
+  assert.equal(movie.pointerDown(2, 2), false);
+  movie.pointerUp(2, 2);
+  assert.equal(movie.pointerDown(50, 60), false);
+  movie.pointerUp(50, 60);
+  assert.deepEqual(movie.picture().inputs, [0, 0, 0, 0, 0]);
 
-    assert.equal(movie.pointerDown(170, 20), false);
-    movie.pointerUp(170, 20);
-    assert.equal(movie.picture().inputs[0], 0);
-    assert.equal(movie.pointerDown(130, 20), true);
-    assert.equal(movie.picture().inputs[0], 1);
+  assert.equal(movie.pointerDown(170, 20), false);
+  movie.pointerUp(170, 20);
+  assert.equal(movie.picture().inputs[0], 0);
+  assert.equal(movie.pointerDown(130, 20), true);
+  assert.equal(movie.picture().inputs[0], 1);
 
-    const sem = movie.semanticNodes();
-    assert.ok(!sem.some((n) => n.label === "HiddenButton"));
-    const btn = sem.find((n) => n.label === "FixedButton");
-    assert.ok(btn && btn.actions.includes("tap"));
-    assert.equal(movie.semanticAction(btn.key, "tap"), true);
-    assert.equal(movie.picture().inputs[4], 1);
-  } finally {
-    movie.dispose();
-  }
+  const sem = movie.semanticNodes();
+  assert.ok(!sem.some((n) => n.label === "HiddenButton"));
+  const btn = sem.find((n) => n.label === "FixedButton");
+  assert.ok(btn && btn.actions.includes("tap"));
+  assert.equal(movie.semanticAction(btn.key, "tap"), true);
+  assert.equal(movie.picture().inputs[4], 1);
 });
 
 test("animated participant sizes redistribute the remaining space", async () => {
@@ -174,19 +171,15 @@ test("a nested participant uses the reflowed slot for painting and hits", async 
   host.add(95, { 5: hostNested, 198: 0 });
 
   const nestedBytes = packBoards([host, child]);
-  const nestedMovie = new Movie(nestedBytes);
-  try {
-    nestedMovie.select(0);
-    const pic = nestedMovie.picture(0);
-    const nestedPartBox = pic.layouts.find((l) => l.name === "NestedPart");
-    assertBoxClose(nestedPartBox && boxTuple(nestedPartBox), [50, 20, 120, 80], "NestedPart root box");
-    assertStrictPixels("nested-participant", await compare(nestedBytes));
-    assert.equal(nestedMovie.pointerDown(40, 50), false);
-    nestedMovie.pointerUp(40, 50);
-    assert.equal(nestedMovie.pointerDown(150, 80), true);
-  } finally {
-    nestedMovie.dispose();
-  }
+  using nestedMovie = opened(nestedBytes);
+  nestedMovie.select(0);
+  const pic = nestedMovie.picture(0);
+  const nestedPartBox = pic.layouts.find((l) => l.name === "NestedPart");
+  assertBoxClose(nestedPartBox && boxTuple(nestedPartBox), [50, 20, 120, 80], "NestedPart root box");
+  assertStrictPixels("nested-participant", await compare(nestedBytes));
+  assert.equal(nestedMovie.pointerDown(40, 50), false);
+  nestedMovie.pointerUp(40, 50);
+  assert.equal(nestedMovie.pointerDown(150, 80), true);
 });
 
 test("an embedded PNG fits inside the remaining width of a row", async () => {
@@ -205,17 +198,13 @@ test("an embedded PNG fits inside the remaining width of a row", async () => {
     [105, { 203: "photo.png", 204: 1, 208: 40, 207: 20 }],
     [106, { 212: pngBytes }],
   ]);
-  const imgMovie = new Movie(imgBytes);
-  try {
-    await imgMovie.ready();
-    assert.deepEqual(imgMovie.info.boards[0].warnings, []);
-    imgMovie.select(0);
-    const pic = imgMovie.picture(0);
-    assertBoxClose(boxTuple(pic.layouts.find((l) => l.name === "Photo")), [40, 0, 120, 120], "Photo box");
-    assertStrictPixels("image-participant", await compare(imgBytes));
-  } finally {
-    imgMovie.dispose();
-  }
+  using imgMovie = opened(imgBytes);
+  await imgMovie.ready();
+  assert.deepEqual(imgMovie.info.boards[0].warnings, []);
+  imgMovie.select(0);
+  const pic = imgMovie.picture(0);
+  assertBoxClose(boxTuple(pic.layouts.find((l) => l.name === "Photo")), [40, 0, 120, 120], "Photo box");
+  assertStrictPixels("image-participant", await compare(imgBytes));
 });
 
 test("resize keeps direct image offsets and places a participant at its image origin", async () => {
@@ -264,17 +253,13 @@ test("invalid participant hosts and misplaced grid items retain warnings", () =>
   const plain = b.rect(box.id, 0, 0, 10, 10, 0, "38bdf8", { 4: "Plain" });
   b.add(1068, { 5: plain.id, 1047: 2, 1048: 2 });
 
-  const movie = new Movie(b.bytes());
-  try {
-    const w = new Set(movie.info.boards[0].warnings);
-    assert.ok(w.has("LayoutParticipant"), "Expected LayoutParticipant warning for invalid host");
-    assert.ok(w.has("GridItemPlacement"), "Expected GridItemPlacement warning for non-participating shape");
-    movie.select(0);
-    const pic = movie.picture(0);
-    assert.equal(pic.layouts.filter((l) => l.id === box.id).length, 1);
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(b.bytes());
+  const w = new Set(movie.info.boards[0].warnings);
+  assert.ok(w.has("LayoutParticipant"), "Expected LayoutParticipant warning for invalid host");
+  assert.ok(w.has("GridItemPlacement"), "Expected GridItemPlacement warning for non-participating shape");
+  movie.select(0);
+  const pic = movie.picture(0);
+  assert.equal(pic.layouts.filter((l) => l.id === box.id).length, 1);
 });
 
 test("a text box with no usable style keeps its bounds and emits no glyphs", () => {
@@ -285,16 +270,12 @@ test("a text box with no usable style keeps its bounds and emits no glyphs", () 
     b.add(135, { 5: text, 268: "Missing", 272: 27 });
     const bytes = b.bytes();
     bytes[5] = 4;
-    const m = new Movie(bytes);
-    try {
-      m.select(0);
-      const frame = m.picture(0);
-      const box = frame.layouts.find(item => item.id === row.id);
-      assertBoxClose([box.x, box.y, box.width, box.height], [0, 0, 48.72, 14.4], "unresolved style");
-      assert.equal(frame.draws.length, 0);
-      assert.deepEqual(m.picture(), frame);
-    } finally {
-      m.dispose();
-    }
+    using m = opened(bytes);
+    m.select(0);
+    const frame = m.picture(0);
+    const box = frame.layouts.find(item => item.id === row.id);
+    assertBoxClose([box.x, box.y, box.width, box.height], [0, 0, 48.72, 14.4], "unresolved style");
+    assert.equal(frame.draws.length, 0);
+    assert.deepEqual(m.picture(), frame);
   }
 });

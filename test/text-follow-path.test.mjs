@@ -1,20 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { glyphState, modifierParts, peakOpacity, prepareTextModifiers } from "../packages/host/text-modifier.mjs";
 import { compare } from "./reference.mjs";
 import { assertTextPlacement } from "./text-ink.mjs";
 import { load } from "./upstream/snapshot.mjs";
+import { opened } from "./movie-scope.mjs";
 
 // Both renderers must use the same font to compare distances along a curve.
 function embeddedFont() {
-  const movie = new Movie(load("text_follow_path_shape_length.riv"));
-  try {
-    return [[141, { 203: "Inter", 204: 37163 }], [106, { 212: Uint8Array.from(movie.fontBytes(0)) }]];
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(load("text_follow_path_shape_length.riv"));
+  return [[141, { 203: "Inter", 204: 37163 }], [106, { 212: Uint8Array.from(movie.fontBytes(0)) }]];
 }
 const font = embeddedFont();
 
@@ -101,25 +97,21 @@ test("each character samples its advance centre even when neighbouring advances 
 
 test("an animated offset advances only on its own player and survives reads", async () => {
   const bytes = scene({ points: horizontal, animated: true, content: "Bit" });
-  const peer = new Movie(bytes);
-  try {
-    peer.select(0, 0, -1);
-    const initial = peer.picture();
-    const steps = [0, 0.25, 0.25].map((dt, i) => ({
-      dt,
-      inspect(frame) {
-        assertTextPlacement(frame);
-        assert.equal(follow(frame.picture).from, i * 0.25);
-        assert.deepEqual(frame.movie.picture(), frame.picture);
-        assert.deepEqual(peer.picture(), initial);
-      },
-    }));
-    await compare(bytes, { clip: 0, embeddedFonts: true, steps });
-    peer.picture(0.5);
-    assert.deepEqual(peer.picture(0, true), initial);
-  } finally {
-    peer.dispose();
-  }
+  using peer = opened(bytes);
+  peer.select(0, 0, -1);
+  const initial = peer.picture();
+  const steps = [0, 0.25, 0.25].map((dt, i) => ({
+    dt,
+    inspect(frame) {
+      assertTextPlacement(frame);
+      assert.equal(follow(frame.picture).from, i * 0.25);
+      assert.deepEqual(frame.movie.picture(), frame.picture);
+      assert.deepEqual(peer.picture(), initial);
+    },
+  }));
+  await compare(bytes, { clip: 0, embeddedFonts: true, steps });
+  peer.picture(0.5);
+  assert.deepEqual(peer.picture(0, true), initial);
 });
 
 function listScene(direct) {

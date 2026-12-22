@@ -7,6 +7,7 @@ import {
   dropdownValue,
 } from "../../packages/host/preview-logic.mjs";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const BLACK = 0xff000000;
 const WHITE = 0xffffffff;
@@ -153,59 +154,55 @@ export function verifyHostData(load) {
 // white style. "Stateful" is red and blue once its own `pressed` is set by a
 // targetless down listener; "Plain" is green, "Plain2" yellow, "Empty" no style.
 export function verifyBoundRuns(load) {
-  const m = new Movie(load("text_style_global_bound_run.riv"));
-  try {
-    m.select(0, -1, 0);
-    const idle = [["aaa ", 20, RED], ["bbb ", 20, RED], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]];
-    const pressedA = [["aaa ", 20, BLUE], ["bbb ", 20, RED], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]];
-    const check = (expected) => assert.deepEqual(segments(m, 1), expected);
-    const tap = (x, y) => {
-      m.pointerDown(x, y);
-      m.pointerUp(x, y);
-    };
-    check(idle);
-    step(m, 0.016);
-    check(idle);
-    step(m, 0.016);
-    check(idle);
+  using m = opened(load("text_style_global_bound_run.riv"));
+  m.select(0, -1, 0);
+  const idle = [["aaa ", 20, RED], ["bbb ", 20, RED], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]];
+  const pressedA = [["aaa ", 20, BLUE], ["bbb ", 20, RED], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]];
+  const check = (expected) => assert.deepEqual(segments(m, 1), expected);
+  const tap = (x, y) => {
+    m.pointerDown(x, y);
+    m.pointerUp(x, y);
+  };
+  check(idle);
+  step(m, 0.016);
+  check(idle);
+  step(m, 0.016);
+  check(idle);
 
-    // Each run bound to the stateful style keeps what its own listener writes.
-    tap(29, 56);
-    check(pressedA);
-    step(m, 0.016);
-    check(pressedA);
-    step(m, 0.016);
-    check(pressedA);
+  // Each run bound to the stateful style keeps what its own listener writes.
+  tap(29, 56);
+  check(pressedA);
+  step(m, 0.016);
+  check(pressedA);
+  step(m, 0.016);
+  check(pressedA);
 
-    // A style without a state machine is shared by the runs naming it.
-    m.vmSetArtboard("styleA", 3);
-    step(m, 0.016);
-    check([["aaa ", 20, 0xffffc800], ["bbb ", 20, 0xffffc800], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]]);
-    m.vmSetArtboard("styleB", 3);
-    step(m, 0.016);
-    check([["aaa ", 20, 0xffffc800], ["bbb ", 20, 0xffffc800], ["ccc ", 20, 0xffffc800], ["ddd", 20, WHITE]]);
+  // A style without a state machine is shared by the runs naming it.
+  m.vmSetArtboard("styleA", 3);
+  step(m, 0.016);
+  check([["aaa ", 20, 0xffffc800], ["bbb ", 20, 0xffffc800], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]]);
+  m.vmSetArtboard("styleB", 3);
+  step(m, 0.016);
+  check([["aaa ", 20, 0xffffc800], ["bbb ", 20, 0xffffc800], ["ccc ", 20, 0xffffc800], ["ddd", 20, WHITE]]);
 
-    // Clearing, and an artboard that is no style, fall back to the authored one.
-    m.vmSetArtboard("styleA", -1);
-    step(m, 0.016);
-    check([["aaa ", 20, WHITE], ["bbb ", 20, WHITE], ["ccc ", 20, 0xffffc800], ["ddd", 20, WHITE]]);
-    m.vmSetArtboard("styleB", 4);
-    step(m, 0.016);
-    check([["aaa ", 20, WHITE], ["bbb ", 20, WHITE], ["ccc ", 20, WHITE], ["ddd", 20, WHITE]]);
+  // Clearing, and an artboard that is no style, fall back to the authored one.
+  m.vmSetArtboard("styleA", -1);
+  step(m, 0.016);
+  check([["aaa ", 20, WHITE], ["bbb ", 20, WHITE], ["ccc ", 20, 0xffffc800], ["ddd", 20, WHITE]]);
+  m.vmSetArtboard("styleB", 4);
+  step(m, 0.016);
+  check([["aaa ", 20, WHITE], ["bbb ", 20, WHITE], ["ccc ", 20, WHITE], ["ddd", 20, WHITE]]);
 
-    // Back to the stateful style: an instance each, starting unpressed. The
-    // run that named no text style stays on its authored one.
-    m.vmSetArtboard("styleA", 1);
-    step(m, 0.016);
-    check([["aaa ", 20, RED], ["bbb ", 20, RED], ["ccc ", 20, WHITE], ["ddd", 20, WHITE]]);
-    tap(73, 57);
-    const pressedB = [["aaa ", 20, RED], ["bbb ", 20, BLUE], ["ccc ", 20, WHITE], ["ddd", 20, WHITE]];
-    check(pressedB);
-    step(m, 0.016);
-    check(pressedB);
-  } finally {
-    m.dispose();
-  }
+  // Back to the stateful style: an instance each, starting unpressed. The
+  // run that named no text style stays on its authored one.
+  m.vmSetArtboard("styleA", 1);
+  step(m, 0.016);
+  check([["aaa ", 20, RED], ["bbb ", 20, RED], ["ccc ", 20, WHITE], ["ddd", 20, WHITE]]);
+  tap(73, 57);
+  const pressedB = [["aaa ", 20, RED], ["bbb ", 20, BLUE], ["ccc ", 20, WHITE], ["ddd", 20, WHITE]];
+  check(pressedB);
+  step(m, 0.016);
+  check(pressedB);
 }
 
 // text_style_global_listeners.riv: "Link" has a state machine whose targetless
@@ -213,161 +210,149 @@ export function verifyBoundRuns(load) {
 // "two" share a handle whose size follows the host's `linkSize`, "three" has a
 // handle of its own, and `linkStyle` swaps the first handle's artboard.
 export function verifyStyleListeners(load) {
-  const m = new Movie(load("text_style_global_listeners.riv"));
-  try {
-    m.select(0, -1, 0);
-    // Colors of the two runs on the first handle and of "three"; its size
-    // follows `linkSize`, the other handle keeps 30.
-    const run = (links, three, size = 30) => [
-      ["one ", size, links],
-      ["two ", size, links],
-      ["plain", 20, 0xff00ff00],
-      ["three", 30, three],
-    ];
-    const check = (expected) => assert.deepEqual(segments(m, 1), expected);
-    check(run(BLACK, BLACK));
-    step(m, 0.016);
-    check(run(BLACK, BLACK));
+  using m = opened(load("text_style_global_listeners.riv"));
+  m.select(0, -1, 0);
+  // Colors of the two runs on the first handle and of "three"; its size
+  // follows `linkSize`, the other handle keeps 30.
+  const run = (links, three, size = 30) => [
+    ["one ", size, links],
+    ["two ", size, links],
+    ["plain", 20, 0xff00ff00],
+    ["three", 30, three],
+  ];
+  const check = (expected) => assert.deepEqual(segments(m, 1), expected);
+  check(run(BLACK, BLACK));
+  step(m, 0.016);
+  check(run(BLACK, BLACK));
 
-    // Hovering one run restyles every run on its handle and no other.
-    m.pointerMove(24, 17);
-    step(m, 0.016);
-    check(run(BLUE, BLACK));
-    m.pointerMove(82, 17);
-    step(m, 0.016);
-    check(run(BLUE, BLACK));
-    m.pointerMove(210, 17);
-    step(m, 0.016);
-    check(run(BLACK, BLUE));
-    m.pointerMove(131, 17);
-    step(m, 0.016);
-    check(run(BLACK, BLACK));
-    const card = () => segments(m, -1);
-    m.pointerMove(315, 211);
-    step(m, 0.016);
-    check(run(BLACK, BLACK));
-    assert.deepEqual(card(), [["card", 24, BLUE]]);
-    m.pointerExit(315, 211);
-    step(m, 0.016);
-    assert.deepEqual(card(), [["card", 24, BLACK]]);
+  // Hovering one run restyles every run on its handle and no other.
+  m.pointerMove(24, 17);
+  step(m, 0.016);
+  check(run(BLUE, BLACK));
+  m.pointerMove(82, 17);
+  step(m, 0.016);
+  check(run(BLUE, BLACK));
+  m.pointerMove(210, 17);
+  step(m, 0.016);
+  check(run(BLACK, BLUE));
+  m.pointerMove(131, 17);
+  step(m, 0.016);
+  check(run(BLACK, BLACK));
+  const card = () => segments(m, -1);
+  m.pointerMove(315, 211);
+  step(m, 0.016);
+  check(run(BLACK, BLACK));
+  assert.deepEqual(card(), [["card", 24, BLUE]]);
+  m.pointerExit(315, 211);
+  step(m, 0.016);
+  assert.deepEqual(card(), [["card", 24, BLACK]]);
 
-    m.pointerDown(80, 17);
-    m.pointerUp(80, 17);
-    check(run(BLUE, BLACK));
+  m.pointerDown(80, 17);
+  m.pointerUp(80, 17);
+  check(run(BLUE, BLACK));
 
-    // The host's value reaches the shared instance, which keeps its state.
-    m.vmSetNumber("linkSize", 44);
-    step(m, 0.016);
-    check(run(BLUE, BLACK, 44));
+  // The host's value reaches the shared instance, which keeps its state.
+  m.vmSetNumber("linkSize", 44);
+  step(m, 0.016);
+  check(run(BLUE, BLACK, 44));
 
-    // A style without listeners takes over, then the listening one returns
-    // with a fresh instance that is not hovered.
-    m.vmSetArtboard("linkStyle", 3);
-    step(m, 0.016);
-    check([["one ", 0, BLACK], ["two ", 0, BLACK], ["plain", 20, 0xff00ff00], ["three", 30, BLACK]]);
-    step(m, 0.016);
-    m.vmSetArtboard("linkStyle", -1);
-    step(m, 0.016);
-    check(run(BLACK, BLACK, 44));
-    m.pointerMove(590, 390);
-    step(m, 0.016);
-    check(run(BLACK, BLACK, 44));
-    m.pointerMove(87, 18);
-    step(m, 0.016);
-    check(run(BLUE, BLACK, 44));
-  } finally {
-    m.dispose();
-  }
+  // A style without listeners takes over, then the listening one returns
+  // with a fresh instance that is not hovered.
+  m.vmSetArtboard("linkStyle", 3);
+  step(m, 0.016);
+  check([["one ", 0, BLACK], ["two ", 0, BLACK], ["plain", 20, 0xff00ff00], ["three", 30, BLACK]]);
+  step(m, 0.016);
+  m.vmSetArtboard("linkStyle", -1);
+  step(m, 0.016);
+  check(run(BLACK, BLACK, 44));
+  m.pointerMove(590, 390);
+  step(m, 0.016);
+  check(run(BLACK, BLACK, 44));
+  m.pointerMove(87, 18);
+  step(m, 0.016);
+  check(run(BLUE, BLACK, 44));
 }
 
 // text_style_global_list.riv: two texts driven by the `items` list. "Text A"
 // has a local style "Local" (12), "Text B" only a "Heading" handle exposing 48.
 export function verifyListRuns(load) {
-  const m = new Movie(load("text_style_global_list.riv"));
-  try {
-    m.select(0);
-    // Text and font size of each run of a text.
-    const brief = (id) => segments(m, id).map(([text, size]) => [text, size]);
-    const both = (a, b) => assert.deepEqual([brief(1), brief(4)], [a, b]);
-    const body = ["Body ", 30];
-    step(m);
-    both([body], [body]);
+  using m = opened(load("text_style_global_list.riv"));
+  m.select(0);
+  // Text and font size of each run of a text.
+  const brief = (id) => segments(m, id).map(([text, size]) => [text, size]);
+  const both = (a, b) => assert.deepEqual([brief(1), brief(4)], [a, b]);
+  const body = ["Body ", 30];
+  step(m);
+  both([body], [body]);
 
-    // A new item: its global style, then the named style of each text.
-    assert.ok(m.vmListInsert("items", 1, "ItemVM"));
-    m.vmSetString("items/1/textContent", "Title");
-    m.vmSetString("items/1/textStyle", "Local");
-    m.vmSetArtboard("items/1/globalTextStyle", 3);
-    step(m);
-    // Text A has no handle for "Heading", so the run gets the style's default
-    // size; Text B's handle keeps its own exposed value.
-    both([body, ["Title", 20]], [body, ["Title", 48]]);
+  // A new item: its global style, then the named style of each text.
+  assert.ok(m.vmListInsert("items", 1, "ItemVM"));
+  m.vmSetString("items/1/textContent", "Title");
+  m.vmSetString("items/1/textStyle", "Local");
+  m.vmSetArtboard("items/1/globalTextStyle", 3);
+  step(m);
+  // Text A has no handle for "Heading", so the run gets the style's default
+  // size; Text B's handle keeps its own exposed value.
+  both([body, ["Title", 20]], [body, ["Title", 48]]);
 
-    assert.ok(m.vmListSwap("items", 0, 1));
-    step(m);
-    both([["Title", 20], body], [["Title", 48], body]);
+  assert.ok(m.vmListSwap("items", 0, 1));
+  step(m);
+  both([["Title", 20], body], [["Title", 48], body]);
 
-    // Cleared, then an artboard that is no style: the item's style name wins
-    // where the text has it, else its first style.
-    for (const index of [-1, 2]) {
-      m.vmSetArtboard("items/0/globalTextStyle", index);
-      step(m);
-      both([["Title", 12], body], [["Title", 48], body]);
-    }
-
-    assert.ok(m.vmListRemove("items", 0));
+  // Cleared, then an artboard that is no style: the item's style name wins
+  // where the text has it, else its first style.
+  for (const index of [-1, 2]) {
+    m.vmSetArtboard("items/0/globalTextStyle", index);
     step(m);
-    both([body], [body]);
-    assert.ok(m.vmListRemove("items", 0));
-    step(m);
-    assert.deepEqual(m.picture().draws.filter((d) => d.text), []);
-
-    m.resetViewModel();
-    step(m);
-    both([body], [body]);
-  } finally {
-    m.dispose();
+    both([["Title", 12], body], [["Title", 48], body]);
   }
+
+  assert.ok(m.vmListRemove("items", 0));
+  step(m);
+  both([body], [body]);
+  assert.ok(m.vmListRemove("items", 0));
+  step(m);
+  assert.deepEqual(m.picture().draws.filter((d) => d.text), []);
+
+  m.resetViewModel();
+  step(m);
+  both([body], [body]);
 }
 
 // text_style_global_list_item.riv: two runs, one per item, each reading its
 // item's `urlState`. non-visited is teal, visited red.
 export function verifyListItems(load) {
-  const m = new Movie(load("text_style_global_list_item.riv"));
-  try {
-    m.select(0, -1, 0);
-    const visited = [["visited ", 20, RED], ["non visited ", 20, TEAL]];
-    const check = (expected) => assert.deepEqual(segments(m, 1), expected);
-    const settle = () => {
-      for (let i = 0; i < 4; i++) step(m, 0.016);
-    };
-    check(visited);
-    settle();
-    check(visited);
+  using m = opened(load("text_style_global_list_item.riv"));
+  m.select(0, -1, 0);
+  const visited = [["visited ", 20, RED], ["non visited ", 20, TEAL]];
+  const check = (expected) => assert.deepEqual(segments(m, 1), expected);
+  const settle = () => {
+    for (let i = 0; i < 4; i++) step(m, 0.016);
+  };
+  check(visited);
+  settle();
+  check(visited);
 
-    // Each run's instance follows its own item.
-    m.vmSetEnum("listProperty1/0/urlState", 1);
-    settle();
-    check([["visited ", 20, TEAL], ["non visited ", 20, TEAL]]);
-    m.vmSetEnum("listProperty1/1/urlState", 0);
-    settle();
-    check([["visited ", 20, TEAL], ["non visited ", 20, RED]]);
-    m.vmSetEnum("listProperty1/0/urlState", 0);
-    settle();
-    check([["visited ", 20, RED], ["non visited ", 20, RED]]);
-    m.vmSetEnum("listProperty1/1/urlState", 1);
+  // Each run's instance follows its own item.
+  m.vmSetEnum("listProperty1/0/urlState", 1);
+  settle();
+  check([["visited ", 20, TEAL], ["non visited ", 20, TEAL]]);
+  m.vmSetEnum("listProperty1/1/urlState", 0);
+  settle();
+  check([["visited ", 20, TEAL], ["non visited ", 20, RED]]);
+  m.vmSetEnum("listProperty1/0/urlState", 0);
+  settle();
+  check([["visited ", 20, RED], ["non visited ", 20, RED]]);
+  m.vmSetEnum("listProperty1/1/urlState", 1);
+  settle();
+  check(visited);
+
+  // A press on a run reaches that run's instance only: neither color moves.
+  for (const x of [40, 155]) {
+    m.pointerDown(x, 54);
+    m.pointerUp(x, 54);
     settle();
     check(visited);
-
-    // A press on a run reaches that run's instance only: neither color moves.
-    for (const x of [40, 155]) {
-      m.pointerDown(x, 54);
-      m.pointerUp(x, 54);
-      settle();
-      check(visited);
-    }
-  } finally {
-    m.dispose();
   }
 }
 
@@ -394,89 +379,81 @@ export async function verifyDecorationText(load) {
 }
 
 export function verifyStyleControl(load) {
-  const movie = new Movie(load("text_style_global_binding.riv"));
-  try {
-    movie.select(0);
-    const fontSize = () =>
-      movie.picture().draws.find((d) => d.text)?.text.styles[0].font_size;
-    const fields = collectViewModelFields(movie);
-    assert.deepEqual(fields.map((f) => f.path + ":" + f.kind).sort(), ["n:number", "style:artboard"]);
-    const style = fields.find((f) => f.path === "style");
-    assert.deepEqual(dropdownChoices(style), [
-      { value: -1, label: "清空" },
-      { value: 0, label: "Main" },
-      { value: 1, label: "Heading" },
-      { value: 2, label: "Body" },
-      { value: 3, label: "Plain" },
-    ]);
-    assert.equal(dropdownValue("artboard", style.value), "1");
-    assert.equal(fontSize(), 48);
-    // A plain artboard keeps the current style rather than clearing the text.
-    // The page reads a frame at zero seconds after an edit, paused or not.
-    for (const [index, expected] of [[2, 30], [3, 30], [-1, 48], [2, 30]]) {
-      assert.equal(applyViewModelEdit(movie, "artboard", "style", index), true);
-      movie.picture(0);
-      assert.equal(dropdownValue("artboard", movie.vmGet("style")), String(index));
-      assert.equal(fontSize(), expected);
-    }
-    for (const bad of [1.5, -2, 4, NaN, Infinity, "1", null, undefined, 2 ** 31]) {
-      assert.equal(applyViewModelEdit(movie, "artboard", "style", bad), false);
-      assert.equal(movie.vmGet("style").number, 2);
-    }
-    // The runtime's own rejection, an unknown property, is not written either.
-    assert.equal(applyViewModelEdit(movie, "artboard", "missing", 1), false);
-
-    // Resetting the view model restores the authored choice once a frame is read.
-    movie.resetViewModel();
+  using movie = opened(load("text_style_global_binding.riv"));
+  movie.select(0);
+  const fontSize = () =>
+    movie.picture().draws.find((d) => d.text)?.text.styles[0].font_size;
+  const fields = collectViewModelFields(movie);
+  assert.deepEqual(fields.map((f) => f.path + ":" + f.kind).sort(), ["n:number", "style:artboard"]);
+  const style = fields.find((f) => f.path === "style");
+  assert.deepEqual(dropdownChoices(style), [
+    { value: -1, label: "清空" },
+    { value: 0, label: "Main" },
+    { value: 1, label: "Heading" },
+    { value: 2, label: "Body" },
+    { value: 3, label: "Plain" },
+  ]);
+  assert.equal(dropdownValue("artboard", style.value), "1");
+  assert.equal(fontSize(), 48);
+  // A plain artboard keeps the current style rather than clearing the text.
+  // The page reads a frame at zero seconds after an edit, paused or not.
+  for (const [index, expected] of [[2, 30], [3, 30], [-1, 48], [2, 30]]) {
+    assert.equal(applyViewModelEdit(movie, "artboard", "style", index), true);
     movie.picture(0);
-    assert.equal(fontSize(), 48);
-    assert.equal(dropdownValue("artboard", movie.vmGet("style")), "1");
-    // The other kinds keep their dropdown values.
-    assert.deepEqual(dropdownChoices({ kind: "enum", enumValues: ["Idle", ""] }), [
-      { value: 0, label: "Idle" },
-      { value: 1, label: "选项 2" },
-    ]);
-    assert.equal(dropdownValue("enum", { enum_index: 1 }), "1");
-  } finally {
-    movie.dispose();
+    assert.equal(dropdownValue("artboard", movie.vmGet("style")), String(index));
+    assert.equal(fontSize(), expected);
   }
+  for (const bad of [1.5, -2, 4, NaN, Infinity, "1", null, undefined, 2 ** 31]) {
+    assert.equal(applyViewModelEdit(movie, "artboard", "style", bad), false);
+    assert.equal(movie.vmGet("style").number, 2);
+  }
+  // The runtime's own rejection, an unknown property, is not written either.
+  assert.equal(applyViewModelEdit(movie, "artboard", "missing", 1), false);
+
+  // Resetting the view model restores the authored choice once a frame is read.
+  movie.resetViewModel();
+  movie.picture(0);
+  assert.equal(fontSize(), 48);
+  assert.equal(dropdownValue("artboard", movie.vmGet("style")), "1");
+  // The other kinds keep their dropdown values.
+  assert.deepEqual(dropdownChoices({ kind: "enum", enumValues: ["Idle", ""] }), [
+    { value: 0, label: "Idle" },
+    { value: 1, label: "选项 2" },
+  ]);
+  assert.equal(dropdownValue("enum", { enum_index: 1 }), "1");
 }
 
 // quiet_rows_test.cpp drives a style with a per-item input and an exposed
 // input on the host. The row that owns the handle can change between frames.
 export function verifyStyleRows(load) {
-  const m = new Movie(load("quiet_style_rows.riv"));
-  try {
-    m.select(0, -1, 0);
-    const idle = 0xff444444, active = 0xff0b57d0, note = 0xff777777;
-    const unseen = 0xff888888, visited = 0xff00aaaa, strong = 0xffaa00aa;
-    function row(current, pressed, ink) {
-      return [current ? active : idle, note, pressed ? 0xffff0000 : BLACK, ink];
-    }
-    function check(count, first, second) {
-      for (let i = 0; i < count; i++) m.picture(1 / 60);
-      const frame = m.picture();
-      const colors = frame.draws.filter(d => d.text).map(d => d.text.styles[0].paints[0].stops[0].argb);
-      assert.deepEqual(colors, [...first].reverse().concat([...second].reverse()));
-      assert.deepEqual(m.picture(), frame);
-    }
-    check(90, row(false, false, unseen), row(false, false, unseen));
-    m.vmSetBoolean("items/0/current", true);
-    check(32, row(true, false, unseen), row(false, false, unseen));
-    m.pointerDown(210, 112);
-    m.pointerUp(210, 112);
-    check(32, row(true, false, unseen), row(false, true, unseen));
-    m.vmSetBoolean("items/1/runs/0/visited", true);
-    check(32, row(true, false, unseen), row(false, true, visited));
-    m.vmSetBoolean("items/1/current", true);
-    check(32, row(true, false, unseen), row(true, true, strong));
-    m.vmSetBoolean("items/1/current", false);
-    check(32, row(true, false, unseen), row(false, true, visited));
-    m.vmSetBoolean("items/0/runs/0/visited", true);
-    check(32, row(true, false, strong), row(false, true, visited));
-    assert.ok(m.vmListSwap("items", 0, 1));
-    check(32, row(false, true, visited), row(true, false, strong));
-  } finally {
-    m.dispose();
+  using m = opened(load("quiet_style_rows.riv"));
+  m.select(0, -1, 0);
+  const idle = 0xff444444, active = 0xff0b57d0, note = 0xff777777;
+  const unseen = 0xff888888, visited = 0xff00aaaa, strong = 0xffaa00aa;
+  function row(current, pressed, ink) {
+    return [current ? active : idle, note, pressed ? 0xffff0000 : BLACK, ink];
   }
+  function check(count, first, second) {
+    for (let i = 0; i < count; i++) m.picture(1 / 60);
+    const frame = m.picture();
+    const colors = frame.draws.filter(d => d.text).map(d => d.text.styles[0].paints[0].stops[0].argb);
+    assert.deepEqual(colors, [...first].reverse().concat([...second].reverse()));
+    assert.deepEqual(m.picture(), frame);
+  }
+  check(90, row(false, false, unseen), row(false, false, unseen));
+  m.vmSetBoolean("items/0/current", true);
+  check(32, row(true, false, unseen), row(false, false, unseen));
+  m.pointerDown(210, 112);
+  m.pointerUp(210, 112);
+  check(32, row(true, false, unseen), row(false, true, unseen));
+  m.vmSetBoolean("items/1/runs/0/visited", true);
+  check(32, row(true, false, unseen), row(false, true, visited));
+  m.vmSetBoolean("items/1/current", true);
+  check(32, row(true, false, unseen), row(true, true, strong));
+  m.vmSetBoolean("items/1/current", false);
+  check(32, row(true, false, unseen), row(false, true, visited));
+  m.vmSetBoolean("items/0/runs/0/visited", true);
+  check(32, row(true, false, strong), row(false, true, visited));
+  assert.ok(m.vmListSwap("items", 0, 1));
+  check(32, row(false, true, visited), row(true, false, strong));
 }

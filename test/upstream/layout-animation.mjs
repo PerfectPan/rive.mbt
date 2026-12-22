@@ -1,32 +1,28 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const box = (p, id) => p.layouts.find(b => b.id === id);
 
 function checkFrames(bytes, targets, measure) {
-  const m = new Movie(bytes);
-  try {
-    m.select(0, -1, 0);
-    let step = 0;
-    for (const [frame, ...expected] of targets) {
-      // Why: interpolated layouts can change target while still moving.
-      // One long step skips those transitions.
-      for (; step < frame; step++) m.picture(0.016);
-      const picture = m.picture();
-      const values = measure(picture);
-      assert.equal(values.length, expected.length);
-      for (const [i, value] of values.entries()) {
-        assert.ok(Math.abs(value - expected[i]) < 0.05,
-          "frame " + frame + " got " + values + ", expected " + expected);
-      }
-      m.semanticNodes();
-      m.focusBounds();
-      assert.deepEqual(m.picture(), picture);
+  using m = opened(bytes);
+  m.select(0, -1, 0);
+  let step = 0;
+  for (const [frame, ...expected] of targets) {
+    // Why: interpolated layouts can change target while still moving.
+    // One long step skips those transitions.
+    for (; step < frame; step++) m.picture(0.016);
+    const picture = m.picture();
+    const values = measure(picture);
+    assert.equal(values.length, expected.length);
+    for (const [i, value] of values.entries()) {
+      assert.ok(Math.abs(value - expected[i]) < 0.05,
+        "frame " + frame + " got " + values + ", expected " + expected);
     }
-  } finally {
-    m.dispose();
+    m.semanticNodes();
+    m.focusBounds();
+    assert.deepEqual(m.picture(), picture);
   }
 }
 
@@ -69,36 +65,32 @@ export async function verifyPixels(load) {
 }
 
 export function verifyMenu(load) {
-  const m = new Movie(load("semantic/data_binding_lists_items.riv"));
-  try {
-    m.select(0, -1, 0);
-    const settle = () => {
-      for (let i = 0; i < 8; i++) m.picture(0.1);
-    };
-    settle();
-    const items = () => m.semanticNodes().filter(n => n.role === 11);
-    const before = items();
-    assert.equal(before.length, 4);
-    const list = m.semanticNodes().find(n => n.role === 10);
-    const last = before.find(n => n.label === "Dino Planet");
-    assert.ok(Math.abs(last.y - 316) < 0.05);
-    assert.ok(m.vmListSwap("menu", 0, 3));
-    settle();
-    assert.ok(m.vmListRemove("menu", 1));
-    m.picture(0);
-    for (const y of [196, 197.285, 206.218, 211.825, 214.144, 215.304, 215.848, 216]) {
-      const frame = m.picture(0.05);
-      const box = frame.layouts.find(l => l.id === 26);
-      const menu = m.semanticNodes().find(n => n.key === list.key);
-      assert.ok(Math.abs(box.y - y) < 0.05);
-      assert.ok(Math.abs(menu.y - box.y) < 0.01);
-      assert.ok(Math.abs(menu.height - box.height) < 0.01);
-      const rows = items();
-      assert.equal(rows.length, 3);
-      assert.ok(rows.every(n => n.parent_key === list.key));
-      assert.ok(Math.abs(rows.find(n => n.key === last.key).y - y) < 0.05);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(load("semantic/data_binding_lists_items.riv"));
+  m.select(0, -1, 0);
+  const settle = () => {
+    for (let i = 0; i < 8; i++) m.picture(0.1);
+  };
+  settle();
+  const items = () => m.semanticNodes().filter(n => n.role === 11);
+  const before = items();
+  assert.equal(before.length, 4);
+  const list = m.semanticNodes().find(n => n.role === 10);
+  const last = before.find(n => n.label === "Dino Planet");
+  assert.ok(Math.abs(last.y - 316) < 0.05);
+  assert.ok(m.vmListSwap("menu", 0, 3));
+  settle();
+  assert.ok(m.vmListRemove("menu", 1));
+  m.picture(0);
+  for (const y of [196, 197.285, 206.218, 211.825, 214.144, 215.304, 215.848, 216]) {
+    const frame = m.picture(0.05);
+    const box = frame.layouts.find(l => l.id === 26);
+    const menu = m.semanticNodes().find(n => n.key === list.key);
+    assert.ok(Math.abs(box.y - y) < 0.05);
+    assert.ok(Math.abs(menu.y - box.y) < 0.01);
+    assert.ok(Math.abs(menu.height - box.height) < 0.01);
+    const rows = items();
+    assert.equal(rows.length, 3);
+    assert.ok(rows.every(n => n.parent_key === list.key));
+    assert.ok(Math.abs(rows.find(n => n.key === last.key).y - y) < 0.05);
   }
 }

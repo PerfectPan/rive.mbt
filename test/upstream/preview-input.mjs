@@ -1,25 +1,21 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import {
   createSceneInputController, createSemanticActionBridge, resolveGlobalShortcut,
 } from "../../app/preview/preview-input.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function withScene(bytes, index, check) {
-  const movie = new Movie(bytes);
-  try {
-    movie.select(index, -1, 0);
-    movie.picture(0);
-    const proxy = { value: "" };
-    const updates = [];
-    const ctrl = createSceneInputController({
-      getMovie: () => movie,
-      getProxy: () => proxy,
-      onRefresh: change => updates.push(change),
-    });
-    check(movie, ctrl, proxy, updates);
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(bytes);
+  movie.select(index, -1, 0);
+  movie.picture(0);
+  const proxy = { value: "" };
+  const updates = [];
+  const ctrl = createSceneInputController({
+    getMovie: () => movie,
+    getProxy: () => proxy,
+    onRefresh: change => updates.push(change),
+  });
+  check(movie, ctrl, proxy, updates);
 }
 
 function event(key, props = {}) {

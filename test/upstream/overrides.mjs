@@ -2,17 +2,14 @@ import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function scene(bytes, index, check) {
-  const m = new Movie(bytes);
-  try {
-    m.select(index, -1, 0);
-    m.picture(0);
-    m.picture(0);
-    check(m);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(bytes);
+  m.select(index, -1, 0);
+  m.picture(0);
+  m.picture(0);
+  check(m);
 }
 
 function advance(m, n) {

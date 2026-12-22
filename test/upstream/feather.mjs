@@ -3,38 +3,35 @@ import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { prepareTestFonts } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 // Why: the official Canvas renderer can omit feathered paths without WebGL.
 // Check the native paint values and the host's falloff separately.
 export function verifyButton(load) {
-  const m = new Movie(load("feather_render_test.riv"));
-  try {
-    m.select(0, -1, 0);
-    assert.equal(m.board.name, "button 2");
-    const ctx = createCanvas(800, 200).getContext("2d");
-    for (const [dt, x, y, haloX, haloY] of [
-      [0, 389.5456, 127.991, 360, 110],
-      [0.125, 389.5456, 172.2411, 360, 110],
-      [0.125, 656.2605, 162.7789, 650, 43],
-    ]) {
-      const frame = m.picture(dt);
-      assert.deepEqual(m.picture(), frame);
-      const [stroke, fill] = frame.draws[0].paints;
-      assert.equal(stroke.width, 4);
-      assert.deepEqual(stroke.feather, {
-        strength: 31, offset_x: 0, offset_y: 0, inner: false, local_offset: false,
-      });
-      assert.deepEqual(fill.feather, {
-        strength: 1, offset_x: 1, offset_y: 2, inner: true, local_offset: false,
-      });
-      const [u, v] = stroke.paths[0].segments[0];
-      assert.ok(Math.hypot(u - x, v - y) < 0.001);
-      drawFrame(ctx, m.board, frame);
-      const alpha = ctx.getImageData(haloX, haloY, 1, 1).data[3];
-      assert.ok(alpha > 5 && alpha < 45, `outer stroke alpha ${alpha}`);
-    }
-  } finally {
-    m.dispose();
+  using m = opened(load("feather_render_test.riv"));
+  m.select(0, -1, 0);
+  assert.equal(m.board.name, "button 2");
+  const ctx = createCanvas(800, 200).getContext("2d");
+  for (const [dt, x, y, haloX, haloY] of [
+    [0, 389.5456, 127.991, 360, 110],
+    [0.125, 389.5456, 172.2411, 360, 110],
+    [0.125, 656.2605, 162.7789, 650, 43],
+  ]) {
+    const frame = m.picture(dt);
+    assert.deepEqual(m.picture(), frame);
+    const [stroke, fill] = frame.draws[0].paints;
+    assert.equal(stroke.width, 4);
+    assert.deepEqual(stroke.feather, {
+      strength: 31, offset_x: 0, offset_y: 0, inner: false, local_offset: false,
+    });
+    assert.deepEqual(fill.feather, {
+      strength: 1, offset_x: 1, offset_y: 2, inner: true, local_offset: false,
+    });
+    const [u, v] = stroke.paths[0].segments[0];
+    assert.ok(Math.hypot(u - x, v - y) < 0.001);
+    drawFrame(ctx, m.board, frame);
+    const alpha = ctx.getImageData(haloX, haloY, 1, 1).data[3];
+    assert.ok(alpha > 5 && alpha < 45, `outer stroke alpha ${alpha}`);
   }
 }
 

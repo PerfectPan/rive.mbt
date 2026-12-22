@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { compare } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 // Pinned Image::meshHostWorldTransform samples from data_binding_images_test.cpp.
 // The same 128 × 128 asset appears in three independently resizing boxes.
@@ -21,31 +21,27 @@ export async function verifyImageFit(load) {
     for (const minor of [0, 2]) {
       const bytes = new Uint8Array(source);
       bytes[5] = minor;
-      const m = new Movie(bytes);
-      try {
-        m.select(0, -1, 0);
-        const first = m.picture(0.1);
-        assert.deepEqual(m.picture(), first);
-        for (let i = 0; i < 60; i++) m.picture(0.016);
-        const last = m.picture();
-        const [sx, sy] = minor === 0 ? [1, 1] : [3.65, 3.72];
-        if (name === "image_fit_alignment") {
-          check(first, 3, sx * 1.065625, sy * 1.1125, 189.4, 265.3);
-          check(last, 3, sx * 1.5625, sy * 0.78125, 94, 286.5);
-          check(last, 7, sx * 0.78125, sy * 0.78125, 344, 286.5);
-          check(last, 11, sx, sy, 566, 258.5);
-        } else {
-          check(first, 3, sx * 1.034375, sy * 1.034375, 183.8, 245);
-          check(last, 8, sx * 1.125, sy * 1.125, 250, 192);
-          check(last, 12, sx * 0.828125, sy * 0.828125, 351, 139);
-          check(last, 20, sx * 0.828125, sy * 0.828125, 274, 255);
-          // The first fixed strip of the sliced image remains 1/3 of the original width.
-          const slice = last.draws.find(d => d.id === 20);
-          const xs = slice.image.mesh.positions.map(([x]) => x).filter(x => x > 0);
-          assert.ok(Math.abs(Math.min(...xs) * slice.transform.a - 128 / 3) < 0.001);
-        }
-      } finally {
-        m.dispose();
+      using m = opened(bytes);
+      m.select(0, -1, 0);
+      const first = m.picture(0.1);
+      assert.deepEqual(m.picture(), first);
+      for (let i = 0; i < 60; i++) m.picture(0.016);
+      const last = m.picture();
+      const [sx, sy] = minor === 0 ? [1, 1] : [3.65, 3.72];
+      if (name === "image_fit_alignment") {
+        check(first, 3, sx * 1.065625, sy * 1.1125, 189.4, 265.3);
+        check(last, 3, sx * 1.5625, sy * 0.78125, 94, 286.5);
+        check(last, 7, sx * 0.78125, sy * 0.78125, 344, 286.5);
+        check(last, 11, sx, sy, 566, 258.5);
+      } else {
+        check(first, 3, sx * 1.034375, sy * 1.034375, 183.8, 245);
+        check(last, 8, sx * 1.125, sy * 1.125, 250, 192);
+        check(last, 12, sx * 0.828125, sy * 0.828125, 351, 139);
+        check(last, 20, sx * 0.828125, sy * 0.828125, 274, 255);
+        // The first fixed strip of the sliced image remains 1/3 of the original width.
+        const slice = last.draws.find(d => d.id === 20);
+        const xs = slice.image.mesh.positions.map(([x]) => x).filter(x => x > 0);
+        assert.ok(Math.abs(Math.min(...xs) * slice.transform.a - 128 / 3) < 0.001);
       }
     }
   }

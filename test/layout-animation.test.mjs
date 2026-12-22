@@ -4,6 +4,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function animatedBox(participant, style = {}) {
   const b = new Board("Motion", 240, 100, { 583: 0 });
@@ -106,19 +107,15 @@ test("unsupported layout interpolation stays visible and reports a diagnostic", 
     [{ 590: 4 }, "ScriptedInterpolator", 190],
   ]) {
     const { bytes, target } = animatedBox(false, style);
-    const m = new Movie(bytes);
-    try {
-      m.select(0, -1, 0);
-      assert.ok(m.board.warnings.includes(warning));
-      m.vmSetNumber("width", 100);
-      m.picture(0);
-      m.picture(0.1);
-      const box = m.picture(0.1).layouts.find(l => l.id === target);
-      assert.ok(Math.abs(box.width - expected) < 0.01, JSON.stringify(style));
-      m.picture(1);
-      assert.equal(m.picture(0).layouts.find(l => l.id === target).width, 100);
-    } finally {
-      m.dispose();
-    }
+    using m = opened(bytes);
+    m.select(0, -1, 0);
+    assert.ok(m.board.warnings.includes(warning));
+    m.vmSetNumber("width", 100);
+    m.picture(0);
+    m.picture(0.1);
+    const box = m.picture(0.1).layouts.find(l => l.id === target);
+    assert.ok(Math.abs(box.width - expected) < 0.01, JSON.stringify(style));
+    m.picture(1);
+    assert.equal(m.picture(0).layouts.find(l => l.id === target).width, 100);
   }
 });

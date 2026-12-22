@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function cards(rules, mapped = false) {
   const host = new Board("Host", 300, 180, { 583: 1 });
@@ -50,29 +50,21 @@ test("size rules use the mapped board, the first exact match and the last wildca
     [[{ 862: 1, 863: 2 }], true, 300, 65],
   ]) {
     const bytes = cards(specs, mapped);
-    const m = new Movie(bytes);
+    using m = opened(bytes);
     const label = JSON.stringify({ specs, mapped });
-    try {
-      m.select(0, -1, 0);
-      const color = mapped ? 0xffcc123c : 0xffff9900;
-      const rows = m.picture(0.064).draws.filter(d => d.paints[0]?.stops[0]?.argb === color);
-      assert.deepEqual(rows.map(d => [d.transform.y, ...d.paths[0].segments[2]]),
-        [[0, width, height], [height + 6, width, height]], label);
-      assertStrictPixels(label, await compare(bytes, { machine: 0, bind: true, steps: [{ dt: 0.064 }] }));
-    } finally {
-      m.dispose();
-    }
+    m.select(0, -1, 0);
+    const color = mapped ? 0xffcc123c : 0xffff9900;
+    const rows = m.picture(0.064).draws.filter(d => d.paints[0]?.stops[0]?.argb === color);
+    assert.deepEqual(rows.map(d => [d.transform.y, ...d.paths[0].segments[2]]),
+      [[0, width, height], [height + 6, width, height]], label);
+    assertStrictPixels(label, await compare(bytes, { machine: 0, bind: true, steps: [{ dt: 0.064 }] }));
   }
 });
 
 test("an override that points outside the file does not replace a valid rule", () => {
-  const m = new Movie(cards([{ 859: 80, 860: 46 }, { 858: 999, 859: 140, 860: 82 }]));
-  try {
-    m.select(0, -1, 0);
-    assert.ok(m.board.warnings.includes("ArtboardComponentListOverride"));
-    const rows = m.picture(0).draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xffff9900);
-    assert.deepEqual(rows.map(d => d.paths[0].segments[2]), [[80, 46], [80, 46]]);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(cards([{ 859: 80, 860: 46 }, { 858: 999, 859: 140, 860: 82 }]));
+  m.select(0, -1, 0);
+  assert.ok(m.board.warnings.includes("ArtboardComponentListOverride"));
+  const rows = m.picture(0).draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xffff9900);
+  assert.deepEqual(rows.map(d => d.paths[0].segments[2]), [[80, 46], [80, 46]]);
 });

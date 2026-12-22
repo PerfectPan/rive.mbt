@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function pathList(moving) {
   const host = new Board("Host", 160, 120, { 583: 1 });
@@ -35,26 +35,22 @@ function pathList(moving) {
 
 test("revealing a row along a path uses its constrained position", () => {
   for (const moving of [false, true]) {
-    const m = new Movie(pathList(moving));
-    try {
-      m.select(0, -1, 0);
-      m.picture(0);
-      m.picture(0);
-      assert.deepEqual(m.semanticNodes().map(n => n.y), [170, 170]);
+    using m = opened(pathList(moving));
+    m.select(0, -1, 0);
+    m.picture(0);
+    m.picture(0);
+    assert.deepEqual(m.semanticNodes().map(n => n.y), [170, 170]);
+    assert.ok(m.focusNext());
+    for (let i = 0; i < 4; i++) m.picture(0.016);
+    // Why: revealing the row shifts its host up by 70. A path inside a
+    // scrolling child also moves by 70 before its points are sampled.
+    const y = moving ? 30 : 100;
+    assert.deepEqual(m.focusBounds(), [10, y, 42, y + 20]);
+    assert.deepEqual(m.semanticNodes().map(n => n.y), [y, y]);
+    assert.deepEqual(m.picture().layouts.filter(b => b.name === "Target").map(b => b.y), [y, y]);
+    if (moving) {
       assert.ok(m.focusNext());
-      for (let i = 0; i < 4; i++) m.picture(0.016);
-      // Why: revealing the row shifts its host up by 70. A path inside a
-      // scrolling child also moves by 70 before its points are sampled.
-      const y = moving ? 30 : 100;
-      assert.deepEqual(m.focusBounds(), [10, y, 42, y + 20]);
-      assert.deepEqual(m.semanticNodes().map(n => n.y), [y, y]);
-      assert.deepEqual(m.picture().layouts.filter(b => b.name === "Target").map(b => b.y), [y, y]);
-      if (moving) {
-        assert.ok(m.focusNext());
-        assert.deepEqual(m.focusBounds(), [110, 30, 142, 50]);
-      }
-    } finally {
-      m.dispose();
+      assert.deepEqual(m.focusBounds(), [110, 30, 142, 50]);
     }
   }
 });

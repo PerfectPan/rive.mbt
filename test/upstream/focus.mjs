@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function scene(bytes, board, check) {
-  const m = new Movie(bytes);
-  try {
-    m.select(board, -1, 0);
-    m.picture(0);
-    check(m);
-  } finally {
-    m.dispose();
-  }
+  using m = opened(bytes);
+  m.select(board, -1, 0);
+  m.picture(0);
+  check(m);
 }
 
 function click(movie, x, y) {

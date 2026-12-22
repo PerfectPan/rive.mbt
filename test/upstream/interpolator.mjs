@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function open(load, name) {
   const m = new Movie(load(name + ".riv"));
@@ -335,23 +336,19 @@ export function verifyEasedRowChanges(load) {
 // serialized_rendering_test.cpp checks that the interpolator runs until
 // settling. The formatter after it must see each intermediate value.
 export function verifyEasedText(load) {
-  const movie = new Movie(load("interpolate_to_end.riv"));
-  try {
-    movie.select(1, -1, 0);
-    assert.equal(movie.board.name, "child");
-    const step = dt => {
-      const frame = movie.picture(dt);
-      const [text] = movie.textRunsByIds([movie.board.text_runs[0].id]);
-      assert.deepEqual(movie.picture(), frame);
-      return text;
-    };
-    assert.equal(step(0.1), "0.000000");
-    movie.vmSetNumber("num", 1000);
-    assert.equal(step(0.001), "0.000000");
-    for (const value of [250, 500, 750, 1000, 1000]) {
-      assert.equal(step(0.25), value.toFixed(6));
-    }
-  } finally {
-    movie.dispose();
+  using movie = opened(load("interpolate_to_end.riv"));
+  movie.select(1, -1, 0);
+  assert.equal(movie.board.name, "child");
+  const step = dt => {
+    const frame = movie.picture(dt);
+    const [text] = movie.textRunsByIds([movie.board.text_runs[0].id]);
+    assert.deepEqual(movie.picture(), frame);
+    return text;
+  };
+  assert.equal(step(0.1), "0.000000");
+  movie.vmSetNumber("num", 1000);
+  assert.equal(step(0.001), "0.000000");
+  for (const value of [250, 500, 750, 1000, 1000]) {
+    assert.equal(step(0.25), value.toFixed(6));
   }
 }

@@ -1,19 +1,15 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { compare, official } from "../reference.mjs";
+import { opened } from "../movie-scope.mjs";
 
 const byLabel = (nodes, label) => nodes.find(n => n.label === label);
 const items = nodes => nodes.filter(n => n.role === 11);
 const selected = nodes => nodes.filter(n => n.role === 12 && n.selected).map(n => n.label);
 
 function scene(bytes, check) {
-  const movie = new Movie(bytes);
-  try {
-    movie.select(0, -1, 0);
-    check(movie, movie.semanticNodes());
-  } finally {
-    movie.dispose();
-  }
+  using movie = opened(bytes);
+  movie.select(0, -1, 0);
+  check(movie, movie.semanticNodes());
 }
 
 export async function verifyTabs(load) {

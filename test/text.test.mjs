@@ -5,6 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { prepareFonts, getFontState } from "../packages/host/text.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function renderAndMeasure(movie, width, height, fonts, dt = 0) {
   const canvas = createCanvas(width, height);
@@ -180,18 +181,14 @@ test("a malformed axis tag cannot keep the preceding style's optical size", () =
     b.add(144, { 5: style, 289: Buffer.from(tag).readUInt32BE(), 288: 20 + i });
     b.add(135, { 5: text, 272: style, 268: "word" + i });
   }
-  const m = new Movie(b.bytes());
-  try {
-    m.select(0);
-    const ctx = createCanvas(400, 80).getContext("2d");
-    const axes = [];
-    ctx.fillText = () => axes.push(ctx.fontVariationSettings);
-    drawFrame(ctx, m.board, m.picture());
-    assert.deepEqual(axes, ['"opsz" 20', "normal", '"opsz" 22']);
-    assert.equal(ctx.fontVariationSettings, "normal");
-  } finally {
-    m.dispose();
-  }
+  using m = opened(b.bytes());
+  m.select(0);
+  const ctx = createCanvas(400, 80).getContext("2d");
+  const axes = [];
+  ctx.fillText = () => axes.push(ctx.fontVariationSettings);
+  drawFrame(ctx, m.board, m.picture());
+  assert.deepEqual(axes, ['"opsz" 20', "normal", '"opsz" 22']);
+  assert.equal(ctx.fontVariationSettings, "normal");
 });
 
 test("text layout modes: alignment, origin, lineHeight, letterSpacing, wrap, clip, ellipsis, fit, fitFontSize, multi-style, stroke, Unicode/CJK and RTL", () => {
