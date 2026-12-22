@@ -41,7 +41,7 @@ function semanticTree() {
         const n = nodes.get(id);
         result.push({
           key: n.key, parentKey: nodes.get(n.parentId)?.key ?? null,
-          role: n.role, label: n.label, value: n.value, hint: n.hint,
+          role: n.role, label: n.label, value: n.value, hint: n.hint, headingLevel: n.headingLevel,
           x: n.minX, y: n.minY, width: n.maxX - n.minX, height: n.maxY - n.minY,
           stateFlags: n.stateFlags, traitFlags: n.traitFlags, actions: null,
         });

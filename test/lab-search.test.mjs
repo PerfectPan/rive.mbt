@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { difference } from "../packages/lab/compare.mjs";
+import { checkpoint, difference } from "../packages/lab/compare.mjs";
 import { explore } from "../packages/lab/explore.mjs";
 import { numericProbes } from "../packages/lab/numbers.mjs";
 import { search } from "../packages/lab/search.mjs";
@@ -156,6 +156,52 @@ test("gate assets differ across both backends and bind independently replayable 
       repeated.dispose();
     }
   }
+});
+
+test("comparison quotes authored semantic value, hint and heading level exactly", () => {
+  const raw = (...fields) => snapshot({
+    nodes: fields.map((field, i) => ({ ...buttons("A", "B")[i], ...field })),
+  });
+  const seen = (...fields) => observation(raw(...fields));
+  const at = label => [[{ role: 1, label, ordinal: 0 }], [{ role: 1, label, ordinal: 0 }]];
+  // Empty, whitespace, case and non-ASCII text stay distinct, and a heading
+  // level compares as a whole number without Float32 rounding.
+  for (const [field, left, right] of [
+    ["value", "", "25%"], ["value", "25%", "25 %"], ["value", "Dawn", "dawn"], ["value", "花🌙", "花"],
+    ["hint", "", "装饰\n音量  "], ["headingLevel", 0, 2], ["headingLevel", 2 ** 24, 2 ** 24 + 1],
+  ]) {
+    assert.deepEqual(difference(seen({ [field]: left }), seen({ [field]: right })), {
+      field: "nodes[0]." + field, left, right, targets: at("A"),
+    });
+  }
+
+  // An adapter that does not report a field leaves it unknown, never empty or zero.
+  for (const [field, authored] of [["value", ""], ["hint", "25%"], ["headingLevel", 0]]) {
+    for (const older of [seen({}), seen({ [field]: undefined })]) {
+      assert.equal(Object.hasOwn(older.nodes[0], field), false);
+      assert.equal(difference(older, seen({ [field]: authored })), null);
+      assert.equal(difference(seen({ [field]: authored }), older), null);
+    }
+  }
+
+  // The earliest node wins, then identity and flags, then value, hint and level.
+  const close = difference(seen({ hint: "old" }, { value: "1" }), seen({ hint: "new" }, { value: "2" }));
+  assert.deepEqual([close.field, close.left, close.right], ["nodes[0].hint", "old", "new"]);
+  const authored = { value: "1", hint: "h", headingLevel: 1 };
+  const against = change => difference(seen(authored), seen({ ...authored, ...change }));
+  for (const [change, field] of [
+    [{ label: "B", value: "2" }, "nodes[0].label"],
+    [{ stateFlags: 2, value: "2" }, "nodes[0].stateFlags"],
+    [{ value: "2", hint: "i", headingLevel: 2 }, "nodes[0].value"],
+    [{ hint: "i", headingLevel: 2 }, "nodes[0].hint"],
+    [{ headingLevel: 2 }, "nodes[0].headingLevel"],
+  ]) assert.equal(against(change).field, field);
+
+  // Events still win, and a step that only compares events defers the text.
+  const quiet = raw(authored), changed = raw({ ...authored, value: "2" });
+  assert.equal(difference(observation(quiet), { ...observation(changed), events: ["tap"] }).field, "events");
+  assert.equal(checkpoint(quiet, changed, { op: "act" }, false), null);
+  assert.equal(checkpoint(quiet, changed, { op: "advance", seconds: 0 }, false).field, "nodes[0].value");
 });
 
 test("initial differences, same files, incompatible inputs and replay failures stay distinct", async () => {

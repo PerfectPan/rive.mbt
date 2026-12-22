@@ -1,4 +1,4 @@
-import { applyStep, observation } from "./session.mjs";
+import { applyStep, AUTHORED_FIELDS, observation } from "./session.mjs";
 import { parseTrace, sameValue } from "./trace.mjs";
 
 function delta(field, left, right) {
@@ -45,6 +45,14 @@ export function difference(left, right, { bounds, eventsOnly = false } = {}) {
     for (const key of ["label", "role", "parent", "stateFlags", "traitFlags"]) {
       const d = delta(key, node[key], peer[key]);
       if (d) return { ...d, field: "nodes[" + i + "]." + key, targets: targets(i) };
+    }
+    // Why: `sameValue` rounds numbers to Float32 and would merge large heading
+    // levels. Reported authored fields compare exactly.
+    for (const [key, type] of AUTHORED_FIELDS) {
+      if (typeof node[key] !== type || typeof peer[key] !== type) continue;
+      if (node[key] !== peer[key]) {
+        return { field: "nodes[" + i + "]." + key, left: node[key], right: peer[key], targets: targets(i) };
+      }
     }
     if (bounds !== undefined) {
       const j = node.bounds.findIndex((v, k) => Math.abs(v - peer.bounds[k]) > bounds);

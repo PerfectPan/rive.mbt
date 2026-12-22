@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { Board } from "../tools/artboards/format.mjs";
+import { Board, packBoards } from "../tools/artboards/format.mjs";
 
 const cli = fileURLToPath(new URL("../tools/lab.mjs", import.meta.url));
 
@@ -41,6 +41,31 @@ function boardBytes(color = "FF0000") {
 function boardFile(dir, name, color) {
   const path = join(dir, name);
   writeFileSync(path, boardBytes(color));
+  return path;
+}
+
+// Each control is a [label, authored semantic fields] pair on a board with
+// its own state machine and an empty string model `level`. A third element
+// binds the semantic value to that property.
+function semanticFile(dir, name, ...controls) {
+  const b = new Board("Labels", 200, 80, { 583: 0 });
+  controls.forEach(([label, fields = {}, bound], i) => {
+    const button = b.rect(0, 10 + 90 * i, 20, 80, 40, 8, "304154", { 4: label });
+    b.add(668, { 5: button.id, 982: 1, 983: label, 984: fields.value, 985: fields.hint, 986: fields.headingLevel });
+    if (bound) b.add(447, { 586: 984, 587: 0, 588: [0, 0] });
+  });
+  b.clip("Idle", 60, []);
+  b.add(53, { 55: "Labels" });
+  b.add(57);
+  b.add(61, { 149: 0 });
+  b.add(62);
+  b.add(63);
+  b.add(65, { 151: 0 });
+  b.add(64);
+  const path = join(dir, name);
+  writeFileSync(path, packBoards([b], [
+    [435, { 557: "Labels" }], [443, { 557: "level" }], [437, { 4: "Default", 566: 0 }], [433, { 554: 0, 561: "" }],
+  ]));
   return path;
 }
 
@@ -145,6 +170,55 @@ test("bounded search reports a same-file control and an inconclusive limited sea
   assert.equal(limited.status, "inconclusive");
   assert.ok(limited.limitedBy.includes("budget"));
   assert.equal(exhausted.stderr.trim(), "");
+});
+
+test("diff reports authored semantic value, hint and heading level changes", t => {
+  const dir = directory(t);
+  const official = ["--runtime", "official"], diff = ["diff", "--depth", "0", ...official];
+  const plain = semanticFile(dir, "plain.riv", ["Left"], ["Right"]);
+  assert.equal(json([...diff, plain, plain]).status, "no-difference");
+  const path = label => [[{ role: 1, label, ordinal: 0 }], [{ role: 1, label, ordinal: 0 }]];
+  for (const [name, controls, field, index, left, right] of [
+    ["value", [["Left", { value: "25%" }], ["Right"]], "value", 0, "", "25%"],
+    ["hint", [["Left"], ["Right", { hint: "选择右侧" }]], "hint", 1, "", "选择右侧"],
+    ["level", [["Left"], ["Right", { headingLevel: 2 }]], "headingLevel", 1, 0, 2],
+  ]) {
+    const changed = semanticFile(dir, name + ".riv", ...controls);
+    // MoonBit reads the changed asset on the right, so a field it does not
+    // report would skip the change instead of failing here.
+    for (const against of ["official", "moonbit"]) {
+      const report = json([...diff, plain, changed, "--against", against], 1);
+      assert.equal(report.against, against);
+      for (const first of [report.first, report.reduced.first]) {
+        // The index is the step position; the node index is part of the field.
+        assert.deepEqual(
+          [first.index, first.op, first.field, first.left, first.right],
+          [0, "initial", `nodes[${index}].${field}`, left, right],
+        );
+        assert.deepEqual(first.targets, path(controls[index][0]));
+      }
+      assert.deepEqual([report.reduced.minimal, report.reduced.trace.steps], [true, []]);
+    }
+  }
+});
+
+test("diff reports a bound semantic value that only a later advance exposes", t => {
+  const dir = directory(t), text = "  音量 🌛 75%  ";
+  const set = { op: "set", kind: "string", path: "level", value: text };
+  const advance = { op: "advance", seconds: 0 };
+  const trace = join(dir, "trace.json");
+  writeFileSync(trace, JSON.stringify({ version: 1, steps: [{ op: "observe" }, set, advance, { op: "observe" }] }));
+  // Both boards draw the same pixels; only the accessibility value changes.
+  const plain = semanticFile(dir, "plain.riv", ["Volume"]);
+  const bound = semanticFile(dir, "bound.riv", ["Volume", {}, true]);
+  const report = json(["diff", plain, bound, trace, "--depth", "0", "--runtime", "official"], 1);
+  for (const [first, index] of [[report.first, 3], [report.reduced.first, 2]]) {
+    assert.deepEqual(
+      [first.index, first.op, first.field, first.left, first.right],
+      [index, "advance", "nodes[0].value", "", text],
+    );
+  }
+  assert.deepEqual([report.reduced.minimal, report.reduced.trace.steps], [true, [set, advance]]);
 });
 
 test("malformed search options, goals and traces fail before a search runs", t => {

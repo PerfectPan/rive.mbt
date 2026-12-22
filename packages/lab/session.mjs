@@ -101,6 +101,10 @@ export function supportsOperation(driver, step) {
     driver.capabilities.includes(step.op);
 }
 
+// Why: an adapter that does not report one of these authored fields leaves it
+// absent. An unreported field is unknown, never an empty string or level zero.
+export const AUTHORED_FIELDS = [["value", "string"], ["hint", "string"], ["headingLevel", "number"]];
+
 // Keys are local to one instance. Parent positions preserve tree structure
 // across reloads, including multiple roots and nodes with identical labels.
 export function observation(snapshot, { geometry = false } = {}) {
@@ -113,6 +117,9 @@ export function observation(snapshot, { geometry = false } = {}) {
         parent: index.get(n.parentKey) ?? null,
         role: n.role, label: n.label, stateFlags: n.stateFlags, traitFlags: n.traitFlags,
       };
+      for (const [key, type] of AUTHORED_FIELDS) {
+        if (typeof n[key] === type) node[key] = n[key];
+      }
       if (geometry) node.bounds = [n.x, n.y, n.width, n.height];
       return node;
     }),
