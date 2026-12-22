@@ -384,12 +384,7 @@ fn PointerState::sync_hovered(self : PointerState, machine : Machine) -> Unit {
 /// listener dispatch for the runtime-only dragStart (9) and dragEnd (10)
 /// events a drag start or end raises.
 fn process_group_pointer_event(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
+  ctx : ListenerContext,
   listener : ListenerDef,
   state : ListenerGroupState,
   content_p : Point,
@@ -397,11 +392,6 @@ fn process_group_pointer_event(
   button : Int32,
   allow_click : Bool,
   overrides : Map[Int32, Matrix],
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
   synthetic_pass : (Int32, Int32) -> Unit,
 ) -> Bool {
   if state.is_consumed {
@@ -462,26 +452,13 @@ fn process_group_pointer_event(
   }
   if should_perform {
     let input_source = SrcPointer(content_p, state.prev_pos)
-    for act in listener.actions {
-      if execute_listener_action(
-          board,
-          frame,
-          machine,
-          values,
-          nested,
-          source_path,
-          act,
-          store,
-          vm_context,
-          Some(content_p),
-          queue,
-          local_pending,
-          bubble_out,
-          input_source~,
-          world_overrides=overrides,
-        ) {
-        fired = true
-      }
+    if ctx.run_actions(
+        listener.actions,
+        Some(content_p),
+        input_source~,
+        world_overrides=overrides,
+      ) {
+      fired = true
     }
     state.is_consumed = true
   }
@@ -516,6 +493,19 @@ fn dispatch_pointer_groups(
   synthetic_pass : (Int32, Int32) -> Unit,
   missing~ : Bool = false,
 ) -> Bool {
+  let ctx = ListenerContext::new(
+    board,
+    frame,
+    machine,
+    values,
+    nested,
+    source_path,
+    store,
+    vm_context,
+    queue,
+    local_pending~,
+    bubble_out~,
+  )
   let mut any_fired = false
   // A drag on the artboard hosting this one turned its pointers off: the
   // groups keep the hover they last reported and none of them is processed
@@ -554,9 +544,8 @@ fn dispatch_pointer_groups(
           None => false
         })
       if process_group_pointer_event(
-          board, frame, machine, values, nested, source_path, listener, st, content_p,
-          action_kind, button, allow_click, overrides, store, vm_context, queue,
-          local_pending, bubble_out, synthetic_pass,
+          ctx, listener, st, content_p, action_kind, button, allow_click, overrides,
+          synthetic_pass,
         ) {
         any_fired = true
       }
@@ -570,10 +559,7 @@ fn dispatch_pointer_groups(
   }
   pointer_state.sync_hovered(machine)
   // Why: event listeners still run while the host owns the pointer.
-  if apply_local_events(
-      board, frame, machine, values, nested, source_path, store, vm_context, queue,
-      local_pending, bubble_out,
-    ) {
+  if ctx.apply_local() {
     any_fired = true
   }
   any_fired

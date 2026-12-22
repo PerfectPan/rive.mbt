@@ -144,48 +144,33 @@ fn SemanticGeometry::new(
   parent_is_ltr~ : Bool = true,
   layout_anim~ : LayoutAnimState? = None,
 ) -> SemanticGeometry {
-  let collapsed = frame.compute_collapsed()
-  let (w, h) = resolve_artboard_own_size(
+  let setup = artboard_setup(
     frame,
-    is_root,
-    size_override,
     nested,
     nested_by_id,
-    collapsed,
+    parent_transform,
+    is_root,
+    origin_override,
+    size_override,
     board.media,
+    board.media,
+    scrolls,
+    scroll_bars,
     lists,
     lists_by_id,
     parent_is_ltr,
+    layout_anim,
   )
-  let (ox, oy) = match origin_override {
-    Some(pair) => pair
-    None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
-  }
-  let bg_transform = if is_root {
-    parent_transform
-  } else {
-    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
-  }
-  let content_transform = if is_root {
-    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
-  } else {
-    parent_transform
-  }
-  let layout = frame.solve_layout(
+  let {
+    frame,
+    layout,
+    overrides,
+    collapsed,
     w,
     h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media=board.media,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
-  )
-  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
+    bg_transform,
+    content_transform,
+  } = setup
   let n = frame.objects.length()
   {
     frame,

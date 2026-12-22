@@ -95,101 +95,30 @@ fn fire_gamepad_listeners_on_machine(
   vm_context : Array[Int32],
   queue : EventQueue,
 ) -> Bool {
-  let local_pending : Array[EventRecord] = []
-  let bubble_out : Array[EventRecord] = []
+  let ctx = ListenerContext::new(
+    board, frame, machine, values, nested, source_path, store, vm_context, queue,
+  )
   let mut ran = false
   // Mirrors GamepadListenerGroup::gamepadDispatch: every matching listener on
   // the FocusData runs and never stops propagation to peers or ancestors.
   for def in machine.listener_defs {
-    if def.target != target_id || def.phase != 0 {
+    if def.target != target_id ||
+      def.phase != 0 ||
+      !gamepad_listener_constraints_met(def, source) {
       continue
     }
-    if !gamepad_listener_constraints_met(def, source) {
-      continue
-    }
-    for act in def.actions {
-      if execute_listener_action(
-          board,
-          frame,
-          machine,
-          values,
-          nested,
-          source_path,
-          act,
-          store,
-          vm_context,
-          None,
-          queue,
-          local_pending,
-          bubble_out,
-          input_source=source,
-        ) {
-        ran = true
-      }
+    if ctx.run_actions(def.actions, None, input_source=source) {
+      ran = true
     }
   }
-  if apply_local_events(
-      board, frame, machine, values, nested, source_path, store, vm_context, queue,
-      local_pending, bubble_out,
-    ) {
+  if ctx.apply_local() {
     ran = true
   }
   ran
 }
 
 ///|
-fn dispatch_instance_gamepad_listeners(
-  inst : NestedInstance,
-  my_path : String,
-  parent_ctx : Array[Int32],
-  scope_id : Int32,
-  target_id : Int32,
-  source : InputSource,
-  store : VmStore,
-  queue : EventQueue,
-) -> (Bool, Bool) {
-  let child_ctx = inst.effective_vm_context(store, parent_ctx)
-  if inst.focus_scope_id == scope_id {
-    let prev_scope = queue.focus.active_scope
-    queue.focus.active_scope = scope_id
-    let mut any_ran = false
-    for anim in inst.animations {
-      if anim.runtime is Machine(sm) {
-        if fire_gamepad_listeners_on_machine(
-            inst.board,
-            inst.frame,
-            sm.machine,
-            sm.values,
-            inst.nested,
-            my_path,
-            target_id,
-            source,
-            store,
-            child_ctx,
-            queue,
-          ) {
-          any_ran = true
-        }
-      }
-    }
-    queue.focus.active_scope = prev_scope
-    return (true, any_ran)
-  }
-  dispatch_nested_gamepad_listeners(
-    inst.nested,
-    my_path,
-    child_ctx,
-    scope_id,
-    target_id,
-    source,
-    store,
-    queue,
-    lists=inst.lists,
-  )
-}
-
-///|
-fn dispatch_nested_gamepad_listeners(
+fn dispatch_gamepad_listeners_to_scope(
   nested : Array[NestedInstance],
   parent_path : String,
   parent_ctx : Array[Int32],
@@ -200,35 +129,41 @@ fn dispatch_nested_gamepad_listeners(
   queue : EventQueue,
   lists~ : Array[ComponentListState] = [],
 ) -> (Bool, Bool) {
-  for inst in nested {
-    let my_path = join_source_path(parent_path, nested_path_label(inst))
-    let (found, ran) = dispatch_instance_gamepad_listeners(
-      inst, my_path, parent_ctx, scope_id, target_id, source, store, queue,
+  guard find_scope_instance(
+      nested,
+      parent_path,
+      parent_ctx,
+      scope_id,
+      store,
+      lists~,
     )
-    if found {
-      return (true, ran)
-    }
+    is Some((inst, my_path, child_ctx)) else {
+    return (false, false)
   }
-  for list_state in lists {
-    for row_idx, row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      let my_path = list_row_source_path(parent_path, list_state, row_idx)
-      let (found, ran) = dispatch_instance_gamepad_listeners(
-        row.inst,
-        my_path,
-        parent_ctx,
-        scope_id,
-        target_id,
-        source,
-        store,
-        queue,
-      )
-      if found {
-        return (true, ran)
+  let prev_scope = queue.focus.active_scope
+  queue.focus.active_scope = scope_id
+  let mut any_ran = false
+  for anim in inst.animations {
+    if anim.runtime is Machine(sm) {
+      if fire_gamepad_listeners_on_machine(
+          inst.board,
+          inst.frame,
+          sm.machine,
+          sm.values,
+          inst.nested,
+          my_path,
+          target_id,
+          source,
+          store,
+          child_ctx,
+          queue,
+        ) {
+        any_ran = true
       }
     }
   }
-  (false, false)
+  queue.focus.active_scope = prev_scope
+  (true, any_ran)
 }
 
 ///|
@@ -271,7 +206,7 @@ fn Player::dispatch_gamepad_invocation(
         self.events.focus.active_scope = prev_scope
       }
     } else {
-      let (_, ran) = dispatch_nested_gamepad_listeners(
+      let (_, ran) = dispatch_gamepad_listeners_to_scope(
         self.nested,
         "",
         ctx,

@@ -242,6 +242,26 @@ fn FocusManager::add_structural_node(
 }
 
 ///|
+fn focus_tree_visit_instance(
+  fm : FocusManager,
+  inst : NestedInstance,
+  parent_focus : Int32,
+) -> Unit {
+  build_focus_tree_visit(
+    fm,
+    inst.focus_scope_id,
+    inst.frame,
+    instance_machines(inst),
+    inst.nested,
+    inst.nested_by_id,
+    0,
+    parent_focus,
+    lists=inst.lists,
+    lists_by_id=inst.lists_by_id,
+  )
+}
+
+///|
 /// Mirrors `buildFocusTreeVisit` in `src/artboard.cpp`: depth-first in container
 /// child order, registering at most one direct `FocusData` child per container
 /// before visiting its sibling children and nested artboards.
@@ -263,33 +283,14 @@ fn build_focus_tree_visit(
   let kind = frame.objects[comp_id].kind
   if kind == 92 || kind == 451 || kind == 452 {
     if nested_by_id.get(comp_id) is Some(idx) {
-      let inst = nested[idx]
-      let child_machines : Array[Machine] = []
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) {
-          child_machines.push(sm.machine)
-        }
-      }
-      build_focus_tree_visit(
-        fm,
-        inst.focus_scope_id,
-        inst.frame,
-        child_machines,
-        inst.nested,
-        inst.nested_by_id,
-        0,
-        parent_focus,
-        lists=inst.lists,
-        lists_by_id=inst.lists_by_id,
-      )
+      focus_tree_visit_instance(fm, nested[idx], parent_focus)
     }
   } else if kind == 559 {
     if lists_by_id.get(comp_id) is Some(lidx) {
       let list_state = lists[lidx]
       if list_state.virtualized {
         let list_scope = fm.add_structural_node(parent_focus, -1, -1, -1, 0UL)
-        let total = list_state.items.length()
-        for row_idx in 0..<total {
+        for row_idx in 0..<list_state.items.length() {
           let row_node = fm.add_structural_node(
             list_scope,
             scope_id,
@@ -299,49 +300,13 @@ fn build_focus_tree_visit(
           )
           if row_idx < list_state.rows.length() &&
             list_state.rows[row_idx] is Some(row) {
-            let inst = row.inst
-            let child_machines : Array[Machine] = []
-            for anim in inst.animations {
-              if anim.runtime is Machine(sm) {
-                child_machines.push(sm.machine)
-              }
-            }
-            build_focus_tree_visit(
-              fm,
-              inst.focus_scope_id,
-              inst.frame,
-              child_machines,
-              inst.nested,
-              inst.nested_by_id,
-              0,
-              row_node,
-              lists=inst.lists,
-              lists_by_id=inst.lists_by_id,
-            )
+            focus_tree_visit_instance(fm, row.inst, row_node)
           }
         }
       } else {
         for row_opt in list_state.rows {
           guard row_opt is Some(row) else { continue }
-          let inst = row.inst
-          let child_machines : Array[Machine] = []
-          for anim in inst.animations {
-            if anim.runtime is Machine(sm) {
-              child_machines.push(sm.machine)
-            }
-          }
-          build_focus_tree_visit(
-            fm,
-            inst.focus_scope_id,
-            inst.frame,
-            child_machines,
-            inst.nested,
-            inst.nested_by_id,
-            0,
-            parent_focus,
-            lists=inst.lists,
-            lists_by_id=inst.lists_by_id,
-          )
+          focus_tree_visit_instance(fm, row.inst, parent_focus)
         }
       }
     }
@@ -726,6 +691,40 @@ fn FocusManager::drain_pending(
 }
 
 ///|
+fn sync_focus_instance(
+  fm : FocusManager,
+  inst : NestedInstance,
+  transform : Matrix,
+  alpha : Double,
+  eligible : Bool,
+  origin : (Double, Double)?,
+  size : (Double, Double)?,
+  parent_is_ltr~ : Bool = true,
+) -> Unit {
+  sync_focus_artboard(
+    fm,
+    inst.focus_scope_id,
+    inst.frame,
+    inst.board.media,
+    inst.scrolls,
+    inst.scroll_bars,
+    inst.nested,
+    inst.nested_by_id,
+    transform,
+    alpha,
+    eligible,
+    false,
+    origin,
+    size_override?=size,
+    text_inputs=inst.text_inputs,
+    lists=inst.lists,
+    lists_by_id=inst.lists_by_id,
+    parent_is_ltr~,
+    layout_anim=inst.active_layout_anim(),
+  )
+}
+
+///|
 fn sync_focus_artboard(
   fm : FocusManager,
   scope_id : Int32,
@@ -748,48 +747,33 @@ fn sync_focus_artboard(
   layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
   let board_alpha = parent_alpha * frame.num(0, 18, 1.0).clamp(min=0.0, max=1.0)
-  let collapsed = frame.compute_collapsed()
-  let (w, h) = resolve_artboard_own_size(
+  let setup = artboard_setup(
     frame,
-    is_root,
-    size_override,
     nested,
     nested_by_id,
-    collapsed,
+    parent_transform,
+    is_root,
+    origin_override,
+    size_override,
     empty_media(),
+    media,
+    scrolls,
+    scroll_bars,
     lists,
     lists_by_id,
     parent_is_ltr,
+    layout_anim,
   )
-  let (ox, oy) = match origin_override {
-    Some(pair) => pair
-    None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
-  }
-  let bg_transform = if is_root {
-    parent_transform
-  } else {
-    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
-  }
-  let content_transform = if is_root {
-    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
-  } else {
-    parent_transform
-  }
-  let layout = frame.solve_layout(
+  let {
+    frame,
+    layout,
+    overrides,
+    collapsed,
     w,
     h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media~,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
-  )
-  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
+    bg_transform,
+    content_transform,
+  } = setup
   for tid, st in text_inputs {
     if tid >= 0 &&
       tid < frame.objects.length() &&
@@ -882,25 +866,8 @@ fn sync_focus_artboard(
     let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
       frame, hid, inst, nested_world, layout,
     )
-    sync_focus_artboard(
-      fm,
-      inst.focus_scope_id,
-      inst.frame,
-      inst.board.media,
-      inst.scrolls,
-      inst.scroll_bars,
-      inst.nested,
-      inst.nested_by_id,
-      child_transform,
-      combined_alpha,
-      child_eligible,
-      false,
-      child_origin,
-      size_override?=child_size,
-      text_inputs=inst.text_inputs,
-      lists=inst.lists,
-      lists_by_id=inst.lists_by_id,
-      layout_anim=inst.active_layout_anim(),
+    sync_focus_instance(
+      fm, inst, child_transform, combined_alpha, child_eligible, child_origin, child_size,
     )
   }
   for list_state in lists {
@@ -923,26 +890,15 @@ fn sync_focus_artboard(
       let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
         hid, row_idx, inst, list_world, layout,
       )
-      sync_focus_artboard(
+      sync_focus_instance(
         fm,
-        inst.focus_scope_id,
-        inst.frame,
-        inst.board.media,
-        inst.scrolls,
-        inst.scroll_bars,
-        inst.nested,
-        inst.nested_by_id,
+        inst,
         child_transform,
         combined_alpha,
         row_eligible,
-        false,
         None,
-        size_override?=child_size,
-        text_inputs=inst.text_inputs,
-        lists=inst.lists,
-        lists_by_id=inst.lists_by_id,
+        child_size,
         parent_is_ltr=row_ltr,
-        layout_anim=inst.active_layout_anim(),
       )
     }
   }

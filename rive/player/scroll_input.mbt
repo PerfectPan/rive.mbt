@@ -257,53 +257,62 @@ fn invert_linear_delta(m : Matrix, delta : Point) -> Point? {
 }
 
 ///|
-fn hit_scroll_box(
-  f : Frame,
-  box_id : Int32,
-  bg_transform : Matrix,
-  content_transform : Matrix,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
-  w : Double,
-  h : Double,
-  world_pt : Point,
-) -> Bool {
+priv struct ScrollHit {
+  frame : Frame
+  bg_transform : Matrix
+  content_transform : Matrix
+  effective_masks : Array[ClipPath]
+  overrides : Map[Int32, Matrix]
+  layout : LayoutSolution
+  w : Double
+  h : Double
+  world_pt : Point
+}
+
+///|
+fn ScrollHit::box_hit(self : ScrollHit, box_id : Int32) -> Bool {
   if box_id == 0 {
-    if w <= 0.0 || h <= 0.0 || !point_in_masks(world_pt, effective_masks) {
+    if self.w <= 0.0 ||
+      self.h <= 0.0 ||
+      !point_in_masks(self.world_pt, self.effective_masks) {
       return false
     }
-    let bg_p = bg_transform.invert_or_identity().apply(world_pt)
-    return bg_p.x >= 0.0 && bg_p.x <= w && bg_p.y >= 0.0 && bg_p.y <= h
+    let bg_p = self.bg_transform.invert_or_identity().apply(self.world_pt)
+    return bg_p.x >= 0.0 &&
+      bg_p.x <= self.w &&
+      bg_p.y >= 0.0 &&
+      bg_p.y <= self.h
   }
-  let masks = f.layout_masks(
-    box_id, content_transform, effective_masks, overrides, layout,
+  let masks = self.frame.layout_masks(
+    box_id,
+    self.content_transform,
+    self.effective_masks,
+    self.overrides,
+    self.layout,
   )
-  f.hit_layout_box(
-    box_id, content_transform, masks, overrides, layout, world_pt,
+  self.frame.hit_layout_box(
+    box_id,
+    self.content_transform,
+    masks,
+    self.overrides,
+    self.layout,
+    self.world_pt,
   )
 }
 
 ///|
-fn world_to_node_space(
-  f : Frame,
-  node_id : Int32,
-  bg_transform : Matrix,
-  content_transform : Matrix,
-  overrides : Map[Int32, Matrix],
-  world_pt : Point,
-) -> Point? {
+fn ScrollHit::node_space(self : ScrollHit, node_id : Int32) -> Point? {
   let total = if node_id == 0 {
-    bg_transform
+    self.bg_transform
   } else {
-    let (cw, _) = f.world_with(node_id, identity(), overrides)
-    content_transform.concat(cw)
+    let (cw, _) = self.frame.world_with(node_id, identity(), self.overrides)
+    self.content_transform.concat(cw)
   }
   let det = total.a * total.d - total.b * total.c
   if !det.is_finite() || det.abs() < 1.0e-12 {
     return None
   }
-  Some(total.invert_or_identity().apply(world_pt))
+  Some(total.invert_or_identity().apply(self.world_pt))
 }
 
 ///|
@@ -390,23 +399,17 @@ fn clear_scroll_gestures_except(
 
 ///|
 fn try_wheel_on_viewport(
-  frame : Frame,
+  hit : ScrollHit,
   scrolls : Array[ScrollState],
   nested : Array[NestedInstance],
   viewport_id : Int32,
-  bg_transform : Matrix,
-  content_transform : Matrix,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
   collapsed : Array[Bool],
-  w : Double,
-  h : Double,
-  world_pt : Point,
   world_delta : Point,
   now : Double,
   lists~ : Array[ComponentListState] = [],
 ) -> Bool {
+  let frame = hit.frame
+  let layout = hit.layout
   let mut tested_hit = false
   let mut is_hit = false
   for s in scrolls {
@@ -418,10 +421,7 @@ fn try_wheel_on_viewport(
     }
     if !tested_hit {
       tested_hit = true
-      is_hit = hit_scroll_box(
-        frame, viewport_id, bg_transform, content_transform, effective_masks, overrides,
-        layout, w, h, world_pt,
-      )
+      is_hit = hit.box_hit(viewport_id)
     }
     if !is_hit {
       return false
@@ -429,8 +429,8 @@ fn try_wheel_on_viewport(
     guard world_delta_to_content_space(
         frame,
         s.spec.content,
-        content_transform,
-        overrides,
+        hit.content_transform,
+        hit.overrides,
         world_delta,
       )
       is Some(local_d) else {
@@ -482,52 +482,47 @@ fn dispatch_scroll_artboard(
   parent_is_ltr~ : Bool = true,
   layout_anim~ : LayoutAnimState? = None,
 ) -> Bool {
-  let collapsed = frame.compute_collapsed()
-  let (w, h) = resolve_artboard_own_size(
+  let setup = artboard_setup(
     frame,
-    is_root,
-    size_override,
     nested,
     nested_by_id,
-    collapsed,
+    parent_transform,
+    is_root,
+    origin_override,
+    size_override,
     board.media,
+    board.media,
+    scrolls,
+    scroll_bars,
     lists,
     lists_by_id,
     parent_is_ltr,
+    layout_anim,
   )
-  let (ox, oy) = match origin_override {
-    Some(pair) => pair
-    None => (frame.num(0, 11, 0), frame.num(0, 12, 0))
-  }
-  let bg_transform = if is_root {
-    parent_transform
-  } else {
-    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
-  }
-  let content_transform = if is_root {
-    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
-  } else {
-    parent_transform
-  }
-  let effective_masks = parent_masks.copy()
-  if !is_root && w > 0.0 && h > 0.0 && frame.num(0, 196, 1) != 0 {
-    effective_masks.push(clip_rect(w, h, bg_transform))
-  }
-  let layout = frame.solve_layout(
+  let {
+    frame,
+    layout,
+    overrides,
+    collapsed,
     w,
     h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media=board.media,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
+    bg_transform,
+    content_transform,
+  } = setup
+  let effective_masks = artboard_masks(
+    frame, parent_masks, is_root, w, h, bg_transform,
   )
-  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
+  let hit : ScrollHit = {
+    frame,
+    bg_transform,
+    content_transform,
+    effective_masks,
+    overrides,
+    layout,
+    w,
+    h,
+    world_pt,
+  }
 
   // 1. Keep routing to a latched scroll view in this board until it goes idle.
   for s in scrolls {
@@ -593,24 +588,8 @@ fn dispatch_scroll_artboard(
         (transform.apply(position), transform.apply_dir(delta), [])
       ThroughMesh(..) | Undrawn => return false
     }
-    dispatch_scroll_artboard(
-      inst.board,
-      inst.frame,
-      inst.scrolls,
-      inst.scroll_bars,
-      inst.nested,
-      inst.nested_by_id,
-      transform,
-      inner_masks,
-      false,
-      origin,
-      pointer,
-      delta,
-      now,
-      size_override?=size,
-      lists=inst.lists,
-      lists_by_id=inst.lists_by_id,
-      layout_anim=inst.active_layout_anim(),
+    dispatch_scroll_instance(
+      inst, transform, inner_masks, origin, size, pointer, delta, now,
     )
   }
 
@@ -656,25 +635,16 @@ fn dispatch_scroll_artboard(
         let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
           id, row_idx, inst, list_world, layout,
         )
-        if dispatch_scroll_artboard(
-            inst.board,
-            inst.frame,
-            inst.scrolls,
-            inst.scroll_bars,
-            inst.nested,
-            inst.nested_by_id,
+        if dispatch_scroll_instance(
+            inst,
             child_transform,
             list_masks,
-            false,
             None,
+            child_size,
             world_pt,
             world_delta,
             now,
-            size_override?=child_size,
-            lists=inst.lists,
-            lists_by_id=inst.lists_by_id,
             parent_is_ltr=row_ltr,
-            layout_anim=inst.active_layout_anim(),
           ) {
           return true
         }
@@ -727,25 +697,16 @@ fn dispatch_scroll_artboard(
         let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
           id, row_idx, inst, list_world, layout,
         )
-        if dispatch_scroll_artboard(
-            inst.board,
-            inst.frame,
-            inst.scrolls,
-            inst.scroll_bars,
-            inst.nested,
-            inst.nested_by_id,
+        if dispatch_scroll_instance(
+            inst,
             child_transform,
             list_masks,
-            false,
             None,
+            child_size,
             world_pt,
             world_delta,
             now,
-            size_override?=child_size,
-            lists=inst.lists,
-            lists_by_id=inst.lists_by_id,
             parent_is_ltr=row_ltr,
-            layout_anim=inst.active_layout_anim(),
           ) {
           return true
         }
@@ -757,19 +718,11 @@ fn dispatch_scroll_artboard(
   // viewport 0 first, then LayoutComponent viewports in draw order so
   // same-board enclosing viewports keep upstream diagonal/chaining behavior).
   if try_wheel_on_viewport(
-      frame,
+      hit,
       scrolls,
       nested,
       0,
-      bg_transform,
-      content_transform,
-      effective_masks,
-      overrides,
-      layout,
       collapsed,
-      w,
-      h,
-      world_pt,
       world_delta,
       now,
       lists~,
@@ -784,19 +737,11 @@ fn dispatch_scroll_artboard(
     }
     if frame.objects[id].kind == 409 &&
       try_wheel_on_viewport(
-        frame,
+        hit,
         scrolls,
         nested,
         id,
-        bg_transform,
-        content_transform,
-        effective_masks,
-        overrides,
-        layout,
         collapsed,
-        w,
-        h,
-        world_pt,
         world_delta,
         now,
         lists~,
@@ -1072,26 +1017,20 @@ fn advance_nested_scrolls(
 /// matching `ThumbDraggableProxy`, `TrackDraggableProxy`, `dragThumb`, and
 /// `hitTrack`. Returns `(handled, changed, suppress_click)`.
 fn handle_scroll_bar_pointer(
-  frame : Frame,
+  hit : ScrollHit,
   scrolls : Array[ScrollState],
   bars : Array[ScrollBarState],
   nested : Array[NestedInstance],
   pointer_state : PointerState,
-  bg_transform : Matrix,
-  content_transform : Matrix,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
   collapsed : Array[Bool],
-  w : Double,
-  h : Double,
-  world_pt : Point,
   action_kind : Int32,
   button : Int32,
   now : Double,
   lists~ : Array[ComponentListState] = [],
   missing~ : Bool = false,
 ) -> (Bool, Bool, Bool) {
+  let frame = hit.frame
+  let layout = hit.layout
   if bars.is_empty() {
     return (false, false, false)
   }
@@ -1115,27 +1054,8 @@ fn handle_scroll_bar_pointer(
           }
           // Prefer thumb hit over track hit so dragging the thumb starts at
           // the current offset without jumping via hitTrack.
-          if hit_scroll_box(
-              frame,
-              bar.spec.thumb,
-              bg_transform,
-              content_transform,
-              effective_masks,
-              overrides,
-              layout,
-              w,
-              h,
-              world_pt,
-            ) {
-            if world_to_node_space(
-                frame,
-                bar.spec.track,
-                bg_transform,
-                content_transform,
-                overrides,
-                world_pt,
-              )
-              is Some(local_p) {
+          if hit.box_hit(bar.spec.thumb) {
+            if hit.node_space(bar.spec.track) is Some(local_p) {
               bar.dragging_thumb = true
               bar.last_x = local_p.x
               bar.last_y = local_p.y
@@ -1152,27 +1072,8 @@ fn handle_scroll_bar_pointer(
               handled = true
               break
             }
-          } else if hit_scroll_box(
-              frame,
-              bar.spec.track,
-              bg_transform,
-              content_transform,
-              effective_masks,
-              overrides,
-              layout,
-              w,
-              h,
-              world_pt,
-            ) {
-            if world_to_node_space(
-                frame,
-                bar.spec.track,
-                bg_transform,
-                content_transform,
-                overrides,
-                world_pt,
-              )
-              is Some(local_p) {
+          } else if hit.box_hit(bar.spec.track) {
+            if hit.node_space(bar.spec.track) is Some(local_p) {
               let (inner_w, inner_h, thumb_w, thumb_h, pad_l, pad_t) = bar.track_metrics(
                 frame, layout, target,
               )
@@ -1225,17 +1126,7 @@ fn handle_scroll_bar_pointer(
           target.scrollbar_dragging = false
           continue
         }
-        guard world_to_node_space(
-            frame,
-            bar.spec.track,
-            bg_transform,
-            content_transform,
-            overrides,
-            world_pt,
-          )
-          is Some(local_p) else {
-          continue
-        }
+        guard hit.node_space(bar.spec.track) is Some(local_p) else { continue }
         let dx = local_p.x - bar.last_x
         let dy = local_p.y - bar.last_y
         bar.last_x = local_p.x
@@ -1306,20 +1197,12 @@ fn handle_scroll_bar_pointer(
 /// Process pointer drag for scrollbars and scroll constraints on one artboard.
 /// Returns `(scroll_changed, suppress_click)`.
 fn handle_scroll_pointer(
-  frame : Frame,
+  hit : ScrollHit,
   scrolls : Array[ScrollState],
   scroll_bars : Array[ScrollBarState],
   nested : Array[NestedInstance],
   pointer_state : PointerState,
-  bg_transform : Matrix,
-  content_transform : Matrix,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
   collapsed : Array[Bool],
-  w : Double,
-  h : Double,
-  world_pt : Point,
   action_kind : Int32,
   button : Int32,
   now : Double,
@@ -1327,21 +1210,15 @@ fn handle_scroll_pointer(
   lists_by_id~ : Map[Int32, Int32] = Map([]),
   missing~ : Bool = false,
 ) -> (Bool, Bool) {
+  let frame = hit.frame
+  let layout = hit.layout
   let (bar_handled, bar_changed, bar_suppressed) = handle_scroll_bar_pointer(
-    frame,
+    hit,
     scrolls,
     scroll_bars,
     nested,
     pointer_state,
-    bg_transform,
-    content_transform,
-    effective_masks,
-    overrides,
-    layout,
     collapsed,
-    w,
-    h,
-    world_pt,
     action_kind,
     button,
     now,
@@ -1368,29 +1245,10 @@ fn handle_scroll_pointer(
             !s.interactive(frame) {
             continue
           }
-          if !hit_scroll_box(
-              frame,
-              s.spec.viewport,
-              bg_transform,
-              content_transform,
-              effective_masks,
-              overrides,
-              layout,
-              w,
-              h,
-              world_pt,
-            ) {
+          if !hit.box_hit(s.spec.viewport) {
             continue
           }
-          if world_to_node_space(
-              frame,
-              s.spec.content,
-              bg_transform,
-              content_transform,
-              overrides,
-              world_pt,
-            )
-            is Some(local_p) {
+          if hit.node_space(s.spec.content) is Some(local_p) {
             s.scrolling = false
             s.idle_seconds = 0.0
             s.dragging = true
@@ -1416,17 +1274,7 @@ fn handle_scroll_pointer(
           s.physics.reset(now)
           continue
         }
-        guard world_to_node_space(
-            frame,
-            s.spec.content,
-            bg_transform,
-            content_transform,
-            overrides,
-            world_pt,
-          )
-          is Some(local_p) else {
-          continue
-        }
+        guard hit.node_space(s.spec.content) is Some(local_p) else { continue }
         let dx = local_p.x - s.last_x
         let dy = local_p.y - s.last_y
         if !s.drag_started {

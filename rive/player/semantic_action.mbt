@@ -294,12 +294,20 @@ fn dispatch_semantic_along_path(
             board, frame, m, vals, nested, source_path, child_bubble, host_id, store,
             vm_context, queue, local_pending, bubble_out,
           ) {
-          ignore(
-            apply_local_events(
-              board, frame, m, vals, nested, source_path, store, vm_context, queue,
-              local_pending, bubble_out,
-            ),
+          let ctx = ListenerContext::new(
+            board,
+            frame,
+            m,
+            vals,
+            nested,
+            source_path,
+            store,
+            vm_context,
+            queue,
+            local_pending~,
+            bubble_out~,
           )
+          ignore(ctx.apply_local())
         }
       }
     }
@@ -307,36 +315,26 @@ fn dispatch_semantic_along_path(
   }
   for entry in machines {
     let (m, vals) = entry
+    let ctx = ListenerContext::new(
+      board,
+      frame,
+      m,
+      vals,
+      nested,
+      source_path,
+      store,
+      vm_context,
+      queue,
+      local_pending~,
+      bubble_out~,
+    )
     for listener in m.listener_defs {
       if listener.target == owner_id &&
         listener_matches_semantic(listener, action_code) {
-        for act in listener.actions {
-          ignore(
-            execute_listener_action(
-              board,
-              frame,
-              m,
-              vals,
-              nested,
-              source_path,
-              act,
-              store,
-              vm_context,
-              None,
-              queue,
-              local_pending,
-              bubble_out,
-            ),
-          )
-        }
+        ignore(ctx.run_actions(listener.actions, None))
       }
     }
-    ignore(
-      apply_local_events(
-        board, frame, m, vals, nested, source_path, store, vm_context, queue, local_pending,
-        bubble_out,
-      ),
-    )
+    ignore(ctx.apply_local())
   }
   bubble_out
 }

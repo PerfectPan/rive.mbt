@@ -314,6 +314,25 @@ fn attach_semantic_child(
 }
 
 ///|
+fn closest_semantic_parent(
+  first_sd_by_owner : Map[Int32, Int32],
+  frame : Frame,
+  start_id : Int32,
+  fallback : Int32,
+) -> Int32 {
+  let mut cur = start_id
+  let mut hops = 0
+  while cur > 0 && hops < 128 {
+    if first_sd_by_owner.get(cur) is Some(found) {
+      return found
+    }
+    cur = int_field(frame.objects[cur], 5, 0)
+    hops += 1
+  }
+  fallback
+}
+
+///|
 fn collect_semantic_artboard(
   board : Board,
   frame : Frame,
@@ -495,17 +514,9 @@ fn collect_semantic_artboard(
     if geom.is_hidden(host_id) {
       continue
     }
-    let mut host_parent = effective_parent
-    let mut cur = host_id
-    let mut hops = 0
-    while cur > 0 && hops < 128 {
-      if first_sd_by_owner.get(cur) is Some(found) {
-        host_parent = found
-        break
-      }
-      cur = int_field(frame.objects[cur], 5, 0)
-      hops += 1
-    }
+    let host_parent = closest_semantic_parent(
+      first_sd_by_owner, frame, host_id, effective_parent,
+    )
     let (nested_world, _) = frame.world_with(
       host_id,
       geom.content_transform,
@@ -518,12 +529,7 @@ fn collect_semantic_artboard(
       nested_world,
       geom.layout,
     )
-    let child_machines : Array[Machine] = []
-    for anim in inst.animations {
-      if anim.runtime is Machine(sm) {
-        child_machines.push(sm.machine)
-      }
-    }
+    let child_machines = instance_machines(inst)
     host_path.push(
       if inst.bound {
         SwappedHost(host_id, inst.focus_scope_id)
@@ -564,17 +570,9 @@ fn collect_semantic_artboard(
     if geom.is_hidden(host_id) {
       continue
     }
-    let mut host_parent = effective_parent
-    let mut cur = host_id
-    let mut hops = 0
-    while cur > 0 && hops < 128 {
-      if first_sd_by_owner.get(cur) is Some(found) {
-        host_parent = found
-        break
-      }
-      cur = int_field(frame.objects[cur], 5, 0)
-      hops += 1
-    }
+    let host_parent = closest_semantic_parent(
+      first_sd_by_owner, frame, host_id, effective_parent,
+    )
     let (list_world, _) = frame.world_with(
       host_id,
       geom.content_transform,
@@ -596,12 +594,7 @@ fn collect_semantic_artboard(
         list_world,
         geom.layout,
       )
-      let child_machines : Array[Machine] = []
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) {
-          child_machines.push(sm.machine)
-        }
-      }
+      let child_machines = instance_machines(inst)
       host_path.push(ListRow(host_id, row.row_key))
       collect_semantic_artboard(
         inst.board,

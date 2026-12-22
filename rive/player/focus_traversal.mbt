@@ -19,9 +19,16 @@ fn FocusManager::sorted_by_tab_index(
 }
 
 ///|
-fn FocusManager::first_stop_in_subtree(
+fn no_latent_stop(_id : Int32) -> Bool {
+  false
+}
+
+///|
+fn FocusManager::first_stop_in_subtree_with(
   self : FocusManager,
   node_id : Int32,
+  is_latent : (Int32) -> Bool,
+  latent_out : Ref[Int32],
 ) -> Int32 {
   if node_id < 0 || node_id >= self.nodes.length() {
     return -1
@@ -30,31 +37,59 @@ fn FocusManager::first_stop_in_subtree(
     return node_id
   }
   for child in self.sorted_by_tab_index(self.nodes[node_id].children) {
-    let stop = self.first_stop_in_subtree(child)
-    if stop >= 0 {
+    let stop = self.first_stop_in_subtree_with(child, is_latent, latent_out)
+    if stop >= 0 || latent_out.val >= 0 {
       return stop
     }
+  }
+  if is_latent(node_id) {
+    latent_out.val = node_id
   }
   -1
 }
 
 ///|
-fn FocusManager::last_stop_in_subtree(
+fn FocusManager::last_stop_in_subtree_with(
   self : FocusManager,
   node_id : Int32,
+  is_latent : (Int32) -> Bool,
+  latent_out : Ref[Int32],
 ) -> Int32 {
   if node_id < 0 || node_id >= self.nodes.length() {
     return -1
   }
   let children = self.sorted_by_tab_index(self.nodes[node_id].children)
   for i = children.length() - 1; i >= 0; i = i - 1 {
-    let stop = self.last_stop_in_subtree(children[i])
-    if stop >= 0 {
+    let stop = self.last_stop_in_subtree_with(
+      children[i],
+      is_latent,
+      latent_out,
+    )
+    if stop >= 0 || latent_out.val >= 0 {
       return stop
     }
   }
   if self.is_focus_stop(node_id) {
     return node_id
+  }
+  if is_latent(node_id) {
+    latent_out.val = node_id
+  }
+  -1
+}
+
+///|
+fn FocusManager::first_stop_among_with(
+  self : FocusManager,
+  siblings : Array[Int32],
+  is_latent : (Int32) -> Bool,
+  latent_out : Ref[Int32],
+) -> Int32 {
+  for s in siblings {
+    let stop = self.first_stop_in_subtree_with(s, is_latent, latent_out)
+    if stop >= 0 || latent_out.val >= 0 {
+      return stop
+    }
   }
   -1
 }
@@ -64,23 +99,23 @@ fn FocusManager::first_stop_among(
   self : FocusManager,
   siblings : Array[Int32],
 ) -> Int32 {
-  for s in siblings {
-    let stop = self.first_stop_in_subtree(s)
-    if stop >= 0 {
-      return stop
-    }
-  }
-  -1
+  self.first_stop_among_with(siblings, no_latent_stop, Ref(-1))
 }
 
 ///|
-fn FocusManager::last_stop_among(
+fn FocusManager::last_stop_among_with(
   self : FocusManager,
   siblings : Array[Int32],
+  is_latent : (Int32) -> Bool,
+  latent_out : Ref[Int32],
 ) -> Int32 {
   for i = siblings.length() - 1; i >= 0; i = i - 1 {
-    let stop = self.last_stop_in_subtree(siblings[i])
-    if stop >= 0 {
+    let stop = self.last_stop_in_subtree_with(
+      siblings[i],
+      is_latent,
+      latent_out,
+    )
+    if stop >= 0 || latent_out.val >= 0 {
       return stop
     }
   }
@@ -101,23 +136,25 @@ fn FocusManager::siblings_of(
 /// Mirrors `FocusManager::nextFocusStop`: pre-order forward and exact reverse
 /// pre-order backward, honoring `edgeBehavior` (parentScope/closedLoop/stop)
 /// only on scopes (nodes with children).
-fn FocusManager::next_focus_stop(
+fn FocusManager::next_focus_stop_with(
   self : FocusManager,
   current : Int32,
   forward : Bool,
+  is_latent : (Int32) -> Bool,
+  latent_out : Ref[Int32],
 ) -> Int32 {
   if current < 0 || current >= self.nodes.length() {
     let roots = self.sorted_by_tab_index(self.roots)
     return if forward {
-      self.first_stop_among(roots)
+      self.first_stop_among_with(roots, is_latent, latent_out)
     } else {
-      self.last_stop_among(roots)
+      self.last_stop_among_with(roots, is_latent, latent_out)
     }
   }
   if forward {
     for child in self.sorted_by_tab_index(self.nodes[current].children) {
-      let stop = self.first_stop_in_subtree(child)
-      if stop >= 0 {
+      let stop = self.first_stop_in_subtree_with(child, is_latent, latent_out)
+      if stop >= 0 || latent_out.val >= 0 {
         return stop
       }
     }
@@ -128,9 +165,9 @@ fn FocusManager::next_focus_stop(
     if !n.children.is_empty() {
       if n.edge_behavior == 1 {
         return if forward {
-          self.first_stop_in_subtree(node)
+          self.first_stop_in_subtree_with(node, is_latent, latent_out)
         } else {
-          self.last_stop_in_subtree(node)
+          self.last_stop_in_subtree_with(node, is_latent, latent_out)
         }
       } else if n.edge_behavior == 2 {
         return current
@@ -146,15 +183,23 @@ fn FocusManager::next_focus_stop(
     }
     if forward {
       for i in (idx + 1)..<siblings.length() {
-        let stop = self.first_stop_in_subtree(siblings[i])
-        if stop >= 0 {
+        let stop = self.first_stop_in_subtree_with(
+          siblings[i],
+          is_latent,
+          latent_out,
+        )
+        if stop >= 0 || latent_out.val >= 0 {
           return stop
         }
       }
     } else {
       for i = idx - 1; i >= 0; i = i - 1 {
-        let stop = self.last_stop_in_subtree(siblings[i])
-        if stop >= 0 {
+        let stop = self.last_stop_in_subtree_with(
+          siblings[i],
+          is_latent,
+          latent_out,
+        )
+        if stop >= 0 || latent_out.val >= 0 {
           return stop
         }
       }
@@ -177,7 +222,7 @@ fn FocusManager::find_next_focusable(
 ) -> Bool {
   ignore(self.drop_focus_if_target_hidden())
   let cur = self.primary
-  let next = self.next_focus_stop(cur, forward)
+  let next = self.next_focus_stop_with(cur, forward, no_latent_stop, Ref(-1))
   if next == cur {
     return false
   }
@@ -236,74 +281,29 @@ fn score_candidate_bounds(
   cand : FocusNode,
   dir : Int32,
 ) -> Double? {
-  let horiz_w = 30.0
-  let vert_w = 2.0
-  match dir {
-    0 => {
-      let disp = cur.bounds_min_x - cand.bounds_max_x
-      if disp < 0.0 {
-        return None
-      }
-      let ortho = (cand.bounds_min_y - cur.bounds_max_y)
-        .max(cur.bounds_min_y - cand.bounds_max_y)
-        .max(0.0)
-      let overlap = calc_overlap(
-        cur.bounds_min_y,
-        cur.bounds_max_y,
-        cand.bounds_min_y,
-        cand.bounds_max_y,
-      )
-      Some(disp + horiz_w * ortho - overlap.sqrt())
-    }
-    1 => {
-      let disp = cand.bounds_min_x - cur.bounds_max_x
-      if disp < 0.0 {
-        return None
-      }
-      let ortho = (cand.bounds_min_y - cur.bounds_max_y)
-        .max(cur.bounds_min_y - cand.bounds_max_y)
-        .max(0.0)
-      let overlap = calc_overlap(
-        cur.bounds_min_y,
-        cur.bounds_max_y,
-        cand.bounds_min_y,
-        cand.bounds_max_y,
-      )
-      Some(disp + horiz_w * ortho - overlap.sqrt())
-    }
-    2 => {
-      let disp = cur.bounds_min_y - cand.bounds_max_y
-      if disp < 0.0 {
-        return None
-      }
-      let ortho = (cand.bounds_min_x - cur.bounds_max_x)
-        .max(cur.bounds_min_x - cand.bounds_max_x)
-        .max(0.0)
-      let overlap = calc_overlap(
-        cur.bounds_min_x,
-        cur.bounds_max_x,
-        cand.bounds_min_x,
-        cand.bounds_max_x,
-      )
-      Some(disp + vert_w * ortho - overlap.sqrt())
-    }
-    _ => {
-      let disp = cand.bounds_min_y - cur.bounds_max_y
-      if disp < 0.0 {
-        return None
-      }
-      let ortho = (cand.bounds_min_x - cur.bounds_max_x)
-        .max(cur.bounds_min_x - cand.bounds_max_x)
-        .max(0.0)
-      let overlap = calc_overlap(
-        cur.bounds_min_x,
-        cur.bounds_max_x,
-        cand.bounds_min_x,
-        cand.bounds_max_x,
-      )
-      Some(disp + vert_w * ortho - overlap.sqrt())
-    }
+  let horizontal = dir == 0 || dir == 1
+  let (cur_min_p, cur_max_p, cand_min_p, cand_max_p) = if horizontal {
+    (cur.bounds_min_x, cur.bounds_max_x, cand.bounds_min_x, cand.bounds_max_x)
+  } else {
+    (cur.bounds_min_y, cur.bounds_max_y, cand.bounds_min_y, cand.bounds_max_y)
   }
+  let disp = if dir == 0 || dir == 2 {
+    cur_min_p - cand_max_p
+  } else {
+    cand_min_p - cur_max_p
+  }
+  if disp < 0.0 {
+    return None
+  }
+  let (cur_min_o, cur_max_o, cand_min_o, cand_max_o) = if horizontal {
+    (cur.bounds_min_y, cur.bounds_max_y, cand.bounds_min_y, cand.bounds_max_y)
+  } else {
+    (cur.bounds_min_x, cur.bounds_max_x, cand.bounds_min_x, cand.bounds_max_x)
+  }
+  let ortho = (cand_min_o - cur_max_o).max(cur_min_o - cand_max_o).max(0.0)
+  let overlap = calc_overlap(cur_min_o, cur_max_o, cand_min_o, cand_max_o)
+  let weight = if horizontal { 30.0 } else { 2.0 }
+  Some(disp + weight * ortho - overlap.sqrt())
 }
 
 ///|
@@ -406,175 +406,6 @@ fn FocusManager::apply_traversal(self : FocusManager, kind : Int32) -> Bool {
 }
 
 ///|
-fn FocusManager::first_stop_in_subtree_latent(
-  self : FocusManager,
-  node_id : Int32,
-  is_latent : (Int32) -> Bool,
-  latent_out : Ref[Int32],
-) -> Int32 {
-  if node_id < 0 || node_id >= self.nodes.length() {
-    return -1
-  }
-  if self.is_focus_stop(node_id) {
-    return node_id
-  }
-  for child in self.sorted_by_tab_index(self.nodes[node_id].children) {
-    let stop = self.first_stop_in_subtree_latent(child, is_latent, latent_out)
-    if stop >= 0 || latent_out.val >= 0 {
-      return stop
-    }
-  }
-  if is_latent(node_id) {
-    latent_out.val = node_id
-  }
-  -1
-}
-
-///|
-fn FocusManager::last_stop_in_subtree_latent(
-  self : FocusManager,
-  node_id : Int32,
-  is_latent : (Int32) -> Bool,
-  latent_out : Ref[Int32],
-) -> Int32 {
-  if node_id < 0 || node_id >= self.nodes.length() {
-    return -1
-  }
-  let children = self.sorted_by_tab_index(self.nodes[node_id].children)
-  for i = children.length() - 1; i >= 0; i = i - 1 {
-    let stop = self.last_stop_in_subtree_latent(
-      children[i],
-      is_latent,
-      latent_out,
-    )
-    if stop >= 0 || latent_out.val >= 0 {
-      return stop
-    }
-  }
-  if self.is_focus_stop(node_id) {
-    return node_id
-  }
-  if is_latent(node_id) {
-    latent_out.val = node_id
-  }
-  -1
-}
-
-///|
-fn FocusManager::first_stop_among_latent(
-  self : FocusManager,
-  siblings : Array[Int32],
-  is_latent : (Int32) -> Bool,
-  latent_out : Ref[Int32],
-) -> Int32 {
-  for s in siblings {
-    let stop = self.first_stop_in_subtree_latent(s, is_latent, latent_out)
-    if stop >= 0 || latent_out.val >= 0 {
-      return stop
-    }
-  }
-  -1
-}
-
-///|
-fn FocusManager::last_stop_among_latent(
-  self : FocusManager,
-  siblings : Array[Int32],
-  is_latent : (Int32) -> Bool,
-  latent_out : Ref[Int32],
-) -> Int32 {
-  for i = siblings.length() - 1; i >= 0; i = i - 1 {
-    let stop = self.last_stop_in_subtree_latent(
-      siblings[i],
-      is_latent,
-      latent_out,
-    )
-    if stop >= 0 || latent_out.val >= 0 {
-      return stop
-    }
-  }
-  -1
-}
-
-///|
-fn FocusManager::next_focus_stop_latent(
-  self : FocusManager,
-  current : Int32,
-  forward : Bool,
-  is_latent : (Int32) -> Bool,
-  latent_out : Ref[Int32],
-) -> Int32 {
-  if current < 0 || current >= self.nodes.length() {
-    let roots = self.sorted_by_tab_index(self.roots)
-    return if forward {
-      self.first_stop_among_latent(roots, is_latent, latent_out)
-    } else {
-      self.last_stop_among_latent(roots, is_latent, latent_out)
-    }
-  }
-  if forward {
-    for child in self.sorted_by_tab_index(self.nodes[current].children) {
-      let stop = self.first_stop_in_subtree_latent(child, is_latent, latent_out)
-      if stop >= 0 || latent_out.val >= 0 {
-        return stop
-      }
-    }
-  }
-  let mut node = current
-  while node >= 0 {
-    let n = self.nodes[node]
-    if !n.children.is_empty() {
-      if n.edge_behavior == 1 {
-        return if forward {
-          self.first_stop_in_subtree_latent(node, is_latent, latent_out)
-        } else {
-          self.last_stop_in_subtree_latent(node, is_latent, latent_out)
-        }
-      } else if n.edge_behavior == 2 {
-        return current
-      }
-    }
-    let siblings = self.siblings_of(node)
-    let mut idx = siblings.length()
-    for i, s in siblings {
-      if s == node {
-        idx = i
-        break
-      }
-    }
-    if forward {
-      for i in (idx + 1)..<siblings.length() {
-        let stop = self.first_stop_in_subtree_latent(
-          siblings[i],
-          is_latent,
-          latent_out,
-        )
-        if stop >= 0 || latent_out.val >= 0 {
-          return stop
-        }
-      }
-    } else {
-      for i = idx - 1; i >= 0; i = i - 1 {
-        let stop = self.last_stop_in_subtree_latent(
-          siblings[i],
-          is_latent,
-          latent_out,
-        )
-        if stop >= 0 || latent_out.val >= 0 {
-          return stop
-        }
-      }
-    }
-    if n.parent < 0 {
-      return -1
-    }
-    if !forward && self.is_focus_stop(n.parent) {
-      return n.parent
-    }
-    node = n.parent
-  }
-  -1
-}
 
 ///|
 fn Player::is_latent_focus_node(self : Player, node_id : Int32) -> Bool {
@@ -602,7 +433,7 @@ fn Player::find_next_focusable_from(
   forward : Bool,
 ) -> Bool {
   let latent_out : Ref[Int32] = Ref(-1)
-  let next = self.focus.next_focus_stop_latent(
+  let next = self.focus.next_focus_stop_with(
     origin,
     forward,
     fn(nid) { self.is_latent_focus_node(nid) },
@@ -650,9 +481,9 @@ fn Player::resolve_virtual_reveal(self : Player, end_of_frame : Bool) -> Bool {
   let latent_out : Ref[Int32] = Ref(-1)
   let is_lat = fn(nid : Int32) -> Bool { self.is_latent_focus_node(nid) }
   let stop = if forward {
-    self.focus.first_stop_in_subtree_latent(target_nid, is_lat, latent_out)
+    self.focus.first_stop_in_subtree_with(target_nid, is_lat, latent_out)
   } else {
-    self.focus.last_stop_in_subtree_latent(target_nid, is_lat, latent_out)
+    self.focus.last_stop_in_subtree_with(target_nid, is_lat, latent_out)
   }
   if latent_out.val >= 0 && latent_out.val != target_nid {
     if self.focus.virt_row_by_node.get(latent_out.val)
@@ -688,10 +519,7 @@ fn Player::resolve_virtual_reveal(self : Player, end_of_frame : Bool) -> Bool {
 }
 
 ///|
-/// Move focus to the next traversable focus stop in pre-order. Returns `true`
-/// when focus lands on a stop (or initiates revealing a virtualized row), or
-/// `false` when traversal clears focus past the root end or stays stopped at an edge.
-pub fn Player::focus_next(self : Player) -> Bool {
+fn Player::focus_step(self : Player, forward : Bool) -> Bool {
   if self.in_tick || self.focus.nodes.is_empty() {
     return false
   }
@@ -699,8 +527,7 @@ pub fn Player::focus_next(self : Player) -> Bool {
   ignore(self.focus.drop_focus_if_target_hidden())
   let before = self.focus.primary
   let had_reveal = self.focus.reveal_target
-  let origin = self.traversal_origin()
-  let moved = self.find_next_focusable_from(origin, true)
+  let moved = self.find_next_focusable_from(self.traversal_origin(), forward)
   if self.focus.primary != before ||
     self.focus.reveal_target != had_reveal ||
     !self.focus.pending_reveals.is_empty() ||
@@ -711,27 +538,20 @@ pub fn Player::focus_next(self : Player) -> Bool {
 }
 
 ///|
+/// Move focus to the next traversable focus stop in pre-order. Returns `true`
+/// when focus lands on a stop (or initiates revealing a virtualized row), or
+/// `false` when traversal clears focus past the root end or stays stopped at an edge.
+pub fn Player::focus_next(self : Player) -> Bool {
+  self.focus_step(true)
+}
+
+///|
 /// Move focus to the previous traversable focus stop in reverse pre-order.
 /// Returns `true` when focus lands on a stop (or initiates revealing a
 /// virtualized row), or `false` when traversal clears focus past the root start
 /// or stays stopped at an edge.
 pub fn Player::focus_previous(self : Player) -> Bool {
-  if self.in_tick || self.focus.nodes.is_empty() {
-    return false
-  }
-  self.sync_focus_state()
-  ignore(self.focus.drop_focus_if_target_hidden())
-  let before = self.focus.primary
-  let had_reveal = self.focus.reveal_target
-  let origin = self.traversal_origin()
-  let moved = self.find_next_focusable_from(origin, false)
-  if self.focus.primary != before ||
-    self.focus.reveal_target != had_reveal ||
-    !self.focus.pending_reveals.is_empty() ||
-    !self.focus.queued_events.is_empty() {
-    self.tick(0.0)
-  }
-  moved
+  self.focus_step(false)
 }
 
 ///|

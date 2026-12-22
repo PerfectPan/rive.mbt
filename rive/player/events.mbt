@@ -657,27 +657,23 @@ fn execute_fire_actions(
       }
     }
   }
+  let ctx = ListenerContext::new(
+    board,
+    frame,
+    machine,
+    values,
+    nested,
+    source_path,
+    store,
+    vm_context,
+    queue,
+    local_pending~,
+    bubble_out~,
+  )
   for act in listener_actions {
-    if act.occurs != occurs {
-      continue
+    if act.occurs == occurs {
+      ignore(ctx.run(act, None))
     }
-    ignore(
-      execute_listener_action(
-        board,
-        frame,
-        machine,
-        values,
-        nested,
-        source_path,
-        act,
-        store,
-        vm_context,
-        None,
-        queue,
-        local_pending,
-        bubble_out,
-      ),
-    )
   }
   if advance {
     queue.holding = None
@@ -886,28 +882,25 @@ fn notify_event_listeners(
   if batch.is_empty() {
     return false
   }
+  let ctx = ListenerContext::new(
+    board,
+    frame,
+    machine,
+    values,
+    nested,
+    source_path,
+    store,
+    vm_context,
+    queue,
+    local_pending~,
+    bubble_out~,
+  )
   let mut changed = false
   for listener in machine.listener_defs {
     for ev in batch {
       if listener_matches_event(listener, ev.event_id, source_nested_id, board) {
-        for act in listener.actions {
-          if execute_listener_action(
-              board,
-              frame,
-              machine,
-              values,
-              nested,
-              source_path,
-              act,
-              store,
-              vm_context,
-              None,
-              queue,
-              local_pending,
-              bubble_out,
-            ) {
-            changed = true
-          }
+        if ctx.run_actions(listener.actions, None) {
+          changed = true
         }
         break
       }
@@ -1162,7 +1155,6 @@ fn Frame::hit_shape(
   path_sizes? : Map[Int32, (Double, Double)],
 ) -> Bool {
   let (local_world, _) = f.world_with(id, identity(), overrides)
-  let draw_transform = content_transform.concat(local_world)
   let inv_world = local_world.invert_or_identity()
   let paths = f.outline(
     id,
@@ -1181,12 +1173,10 @@ fn Frame::hit_shape(
   if !point_in_masks(world_pt, masks) {
     return false
   }
-  let det = draw_transform.a * draw_transform.d -
-    draw_transform.b * draw_transform.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
+  guard transform_point(content_transform.concat(local_world), world_pt)
+    is Some(local_p) else {
     return false
   }
-  let local_p = draw_transform.invert_or_identity().apply(world_pt)
   let mut cw_paths : Array[Contour]? = None
   let mut has_paint = false
   for child in f.children[id] {
@@ -1267,20 +1257,12 @@ fn Frame::hit_layout_box(
   if bw <= 0.0 || bh <= 0.0 {
     return false
   }
-  let masks = f.ancestor_masks(
-    id, content_transform, inherited_masks, overrides,
-  )
-  if !point_in_masks(world_pt, masks) {
+  guard local_hit_point(
+      f, id, content_transform, inherited_masks, overrides, world_pt,
+    )
+    is Some(local_p) else {
     return false
   }
-  let (local_world, _) = f.world_with(id, identity(), overrides)
-  let draw_transform = content_transform.concat(local_world)
-  let det = draw_transform.a * draw_transform.d -
-    draw_transform.b * draw_transform.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
-    return false
-  }
-  let local_p = draw_transform.invert_or_identity().apply(world_pt)
   local_p.x >= 0.0 && local_p.x <= bw && local_p.y >= 0.0 && local_p.y <= bh
 }
 
@@ -1337,20 +1319,12 @@ fn Frame::hit_text(
   if tw <= 0.0 || th <= 0.0 {
     return false
   }
-  let masks = f.ancestor_masks(
-    id, content_transform, inherited_masks, overrides,
-  )
-  if !point_in_masks(world_pt, masks) {
+  guard local_hit_point(
+      f, id, content_transform, inherited_masks, overrides, world_pt,
+    )
+    is Some(local_p) else {
     return false
   }
-  let (local_world, _) = f.world_with(id, identity(), overrides)
-  let draw_transform = content_transform.concat(local_world)
-  let det = draw_transform.a * draw_transform.d -
-    draw_transform.b * draw_transform.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
-    return false
-  }
-  let local_p = draw_transform.invert_or_identity().apply(world_pt)
   let ox = f.num(id, 366, 0.0)
   let oy = f.num(id, 367, 0.0)
   let left = -tw * ox
@@ -1448,13 +1422,10 @@ fn Frame::hit_image(
         return false
       }
       let (local_world, _) = f.world_with(id, identity(), overrides)
-      let draw_transform = content_transform.concat(local_world)
-      let det = draw_transform.a * draw_transform.d -
-        draw_transform.b * draw_transform.c
-      if !det.is_finite() || det.abs() < 1.0e-12 {
+      guard transform_point(content_transform.concat(local_world), world_pt)
+        is Some(lp) else {
         return false
       }
-      let lp = draw_transform.invert_or_identity().apply(world_pt)
       let left = -w * f.num(id, 380, 0.5)
       let top = -h * f.num(id, 381, 0.5)
       lp.x >= left && lp.x <= left + w && lp.y >= top && lp.y <= top + h
@@ -1530,30 +1501,30 @@ fn fire_pointer_listeners(
       }
     None => SrcNone
   }
+  let ctx = ListenerContext::new(
+    board,
+    frame,
+    machine,
+    values,
+    nested,
+    source_path,
+    store,
+    vm_context,
+    queue,
+    local_pending~,
+    bubble_out~,
+  )
   let mut fired = false
   for listener in machine.listener_defs {
     if listener.target == target &&
       listener_matches_pointer(listener, event_type, button, phase~) {
-      for act in listener.actions {
-        if execute_listener_action(
-            board,
-            frame,
-            machine,
-            values,
-            nested,
-            source_path,
-            act,
-            store,
-            vm_context,
-            pointer_pos,
-            queue,
-            local_pending,
-            bubble_out,
-            input_source~,
-            world_overrides?,
-          ) {
-          fired = true
-        }
+      if ctx.run_actions(
+          listener.actions,
+          pointer_pos,
+          input_source~,
+          world_overrides?,
+        ) {
+        fired = true
       }
     }
   }
@@ -1691,52 +1662,36 @@ fn dispatch_pointer_artboard(
   // Returns (any_hit, any_fired, bubble_events_to_parent, any_opaque).
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
-  let collapsed = frame.compute_collapsed()
-  let (w, h) = resolve_artboard_own_size(
+  let setup = artboard_setup(
     frame,
-    is_root,
-    size_override,
     nested,
     nested_by_id,
-    collapsed,
+    parent_transform,
+    is_root,
+    origin_override,
+    size_override,
     board.media,
+    board.media,
+    scrolls,
+    scroll_bars,
     lists,
     lists_by_id,
     parent_is_ltr,
+    layout_anim,
   )
-  let (ox, oy) = match origin_override {
-    Some(pair) => pair
-    None => (frame.num(0, 11, 0), frame.num(0, 12, 0))
-  }
-  let bg_transform = if is_root {
-    parent_transform
-  } else {
-    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
-  }
-  let content_transform = if is_root {
-    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
-  } else {
-    parent_transform
-  }
-  let effective_masks = parent_masks.copy()
-  if !is_root && w > 0.0 && h > 0.0 && frame.num(0, 196, 1) != 0 {
-    effective_masks.push(clip_rect(w, h, bg_transform))
-  }
-  let layout = frame.solve_layout(
+  let {
+    frame,
+    layout,
+    overrides,
+    collapsed,
     w,
     h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media=board.media,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
+    bg_transform,
+    content_transform,
+  } = setup
+  let effective_masks = artboard_masks(
+    frame, parent_masks, is_root, w, h, bg_transform,
   )
-  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
   // Why: collapsing the artboard cancels every active gesture, including
   // scrolling and text selection. A miss on a group preserves a drag.
   let contents_collapsed = artboard_contents_collapsed(frame)
@@ -1745,21 +1700,24 @@ fn dispatch_pointer_artboard(
       st.dragging = false
     }
   }
-  let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
+  let scroll_hit : ScrollHit = {
     frame,
-    scrolls,
-    scroll_bars,
-    nested,
-    pointer_state,
     bg_transform,
     content_transform,
     effective_masks,
     overrides,
     layout,
-    collapsed,
     w,
     h,
     world_pt,
+  }
+  let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
+    scroll_hit,
+    scrolls,
+    scroll_bars,
+    nested,
+    pointer_state,
+    collapsed,
     if contents_collapsed {
       1
     } else {
@@ -2045,59 +2003,34 @@ fn dispatch_pointer_artboard(
         Undrawn => (world_pt, true, [])
       }
       let child_path = join_source_path(source_path, nested_path_label(inst))
-      let mut child_sm : Machine? = None
-      let mut child_vals : Array[Double] = []
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) {
-          child_sm = Some(sm.machine)
-          child_vals = sm.values
-          break
-        }
+      // Why: children must still receive an exit to clear their hover.
+      let child_action = if contents_collapsed && action_kind != 1 {
+        1
+      } else {
+        action_kind
       }
-      let child_ctx = inst.effective_vm_context(store, vm_context)
-      let prev_scope = queue.focus.active_scope
-      queue.focus.active_scope = inst.focus_scope_id
-      let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_artboard(
-        inst.board,
-        inst.frame,
-        child_sm,
-        child_vals,
-        inst.pointer_state,
-        inst.nested,
-        inst.nested_by_id,
+      let child_button = if contents_collapsed && action_kind != 1 {
+        0
+      } else {
+        button
+      }
+      let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_instance(
+        inst,
+        store,
+        vm_context,
+        queue,
         child_transform,
         nested_masks,
-        false,
         child_origin,
         child_path,
         pointer,
-        // Why: children must still receive an exit to clear their hover.
-        if contents_collapsed && action_kind != 1 {
-          1
-        } else {
-          action_kind
-        },
-        if contents_collapsed && action_kind != 1 {
-          0
-        } else {
-          button
-        },
-        store,
-        child_ctx,
-        queue,
-        size_override?=child_size,
-        scrolls=inst.scrolls,
-        scroll_bars=inst.scroll_bars,
-        scroll_clock~,
-        text_inputs=inst.text_inputs,
-        hit_text_input_node~,
-        lists=inst.lists,
-        lists_by_id=inst.lists_by_id,
-        layout_anim=inst.active_layout_anim(),
-        text_styles=Some(inst.text_styles),
+        child_action,
+        child_button,
+        child_size,
+        scroll_clock,
+        hit_text_input_node,
         missing=missing || miss,
       )
-      queue.focus.active_scope = prev_scope
       if c_hit {
         any_hit = true
       }
@@ -2167,16 +2100,6 @@ fn dispatch_pointer_artboard(
           source_path,
           list_label + "[" + row_idx.to_string() + "]",
         )
-        let mut child_sm : Machine? = None
-        let mut child_vals : Array[Double] = []
-        for anim in inst.animations {
-          if anim.runtime is Machine(sm) {
-            child_sm = Some(sm.machine)
-            child_vals = sm.values
-            break
-          }
-        }
-        let child_ctx = inst.effective_vm_context(store, vm_context)
         let effective_action = if running_can_hit && !contents_collapsed {
           action_kind
         } else {
@@ -2185,41 +2108,24 @@ fn dispatch_pointer_artboard(
         if !running_can_hit && action_kind == 3 {
           inst.pointer_state.pressed.remove(button)
         }
-        let prev_scope = queue.focus.active_scope
-        queue.focus.active_scope = inst.focus_scope_id
-        let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_artboard(
-          inst.board,
-          inst.frame,
-          child_sm,
-          child_vals,
-          inst.pointer_state,
-          inst.nested,
-          inst.nested_by_id,
+        let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_instance(
+          inst,
+          store,
+          vm_context,
+          queue,
           child_transform,
           list_masks,
-          false,
           None,
           row_path,
           world_pt,
           effective_action,
           button,
-          store,
-          child_ctx,
-          queue,
-          size_override?=child_size,
-          scrolls=inst.scrolls,
-          scroll_bars=inst.scroll_bars,
-          scroll_clock~,
-          text_inputs=inst.text_inputs,
-          hit_text_input_node~,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
+          child_size,
+          scroll_clock,
+          hit_text_input_node,
           parent_is_ltr=row_ltr,
-          layout_anim=inst.active_layout_anim(),
-          text_styles=Some(inst.text_styles),
           missing~,
         )
-        queue.focus.active_scope = prev_scope
         if running_can_hit && c_hit {
           any_hit = true
           list_hit = true

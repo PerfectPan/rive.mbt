@@ -69,40 +69,33 @@ fn find_reveal_chain(
   if depth > MAX_NESTED_DEPTH + 1 {
     return false
   }
-  let collapsed = frame.compute_collapsed()
-  let (w, h) = resolve_artboard_own_size(
-    frame, is_root, size_override, nested, nested_by_id, collapsed, media, lists,
-    lists_by_id, parent_is_ltr,
-  )
-  let (ox, oy) = match origin_override {
-    Some(pair) => pair
-    None => (frame.num(0, 11, 0.0), frame.num(0, 12, 0.0))
-  }
-  let local_bg = if is_root {
-    identity()
-  } else {
-    { ..identity(), x: -ox * w, y: -oy * h, }
-  }
-  let local_content = if is_root {
-    { ..identity(), x: ox * w, y: oy * h, }
-  } else {
-    identity()
-  }
-  let layout = frame.solve_layout(
-    w,
-    h,
+  let setup = artboard_setup(
+    frame,
     nested,
     nested_by_id,
-    collapsed~,
-    media~,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
+    identity(),
+    is_root,
+    origin_override,
+    size_override,
+    media,
+    media,
+    scrolls,
+    scroll_bars,
+    lists,
+    lists_by_id,
+    parent_is_ltr,
+    layout_anim,
   )
-  let (frame, overrides) = frame.solve_geometry(layout, collapsed, lists~)
+  let {
+    frame,
+    layout,
+    overrides,
+    collapsed,
+    w,
+    h,
+    bg_transform: local_bg,
+    content_transform: local_content,
+  } = setup
   let entry : RevealBoardFrame = {
     frame,
     scrolls,
@@ -409,15 +402,12 @@ fn scroll_constraint_to_show_bounds(
 }
 
 ///|
-/// Walk from the focused element up through all enclosing `ScrollConstraint`s
-/// across nested artboard boundaries, scrolling each so the element is visible.
-fn Player::scroll_focus_into_view(
+fn Player::reveal_chain_for(
   self : Player,
   scope_id : Int32,
-  target_id : Int32,
-) -> Bool {
+) -> Array[RevealBoardFrame]? {
   if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
-    return false
+    return None
   }
   let chain : Array[RevealBoardFrame] = []
   if !find_reveal_chain(
@@ -441,8 +431,20 @@ fn Player::scroll_focus_into_view(
       layout_anim=self.active_layout_anim(),
     ) ||
     chain.is_empty() {
-    return false
+    return None
   }
+  Some(chain)
+}
+
+///|
+/// Walk from the focused element up through all enclosing `ScrollConstraint`s
+/// across nested artboard boundaries, scrolling each so the element is visible.
+fn Player::scroll_focus_into_view(
+  self : Player,
+  scope_id : Int32,
+  target_id : Int32,
+) -> Bool {
+  guard self.reveal_chain_for(scope_id) is Some(chain) else { return false }
   let inner_idx = chain.length() - 1
   let inner = chain[inner_idx]
   let layout_id = find_closest_layout_ancestor(inner.frame, target_id)
@@ -618,33 +620,7 @@ fn Player::reveal_virtual_focus_row(
   row_idx : Int32,
   begin : Bool,
 ) -> Bool {
-  if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
-    return false
-  }
-  let chain : Array[RevealBoardFrame] = []
-  if !find_reveal_chain(
-      0,
-      scope_id,
-      self.frame,
-      self.board.media,
-      self.scrolls,
-      self.scroll_bars,
-      self.nested,
-      self.nested_by_id,
-      true,
-      None,
-      None,
-      identity(),
-      -1,
-      0,
-      chain,
-      lists=self.lists,
-      lists_by_id=self.lists_by_id,
-      layout_anim=self.active_layout_anim(),
-    ) ||
-    chain.is_empty() {
-    return false
-  }
+  guard self.reveal_chain_for(scope_id) is Some(chain) else { return false }
   // Verify visibility all the way down the artboard host chain to `host_id`.
   for i in 0..<chain.length() {
     let lv = chain[i]
