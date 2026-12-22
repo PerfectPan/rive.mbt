@@ -1,4 +1,5 @@
 import { compare } from "./compare.mjs";
+import { limit as checkLimit } from "./explore.mjs";
 import { search } from "./search.mjs";
 import { adjacent, finiteFloat } from "./numbers.mjs";
 import { assetDigest, parseTrace } from "./trace.mjs";
@@ -149,20 +150,17 @@ export async function mutate(bytes, traces, {
   }
   if (typeof openBackend !== "function") throw TypeError("Expected an openBackend function");
   if (typeof discover !== "boolean") throw TypeError("discover must be a boolean");
-  if (!Number.isInteger(limit) || limit < 1 || limit > 32) {
-    throw RangeError("limit must be an integer from 1 to 32");
-  }
-  if (!Number.isInteger(depth) || depth < 0 || depth > 8) {
-    throw RangeError("depth must be an integer from 0 to 8");
-  }
-  if (!Number.isInteger(budget) || budget < 1 || budget > 512) {
-    throw RangeError("budget must be an integer from 1 to 512");
-  }
+  checkLimit("limit", limit, 1, 32);
+  checkLimit("depth", depth, 0, 8);
+  checkLimit("budget", budget, 1, 512);
   checkAbort(signal);
 
   const originalDigest = await assetDigest(original);
   checkAbort(signal);
   const failures = [];
+  const fail = (scope, type, error, extra = {}) => {
+    failures.push({ scope, ...extra, type, error: message(error) });
+  };
   let omitted = omittedReport(null);
   let inspected = [];
   let truncated = false;
@@ -221,10 +219,7 @@ export async function mutate(bytes, traces, {
     checkAbort(signal);
     if (trace.sha256 !== undefined && trace.sha256 !== originalDigest) {
       baselineFailed = true;
-      failures.push({
-        scope: "baseline", trace: index, type: "sha",
-        error: "Trace asset SHA-256 mismatch",
-      });
+      fail("baseline", "sha", "Trace asset SHA-256 mismatch", { trace: index });
       continue;
     }
     if (!originalBackend) {
@@ -238,17 +233,12 @@ export async function mutate(bytes, traces, {
       checkAbort(signal);
       if (!control.equal) {
         baselineFailed = true;
-        failures.push({
-          scope: "baseline", trace: index, type: "control",
-          error: "Original replay control produced a difference",
-        });
+        fail("baseline", "control", "Original replay control produced a difference", { trace: index });
       }
     } catch (error) {
       rethrowIfAborted(signal, error);
       baselineFailed = true;
-      failures.push({
-        scope: "baseline", trace: index, type: failureType(error), error: message(error),
-      });
+      fail("baseline", failureType(error), error, { trace: index });
     }
   }
 
@@ -303,10 +293,7 @@ export async function mutate(bytes, traces, {
     } catch (error) {
       rethrowIfAborted(signal, error);
       const runtime = error?.code === "runtime";
-      failures.push({
-        scope: "trial", site: index, type: runtime ? "runtime" : "load",
-        error: message(error),
-      });
+      fail("trial", runtime ? "runtime" : "load", error, { site: index });
       sites.push(site(def, "inconclusive", { reason: runtime ? "runtime" : "variant" }));
       counts.inconclusive++;
       continue;
@@ -336,19 +323,14 @@ export async function mutate(bytes, traces, {
             }
           } else {
             failed = true;
-            failures.push({
-              scope: "trial", site: index, trace: traceIndex, type: "unrepeatable",
-              error: "Difference did not repeat on fresh instances",
-            });
+            fail("trial", "unrepeatable", "Difference did not repeat on fresh instances",
+              { site: index, trace: traceIndex });
           }
         }
       } catch (error) {
         rethrowIfAborted(signal, error);
         failed = true;
-        failures.push({
-          scope: "trial", site: index, trace: traceIndex,
-          type: failureType(error), error: message(error),
-        });
+        fail("trial", failureType(error), error, { site: index, trace: traceIndex });
       }
     }
     if (detected) {
@@ -394,9 +376,7 @@ export async function mutate(bytes, traces, {
         rethrowIfAborted(signal, error);
         if (error?.code === "runtime") {
           status = "inconclusive";
-          failures.push({
-            scope: "discovery", site: index, type: "runtime", error: message(error),
-          });
+          fail("discovery", "runtime", error, { site: index });
           cases.push({ site: index, status: "inconclusive", error: message(error) });
           break;
         }

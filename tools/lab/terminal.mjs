@@ -213,13 +213,16 @@ async function interactive({ options, baseCols, baseRows, save }) {
     }
   }
 
-  function render() {
-    if (ended || needDrain) return;
-    const now = performance.now();
+  function expireMessage(now) {
     if (message && now >= messageUntil) {
       message = "";
       dirty = true;
     }
+  }
+
+  function render() {
+    if (ended || needDrain) return;
+    expireMessage(performance.now());
     updateLayout();
     const snapshot = terminal.read();
     const { columns, rows, compact, contentCols, contentRows, left, top } = layout;
@@ -253,19 +256,19 @@ async function interactive({ options, baseCols, baseRows, save }) {
     writeFrame(out);
   }
 
-  function safeRender() {
+  const guard = fn => {
     try {
-      render();
+      fn();
     } catch (error) {
       void finish(error);
     }
-  }
+  };
 
   function onDrain() {
     needDrain = false;
     if (ended) return;
     lastTick = performance.now();
-    if (dirty) safeRender();
+    if (dirty) guard(render);
   }
 
   function reportError(error) {
@@ -304,22 +307,23 @@ async function interactive({ options, baseCols, baseRows, save }) {
     setMessage(paused ? "Paused" : "Playing", 1500);
   }
 
-  function cycleInput(direction) {
+  function sceneInputs() {
     const inputs = terminal.inputs ?? [];
-    if (!inputs.length) {
-      setMessage("No inputs in this scene", 2500);
-      return;
-    }
+    if (inputs.length) return inputs;
+    setMessage("No inputs in this scene", 2500);
+    return null;
+  }
+
+  function cycleInput(direction) {
+    const inputs = sceneInputs();
+    if (!inputs) return;
     selectedInput = (selectedInput + direction + inputs.length) % inputs.length;
     setMessage(inputSummary(terminal.read()), 2500);
   }
 
   function adjustInput(direction) {
-    const inputs = terminal.inputs ?? [];
-    if (!inputs.length) {
-      setMessage("No inputs in this scene", 2500);
-      return;
-    }
+    const inputs = sceneInputs();
+    if (!inputs) return;
     const index = Math.min(selectedInput, inputs.length - 1);
     selectedInput = index;
     const info = inputs[index];
@@ -339,12 +343,16 @@ async function interactive({ options, baseCols, baseRows, save }) {
     }
   }
 
-  function cycleAction(direction) {
+  function sceneActions() {
     const actions = semanticActions();
-    if (!actions.length) {
-      setMessage("No semantic actions in this scene", 2500);
-      return;
-    }
+    if (actions.length) return actions;
+    setMessage("No semantic actions in this scene", 2500);
+    return null;
+  }
+
+  function cycleAction(direction) {
+    const actions = sceneActions();
+    if (!actions) return;
     selectedAction = (selectedAction + direction + actions.length) % actions.length;
     const item = actions[selectedAction];
     setMessage(
@@ -354,11 +362,8 @@ async function interactive({ options, baseCols, baseRows, save }) {
   }
 
   function runAction() {
-    const actions = semanticActions();
-    if (!actions.length) {
-      setMessage("No semantic actions in this scene", 2500);
-      return;
-    }
+    const actions = sceneActions();
+    if (!actions) return;
     selectedAction %= actions.length;
     const item = actions[selectedAction];
     if (applySteps([item.step, { op: "advance", seconds: 0 }])) {
@@ -380,9 +385,16 @@ async function interactive({ options, baseCols, baseRows, save }) {
         if (!ended) reportError(error);
       } finally {
         activeTask = null;
-        if (!ended && dirty) safeRender();
+        if (!ended && dirty) guard(render);
       }
     })();
+  }
+
+  function adoptRuntime(runtime) {
+    selectedInput = 0;
+    selectedAction = 0;
+    const index = RUNTIMES.indexOf(runtime);
+    if (index >= 0) backendCursor = index;
   }
 
   async function doReset() {
@@ -394,10 +406,7 @@ async function interactive({ options, baseCols, baseRows, save }) {
       recordingFull = false;
       paused = false;
       elapsed = 0;
-      selectedInput = 0;
-      selectedAction = 0;
-      const index = RUNTIMES.indexOf(terminal.runtime);
-      if (index >= 0) backendCursor = index;
+      adoptRuntime(terminal.runtime);
       setMessage("Reset to the initial recording", 3000);
     } finally {
       resetting = false;
@@ -428,10 +437,7 @@ async function interactive({ options, baseCols, baseRows, save }) {
     }
     if (ended) return;
     recordingFull = false;
-    selectedInput = 0;
-    selectedAction = 0;
-    const index = RUNTIMES.indexOf(runtime);
-    if (index >= 0) backendCursor = index;
+    adoptRuntime(runtime);
     setMessage(`Switched to ${runtime} (same recording)`, 3000);
   }
 
@@ -440,12 +446,9 @@ async function interactive({ options, baseCols, baseRows, save }) {
     const now = performance.now();
     const dt = Math.min(0.2, Math.max(0, (now - lastTick) / 1000));
     lastTick = now;
-    if (message && now >= messageUntil) {
-      message = "";
-      dirty = true;
-    }
+    expireMessage(now);
     if (paused || recordingFull) {
-      if (dirty) safeRender();
+      if (dirty) guard(render);
       return;
     }
     if (dt > 0) {
@@ -455,16 +458,14 @@ async function interactive({ options, baseCols, baseRows, save }) {
         dirty = true;
       } catch (error) {
         if (error instanceof RangeError && /Recording is full/.test(error.message)) {
-          recordingFull = true;
-          paused = true;
-          setMessage("Recording full; press R to reset", 1e9);
+          reportError(error);
         } else {
           void finish(error);
           return;
         }
       }
     }
-    if (dirty) safeRender();
+    if (dirty) guard(render);
   }
 
   function handleKey(str, key) {
@@ -504,23 +505,17 @@ async function interactive({ options, baseCols, baseRows, save }) {
   }
 
   function onKey(str, key) {
-    if (ended) return;
-    try {
+    if (!ended) guard(() => {
       handleKey(str, key);
-      if (!ended && dirty && !needDrain) safeRender();
-    } catch (error) {
-      void finish(error);
-    }
+      if (!ended && dirty && !needDrain) render();
+    });
   }
 
   function onResize() {
-    if (ended) return;
-    try {
+    if (!ended) guard(() => {
       updateLayout();
-      safeRender();
-    } catch (error) {
-      void finish(error);
-    }
+      render();
+    });
   }
 
   const onSignal = () => { void finish(); };
@@ -592,13 +587,7 @@ async function interactive({ options, baseCols, baseRows, save }) {
     enteredAlt = true;
     writeFrame("\x1b[?1049h\x1b[?25l\x1b[2J\x1b[H\x1b[0m");
     render();
-    timer = setInterval(() => {
-      try {
-        tick();
-      } catch (error) {
-        void finish(error);
-      }
-    }, 1000 / 15);
+    timer = setInterval(() => guard(tick), 1000 / 15);
   } catch (error) {
     await finish(error);
   }

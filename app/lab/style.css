@@ -129,8 +129,7 @@ button.play:enabled:hover { background: #374869; color: white; }
 #engineNote,#moduleBox,.semantic-empty { margin-top: 10px; color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
 #moduleBox { margin-bottom: 0; flex-wrap: wrap; }
 #moduleBox div { display: flex; gap: 5px; }
-#moduleBox button { border: none; font-size: 12px; }
-#moduleBox button { background: var(--tint); }
+#moduleBox button { border: none; font-size: 12px; background: var(--tint); }
 #indicator,#busy { font-size: 12px; color: var(--green); }
 #indicator.problem { color: var(--coral); }
 #readouts { display: grid; gap: 6px; }

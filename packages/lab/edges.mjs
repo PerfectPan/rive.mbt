@@ -62,10 +62,6 @@ export function parseEdgeHint(value) {
   return { points, report: clean };
 }
 
-function canonical(value) {
-  return value === 0 ? 0 : value;
-}
-
 function finiteTransform(transform) {
   return transform && ["a", "b", "c", "d", "x", "y"].every(key => finiteFloat(transform[key]));
 }
@@ -127,11 +123,7 @@ export function edgePictureCandidates(picture, width, height, {
       continue;
     }
     const transform = draw.transform;
-    if (!finiteTransform(transform)) {
-      skipped.degenerate++;
-      continue;
-    }
-    if (!Array.isArray(draw.paths) || draw.paths.length === 0) {
+    if (!finiteTransform(transform) || !Array.isArray(draw.paths) || draw.paths.length === 0) {
       skipped.degenerate++;
       continue;
     }
@@ -210,7 +202,7 @@ export function edgePictureCandidates(picture, width, height, {
       for (const [rawX, rawY] of samples) {
         if (!finiteFloat(rawX) || !finiteFloat(rawY)) continue;
         if (rawX < 0 || rawY < 0 || rawX > width || rawY > height) continue;
-        const x = canonical(rawX), y = canonical(rawY);
+        const x = rawX === 0 ? 0 : rawX, y = rawY === 0 ? 0 : rawY;
         const key = pointKey(x, y);
         if (seen.has(key)) continue;
         if (points.length >= maxCandidates) {
@@ -298,7 +290,6 @@ export async function collectEdgeHints(sources, trace, options = {}) {
     });
   }
 
-  const uniqueLimits = [...limits];
   const skipped = { masked: 0, nonGeometric: 0, open: 0, degenerate: 0 };
   for (const report of reports) {
     for (const key of Object.keys(skipped)) skipped[key] += report.skipped[key];
@@ -308,7 +299,7 @@ export async function collectEdgeHints(sources, trace, options = {}) {
     report: {
       candidates: points.length,
       truncated: reports.some(report => report.truncated) || crossTruncated,
-      ...(uniqueLimits.length ? { limits: uniqueLimits } : {}),
+      ...(limits.size ? { limits: [...limits] } : {}),
       skipped,
       sources: reports,
     },

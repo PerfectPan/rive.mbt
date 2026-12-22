@@ -72,6 +72,10 @@ export async function createTerminal(options = {}) {
     if (disposed) throw Error("Terminal binding is disposed");
   }
 
+  function release(instance) {
+    try { instance.dispose(); } catch { /* keep the original failure */ }
+  }
+
   function ensureCanvas() {
     if (canvas.width !== cols || canvas.height !== rows * 2) {
       resizeCanvas(cols, rows * 2);
@@ -168,9 +172,7 @@ export async function createTerminal(options = {}) {
       next = undefined;
       previous.dispose();
     } finally {
-      if (next) {
-        try { next.dispose(); } catch { /* keep the original failure */ }
-      }
+      if (next) release(next);
       resetting = false;
     }
   }
@@ -212,9 +214,7 @@ export async function createTerminal(options = {}) {
       previous.dispose();
       return current.runtime;
     } finally {
-      if (nextLive) {
-        try { nextLive.dispose(); } catch { /* keep the switch failure */ }
-      }
+      if (nextLive) release(nextLive);
       switching = false;
     }
   }

@@ -88,6 +88,14 @@ export function checkpoint(x, y, step, last, { bounds, everyStep } = {}) {
   return difference(observation(x, config), observation(y, config), { bounds });
 }
 
+function applyTo(driver, name, index, step) {
+  try {
+    applyStep(driver, step);
+  } catch (cause) {
+    throw new Error(name + " step " + index + " (" + step.op + "): " + cause.message, { cause });
+  }
+}
+
 async function compareOnce(left, right, trace, options) {
   const a = await left.open(trace);
   let b;
@@ -96,12 +104,8 @@ async function compareOnce(left, right, trace, options) {
     for (let i = 0; i <= trace.steps.length; i++) {
       const step = trace.steps[i - 1];
       if (step) {
-        for (const [name, driver] of [["left", a], ["right", b]]) {
-          try { applyStep(driver, step); }
-          catch (cause) {
-            throw new Error(name + " step " + i + " (" + step.op + "): " + cause.message, { cause });
-          }
-        }
+        applyTo(a, "left", i, step);
+        applyTo(b, "right", i, step);
       }
       const change = checkpoint(a.read(), b.read(), step, i === trace.steps.length, options);
       if (change) return { index: i, op: step?.op ?? "initial", ...change };

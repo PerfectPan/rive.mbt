@@ -27,12 +27,12 @@ function actionInfo(action) {
   return info;
 }
 
+function codedError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
 function capabilityError(side, index, step) {
-  const error = new Error(
-    "Capability mismatch: " + side + " does not support " + step.op + " at step " + index,
-  );
-  error.code = "capabilities";
-  return error;
+  return codedError("capabilities", "Capability mismatch: " + side + " does not support " + step.op + " at step " + index);
 }
 
 function stepError(side, index, step, cause) {
@@ -51,9 +51,7 @@ function matches(snapshot, goal) {
 }
 
 function incompatible(message) {
-  const error = new Error(message);
-  error.code = "incompatible";
-  return error;
+  return codedError("incompatible", message);
 }
 
 function checkPair(a, b) {
@@ -225,6 +223,18 @@ export async function search(left, input, {
   const byKind = new Map();
   if (edgeRequested) byKind.set("edge", 0);
   const baseLength = trace.steps.length;
+  const cut = (reason, action, error) => {
+    cuts.add(reason);
+    seen.uncovered(reason, action, error);
+  };
+
+  function apply(driver, side, index, step) {
+    try {
+      applyStep(driver, step);
+    } catch (cause) {
+      throw stepError(side, index, step, cause);
+    }
+  }
 
   function enqueue(a, b, snapshot, path) {
     if (path.level >= depth) return;
@@ -233,25 +243,21 @@ export async function search(left, input, {
     let scanned = 0;
     for (const action of choices(snapshot, a, grid, probes.numbers, waits, edgeActions)) {
       if (++scanned > MAX_CHOICES_PER_PATH) {
-        cuts.add("choices");
-        seen.uncovered("choices", action);
+        cut("choices", action);
         break;
       }
       if (action.steps.some(step => !supportsOperation(a, step) ||
         (b && !supportsOperation(b, step)))) {
-        cuts.add("capabilities");
-        seen.uncovered("capabilities", action);
+        cut("capabilities", action);
         continue;
       }
       const steps = [...path.steps, ...action.steps];
       if (baseLength + steps.length > MAX_STEPS) {
-        cuts.add("steps");
-        seen.uncovered("steps", action);
+        cut("steps", action);
         continue;
       }
       if (queue.length - 1 >= budget) {
-        cuts.add("budget");
-        seen.uncovered("budget", action);
+        cut("budget", action);
         break;
       }
       queue.push({
@@ -302,8 +308,7 @@ export async function search(left, input, {
             }
           }
           if (edgeRequested && edgePoints.length === 0) {
-            cuts.add("edges");
-            seen.uncovered(
+            cut(
               "edges",
               { via: "edge", steps: [] },
               "edge sampling found no usable closed vector outlines",
@@ -318,18 +323,8 @@ export async function search(left, input, {
         if (step) {
           if (!supportsOperation(a, step)) throw capabilityError("left", i, step);
           if (b && !supportsOperation(b, step)) throw capabilityError("right", i, step);
-          try {
-            applyStep(a, step);
-          } catch (cause) {
-            throw stepError("left", i, step, cause);
-          }
-          if (b) {
-            try {
-              applyStep(b, step);
-            } catch (cause) {
-              throw stepError("right", i, step, cause);
-            }
-          }
+          apply(a, "left", i, step);
+          if (b) apply(b, "right", i, step);
         }
         signal?.throwIfAborted();
         const snapshot = a.read();
@@ -378,8 +373,7 @@ export async function search(left, input, {
         throw new Error("Replay failed: " + error.message, { cause: error });
       }
       if (error?.code === "capabilities") {
-        cuts.add("capabilities");
-        seen.uncovered("capabilities", path.action, error.message);
+        cut("capabilities", path.action, error.message);
         seen.finish(attemptRecord, "capabilities");
       } else {
         cuts.add("replay");

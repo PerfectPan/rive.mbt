@@ -33,8 +33,7 @@ const common = {
 };
 function commonFor(command) {
   if (command !== "mutate") return common;
-  const fields = { ...common };
-  delete fields.clip;
+  const { clip, ...fields } = common;
   return fields;
 }
 const until = option(number, "Play the first N steps before returning or starting the session.");
@@ -89,7 +88,7 @@ const commands = {
       once: option(v.boolean(), "Print one frame and exit without needing a TTY."),
       cols: option(integer(1, 512), "Content columns, 1..512. Default 80."),
       rows: option(integer(1, 256), "Content rows, 1..256. Default 20."),
-      save: option(path, "Create a new trace file. Existing files are never overwritten."),
+      save,
     },
     example: "node tools/lab.mjs tui @sky --once --cols 64 --rows 20",
   },
