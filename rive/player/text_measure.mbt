@@ -91,16 +91,7 @@ fn LineFill::start(ink : Bool) -> LineFill {
 }
 
 ///|
-fn LineFill::add_space(
-  self : LineFill,
-  run : MeasuredRun,
-  width : Double,
-) -> Unit {
-  self.cursor += width
-  self.trailing += width
-  self.chunks += 1
-  // A space sits on the line like any glyph, so its style counts for the
-  // line's metrics and for a trim to the cap or x height.
+fn LineFill::include_run(self : LineFill, run : MeasuredRun) -> Unit {
   if run.natural_ascent > self.real_ascent {
     self.real_ascent = run.natural_ascent
   }
@@ -122,6 +113,20 @@ fn LineFill::add_space(
 }
 
 ///|
+fn LineFill::add_space(
+  self : LineFill,
+  run : MeasuredRun,
+  width : Double,
+) -> Unit {
+  self.cursor += width
+  self.trailing += width
+  self.chunks += 1
+  // A space sits on the line like any glyph, so its style counts for the
+  // line's metrics and for a trim to the cap or x height.
+  self.include_run(run)
+}
+
+///|
 fn LineFill::add_word(
   self : LineFill,
   run : MeasuredRun,
@@ -134,24 +139,7 @@ fn LineFill::add_word(
   self.trailing = 0.0
   self.chunks += 1
   self.words += 1
-  if run.natural_ascent > self.real_ascent {
-    self.real_ascent = run.natural_ascent
-  }
-  if run.ascent > self.ascent {
-    self.ascent = run.ascent
-  }
-  if run.descent > self.descent {
-    self.descent = run.descent
-  }
-  if run.cap > self.cap {
-    self.cap = run.cap
-  }
-  if run.ex > self.ex {
-    self.ex = run.ex
-  }
-  if run.natural_descent > self.natural_descent {
-    self.natural_descent = run.natural_descent
-  }
+  self.include_run(run)
   if self.ink {
     for i in start..<end {
       match run.char_ink(run.char_glyph(chars[i]), self.budget) {
@@ -402,10 +390,7 @@ fn MeasuredText::lines_at(
   break_width : Double,
   scale : Double,
 ) -> Array[MeasuredLine] {
-  let runs : Array[MeasuredRun] = []
-  for run in self.runs {
-    runs.push(run.scaled(scale))
-  }
+  let runs = self.runs.map(run => run.scaled(scale))
   let (trim_top, trim_bottom) = f.text_trim(text_id)
   measured_text_lines(
     self.line_tokens,
@@ -622,15 +607,7 @@ fn measure_text_run(
   } else {
     0xFFFF_FFFFU
   }
-  let font = lookup_sfnt_font(
-    media,
-    fonts,
-    if raw_font <= 2147483647U {
-      raw_font.reinterpret_as_int()
-    } else {
-      -1
-    },
-  )
+  let font = lookup_sfnt_font(media, fonts, uint_field_int(raw_font, -1))
   let (natural_ascent, natural_descent, cap, ex) = match font {
     Some(font) =>
       (
@@ -697,12 +674,7 @@ fn Frame::text_run_styles(f : Frame, id : Int32) -> Array[(Int32, Int32)] {
     if f.objects[child].kind != 135 {
       continue
     }
-    let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
-    let requested = if raw_style <= 2147483647U {
-      raw_style.reinterpret_as_int()
-    } else {
-      -1
-    }
+    let requested = uint_field_int(f.uint(child, 272, 0xFFFF_FFFFU), -1)
     let style = if f.objects.get(requested) is Some(sobj) &&
       is_text_style_kind(sobj.kind) {
       requested
@@ -864,7 +836,8 @@ fn break_measured_tokens(
   for index in 0..<tokens.length() {
     let tok = tokens[index]
     let run = runs[tok.run]
-    let width = run.span_advance(chars[tok.run], tok.start, tok.end)
+    let text = chars[tok.run]
+    let width = run.span_advance(text, tok.start, tok.end)
     if tok.is_space {
       // A line broken here starts at its next word, so the space before it goes.
       if fill.chunks == 0 && out.length() > first_out {
@@ -874,25 +847,21 @@ fn break_measured_tokens(
       continue
     }
     if !wraps || fill.cursor + width <= max_width {
-      fill.add_word(run, chars[tok.run], tok.start, tok.end, width)
+      fill.add_word(run, text, tok.start, tok.end, width)
       continue
     }
     // The token does not fit: 0 = breakWord, 1 = normal, 2 = breakAll.
     if word_break == 2 {
-      cut(fill, run, chars[tok.run], tok.start, tok.end)
+      cut(fill, run, text, tok.start, tok.end)
       continue
     }
     if fill.chunks > 0 {
       fill.finish(runs, out)
-      if width <= max_width || word_break == 1 {
-        fill.add_word(run, chars[tok.run], tok.start, tok.end, width)
-      } else {
-        cut(fill, run, chars[tok.run], tok.start, tok.end)
-      }
-    } else if word_break == 1 {
-      fill.add_word(run, chars[tok.run], tok.start, tok.end, width)
+    }
+    if word_break == 1 || width <= max_width {
+      fill.add_word(run, text, tok.start, tok.end, width)
     } else {
-      cut(fill, run, chars[tok.run], tok.start, tok.end)
+      cut(fill, run, text, tok.start, tok.end)
     }
   }
   if fill.chunks > 0 || out.length() == first_out {
@@ -940,16 +909,17 @@ fn measured_vertical_trim(
       i -= 1
     }
     if last >= 0 {
-      let band = lines[last].descent
+      let line = lines[last]
+      let band = line.descent
       // Bottom: 1 = alphabetic, 2 = natural descent, 3 = lowest outline.
       if trim_bottom == 1 {
         bottom_trim = band.max(0.0)
       } else if trim_bottom == 3 {
-        if lines[last].ink_top < lines[last].ink_bottom {
-          bottom_trim = band - lines[last].ink_bottom
+        if line.ink_top < line.ink_bottom {
+          bottom_trim = band - line.ink_bottom
         }
       } else {
-        bottom_trim = (band - lines[last].natural_descent).max(0.0)
+        bottom_trim = (band - line.natural_descent).max(0.0)
       }
     }
   }
@@ -994,21 +964,14 @@ fn measure_text_tokens(
   let mut tokens : Array[TextToken] = []
   let mut paragraphs = 1
 
-  fn flush_line(
-    line_tokens : Array[Array[TextToken]],
-    tokens : Array[TextToken],
-  ) -> Array[TextToken] {
-    line_tokens.push(tokens)
-    []
-  }
-
   for run_index, chars in texts {
     let count = chars.length()
     let mut i = 0
     while i < count {
       let ch = chars[i]
       if is_text_line_break(ch) {
-        tokens = flush_line(line_tokens, tokens)
+        line_tokens.push(tokens)
+        tokens = []
         if ch != '\u{2028}' {
           paragraphs += 1
         }
@@ -1080,32 +1043,11 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
         (run.text, size, line_h, run.style.letter_spacing)
       })
     None => {
-      let mut first_style = -1
-      for child in f.children[text_id] {
-        if is_text_style_kind(f.objects[child].kind) {
-          first_style = child
-          break
-        }
-      }
       let own : Array[(String, Double, Double, Double)] = []
-      for child in f.children[text_id] {
-        if f.objects[child].kind != 135 {
-          continue
-        }
-        let content = f.str(child, 268, "")
+      for (run_id, sid) in f.text_run_styles(text_id) {
+        let content = f.str(run_id, 268, "")
         if content.is_empty() {
           continue
-        }
-        let raw_style = f.uint(child, 272, 0xFFFF_FFFFU)
-        let sid = if raw_style <= 2147483647U {
-          let cand = raw_style.reinterpret_as_int()
-          if f.objects.get(cand) is Some(sobj) && is_text_style_kind(sobj.kind) {
-            cand
-          } else {
-            first_style
-          }
-        } else {
-          first_style
         }
         let font_size = if sid >= 0 {
           f.num(sid, 274, 12.0).max(1.0)
@@ -1121,8 +1063,7 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
     }
   }
 
-  for entry in styled {
-    let (content, font_size, line_h, letter_spacing) = entry
+  for (content, font_size, line_h, letter_spacing) in styled {
     has_text = true
     if line_h > cur_line_h {
       cur_line_h = line_h
@@ -1132,26 +1073,22 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
     let mut i = 0
     while i < len {
       let ch = chars[i]
-      if ch == '\r' || ch == '\n' {
+      if ch == '\r' || ch == '\n' || ch == '\u{2028}' {
         if cur_line_w > max_line_w {
           max_line_w = cur_line_w
         }
-        total_h += cur_line_h + para_spacing
-        cur_line_w = 0.0
-        cur_line_h = line_h
-        if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
-          i += 2
+        total_h += if ch == '\u{2028}' {
+          cur_line_h
         } else {
-          i += 1
+          cur_line_h + para_spacing
         }
-      } else if ch == '\u{2028}' {
-        if cur_line_w > max_line_w {
-          max_line_w = cur_line_w
-        }
-        total_h += cur_line_h
         cur_line_w = 0.0
         cur_line_h = line_h
-        i += 1
+        i += if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
+          2
+        } else {
+          1
+        }
       } else {
         cur_line_w += estimated_char_advance(ch, font_size, letter_spacing)
         i += 1

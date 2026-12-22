@@ -159,6 +159,17 @@ fn extract_font_assets(
 }
 
 ///|
+/// Read an unsigned object field as a nonnegative Int32, or `fallback` when it
+/// exceeds Int32.
+fn uint_field_int(raw : UInt32, fallback : Int32) -> Int32 {
+  if raw <= 2147483647U {
+    raw.reinterpret_as_int()
+  } else {
+    fallback
+  }
+}
+
+///|
 fn is_text_style_kind(kind : Int32) -> Bool {
   kind == 137 || kind == 573
 }
@@ -298,12 +309,7 @@ fn Frame::resolve_text_style(
   let font_size = f.num(style_id, 274, 12.0).max(0.0)
   let line_height = f.num(style_id, 370, -1.0)
   let letter_spacing = f.num(style_id, 390, 0.0)
-  let raw_font = f.uint(style_id, 279, 0xFFFF_FFFFU)
-  let font_asset_id = if raw_font <= 2147483647U {
-    raw_font.reinterpret_as_int()
-  } else {
-    -1
-  }
+  let font_asset_id = uint_field_int(f.uint(style_id, 279, 0xFFFF_FFFFU), -1)
   let mut font_weight = 400.0
   let mut font_slant = 0.0
   let axes : Array[TextAxis] = []
@@ -384,8 +390,7 @@ fn split_runs_into_paragraphs(
     }
   }
 
-  for entry in runs {
-    let (run_id, style_idx, content) = entry
+  for (run_id, style_idx, content) in runs {
     let run_start = scalars
     let chars = content.to_array()
     let len = chars.length()
@@ -435,11 +440,9 @@ fn split_runs_into_paragraphs(
 // the other edge of the packed trim value.
 fn Frame::text_trim(f : Frame, id : Int32) -> (Int32, Int32) {
   let packed = f.uint(id, 1026, 0U)
-  fn edge(key : Int32, from_packed : UInt32) -> Int32 {
-    (f.uint(id, key, from_packed) & 0xFFU).reinterpret_as_int()
-  }
-
-  (edge(1027, packed & 0xFFU), edge(1028, (packed >> 8) & 0xFFU))
+  let top = f.uint(id, 1027, packed & 0xFFU) & 0xFFU
+  let bottom = f.uint(id, 1028, (packed >> 8) & 0xFFU) & 0xFFU
+  (top.reinterpret_as_int(), bottom.reinterpret_as_int())
 }
 
 ///|
@@ -512,8 +515,7 @@ fn Frame::text_draw_with(
       ordered_style_ids.push(child)
     }
   }
-  for entry in run_style_ids {
-    let sid = entry.1
+  for (_, sid, _) in run_style_ids {
     if !style_slot.contains(sid) {
       style_slot[sid] = ordered_style_ids.length()
       ordered_style_ids.push(sid)
@@ -535,9 +537,9 @@ fn Frame::text_draw_with(
   }
 
   let run_entries : Array[(Int32, Int32, String)] = []
-  for entry in run_style_ids {
-    if style_slot.get(entry.1) is Some(slot) {
-      run_entries.push((entry.0, slot, entry.2))
+  for (run_id, sid, content) in run_style_ids {
+    if style_slot.get(sid) is Some(slot) {
+      run_entries.push((run_id, slot, content))
     }
   }
 
@@ -562,10 +564,13 @@ fn Frame::text_draw_with(
   let authored_sizing = f.num(id, 284, 0.0).to_int()
   let authored_w = f.num(id, 285, 0.0)
   let authored_h = f.num(id, 286, 0.0)
+  let (w_boxed, h_boxed) = match layout_slot {
+    Some((_, _, w_scale, h_scale)) =>
+      (w_scale == 0 || w_scale == 1, h_scale == 0 || h_scale == 1)
+    None => (false, false)
+  }
   let (effective_sizing, effective_w, effective_h) = match layout_slot {
-    Some((slot_w, slot_h, w_scale, h_scale)) => {
-      let w_boxed = w_scale == 0 || w_scale == 1
-      let h_boxed = h_scale == 0 || h_scale == 1
+    Some((slot_w, slot_h, _, _)) => {
       let s = if w_boxed && h_boxed {
         2
       } else if w_boxed {
@@ -595,16 +600,8 @@ fn Frame::text_draw_with(
     vertical_trim_top: trim_top,
     vertical_trim_bottom: trim_bottom,
     fit_font_scale: match layout_slot {
-      Some((slot_w, slot_h, w_scale, h_scale)) =>
-        f.slot_text_fit(
-          id,
-          slot_w,
-          slot_h,
-          w_scale == 0 || w_scale == 1,
-          h_scale == 0 || h_scale == 1,
-          media,
-          fonts,
-        )
+      Some((slot_w, slot_h, _, _)) =>
+        f.slot_text_fit(id, slot_w, slot_h, w_boxed, h_boxed, media, fonts)
       None => None
     },
     styles,

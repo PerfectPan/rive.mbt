@@ -37,6 +37,18 @@ fn Frame::text_input_field_viewport(f : Frame, id : Int32) -> Int32? {
 }
 
 ///|
+fn Frame::text_input_viewport_box(
+  f : Frame,
+  vp_id : Int32,
+  layout : LayoutSolution,
+) -> (Double, Double) {
+  match layout.boxes.get(vp_id) {
+    Some((_, _, w, h)) => (w, h)
+    None => (f.num(vp_id, 7, 0.0), f.num(vp_id, 8, 0.0))
+  }
+}
+
+///|
 /// Resolve the alignment content box `(width, height)` for a `TextInput` (569).
 /// Inside a scroll viewport, uses the viewport's padded content box (mirroring
 /// `TextInput::updateAlignment`); otherwise uses the layout slot.
@@ -46,10 +58,7 @@ fn Frame::text_input_align_box(
   layout : LayoutSolution,
 ) -> (Double, Double) {
   if f.text_input_field_viewport(id) is Some(vp_id) {
-    let (vp_w, vp_h) = match layout.boxes.get(vp_id) {
-      Some((_, _, w, h)) => (w, h)
-      None => (f.num(vp_id, 7, 0.0), f.num(vp_id, 8, 0.0))
-    }
+    let (vp_w, vp_h) = f.text_input_viewport_box(vp_id, layout)
     let st = f.read_layout_style(vp_id)
     let pad_l = resolve_unit(st.pad_l, st.pad_l_units, vp_w)
     let pad_r = resolve_unit(st.pad_r, st.pad_r_units, vp_w)
@@ -180,6 +189,11 @@ fn obscured_bullet_string(count : Int32) -> String {
 }
 
 ///|
+fn drawable_alpha(f : Frame, drawable : Int32, base : Double) -> Double {
+  base * f.num(drawable, 18, 1.0).clamp(min=0.0, max=1.0)
+}
+
+///|
 /// Emit display-list draws for a `TextInput` (569) in back-to-front visual
 /// order: `TextInputSelection (574)`, `TextInputText (572)`, then
 /// `TextInputCursor (571)`. Reuses existing `Draw`/`TextDraw`/`Contour`
@@ -205,6 +219,25 @@ fn Frame::text_input_draws(
   let transform = offset.concat(local_world)
   let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
   let out_id = if is_root { id } else { -1 }
+
+  fn push_draw(
+    opacity : Double,
+    paths : Array[Contour],
+    paints : Array[Paint],
+    text : TextDraw?,
+  ) -> Unit {
+    out.push({
+      id: out_id,
+      transform,
+      opacity,
+      paths,
+      paints,
+      masks,
+      image: None,
+      text,
+      surface: None,
+    })
+  }
 
   let mut style_id = -1
   let mut text_drawable = -1
@@ -246,8 +279,7 @@ fn Frame::text_input_draws(
     state_opt is Some(st) &&
     st.focused &&
     st.has_selection() {
-    let sel_alpha = base_opacity *
-      f.num(selection_drawable, 18, 1.0).clamp(min=0.0, max=1.0)
+    let sel_alpha = drawable_alpha(f, selection_drawable, base_opacity)
     if sel_alpha > 0.0 {
       let first = st.first()
       let last = st.last()
@@ -281,17 +313,7 @@ fn Frame::text_input_draws(
           to_display=offset,
         )
         if !paints.is_empty() {
-          out.push({
-            id: out_id,
-            transform,
-            opacity: sel_alpha,
-            paths: rects,
-            paints,
-            masks,
-            image: None,
-            text: None,
-            surface: None,
-          })
+          push_draw(sel_alpha, rects, paints, None)
         }
       }
     }
@@ -301,8 +323,7 @@ fn Frame::text_input_draws(
   if text_drawable >= 0 &&
     !f.is_hidden_in_chain(text_drawable) &&
     !chars.is_empty() {
-    let text_alpha = base_opacity *
-      f.num(text_drawable, 18, 1.0).clamp(min=0.0, max=1.0)
+    let text_alpha = drawable_alpha(f, text_drawable, base_opacity)
     if text_alpha > 0.0 {
       let paints = f.collect_child_paints(text_drawable, [], collapsed)
       if !paints.is_empty() {
@@ -358,17 +379,7 @@ fn Frame::text_input_draws(
           paragraphs,
           modifiers: None,
         }
-        out.push({
-          id: out_id,
-          transform,
-          opacity: text_alpha,
-          paths: [],
-          paints: [],
-          masks,
-          image: None,
-          text: Some(text_draw),
-          surface: None,
-        })
+        push_draw(text_alpha, [], [], Some(text_draw))
       }
     }
   }
@@ -378,8 +389,7 @@ fn Frame::text_input_draws(
     !f.is_hidden_in_chain(cursor_drawable) &&
     state_opt is Some(st) &&
     st.is_cursor_visible() {
-    let cur_alpha = base_opacity *
-      f.num(cursor_drawable, 18, 1.0).clamp(min=0.0, max=1.0)
+    let cur_alpha = drawable_alpha(f, cursor_drawable, base_opacity)
     if cur_alpha > 0.0 {
       let caret_idx = st.cursor_end.clamp(min=0, max=chars.length())
       let li = find_line_for_index(lines, caret_idx)
@@ -394,17 +404,7 @@ fn Frame::text_input_draws(
         to_display=offset,
       )
       if !paints.is_empty() {
-        out.push({
-          id: out_id,
-          transform,
-          opacity: cur_alpha,
-          paths: caret_paths,
-          paints,
-          masks,
-          image: None,
-          text: None,
-          surface: None,
-        })
+        push_draw(cur_alpha, caret_paths, paints, None)
       }
     }
   }
@@ -425,10 +425,7 @@ fn Frame::text_input_world_to_local(
 ) -> (Point, Double, Double)? {
   let mut mapped_world = world_pt
   if clamp_to_viewport && f.text_input_field_viewport(id) is Some(vp_id) {
-    let (vp_w, vp_h) = match layout.boxes.get(vp_id) {
-      Some((_, _, w, h)) => (w, h)
-      None => (f.num(vp_id, 7, 0.0), f.num(vp_id, 8, 0.0))
-    }
+    let (vp_w, vp_h) = f.text_input_viewport_box(vp_id, layout)
     if vp_w > 0.0 && vp_h > 0.0 {
       let (vp_local, _) = f.world_with(vp_id, identity(), overrides)
       let vp_world = content_transform.concat(vp_local)
@@ -468,21 +465,21 @@ fn Frame::hit_text_input(
   layout : LayoutSolution,
   world_pt : Point,
 ) -> (Point, Double, Double)? {
-  match f.text_input_field_viewport(id) {
+  let viewport = f.text_input_field_viewport(id)
+  let mask_owner = match viewport {
+    Some(vp_id) => vp_id
+    None => id
+  }
+  let layout_masks = f.layout_masks(
+    mask_owner, content_transform, effective_masks, overrides, layout,
+  )
+  let masks = f.ancestor_masks(id, content_transform, layout_masks, overrides)
+  if !point_in_masks(world_pt, masks) {
+    return None
+  }
+  match viewport {
     Some(vp_id) => {
-      let vp_layout_masks = f.layout_masks(
-        vp_id, content_transform, effective_masks, overrides, layout,
-      )
-      let masks = f.ancestor_masks(
-        id, content_transform, vp_layout_masks, overrides,
-      )
-      if !point_in_masks(world_pt, masks) {
-        return None
-      }
-      let (vp_w, vp_h) = match layout.boxes.get(vp_id) {
-        Some((_, _, w, h)) => (w, h)
-        None => (f.num(vp_id, 7, 0.0), f.num(vp_id, 8, 0.0))
-      }
+      let (vp_w, vp_h) = f.text_input_viewport_box(vp_id, layout)
       if vp_w <= 0.0 || vp_h <= 0.0 {
         return None
       }
@@ -508,23 +505,12 @@ fn Frame::hit_text_input(
       )
     }
     None => {
-      let own_layout_masks = f.layout_masks(
-        id, content_transform, effective_masks, overrides, layout,
-      )
-      let masks = f.ancestor_masks(
-        id, content_transform, own_layout_masks, overrides,
-      )
-      if !point_in_masks(world_pt, masks) {
+      guard f.text_input_world_to_local(
+          id, content_transform, overrides, layout, world_pt, false,
+        )
+        is Some((local_p, align_w, align_h)) else {
         return None
       }
-      let (local_world, _) = f.world_with(id, identity(), overrides)
-      let draw_transform = content_transform.concat(local_world)
-      let det = draw_transform.a * draw_transform.d -
-        draw_transform.b * draw_transform.c
-      if !det.is_finite() || det.abs() < 1.0e-12 {
-        return None
-      }
-      let local_p = draw_transform.invert_or_identity().apply(world_pt)
       let (bw, bh) = f.text_input_box(id, layout)
       if bw <= 0.0 || bh <= 0.0 {
         return None
@@ -533,7 +519,6 @@ fn Frame::hit_text_input(
         local_p.x <= bw &&
         local_p.y >= 0.0 &&
         local_p.y <= bh {
-        let (align_w, align_h) = f.text_input_align_box(id, layout)
         Some((local_p, align_w, align_h))
       } else {
         None

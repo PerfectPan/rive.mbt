@@ -248,10 +248,7 @@ fn Frame::text_follow_path(
   let high = start.max(end).clamp(min=0.0, max=1.0)
   let shift = wrap_unit(offset)
   {
-    id,
-    radial,
-    orient,
-    strength,
+    ..inert,
     from: low + shift,
     to: high + shift,
     // Why: upstream wraps only over the whole of a closed path.

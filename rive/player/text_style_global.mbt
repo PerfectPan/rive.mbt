@@ -236,20 +236,23 @@ fn StyleInstance::advance(
   let board = boards[self.board_idx]
   let ctx = self.context(store, host_ctx)
   let local_pending : Array[EventRecord] = []
-  evaluate_nested_machine(
-    board,
-    self.frame,
-    sm,
-    [],
-    source_path,
-    Some(dt),
-    false,
-    store,
-    ctx,
-    queue,
-    local_pending,
-    bubble_out,
-  )
+  fn evaluate_step(delta : Double) -> Unit {
+    evaluate_nested_machine(
+      board,
+      self.frame,
+      sm,
+      [],
+      source_path,
+      Some(delta),
+      false,
+      store,
+      ctx,
+      queue,
+      local_pending,
+      bubble_out,
+    )
+  }
+  evaluate_step(dt)
   let mut pass = 0
   while pass < MAX_SETTLE_PASSES &&
         machine_can_transition(
@@ -262,20 +265,7 @@ fn StyleInstance::advance(
           store,
           ctx,
         ) {
-    evaluate_nested_machine(
-      board,
-      self.frame,
-      sm,
-      [],
-      source_path,
-      Some(0.0),
-      false,
-      store,
-      ctx,
-      queue,
-      local_pending,
-      bubble_out,
-    )
+    evaluate_step(0.0)
     pass += 1
   }
   bubble_out
@@ -744,8 +734,7 @@ fn TextStyles::evaluate(
       )
     }
   }
-  for entry in pending {
-    let (text_id, runs) = entry
+  for (text_id, runs) in pending {
     let out : Array[StyledRun] = []
     for run in runs {
       if self.style_draw(run.key, text_id, host_frame, host_ctx, store)
@@ -800,9 +789,16 @@ fn TextStyles::style_draw(
     }
     return None
   }
-  if key <= -2 && on_demand_index(key) < self.on_demand.length() {
-    let od = self.on_demand[on_demand_index(key)]
-    return self.instance_draw(od.instance, key, host_ctx, store)
+  if key <= -2 {
+    let index = on_demand_index(key)
+    if index < self.on_demand.length() {
+      return self.instance_draw(
+        self.on_demand[index].instance,
+        key,
+        host_ctx,
+        store,
+      )
+    }
   }
   None
 }
@@ -1123,8 +1119,7 @@ fn TextStyles::resolve_runs(
   host_ctx : Array[Int32],
   store : VmStore,
 ) -> Array[PendingRun]? {
-  for entry in self.list_binds {
-    let (bound_text, bind) = entry
+  for (bound_text, bind) in self.list_binds {
     if bound_text == text_id {
       return self.list_runs(bind, host_ctx, store, host_frame, text_id)
     }
@@ -1160,8 +1155,7 @@ fn TextStyles::run_key(
   host_ctx : Array[Int32],
   store : VmStore,
 ) -> Int32 {
-  for entry in self.run_binds {
-    let (bound_run, _, bind) = entry
+  for (bound_run, _, bind) in self.run_binds {
     if bound_run != run_id {
       continue
     }
@@ -1181,15 +1175,16 @@ fn TextStyles::run_key(
     }
   }
   let raw = host_frame.uint(run_id, 272, 0xFFFF_FFFFU)
-  let requested = if raw <= 2147483647U { raw.reinterpret_as_int() } else { -1 }
+  let requested = uint_field_int(raw, -1)
   let valid = host_frame.objects.get(requested) is Some(style) &&
     is_text_style_ref_kind(style.kind)
   let style_id = if valid { requested } else { 0 }
-  if style_id > 0 && host_frame.objects[style_id].kind == 1101 {
-    return self.handle_key(style_id)
-  }
   if style_id > 0 {
-    return style_id
+    return if host_frame.objects[style_id].kind == 1101 {
+      self.handle_key(style_id)
+    } else {
+      style_id
+    }
   }
   self.first_style_key(text_id, host_frame)
 }
@@ -1359,17 +1354,7 @@ fn estimated_char_advance(
   font_size : Double,
   letter_spacing : Double,
 ) -> Double {
-  let cp = ch.to_int()
-  let ratio = if cp == 0x20 {
-    0.32
-  } else if (cp >= 0x2E80 && cp <= 0x9FFF) ||
-    (cp >= 0xAC00 && cp <= 0xD7AF) ||
-    (cp >= 0xFF00 && cp <= 0xFFEF) {
-    1.0
-  } else {
-    0.58
-  }
-  font_size * ratio + letter_spacing
+  font_size * estimated_char_ratio(ch) + letter_spacing
 }
 
 ///|
@@ -1411,20 +1396,14 @@ fn collect_text_run_hits(
     let mut i = 0
     while i < len {
       let ch = chars[i]
-      if ch == '\r' || ch == '\n' {
+      if ch == '\r' || ch == '\n' || ch == '\u{2028}' {
         x = left
         y += line_h
-        if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
-          i += 2
+        i += if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
+          2
         } else {
-          i += 1
+          1
         }
-        continue
-      }
-      if ch == '\u{2028}' {
-        x = left
-        y += line_h
-        i += 1
         continue
       }
       let advance = estimated_char_advance(ch, size, run.style.letter_spacing)
@@ -1546,40 +1525,21 @@ fn TextStyles::dispatch_pointer(
   if !self.listens {
     return false
   }
+  fn dispatch_one(inst : StyleInstance, hovered : Bool) -> Bool {
+    self.dispatch_style_pointer(
+      inst, hovered, content_p, action_kind, button, overrides, host_ctx, store,
+      queue, source_path, bubble_out,
+    )
+  }
   let mut fired = false
   for slot in self.handles {
     if slot.instance is Some(inst) &&
-      self.dispatch_style_pointer(
-        inst,
-        hit_keys.contains(slot.handle_id),
-        content_p,
-        action_kind,
-        button,
-        overrides,
-        host_ctx,
-        store,
-        queue,
-        source_path,
-        bubble_out,
-      ) {
+      dispatch_one(inst, hit_keys.contains(slot.handle_id)) {
       fired = true
     }
   }
   for i, od in self.on_demand {
-    let key = on_demand_key(i)
-    if self.dispatch_style_pointer(
-        od.instance,
-        hit_keys.contains(key),
-        content_p,
-        action_kind,
-        button,
-        overrides,
-        host_ctx,
-        store,
-        queue,
-        source_path,
-        bubble_out,
-      ) {
+    if dispatch_one(od.instance, hit_keys.contains(on_demand_key(i))) {
       fired = true
     }
   }

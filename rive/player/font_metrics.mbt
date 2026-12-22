@@ -637,6 +637,30 @@ fn SfntFont::glyph_ink(
 }
 
 ///|
+/// Record of a format 2 6-byte glyph range table that contains `glyph`.
+fn sfnt_range_record(
+  data : Bytes,
+  base : Int32,
+  count : Int32,
+  glyph : Int32,
+) -> Int32 {
+  let mut lo = 0
+  let mut hi = count - 1
+  while lo <= hi {
+    let mid = lo + (hi - lo) / 2
+    let rec = base + mid * 6
+    if glyph < sfnt_u16(data, rec) {
+      hi = mid - 1
+    } else if glyph > sfnt_u16(data, rec + 2) {
+      lo = mid + 1
+    } else {
+      return rec
+    }
+  }
+  -1
+}
+
+///|
 fn sfnt_coverage_index(
   data : Bytes,
   cov : Int32,
@@ -666,18 +690,9 @@ fn sfnt_coverage_index(
       }
     }
   } else if fmt == 2 && sfnt_range_ok(cov + 4, count * 6, end) {
-    let mut lo = 0
-    let mut hi = count - 1
-    while lo <= hi {
-      let mid = lo + (hi - lo) / 2
-      let rec = cov + 4 + mid * 6
-      if glyph < sfnt_u16(data, rec) {
-        hi = mid - 1
-      } else if glyph > sfnt_u16(data, rec + 2) {
-        lo = mid + 1
-      } else {
-        return sfnt_u16(data, rec + 4) + (glyph - sfnt_u16(data, rec))
-      }
+    let rec = sfnt_range_record(data, cov + 4, count, glyph)
+    if rec >= 0 {
+      return sfnt_u16(data, rec + 4) + (glyph - sfnt_u16(data, rec))
     }
   }
   -1
@@ -705,18 +720,9 @@ fn sfnt_class_of(data : Bytes, cd : Int32, end : Int32, glyph : Int32) -> Int32 
   // Format 2: classRangeCount, then start, end and class per range.
   let count = sfnt_u16(data, cd + 2)
   if fmt == 2 && sfnt_range_ok(cd + 4, count * 6, end) {
-    let mut lo = 0
-    let mut hi = count - 1
-    while lo <= hi {
-      let mid = lo + (hi - lo) / 2
-      let rec = cd + 4 + mid * 6
-      if glyph < sfnt_u16(data, rec) {
-        hi = mid - 1
-      } else if glyph > sfnt_u16(data, rec + 2) {
-        lo = mid + 1
-      } else {
-        return sfnt_u16(data, rec + 4)
-      }
+    let rec = sfnt_range_record(data, cd + 4, count, glyph)
+    if rec >= 0 {
+      return sfnt_u16(data, rec + 4)
     }
   }
   0
@@ -993,30 +999,27 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
   let (glyf_off, glyf_len) = glyf
   let entries = num_glyphs + 1
   let mut loca_stride = 0
-  if glyf_off >= 0 &&
-    glyf_len > 0 &&
-    sfnt_i16(data, head_off + 50) == 0 &&
-    sfnt_range_ok(loca_off, entries * 2, loca_off + loca_len) {
-    loca_stride = 2
-  } else if glyf_off >= 0 &&
-    glyf_len > 0 &&
-    sfnt_i16(data, head_off + 50) == 1 &&
-    sfnt_range_ok(loca_off, entries * 4, loca_off + loca_len) {
-    loca_stride = 4
+  if glyf_off >= 0 && glyf_len > 0 {
+    let loca_fmt = sfnt_i16(data, head_off + 50)
+    if loca_fmt == 0 &&
+      sfnt_range_ok(loca_off, entries * 2, loca_off + loca_len) {
+      loca_stride = 2
+    } else if loca_fmt == 1 &&
+      sfnt_range_ok(loca_off, entries * 4, loca_off + loca_len) {
+      loca_stride = 4
+    }
   }
   // OS/2 version 2 and later carry the cap and x height of a font whose
   // reference glyphs cannot be read.
   let (os2_off, os2_len) = os2
   let has_os2 = os2_off >= 0 && os2_len >= 90 && sfnt_u16(data, os2_off) >= 2
-  let os2_cap = if has_os2 {
-    (sfnt_i16(data, os2_off + 88).to_double() / upem).max(0.0)
+  let (os2_cap, os2_ex) = if has_os2 {
+    (
+      (sfnt_i16(data, os2_off + 88).to_double() / upem).max(0.0),
+      (sfnt_i16(data, os2_off + 86).to_double() / upem).max(0.0),
+    )
   } else {
-    0.0
-  }
-  let os2_ex = if has_os2 {
-    (sfnt_i16(data, os2_off + 86).to_double() / upem).max(0.0)
-  } else {
-    0.0
+    (0.0, 0.0)
   }
   let (gpos_off, gpos_len) = gpos
   let variable = fvar is Some(_)
@@ -1053,26 +1056,21 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
   // makes a trim to it change nothing.
   let cap = font.outline_top(0x48)
   let ex = font.outline_top(0x78)
+  fn pick_height(os2_h : Double, outline_h : Double) -> Double {
+    if variable && os2_h > 0.0 {
+      os2_h
+    } else if outline_h > 0.0 {
+      outline_h
+    } else if os2_h > 0.0 {
+      os2_h
+    } else {
+      ascent
+    }
+  }
   Some({
     ..font,
-    cap_height: if variable && os2_cap > 0.0 {
-      os2_cap
-    } else if cap > 0.0 {
-      cap
-    } else if os2_cap > 0.0 {
-      os2_cap
-    } else {
-      ascent
-    },
-    x_height: if variable && os2_ex > 0.0 {
-      os2_ex
-    } else if ex > 0.0 {
-      ex
-    } else if os2_ex > 0.0 {
-      os2_ex
-    } else {
-      ascent
-    },
+    cap_height: pick_height(os2_cap, cap),
+    x_height: pick_height(os2_ex, ex),
   })
 }
 

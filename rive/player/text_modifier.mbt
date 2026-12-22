@@ -207,9 +207,9 @@ fn Frame::text_modifier_range(
       ease.push(f.num(child, 340, 1.0))
     }
   }
-  let raw_run = f.uint(id, 378, 0xFFFF_FFFFU)
-  if raw_run <= 2147483647U {
-    match run_spans.get(raw_run.reinterpret_as_int()) {
+  let run_id = uint_field_int(f.uint(id, 378, 0xFFFF_FFFFU), -1)
+  if run_id >= 0 {
+    match run_spans.get(run_id) {
       Some((start, end)) => {
         run.push(start)
         run.push(end)
@@ -247,8 +247,8 @@ fn Frame::text_modifiers(
   path_sizes? : Map[Int32, (Double, Double)],
 ) -> TextModifiersDraw? {
   let run_spans : Map[Int32, (Int32, Int32)] = Map([])
-  for j in 0..<runs.length() {
-    let run_id = runs[j].0
+  for j, entry in runs {
+    let run_id = entry.0
     if !run_spans.contains(run_id) {
       run_spans[run_id] = scalars.runs[j]
     }
