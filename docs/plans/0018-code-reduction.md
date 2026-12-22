@@ -7,7 +7,7 @@
 
 ## 1. Goal and measurement
 
-The request is to halve the handwritten nonblank lines while keeping functionality. Revision fd10d7a has 126,184 such lines. The target is 63,092. Count source, tests, build scripts, CLI, application HTML and CSS, including retained comments. Exclude Markdown, manifests, data, downloads, generated interfaces and the generated wire dictionary. Count added files under the same rules. Record implementation and test changes separately. Cross-check source bytes and the amount of duplication removed.
+The request is to halve the handwritten nonblank lines while keeping functionality. Revision fd10d7a has 126,181 such lines. Split on LF to match Git, preserving Unicode separators inside test strings. The target is at most 63,090. Count source, tests, build scripts, CLI, application HTML and CSS, including retained comments. Exclude Markdown, manifests, data, downloads, generated interfaces and the generated wire dictionary. Count added files under the same rules. Record implementation and test changes separately. Cross-check source bytes and the amount of duplication removed.
 
 ## 2. Constraints
 

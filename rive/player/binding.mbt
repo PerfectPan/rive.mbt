@@ -487,13 +487,15 @@ fn converter_at(
 }
 
 ///|
-/// Run `input` through converter `conv_id`. A chain that reads binds (a string
-/// template, a formula or a bound parameter) gets a `scope`: it charges every
-/// step to one work budget and cuts a converter that is already on this path.
-/// Board bindings pass the artboard instance's, so their `Once` binds keep
-/// their captures and each group item or bound converter its own clock;
-/// callers without instance state share a temporary one across the whole
-/// chain, where an interpolator passes the value through.
+/// Run `input` through converter `conv_id`, backwards when `reverse` is set,
+/// as a bind writes to its source. A chain that reads binds (a string template,
+/// a formula or a bound parameter) gets a `scope`: it charges every step to one
+/// work budget and cuts a converter that is already on this path. Board
+/// bindings pass the artboard instance's, so their `Once` binds keep their
+/// captures and each group item or bound converter its own clock; callers
+/// without instance state share a temporary one across the whole chain, where
+/// an interpolator passes the value through. An interpolator eases the same way
+/// in both directions.
 fn apply_converter(
   store : VmStore,
   context : Array[Int32],
@@ -501,6 +503,7 @@ fn apply_converter(
   input : DataVal,
   bind_flags : Int32,
   depth : Int32,
+  reverse~ : Bool = false,
   scope~ : ConverterScope? = None,
 ) -> DataVal {
   guard converter_at(store, conv_id, depth) is Some(conv) else { return input }
@@ -511,7 +514,7 @@ fn apply_converter(
     }
   }
   match conv.kind {
-    177 =>
+    177 if !reverse =>
       match (conv.template, input) {
         (Some(tpl), Text(template_text)) =>
           eval_string_template_converter(
@@ -543,23 +546,33 @@ fn apply_converter(
         None => None
       }
       let mut cur = input
-      for pos, item_id in conv.group_items {
+      for step in 0..<conv.group_items.length() {
+        // Why: a backward pass runs the items from the last to the first.
+        let pos = if reverse {
+          conv.group_items.length() - 1 - step
+        } else {
+          step
+        }
         // An exhausted budget leaves the remaining items unconverted.
         if scope is Some(sc) && sc.budget < CONVERTER_STEP_COST {
           break
         }
         let entered = match scope {
           Some(sc) =>
-            sc.enter_node(pos, converter_at(store, item_id, depth + 1))
+            sc.enter_node(
+              pos,
+              converter_at(store, conv.group_items[pos], depth + 1),
+            )
           None => None
         }
         cur = apply_converter(
           store,
           context,
-          item_id,
+          conv.group_items[pos],
           cur,
           bind_flags,
           depth + 1,
+          reverse~,
           scope~,
         )
         if entered is Some(_) {
@@ -607,16 +620,20 @@ fn apply_converter(
         depth,
         scope~,
       )
-      match input {
-        Number(v) => Number(apply_arith_op(conv.op_type, v, operand))
-        UintVal(u) =>
+      match (reverse, input) {
+        (false, Number(v)) => Number(apply_arith_op(conv.op_type, v, operand))
+        (false, UintVal(u)) =>
           Number(apply_arith_op(conv.op_type, u.to_double(), operand))
-        _ => Number(0.0)
+        (false, _) => Number(0.0)
+        (true, Number(v)) => Number(reverse_arith_op(conv.op_type, v, operand))
+        (true, _) => input
       }
     }
     514 | 515 =>
       match input {
         Number(v) =>
+          // Why: the bind's direction alone picks the operation. A bind that
+          // writes to its source undoes it in either pass.
           if (bind_flags & 1) == 1 {
             Number(reverse_arith_op(conv.op_type, v, conv.op_value))
           } else {
@@ -624,7 +641,7 @@ fn apply_converter(
           }
         _ => input
       }
-    489 =>
+    489 if !reverse =>
       match input {
         Number(v) => {
           let scale = @math.pow(10.0, conv.decimals.to_double())
@@ -632,7 +649,7 @@ fn apply_converter(
         }
         _ => Number(0.0)
       }
-    490 =>
+    490 if !reverse =>
       match input {
         Number(v) => {
           let mut out = if (conv.flags & 1) != 0 {
@@ -656,18 +673,18 @@ fn apply_converter(
         UintVal(u) => Text(u.to_string())
         _ => Text("")
       }
-    530 =>
+    530 if !reverse =>
       match input {
         Text(s) =>
           Text(pad_string(s, conv.pad_length, conv.pad_text, conv.pad_type))
         _ => Text("")
       }
-    531 =>
+    531 if !reverse =>
       match input {
         Text(s) => Text(remove_trailing_zeros_str(s))
         _ => Text("")
       }
-    532 =>
+    532 if !reverse =>
       match input {
         Text(s) => Text(trim_string(s, conv.trim_type))
         _ => Text("")
@@ -682,16 +699,16 @@ fn apply_converter(
         conv,
         store.catalog.interpolators,
         input,
-        reverse=false,
+        reverse~,
         bounds=range_mapper_bounds(store, context, conv_id, conv, depth, scope~),
       )
-    591 =>
+    591 if !reverse =>
       match input {
         ListVal(iid, pid) =>
           Number(store.list_items_at(iid, pid).length().to_double())
         _ => Number(0.0)
       }
-    617 => {
+    617 if !reverse => {
       let value = match input {
         Number(v) => v
         Text(s) => leading_number(s)
@@ -705,142 +722,6 @@ fn apply_converter(
       let single = Float::from_double(value).to_double()
       Number(if single.is_finite() { single } else { 0.0 })
     }
-    _ => input
-  }
-}
-
-///|
-/// Run `input` through converter `conv_id` backwards, as a bind writes to its
-/// source. An interpolator eases the same way in both directions.
-fn reverse_converter(
-  store : VmStore,
-  context : Array[Int32],
-  conv_id : Int32,
-  input : DataVal,
-  bind_flags : Int32,
-  depth : Int32,
-  scope~ : ConverterScope? = None,
-) -> DataVal {
-  guard converter_at(store, conv_id, depth) is Some(conv) else { return input }
-  let scope = converter_scope(conv, scope)
-  if scope is Some(sc) {
-    if !sc.spend(CONVERTER_STEP_COST) {
-      return input
-    }
-  }
-  match conv.kind {
-    499 => {
-      let cyclic = match scope {
-        Some(sc) => !sc.enter(conv_id)
-        None => false
-      }
-      if cyclic {
-        return input
-      }
-      let parent : EaseNode? = match scope {
-        Some(sc) =>
-          match sc.ease {
-            Some(ease) => Some(ease.node)
-            None => None
-          }
-        None => None
-      }
-      let mut cur = input
-      for i = conv.group_items.length() - 1; i >= 0; i = i - 1 {
-        // An exhausted budget leaves the remaining items unconverted.
-        if scope is Some(sc) && sc.budget < CONVERTER_STEP_COST {
-          break
-        }
-        let entered = match scope {
-          Some(sc) =>
-            sc.enter_node(
-              i,
-              converter_at(store, conv.group_items[i], depth + 1),
-            )
-          None => None
-        }
-        cur = reverse_converter(
-          store,
-          context,
-          conv.group_items[i],
-          cur,
-          bind_flags,
-          depth + 1,
-          scope~,
-        )
-        if entered is Some(_) {
-          scope.unwrap().leave_node(parent)
-        }
-      }
-      if scope is Some(sc) {
-        sc.leave()
-      }
-      cur
-    }
-    534 =>
-      match scope {
-        Some(sc) =>
-          match sc.ease {
-            Some(_) =>
-              apply_interpolator(
-                sc, store, context, conv_id, conv, input, depth,
-              )
-            None => input
-          }
-        None => input
-      }
-    536 =>
-      match conv.formula {
-        Some(formula) if !formula.unsupported =>
-          eval_formula_converter(
-            store,
-            context,
-            conv_id,
-            conv,
-            formula,
-            input,
-            depth,
-            scope~,
-          )
-        _ => input
-      }
-    500 | 516 | 517 => {
-      let operand = operation_operand(
-        store,
-        context,
-        conv_id,
-        conv,
-        depth,
-        scope~,
-      )
-      match input {
-        Number(v) => Number(reverse_arith_op(conv.op_type, v, operand))
-        _ => input
-      }
-    }
-    514 | 515 =>
-      match input {
-        Number(v) =>
-          if (bind_flags & 1) == 0 {
-            Number(apply_arith_op(conv.op_type, v, conv.op_value))
-          } else {
-            Number(reverse_arith_op(conv.op_type, v, conv.op_value))
-          }
-        _ => input
-      }
-    535 =>
-      match input {
-        Boolean(b) => Boolean(!b)
-        _ => Boolean(false)
-      }
-    519 =>
-      apply_range_mapper(
-        conv,
-        store.catalog.interpolators,
-        input,
-        reverse=true,
-        bounds=range_mapper_bounds(store, context, conv_id, conv, depth, scope~),
-      )
     _ => input
   }
 }
@@ -909,48 +790,24 @@ fn range_mapper_bounds(
   if conv.binds.is_empty() {
     None
   } else {
+    let bound = fn(property, authored) {
+      bound_number(
+        store,
+        context,
+        conv_id,
+        conv,
+        property,
+        authored,
+        depth,
+        scope~,
+      )
+    }
     Some(
       (
-        bound_number(
-          store,
-          context,
-          conv_id,
-          conv,
-          716,
-          conv.min_in,
-          depth,
-          scope~,
-        ),
-        bound_number(
-          store,
-          context,
-          conv_id,
-          conv,
-          717,
-          conv.max_in,
-          depth,
-          scope~,
-        ),
-        bound_number(
-          store,
-          context,
-          conv_id,
-          conv,
-          718,
-          conv.min_out,
-          depth,
-          scope~,
-        ),
-        bound_number(
-          store,
-          context,
-          conv_id,
-          conv,
-          719,
-          conv.max_out,
-          depth,
-          scope~,
-        ),
+        bound(716, conv.min_in),
+        bound(717, conv.max_in),
+        bound(718, conv.min_out),
+        bound(719, conv.max_out),
       ),
     )
   }
@@ -1099,11 +956,16 @@ fn convert_bind_val(
   if conv_id < 0 {
     return input
   }
-  if is_main {
-    apply_converter(store, context, conv_id, input, bind_flags, 0, scope~)
-  } else {
-    reverse_converter(store, context, conv_id, input, bind_flags, 0, scope~)
-  }
+  apply_converter(
+    store,
+    context,
+    conv_id,
+    input,
+    bind_flags,
+    0,
+    reverse=!is_main,
+    scope~,
+  )
 }
 
 ///|
@@ -2377,7 +2239,9 @@ fn eval_comparator(
 }
 
 ///|
-fn compare_num_op(op : Int32, l : Double, r : Double) -> Bool {
+/// Whether `l` and `r` compare true under condition operator `op`: equal (0),
+/// not equal (1), at most (2), at least (3), less (4) or greater (5).
+fn[T : Eq + Compare] compare_op(op : Int32, l : T, r : T) -> Bool {
   match op {
     0 => l == r
     1 => l != r
@@ -2390,14 +2254,11 @@ fn compare_num_op(op : Int32, l : Double, r : Double) -> Bool {
 }
 
 ///|
-fn compare_uint_op(op : Int32, l : UInt32, r : UInt32) -> Bool {
+/// Whether `equal` satisfies condition operator `op`, for a kind Rive only equates.
+fn equal_op(op : Int32, equal : Bool) -> Bool {
   match op {
-    0 => l == r
-    1 => l != r
-    2 => l <= r
-    3 => l >= r
-    4 => l < r
-    5 => l > r
+    0 => equal
+    1 => !equal
     _ => false
   }
 }
@@ -2427,10 +2288,7 @@ fn eval_vm_condition(
         if lb.kind == 590 && cell.kind != "list" {
           return (false, touched)
         }
-        let prev = match layer_consumed.get((inst_id, prop_idx)) {
-          Some(s) => s
-          None => 0UL
-        }
+        let prev = layer_consumed.get((inst_id, prop_idx)).unwrap_or(0UL)
         if cell.changed_seq > prev {
           touched.push((inst_id, prop_idx, cell.changed_seq))
           return (true, touched)
@@ -2442,10 +2300,7 @@ fn eval_vm_condition(
       if store.resolve_bind_path(context, lb.to_target_path, lb.to_target_flags)
         is Some((inst_id, prop_idx)) {
         let cell = store.instances[inst_id].cells[prop_idx]
-        let prev = match layer_consumed.get((inst_id, prop_idx)) {
-          Some(s) => s
-          None => 0UL
-        }
+        let prev = layer_consumed.get((inst_id, prop_idx)).unwrap_or(0UL)
         if cell.changed_seq > prev {
           touched.push((inst_id, prop_idx, cell.changed_seq))
           return (true, touched)
@@ -2481,43 +2336,24 @@ fn eval_vm_condition(
   if rt is Some(t) {
     touched.push(t)
   }
+  // Why: Rive only defines equality and inequality for booleans, strings,
+  // colors, view models and enum options.
   let matched = match (lv, rv) {
-    (Number(a), Number(b)) => compare_num_op(cond.op, a, b)
-    (Number(a), UintVal(b)) => compare_num_op(cond.op, a, b.to_double())
-    (UintVal(a), Number(b)) => compare_num_op(cond.op, a.to_double(), b)
-    (Boolean(a), Boolean(b)) =>
-      match cond.op {
-        0 => a == b
-        1 => a != b
-        _ => false
-      }
-    (Text(a), Text(b)) =>
-      match cond.op {
-        0 => a == b
-        1 => a != b
-        _ => false
-      }
-    (Color(a), Color(b)) =>
-      match cond.op {
-        0 => a == b
-        1 => a != b
-        _ => false
-      }
+    (Number(a), Number(b)) => compare_op(cond.op, a, b)
+    (Number(a), UintVal(b)) => compare_op(cond.op, a, b.to_double())
+    (UintVal(a), Number(b)) => compare_op(cond.op, a.to_double(), b)
+    (Boolean(a), Boolean(b)) => equal_op(cond.op, a == b)
+    (Text(a), Text(b)) => equal_op(cond.op, a == b)
+    (Color(a), Color(b)) => equal_op(cond.op, a == b)
+    (VmRef(a), VmRef(b)) => equal_op(cond.op, a == b)
     (EnumVal(a, _), UintVal(b)) =>
-      compare_uint_op(cond.op, a.reinterpret_as_uint(), b)
-    // Why: Rive only defines equality and inequality for enum options.
+      compare_op(cond.op, a.reinterpret_as_uint(), b)
     (EnumVal(a, _), EnumVal(b, _)) if cond.op <= 1 =>
-      compare_uint_op(cond.op, a.reinterpret_as_uint(), b.reinterpret_as_uint())
-    (UintVal(a), UintVal(b)) => compare_uint_op(cond.op, a, b)
-    (Trigger(a), Trigger(b)) => compare_uint_op(cond.op, a, b)
+      compare_op(cond.op, a.reinterpret_as_uint(), b.reinterpret_as_uint())
+    (UintVal(a), UintVal(b)) => compare_op(cond.op, a, b)
+    (Trigger(a), Trigger(b)) => compare_op(cond.op, a, b)
     // An asset condition compares slots, and the format's empty ID while cleared.
-    (Image(a), Image(b)) => compare_uint_op(cond.op, asset_id(a), asset_id(b))
-    (VmRef(a), VmRef(b)) =>
-      match cond.op {
-        0 => a == b
-        1 => a != b
-        _ => false
-      }
+    (Image(a), Image(b)) => compare_op(cond.op, asset_id(a), asset_id(b))
     _ => false
   }
   (matched, touched)
@@ -2535,84 +2371,28 @@ fn resolve_listener_input_value(
   bindable_kind : Int32,
   source : InputSource,
 ) -> DataVal? {
-  match input_value {
-    1U =>
-      match (bindable_kind, source) {
-        (473, SrcPointer(pos, _)) => Some(Number(pos.x))
-        _ => None
-      }
-    2U =>
-      match (bindable_kind, source) {
-        (473, SrcPointer(pos, _)) => Some(Number(pos.y))
-        _ => None
-      }
-    3U =>
-      match (bindable_kind, source) {
-        (473, SrcPointer(pos, prev)) => Some(Number(pos.x - prev.x))
-        _ => None
-      }
-    4U =>
-      match (bindable_kind, source) {
-        (473, SrcPointer(pos, prev)) => Some(Number(pos.y - prev.y))
-        _ => None
-      }
-    5U =>
-      match (bindable_kind, source) {
-        (472, SrcKey(is_down)) => Some(Boolean(is_down))
-        _ => None
-      }
-    6U =>
-      match (bindable_kind, source) {
-        (471, SrcText(s)) => Some(Text(s))
-        _ => None
-      }
-    7U =>
-      match (bindable_kind, source) {
-        (472, SrcFocus(is_focus)) => Some(Boolean(is_focus))
-        _ => None
-      }
-    8U =>
-      if bindable_kind != 472 {
-        None
-      } else {
-        match source {
-          SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _) => {
-            let pressed = input_value_index < 64U &&
-              (
-                (snap.button_mask >> input_value_index.reinterpret_as_int()) &
-                1UL
-              ) !=
-              0UL
-            Some(Boolean(pressed))
-          }
-          _ => None
-        }
-      }
-    9U =>
-      if bindable_kind != 473 {
-        None
-      } else {
-        match source {
-          SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _) =>
-            Some(Number(snap.button_value_at(input_value_index)))
-          _ => None
-        }
-      }
-    10U =>
-      if bindable_kind != 473 {
-        None
-      } else {
-        match source {
-          SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _) =>
-            Some(Number(snap.axis_value_at(input_value_index)))
-          _ => None
-        }
-      }
-    11U =>
-      match (bindable_kind, source) {
-        (473, SrcGamepadEvent(_, ch)) => Some(Number(ch.value))
-        _ => None
-      }
+  match (input_value, bindable_kind, source) {
+    (1U, 473, SrcPointer(pos, _)) => Some(Number(pos.x))
+    (2U, 473, SrcPointer(pos, _)) => Some(Number(pos.y))
+    (3U, 473, SrcPointer(pos, prev)) => Some(Number(pos.x - prev.x))
+    (4U, 473, SrcPointer(pos, prev)) => Some(Number(pos.y - prev.y))
+    (5U, 472, SrcKey(is_down)) => Some(Boolean(is_down))
+    (6U, 471, SrcText(s)) => Some(Text(s))
+    (7U, 472, SrcFocus(is_focus)) => Some(Boolean(is_focus))
+    (8U, 472, SrcGamepadConnected(snap))
+    | (8U, 472, SrcGamepadEvent(snap, _)) => {
+      let pressed = input_value_index < 64U &&
+        ((snap.button_mask >> input_value_index.reinterpret_as_int()) & 1UL) !=
+        0UL
+      Some(Boolean(pressed))
+    }
+    (9U, 473, SrcGamepadConnected(snap))
+    | (9U, 473, SrcGamepadEvent(snap, _)) =>
+      Some(Number(snap.button_value_at(input_value_index)))
+    (10U, 473, SrcGamepadConnected(snap))
+    | (10U, 473, SrcGamepadEvent(snap, _)) =>
+      Some(Number(snap.axis_value_at(input_value_index)))
+    (11U, 473, SrcGamepadEvent(_, ch)) => Some(Number(ch.value))
     _ => None
   }
 }
@@ -2686,18 +2466,15 @@ fn execute_vm_listener_change(
   }
   // Why: `DataBind::updateSourceBinding` passes `isMainToSource()` = `(flags & 1) == 1`.
   // When writing in the bind's primary direction (`ToSource`), converters run forward.
-  let converted = if (b.to_source_flags & 1) == 1 {
-    apply_converter(store, context, b.to_source_conv, val, b.to_source_flags, 0)
-  } else {
-    reverse_converter(
-      store,
-      context,
-      b.to_source_conv,
-      val,
-      b.to_source_flags,
-      0,
-    )
-  }
+  let converted = apply_converter(
+    store,
+    context,
+    b.to_source_conv,
+    val,
+    b.to_source_flags,
+    0,
+    reverse=(b.to_source_flags & 1) != 1,
+  )
   write_cell_data_val(store, dst_inst, dst_prop, converted)
   true
 }

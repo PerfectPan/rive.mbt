@@ -44,12 +44,7 @@ fn rm_eval(
   input : DataVal,
   reverse~ : Bool = false,
 ) -> Double raise {
-  let out = if reverse {
-    reverse_converter(store, [], 0, input, 0, 0)
-  } else {
-    apply_converter(store, [], 0, input, 0, 0)
-  }
-  match out {
+  match apply_converter(store, [], 0, input, 0, 0, reverse~) {
     Number(v) => v
     _ => fail("expected Number DataVal")
   }
