@@ -111,10 +111,7 @@ fn bindable_sites() -> BindableSites {
 
 ///|
 test "a blend driver reads what its bind last wrote and a read repeats it" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 0, 0)
   let bindables = [driver]
   // A read before any frame shows the cell and writes nothing.
@@ -165,10 +162,7 @@ test "a blend driver reads what its bind last wrote and a read repeats it" {
 
 ///|
 test "a tween that lands because its duration shrank writes nothing until the next change" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 1, 0)
   let bindables = [driver]
   let frame = fn() {
@@ -198,10 +192,7 @@ test "a tween that lands because its duration shrank writes nothing until the ne
 
 ///|
 test "a Once bind takes its source once, until the bindable is bound anew" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 0, 4)
   let bindables = [driver]
   // Why: upstream subscribes a `Once` bind to its source only while binding,
@@ -243,10 +234,7 @@ test "a Once bind takes its source once, until the bindable is bound anew" {
 
 ///|
 test "a Once bind in a chain fixes its parameter for each bindable of an instance" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let first = value_bindable(0, 2, 0)
   let second = value_bindable(1, 2, 0)
   // A read takes no capture: the parameter is taken by the first frame with
@@ -311,10 +299,7 @@ test "a Once bind in a chain fixes its parameter for each bindable of an instanc
 
 ///|
 test "a Once bind takes its source again while a bound value of its chain changes or its tween is in flight" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 1, 4)
   let bindables = [driver]
   let sweep = fn() {
@@ -365,10 +350,7 @@ test "a Once bind takes its source again while a bound value of its chain change
 
 ///|
 test "a zero duration taken while a tween smooths ends the smoothing" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 1, 0)
   let bindables = [driver]
   let sweep = fn() {
@@ -403,10 +385,7 @@ test "a zero duration taken while a tween smooths ends the smoothing" {
 
 ///|
 test "a cell a Once bound parameter shares with a live one is still read" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 3, 4)
   let bindables = [driver]
   for _ in 0..<2 {
@@ -424,10 +403,7 @@ test "a cell a Once bound parameter shares with a live one is still read" {
 
 ///|
 test "a Once bind whose chain has a Once bound parameter keeps its first value" {
-  let store = bindable_value_store()
-  let inst = store.instantiate_default(0)
-  let context = [inst]
-  let table = bindable_sites()
+  let (store, inst, context, table) = bindable_rig()
   let driver = value_bindable(0, 2, 4)
   let bindables = [driver]
   for _ in 0..<2 {
@@ -443,4 +419,11 @@ test "a Once bind whose chain has a Once bound parameter keeps its first value" 
     assert_eq(driver_value(driver, store, context, table), 10.0)
     assert_eq(condition_value(driver, store, context, table), 10.0)
   }
+}
+
+///|
+fn bindable_rig() -> (VmStore, Int32, Array[Int32], BindableSites) {
+  let store = bindable_value_store()
+  let inst = store.instantiate_default(0)
+  (store, inst, [inst], bindable_sites())
 }

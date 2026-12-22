@@ -1,33 +1,13 @@
 ///|
-fn lay_frame(objects : Array[@rive.RivObject]) -> Frame {
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
-  for i in 1..<objects.length() {
-    let parent = int_field(objects[i], 5, 0)
-    if parent >= 0 && parent < objects.length() {
-      children[parent].push(i)
-    }
-  }
-  Frame::new(objects, children)
-}
-
-///|
 #callsite(autofill(loc))
 fn lay_near(actual : Double, expected : Double, loc~ : SourceLoc) -> Unit raise {
-  guard actual.is_close(
-    expected,
-    relative_tolerance=0.0,
-    absolute_tolerance=0.01,
-  ) else {
-    fail("expected \{expected}, got \{actual}", loc~)
-  }
+  assert_near(actual, expected, 0.01, loc~)
 }
 
 ///|
 test "flex row/column, reverse, RTL, gap, padding, margin, fill weights and wrap" {
   // Artboard 300x200, row-reverse, paddingL=10, paddingR=20, gapH=10
-  let f = lay_frame([
+  let f = plain_frame([
     rig_board(300.0, 200.0, layout=1U),
     rig_obj(420, [
       (5, Uint(0U)),
@@ -80,7 +60,7 @@ test "flex row/column, reverse, RTL, gap, padding, margin, fill weights and wrap
 
 ///|
 test "display none hides subtree, absolute positioning and hug text relayout on text update" {
-  let f = lay_frame([
+  let f = plain_frame([
     // 0: Artboard 400x200 row
     rig_board(400.0, 200.0, layout=1U),
     rig_obj(420, [(5, Uint(0U)), (598, Uint(2U))]),
@@ -175,7 +155,7 @@ fn stack_layout(
     child.props[5] = @rive.Uint(id)
     objects.push(child)
   }
-  lay_frame(objects).solve_layout(width, height, [], Map([]))
+  plain_frame(objects).solve_layout(width, height, [], Map([]))
 }
 
 ///|
@@ -305,7 +285,7 @@ test "stack clamps fill at the start edge and lets auto margins consume free spa
 
 ///|
 test "a hugging stack uses the widest and tallest children plus padding" {
-  let hug_f = lay_frame([
+  let hug_f = plain_frame([
     rig_board(400.0, 400.0, layout=1U),
     rig_obj(420, [(5, Uint(0U)), (598, Uint(2U))]),
     // 2: Hug stack container with padding 5 on all sides

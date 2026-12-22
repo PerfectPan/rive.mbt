@@ -118,9 +118,7 @@ fn style_handle_file(initial~ : UInt32 = 1U, authored~ : UInt32 = 1U) -> Bytes {
     [
       ..style_number_vm(0U, "HeadingVM", 17.0),
       ..style_number_vm(1U, "BodyVM", 30.0),
-      rig_obj(435, [(557, Text("MainVM"))]),
-      rig_obj(598, [(557, Text("style"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      ..rig_vm_model("MainVM", [(598, "style")], vm=2U),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(initial))]),
       rig_board(200.0, 100.0, name="Main", vm=2U),
       rig_obj(134, [(5, Uint(0U))]),
@@ -168,7 +166,7 @@ test "a handle reads its artboardId from the pose: the cleared sentinel and valu
     rig_obj(1, []),
     rig_obj(1101, [(5, Uint(0U)), (493, Uint(1U))]),
   ]
-  let f = wb_frame(objects)
+  let f = plain_frame(objects)
   let slot : TextStyleGlobalSlot = {
     handle_id: 1,
     text_id: 0,
@@ -243,7 +241,7 @@ test "run hit areas follow the advances the resolved styles are measured with" {
     rig_obj(1, []),
     rig_obj(134, [(5, Uint(0U))]),
   ]
-  let f = wb_frame(objects)
+  let f = plain_frame(objects)
   fn run(text : String, size : Double, key : Int32) -> StyledRun {
     {
       text,
@@ -299,9 +297,7 @@ test "run hit areas follow the advances the resolved styles are measured with" {
 fn bound_run_file() -> Bytes {
   invalid_encode(
     [
-      rig_obj(435, [(557, Text("MainVM"))]),
-      rig_obj(598, [(557, Text("styleA"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      ..rig_vm_model("MainVM", [(598, "styleA")]),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
       ..style_number_vm(1U, "BodyVM", 30.0),
       rig_board(200.0, 100.0, name="Main", vm=0U),
@@ -362,9 +358,7 @@ fn list_run_file() -> Bytes {
       rig_vm_string(1U, "Body "),
       rig_vm_string(2U, "Local"),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
-      rig_obj(435, [(557, Text("MainVM"))]),
-      rig_obj(434, [(557, Text("items"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+      ..rig_vm_model("MainVM", [(434, "items")], vm=1U),
       rig_obj(441, [(554, Uint(0U))]),
       rig_obj(427, [(549, Uint(0U)), (550, Uint(1U))]),
       rig_board(200.0, 100.0, name="Main", vm=1U),
@@ -440,9 +434,7 @@ fn nested_handle_file() -> Bytes {
   invalid_encode(
     [
       ..style_number_vm(0U, "HeadingVM", 17.0),
-      rig_obj(435, [(557, Text("CardVM"))]),
-      rig_obj(598, [(557, Text("style"))]),
-      rig_obj(437, [(4, Text("Heading")), (566, Uint(1U))]),
+      ..rig_vm_model("CardVM", [(598, "style")], instance="Heading", vm=1U),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
       rig_obj(437, [(4, Text("Body")), (566, Uint(1U))]),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(2U))]),
@@ -566,9 +558,7 @@ fn per_run_file() -> Bytes {
     [
       ..style_number_vm(0U, "HeadingVM", 17.0),
       ..style_number_vm(1U, "BodyVM", 30.0),
-      rig_obj(435, [(557, Text("MainVM"))]),
-      rig_obj(598, [(557, Text("style"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      ..rig_vm_model("MainVM", [(598, "style")], vm=2U),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
       rig_board(200.0, 100.0, name="Main", vm=2U),
       rig_obj(134, [(5, Uint(0U))]),
@@ -652,11 +642,11 @@ fn exposed_follow_file() -> Bytes {
       rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
       rig_vm_number(0U, 17.0),
       rig_obj(426, [(554, Uint(1U)), (555, Color(0xff000000U))]),
-      rig_obj(435, [(557, Text("MainVM"))]),
-      rig_obj(598, [(557, Text("style"))]),
-      rig_obj(431, [(557, Text("size"))]),
-      rig_obj(440, [(557, Text("ink"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+      ..rig_vm_model(
+        "MainVM",
+        [(598, "style"), (431, "size"), (440, "ink")],
+        vm=1U,
+      ),
       rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
       rig_vm_number(1U, 48.0),
       rig_obj(426, [(554, Uint(2U)), (555, Color(0xffb40000U))]),
@@ -742,11 +732,7 @@ test "a bound run's instance follows the handle's inputs only, keeps what it wri
 fn dual_list_file() -> Bytes {
   invalid_encode(
     [
-      rig_obj(435, [(557, Text("Root"))]),
-      rig_obj(434, [(557, Text("items"))]),
-      rig_obj(431, [(557, Text("left"))]),
-      rig_obj(431, [(557, Text("right"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      ..rig_vm_model("Root", [(434, "items"), (431, "left"), (431, "right")]),
       rig_obj(441, [(554, Uint(0U))]),
       rig_obj(427, [(549, Uint(2U)), (550, Uint(0U))]),
       rig_vm_number(1U, 48.0),

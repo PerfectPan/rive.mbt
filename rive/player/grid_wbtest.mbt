@@ -1,18 +1,4 @@
 ///|
-fn grid_frame(objects : Array[@rive.RivObject]) -> Frame {
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
-  for i in 1..<objects.length() {
-    let parent = int_field(objects[i], 5, 0)
-    if parent >= 0 && parent < objects.length() {
-      children[parent].push(i)
-    }
-  }
-  Frame::new(objects, children)
-}
-
-///|
 fn grid_near(a : Double, b : Double) -> Unit raise {
   let d = (a - b).abs()
   if d > 0.01 {
@@ -22,7 +8,7 @@ fn grid_near(a : Double, b : Double) -> Unit raise {
 
 ///|
 test "read_signed_grid_line decodes ZigZag wire Uint and preserves bound Float32" {
-  let f = grid_frame([
+  let f = plain_frame([
     rig_board(200.0, 100.0),
     rig_obj(1068, [
       (5, Uint(0U)),
@@ -41,7 +27,7 @@ test "read_signed_grid_line decodes ZigZag wire Uint and preserves bound Float32
 
 ///|
 test "grid handles gap, absolute child and display:none" {
-  let f = grid_frame([
+  let f = plain_frame([
     rig_board(220.0, 110.0),
     rig_item(0U, width=220.0, height=110.0, style=2U),
     rig_obj(420, [
@@ -123,7 +109,7 @@ test "extreme untrusted grid placement stays bounded and emits LayoutGrid warnin
   validate_layout_warnings(objects, warnings)
   inspect(warnings.contains("LayoutGrid"), content="true")
 
-  let f = grid_frame(objects)
+  let f = plain_frame(objects)
   let sol = f.solve_layout(200.0, 100.0, [], Map([]))
   guard sol.boxes.get(4) is Some((cx, cy, cw, ch)) else { fail("missing Cell") }
   inspect(
@@ -138,7 +124,7 @@ test "grid placement cursor, negative implicit columns and RTL mirroring" {
   // Item 1: explicit col=-3 (implicit col -1, width 35), auto row -> (0, 0, 35, 40)
   // Item 2: explicit col=2 (explicit col 1, x=35+60=95), auto row -> (95, 0, 60, 40)
   // Item 3: auto -> cursor is at (col=1, row=0) which is occupied, wraps to next row (0, 40, 35, 25)
-  let f = grid_frame([
+  let f = plain_frame([
     rig_board(200.0, 100.0),
     rig_item(0U, width=200.0, height=100.0, style=2U),
     rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
@@ -189,7 +175,7 @@ test "grid placement cursor, negative implicit columns and RTL mirroring" {
 ///|
 test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
   // 1. minmax-limit: [minmax(20, 180), minmax(40, 120)] in 200 -> [90, 110]
-  let f_lim = grid_frame([
+  let f_lim = plain_frame([
     rig_board(200.0, 80.0),
     rig_item(0U, width=200.0, height=80.0, style=2U),
     rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
@@ -220,7 +206,7 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
   grid_near(w1, 110.0)
 
   // 2. tight fr < 1: [0.5fr, 0.25fr] in 200 -> [100, 50]
-  let f_fr = grid_frame([
+  let f_fr = plain_frame([
     rig_board(200.0, 80.0),
     rig_item(0U, width=200.0, height=80.0, style=2U),
     rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
@@ -239,7 +225,7 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
   grid_near(fw1, 50.0)
 
   // 3. span-auto: 120px item spanning 2 auto cols -> 60px each
-  let f_span = grid_frame([
+  let f_span = plain_frame([
     rig_board(200.0, 160.0),
     rig_item(0U, width=200.0, height=160.0, style=2U),
     rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),

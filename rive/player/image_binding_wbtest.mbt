@@ -1,24 +1,24 @@
 ///|
 fn image_binding_player(flags : UInt32) -> Player raise {
   let objects : Array[@rive.RivObject] = [
-    wb_obj(105, []),
-    wb_obj(141, []),
-    wb_obj(105, []),
-    wb_obj(435, [(557, @rive.Text("ChildVM"))]),
-    wb_obj(585, [(557, @rive.Text("local"))]),
-    wb_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-    wb_obj(435, [(557, @rive.Text("ParentVM"))]),
-    wb_obj(585, [(557, @rive.Text("img"))]),
-    wb_obj(431, [(557, @rive.Text("n"))]),
-    wb_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(1U))]),
-    wb_obj(587, [(554, @rive.Uint(0U)), (824, @rive.Uint(2U))]),
-    wb_obj(442, [(554, @rive.Uint(1U)), (575, @rive.Float32(5.0))]),
+    rig_obj(105, []),
+    rig_obj(141, []),
+    rig_obj(105, []),
+    rig_obj(435, [(557, @rive.Text("ChildVM"))]),
+    rig_obj(585, [(557, @rive.Text("local"))]),
+    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
+    rig_obj(435, [(557, @rive.Text("ParentVM"))]),
+    rig_obj(585, [(557, @rive.Text("img"))]),
+    rig_obj(431, [(557, @rive.Text("n"))]),
+    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(1U))]),
+    rig_obj(587, [(554, @rive.Uint(0U)), (824, @rive.Uint(2U))]),
+    rig_obj(442, [(554, @rive.Uint(1U)), (575, @rive.Float32(5.0))]),
     // A malformed instance also assigns an image to the number property.
-    wb_obj(587, [(554, @rive.Uint(1U)), (824, @rive.Uint(2U))]),
+    rig_obj(587, [(554, @rive.Uint(1U)), (824, @rive.Uint(2U))]),
     wb_model_board("Main", 1U),
     wb_stateful_host("Holder"),
-    wb_obj(437, [(5, @rive.Uint(1U)), (566, @rive.Uint(0U))]),
-    wb_obj(587, [
+    rig_obj(437, [(5, @rive.Uint(1U)), (566, @rive.Uint(0U))]),
+    rig_obj(587, [
       (5, @rive.Uint(2U)),
       (554, @rive.Uint(0U)),
       (824, @rive.Uint(0U)),
@@ -52,7 +52,7 @@ test "image conditions distinguish a cleared selection from the wrong type of as
   let number = p.vm_get("n").unwrap()
   assert_eq(number.number, 5.0)
   assert_eq(number.image, None)
-  let bindable = parse_bindable_spec(wb_obj(588, []))
+  let bindable = parse_bindable_spec(rig_obj(588, []))
   attach_bind_to_bindable(
     bindable,
     wb_model_binding(b"\x01\x00", 0U, property=823U),

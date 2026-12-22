@@ -58,7 +58,7 @@ fn wrapping_cards(row : Bool, count : Int32) -> Frame {
       ]),
     )
   }
-  lay_frame(objects)
+  plain_frame(objects)
 }
 
 ///|

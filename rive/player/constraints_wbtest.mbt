@@ -34,8 +34,7 @@ test "TranslationConstraint supports world/local spaces, per-axis copy, offset, 
   // Default: world -> world, full copy, strength 1 => owner world matches target world (20, 30).
   let ov0 = f.solve_constraints()
   let (w0, _) = f.world_with(4, identity(), ov0)
-  rig_near(w0.x, 20.0, 1.0e-5)
-  rig_near(w0.y, 30.0, 1.0e-5)
+  rig_near_pair(w0.x, w0.y, 20.0, 30.0, 1.0e-5)
 
   // Local -> local with copyFactor (2, 0.5) and offset=true:
   // target local = (10, 30), scaled = (20, 15), + owner local (5, 7) = (25, 22)
@@ -47,8 +46,7 @@ test "TranslationConstraint supports world/local spaces, per-axis copy, offset, 
   f.pose[(5, 188)] = @rive.Flag(true)
   let ov1 = f.solve_constraints()
   let (w1, _) = f.world_with(4, identity(), ov1)
-  rig_near(w1.x, 150.0, 1.0e-5)
-  rig_near(w1.y, 62.0, 1.0e-5)
+  rig_near_pair(w1.x, w1.y, 150.0, 62.0, 1.0e-5)
 
   // doesCopyY=false in destSpace=local sets local y=0 => world y=40;
   // minMaxSpace=local clamps local x to maxValue=12 => world x = 100 + 24 = 124.
@@ -62,10 +60,8 @@ test "TranslationConstraint supports world/local spaces, per-axis copy, offset, 
   let ov2b = f.solve_constraints()
   let (w2a, _) = f.world_with(4, identity(), ov2a)
   let (w2b, _) = f.world_with(4, identity(), ov2b)
-  rig_near(w2a.x, 117.0, 1.0e-5)
-  rig_near(w2a.y, 43.5, 1.0e-5)
-  rig_near(w2b.x, w2a.x, 1.0e-12)
-  rig_near(w2b.y, w2a.y, 1.0e-12)
+  rig_near_pair(w2a.x, w2a.y, 117.0, 43.5, 1.0e-5)
+  rig_near_pair(w2b.x, w2b.y, w2a.x, w2a.y, 1.0e-12)
 }
 
 ///|
@@ -101,13 +97,11 @@ test "ScaleConstraint supports untargeted clamp, world/local spaces, copyFactor,
   let ov = f.solve_constraints()
   let (w3, _) = f.world_with(3, identity(), ov)
   let c3 = w3.decompose()
-  rig_near(c3.scale_x, 1.4, 1.0e-5)
-  rig_near(c3.scale_y, 2.1, 1.0e-5)
+  rig_near_pair(c3.scale_x, c3.scale_y, 1.4, 2.1, 1.0e-5)
 
   let (w5, _) = f.world_with(5, identity(), ov)
   let c5 = w5.decompose()
-  rig_near(c5.scale_x, 1.5, 1.0e-5)
-  rig_near(c5.scale_y, 2.0, 1.0e-5)
+  rig_near_pair(c5.scale_x, c5.scale_y, 1.5, 2.0, 1.0e-5)
 }
 
 ///|
@@ -189,10 +183,8 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
   let c4 = w4.decompose()
   // Target local = (20,40,rot=pi/2,sx=2,sy=0.5) => in owner parent (10,20): (30,60,rot=pi/2,sx=2,sy=0.5).
   // Owner FK world = (10,20,rot=0,sx=1,sy=1). Midpoint at strength=0.5:
-  rig_near(c4.x, 20.0, 1.0e-5)
-  rig_near(c4.y, 40.0, 1.0e-5)
-  rig_near(c4.rotation, half_pi * 0.5, 1.0e-5)
-  rig_near(c4.scale_x, 1.5, 1.0e-5)
+  rig_near_pair(c4.x, c4.y, 20.0, 40.0, 1.0e-5)
+  rig_near_pair(c4.rotation, c4.scale_x, half_pi * 0.5, 1.5, 1.0e-5)
   rig_near(c4.scale_y, 0.75, 1.0e-5)
 
   // DistanceConstraint modes 0 (Closer), 1 (Further), 2 (Exact) + coincident guard
@@ -208,8 +200,7 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
     ]),
   ])
   let (wd0, _) = fd.world_with(2, identity(), fd.solve_constraints())
-  rig_near(wd0.x, 140.0, 1.0e-5)
-  rig_near(wd0.y, 100.0, 1.0e-5)
+  rig_near_pair(wd0.x, wd0.y, 140.0, 100.0, 1.0e-5)
 
   // Closer with dist 80 > current 60 => no move
   fd.pose[(3, 177)] = @rive.Float32(80)
@@ -231,8 +222,7 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
   // Coincident target (< 0.001) stays finite without NaN
   fd.pose[(2, 13)] = @rive.Float32(100)
   let (wd4, _) = fd.world_with(2, identity(), fd.solve_constraints())
-  rig_near(wd4.x, 100.0, 1.0e-5)
-  rig_near(wd4.y, 100.0, 1.0e-5)
+  rig_near_pair(wd4.x, wd4.y, 100.0, 100.0, 1.0e-5)
 }
 
 ///|
@@ -266,11 +256,9 @@ test "IK over RotationConstraint, IK over DistanceConstraint, sibling dependency
   let (w_sib, _) = f.world_with(7, identity(), ov)
   rig_near(pt(w_root.x, w_root.y).to(pt(100.0, 101.0)).length(), 1.0, 1.0e-4)
   let tip = w_tip.apply(pt(40.0, 0.0))
-  rig_near(tip.x, 160.0, 1.0e-3)
-  rig_near(tip.y, 130.0, 1.0e-3)
+  rig_near_pair(tip.x, tip.y, 160.0, 130.0, 1.0e-3)
   // Sibling at local (50, 0) on RootBone coincides with Bone 1 origin (w_tip.x, w_tip.y).
-  rig_near(w_sib.x, w_tip.x, 1.0e-4)
-  rig_near(w_sib.y, w_tip.y, 1.0e-4)
+  rig_near_pair(w_sib.x, w_sib.y, w_tip.x, w_tip.y, 1.0e-4)
 
   // 2) Bad references emit exact constraint type warnings and never crash.
   let bad = board_from(

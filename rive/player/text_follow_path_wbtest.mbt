@@ -132,8 +132,7 @@ test "a closed path wraps only across its whole range" {
     f.pose[(id, 784)] = @rive.Float32(end)
     f.pose[(id, 786)] = @rive.Float32(offset)
     let result = followed(f, id)
-    rig_near(result.from, low, 1.0e-6)
-    rig_near(result.to, high, 1.0e-6)
+    rig_near_pair(result.from, result.to, low, high, 1.0e-6)
     assert_eq(result.wrap, wraps)
   }
 }

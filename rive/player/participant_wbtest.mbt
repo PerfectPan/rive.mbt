@@ -1,19 +1,12 @@
 ///|
 fn part_frame(objects : Array[@rive.RivObject]) -> Frame {
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
   let mut has_solo = false
   for i in 1..<objects.length() {
     if objects[i].kind == 147 {
       has_solo = true
     }
-    let parent = int_field(objects[i], 5, 0)
-    if parent >= 0 && parent < objects.length() {
-      children[parent].push(i)
-    }
   }
-  Frame::new(objects, children, has_solo~)
+  Frame::new(objects, frame_children(objects), has_solo~)
 }
 
 ///|

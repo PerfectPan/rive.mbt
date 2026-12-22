@@ -541,12 +541,7 @@ fn ease_play_start(player : Player, x : Double) -> Unit raise {
 
 ///|
 test "an easing binding eases its next change after the read that mounted it" {
-  let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, Float32(0.25))]),
-    ..ease_play_vm(20.0, 0.5),
-    ..ease_play_board(0U),
-  ]
-  let player = ease_play(file)
+  let player = ease_play_file()
   ease_play_start(player, 20.0)
   player.vm_set_number("v", 100.0)
   // The frame that takes 100 still shows 20, and the next one the first step
@@ -559,12 +554,7 @@ test "an easing binding eases its next change after the read that mounted it" {
 
 ///|
 test "a read between an input change and the next frame leaves it to the frame" {
-  let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, Float32(0.25))]),
-    ..ease_play_vm(20.0, 0.5),
-    ..ease_play_board(0U),
-  ]
-  let player = ease_play(file)
+  let player = ease_play_file()
   ease_play_start(player, 20.0)
   player.vm_set_number("v", 100.0)
   // A read takes no new target and keeps the change for the next frame.
@@ -589,13 +579,7 @@ test "a read between an input change and the next frame leaves it to the frame" 
 ///|
 test "a tween that lands because its duration shrank waits for the next change" {
   // The duration of the interpolator is bound to `t`.
-  let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, Float32(0.25))]),
-    wb_model_binding(b"\x00\x01", 0U, property=756U),
-    ..ease_play_vm(20.0, 0.5),
-    ..ease_play_board(0U),
-  ]
-  let player = ease_play(file)
+  let player = ease_play_file(bound=true)
   player.advance(0.125)
   assert_eq(ease_play_x(player), 20.0)
   player.advance(0.125)
@@ -626,13 +610,7 @@ test "a tween that lands because its duration shrank waits for the next change" 
 
 ///|
 test "an input that changes as a tween lands applies the landed value" {
-  let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, Float32(0.25))]),
-    wb_model_binding(b"\x00\x01", 0U, property=756U),
-    ..ease_play_vm(20.0, 0.5),
-    ..ease_play_board(0U),
-  ]
-  let player = ease_play(file)
+  let player = ease_play_file(bound=true)
   player.advance(0.125)
   player.advance(0.125)
   player.vm_set_number("v", 100.0)
@@ -651,12 +629,7 @@ test "an input that changes as a tween lands applies the landed value" {
 
 ///|
 test "a two-way binding with an interpolator keeps applying while it eases" {
-  let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, Float32(0.25))]),
-    ..ease_play_vm(20.0, 0.5),
-    ..ease_play_board(0U, flags=2U),
-  ]
-  let player = ease_play(file)
+  let player = ease_play_file(flags=2U)
   ease_play_start(player, 20.0)
   player.vm_set_number("v", 100.0)
   player.advance(1.0 / 60.0)
@@ -670,4 +643,19 @@ test "a two-way binding with an interpolator keeps applying while it eases" {
   assert_eq(player.vm_get("v").unwrap().number, 100.0)
   player.advance(1.0)
   assert_eq(ease_play_x(player), 100.0)
+}
+
+///|
+fn ease_play_file(bound~ : Bool = false, flags~ : UInt32 = 0U) -> Player raise {
+  let file : Array[@rive.RivObject] = [rig_obj(534, [(756, Float32(0.25))])]
+  if bound {
+    file.push(wb_model_binding(b"\x00\x01", 0U, property=756U))
+  }
+  for item in ease_play_vm(20.0, 0.5) {
+    file.push(item)
+  }
+  for item in ease_play_board(0U, flags~) {
+    file.push(item)
+  }
+  ease_play(file)
 }

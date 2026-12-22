@@ -34,21 +34,7 @@ fn make_text_input_frame(
     { kind: 20, props: Map([(5, Uint(9U))]), },
     { kind: 18, props: Map([(5, Uint(10U)), (37, Color(0xFFFFAA00U))]), },
   ]
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
-  children[0].push(1)
-  children[1].push(2)
-  children[1].push(3)
-  children[1].push(6)
-  children[1].push(9)
-  children[3].push(4)
-  children[4].push(5)
-  children[6].push(7)
-  children[7].push(8)
-  children[9].push(10)
-  children[10].push(11)
-  Frame::new(objects, children)
+  plain_frame(objects)
 }
 
 ///|

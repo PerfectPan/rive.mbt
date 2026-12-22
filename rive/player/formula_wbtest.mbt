@@ -72,23 +72,9 @@ fn fx_near(actual : Double, expected : Double) -> Unit raise {
 // Mirrors upstream "formula applies operator precedence and parentheses".
 test "formula tokens compile with upstream precedence and parentheses" {
   // 1 + input * 2
-  assert_eq(
-    fx_program([fx_value(1.0), fx_op(0), TokenInput, fx_op(2), fx_value(2.0)]),
-    "v0 in v1 op2 op0 ",
-  )
+  assert_eq(fx_program(fx_plus_times()), "v0 in v1 op2 op0 ")
   // (1 + input) * 2
-  assert_eq(
-    fx_program([
-      TokenOpen,
-      fx_value(1.0),
-      fx_op(0),
-      TokenInput,
-      TokenClose,
-      fx_op(2),
-      fx_value(2.0),
-    ]),
-    "v0 in op0 v1 op2 ",
-  )
+  assert_eq(fx_program(fx_grouped()), "v0 in op0 v1 op2 ")
   // Subtraction and division bind from the left.
   assert_eq(
     fx_program([TokenInput, fx_op(1), fx_value(2.0), fx_op(1), fx_value(3.0)]),
@@ -116,41 +102,9 @@ test "formula tokens compile with upstream precedence and parentheses" {
 // Mirrors upstream "formula passes every argument to a function in order".
 test "a function keeps its argument count and position in the program" {
   // min(max(input, 2), 10) + round(2.6)
-  assert_eq(
-    fx_program([
-      fx_fn(0),
-      fx_fn(1),
-      TokenInput,
-      TokenSeparator,
-      fx_value(2.0),
-      TokenClose,
-      TokenSeparator,
-      fx_value(10.0),
-      TokenClose,
-      fx_op(0),
-      fx_fn(2),
-      fx_value(2.6),
-      TokenClose,
-    ]),
-    "in v0 fn1:2 v1 fn0:2 v2 fn2:1 op0 ",
-  )
+  assert_eq(fx_program(fx_nested()), "in v0 fn1:2 v1 fn0:2 v2 fn2:1 op0 ")
   // max(input, 2, 5) * 3 - 1
-  assert_eq(
-    fx_program([
-      fx_fn(1),
-      TokenInput,
-      TokenSeparator,
-      fx_value(2.0),
-      TokenSeparator,
-      fx_value(5.0),
-      TokenClose,
-      fx_op(2),
-      fx_value(3.0),
-      fx_op(1),
-      fx_value(1.0),
-    ]),
-    "in v0 v1 fn1:3 v2 op2 v3 op1 ",
-  )
+  assert_eq(fx_program(fx_most()), "in v0 v1 fn1:3 v2 op2 v3 op1 ")
   // A call without arguments.
   assert_eq(fx_program(fx_call(2, [])), "fn2:0 ")
 
@@ -173,55 +127,11 @@ test "a function keeps its argument count and position in the program" {
 // Mirrors upstream "formula evaluations don't leak into each other" and the
 // values the pinned runtime printed for the same formulas.
 test "formula evaluation matches the pinned runtime in 32-bit floats" {
-  let plus_times = [
-    fx_value(1.0),
-    fx_op(0),
-    TokenInput,
-    fx_op(2),
-    fx_value(2.0),
-  ]
-  let grouped = [
-    TokenOpen,
-    fx_value(1.0),
-    fx_op(0),
-    TokenInput,
-    TokenClose,
-    fx_op(2),
-    fx_value(2.0),
-  ]
-  let most = [
-    fx_fn(1),
-    TokenInput,
-    TokenSeparator,
-    fx_value(2.0),
-    TokenSeparator,
-    fx_value(5.0),
-    TokenClose,
-    fx_op(2),
-    fx_value(3.0),
-    fx_op(1),
-    fx_value(1.0),
-  ]
-  let nested = [
-    fx_fn(0),
-    fx_fn(1),
-    TokenInput,
-    TokenSeparator,
-    fx_value(2.0),
-    TokenClose,
-    TokenSeparator,
-    fx_value(10.0),
-    TokenClose,
-    fx_op(0),
-    fx_fn(2),
-    fx_value(2.6),
-    TokenClose,
-  ]
-  assert_eq(fx_run(plus_times, 3.0), 7.0)
-  assert_eq(fx_run(plus_times, -1.0), -1.0)
-  assert_eq(fx_run(grouped, 3.0), 8.0)
-  assert_eq(fx_run(most, 4.0), 14.0)
-  assert_eq(fx_run(most, 7.0), 20.0)
+  assert_eq(fx_run(fx_plus_times(), 3.0), 7.0)
+  assert_eq(fx_run(fx_plus_times(), -1.0), -1.0)
+  assert_eq(fx_run(fx_grouped(), 3.0), 8.0)
+  assert_eq(fx_run(fx_most(), 4.0), 14.0)
+  assert_eq(fx_run(fx_most(), 7.0), 20.0)
   assert_eq(
     fx_run(fx_call(6, [TokenInput, TokenSeparator, fx_value(2.0)]), 3.0),
     9.0,
@@ -229,14 +139,14 @@ test "formula evaluation matches the pinned runtime in 32-bit floats" {
 
   // Every evaluation starts from an empty stack.
   for _ in 0..<3 {
-    assert_eq(fx_run(nested, 0.0), 5.0)
-    assert_eq(fx_run(nested, 50.0), 13.0)
-    assert_eq(fx_run(nested, 4.5), 7.5)
-    assert_eq(fx_run(most, 4.0), 14.0)
+    assert_eq(fx_run(fx_nested(), 0.0), 5.0)
+    assert_eq(fx_run(fx_nested(), 50.0), 13.0)
+    assert_eq(fx_run(fx_nested(), 4.5), 7.5)
+    assert_eq(fx_run(fx_most(), 4.0), 14.0)
   }
 
-  assert_eq(fx_run(plus_times, -12.25), -23.5)
-  assert_eq(fx_run(grouped, -12.25), -22.5)
+  assert_eq(fx_run(fx_plus_times(), -12.25), -23.5)
+  assert_eq(fx_run(fx_grouped(), -12.25), -22.5)
   assert_eq(
     fx_run(
       [TokenInput, fx_op(1), fx_value(2.0), fx_op(1), fx_value(3.0)],
@@ -412,10 +322,7 @@ test "deep nesting and long formulas evaluate in bounded work" {
 /// A view model with the numbers `value` and `a`, starting at 4 and 3.
 fn fx_model() -> Array[@rive.RivObject] {
   [
-    rig_obj(435, [(557, Text("VM"))]),
-    rig_obj(431, [(557, Text("value"))]),
-    rig_obj(431, [(557, Text("a"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    ..rig_vm_model("VM", [(431, "value"), (431, "a")]),
     rig_vm_number(0U, 4.0, parent=0U),
     rig_vm_number(1U, 3.0, parent=0U),
   ]
@@ -508,4 +415,58 @@ test "a formula, a group and a converter with a bind keep evaluation state" {
   let plain = extract_vm_catalog([rig_obj(500, []), ..fx_model()])
   assert_false(plain.converters[0].needs_scope)
   assert_false(plain.converters[0].chain_unsupported)
+}
+
+///|
+fn fx_plus_times() -> Array[FormulaToken] {
+  [fx_value(1.0), fx_op(0), TokenInput, fx_op(2), fx_value(2.0)]
+}
+
+///|
+fn fx_grouped() -> Array[FormulaToken] {
+  [
+    TokenOpen,
+    fx_value(1.0),
+    fx_op(0),
+    TokenInput,
+    TokenClose,
+    fx_op(2),
+    fx_value(2.0),
+  ]
+}
+
+///|
+fn fx_most() -> Array[FormulaToken] {
+  [
+    fx_fn(1),
+    TokenInput,
+    TokenSeparator,
+    fx_value(2.0),
+    TokenSeparator,
+    fx_value(5.0),
+    TokenClose,
+    fx_op(2),
+    fx_value(3.0),
+    fx_op(1),
+    fx_value(1.0),
+  ]
+}
+
+///|
+fn fx_nested() -> Array[FormulaToken] {
+  [
+    fx_fn(0),
+    fx_fn(1),
+    TokenInput,
+    TokenSeparator,
+    fx_value(2.0),
+    TokenClose,
+    TokenSeparator,
+    fx_value(10.0),
+    TokenClose,
+    fx_op(0),
+    fx_fn(2),
+    fx_value(2.6),
+    TokenClose,
+  ]
 }

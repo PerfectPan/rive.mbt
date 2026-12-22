@@ -134,13 +134,13 @@ test "manifest rejects malformed UTF-8, truncated sections, section size mismatc
 ///|
 test "name-based resolve_bind_path never falls back to numeric [vm, prop] and sparse overrides fall through to globals" {
   let objs = [
-    wb_obj(23, []),
-    wb_obj(435, [(557, Text("GlobalLabels")), (981, Uint(2U))]),
-    wb_obj(443, [(557, Text("s1"))]),
-    wb_obj(443, [(557, Text("s2"))]),
-    wb_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    wb_obj(433, [(554, Uint(0U)), (561, Text("global-s1"))]),
-    wb_obj(433, [(554, Uint(1U)), (561, Text("global-s2"))]),
+    rig_obj(23, []),
+    rig_obj(435, [(557, Text("GlobalLabels")), (981, Uint(2U))]),
+    rig_obj(443, [(557, Text("s1"))]),
+    rig_obj(443, [(557, Text("s2"))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    rig_obj(433, [(554, Uint(0U)), (561, Text("global-s1"))]),
+    rig_obj(433, [(554, Uint(1U)), (561, Text("global-s2"))]),
   ]
   let catalog = extract_vm_catalog(objs)
   let global_ids = extract_global_vm_ids(objs)
@@ -212,7 +212,7 @@ test "name-based resolve_bind_path never falls back to numeric [vm, prop] and sp
 ///|
 test "only named contexts select the first decoded ID" {
   fn source(kind : Int32, flags : Int32, bytes : Bytes) -> Array[Int32] {
-    let record = wb_obj(kind, [(588, Blob(bytes))])
+    let record = rig_obj(kind, [(588, Blob(bytes))])
     data_bind_source_path(record, flags)
   }
 
@@ -228,10 +228,10 @@ test "only named contexts select the first decoded ID" {
 ///|
 test "keyed 501 trigger callback (property 1016) increments target pose once without emitting events" {
   let objs = [
-    wb_obj(1, [(4, Text("Main")), (7, Float32(100.0)), (8, Float32(100.0))]),
-    wb_obj(92, [(5, Uint(0U)), (197, Uint(1U))]),
-    wb_obj(437, [(5, Uint(1U)), (566, Uint(0U))]),
-    wb_obj(501, [(5, Uint(2U)), (554, Uint(0U))]),
+    rig_obj(1, [(4, Text("Main")), (7, Float32(100.0)), (8, Float32(100.0))]),
+    rig_obj(92, [(5, Uint(0U)), (197, Uint(1U))]),
+    rig_obj(437, [(5, Uint(1U)), (566, Uint(0U))]),
+    rig_obj(501, [(5, Uint(2U)), (554, Uint(0U))]),
   ]
   let clip : @rive.Clip = {
     artboard: 0,
@@ -259,54 +259,33 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   let clock = ClipClock::new()
+  let advance = fn(dt : Double) {
+    advance_clip_clock_callbacks(
+      clock,
+      board,
+      frame,
+      [],
+      "",
+      0,
+      dt,
+      1.0,
+      Some(queue),
+      local_pending,
+      bubble_out,
+    )
+  }
 
   // Before frame 6 (0.05s = frame 3): no fire.
-  advance_clip_clock_callbacks(
-    clock,
-    board,
-    frame,
-    [],
-    "",
-    0,
-    0.05,
-    1.0,
-    Some(queue),
-    local_pending,
-    bubble_out,
-  )
+  advance(0.05)
   assert_eq(frame.uint(3, 687, 0U), 0U)
   // Crossing frame 6 (0.05s -> 0.15s): fires exactly once, emits no Event.
-  advance_clip_clock_callbacks(
-    clock,
-    board,
-    frame,
-    [],
-    "",
-    0,
-    0.1,
-    1.0,
-    Some(queue),
-    local_pending,
-    bubble_out,
-  )
+  advance(0.1)
   assert_eq(frame.uint(3, 687, 0U), 1U)
   assert_true(queue.items.is_empty())
   assert_true(local_pending.is_empty())
   assert_true(bubble_out.is_empty())
   // Further advance after frame 6 does not re-fire, and peer frame stays isolated.
-  advance_clip_clock_callbacks(
-    clock,
-    board,
-    frame,
-    [],
-    "",
-    0,
-    0.1,
-    1.0,
-    Some(queue),
-    local_pending,
-    bubble_out,
-  )
+  advance(0.1)
   assert_eq(frame.uint(3, 687, 0U), 1U)
   assert_eq(peer_frame.uint(3, 687, 0U), 0U)
 }

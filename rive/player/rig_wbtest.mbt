@@ -288,10 +288,27 @@ fn rig_semantic(
 }
 
 ///|
-fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
+fn frame_children(objects : Array[@rive.RivObject]) -> Array[Array[Int32]] {
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
   })
+  for i in 1..<objects.length() {
+    let parent = int_field(objects[i], 5, 0)
+    if parent >= 0 && parent < objects.length() {
+      children[parent].push(i)
+    }
+  }
+  children
+}
+
+///|
+fn plain_frame(objects : Array[@rive.RivObject]) -> Frame {
+  Frame::new(objects, frame_children(objects))
+}
+
+///|
+fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
+  let children = frame_children(objects)
   let bone_ids : Array[Int32] = []
   let mut has_solo = false
   for i in 1..<objects.length() {
@@ -299,10 +316,6 @@ fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
       bone_ids.push(i)
     } else if objects[i].kind == 147 {
       has_solo = true
-    }
-    let parent = int_field(objects[i], 5, 0)
-    if parent >= 0 && parent < objects.length() {
-      children[parent].push(i)
     }
   }
   let warnings : Set[String] = Set([])
@@ -361,8 +374,7 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
 
   // RootBone world origin = Group(10 + 2*5, 20 + 1*3) = (20, 23).
   let (m_root, a_root) = f.world_with(2, identity(), {})
-  rig_near(m_root.x, 20.0, 1.0e-6)
-  rig_near(m_root.y, 23.0, 1.0e-6)
+  rig_near_pair(m_root.x, m_root.y, 20.0, 23.0, 1.0e-6)
   rig_near(a_root, 0.4, 1.0e-6)
 
   // Child Bone starts at RootBone tip: local (40, 0) rotated +pi/2 => (0, 40) in Group => (20, 63).
@@ -370,22 +382,24 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   // M_group * R(pi/2) * T(40,0) * R(-pi/2):
   // linear = [[2,0],[0,1]] * [[0,-1],[1,0]] * [[0,1],[-1,0]] = [[2,0],[0,1]].
   let (m_bone, a_bone) = f.world_with(3, identity(), {})
-  rig_near(m_bone.x, 20.0, 1.0e-6)
-  rig_near(m_bone.y, 63.0, 1.0e-6)
-  rig_near(m_bone.a, 2.0, 1.0e-6)
-  rig_near(m_bone.d, 1.0, 1.0e-6)
+  rig_near_pair(m_bone.x, m_bone.y, 20.0, 63.0, 1.0e-6)
+  rig_near_pair(m_bone.a, m_bone.d, 2.0, 1.0, 1.0e-6)
   rig_near(a_bone, 0.2, 1.0e-6)
 
   // Nested RootBone under Bone uses its own 90/91=(7,-4), not Bone's length 30.
   let (m_nested_root, _) = f.world_with(4, identity(), {})
-  rig_near(m_nested_root.x, 20.0 + 2.0 * 7.0, 1.0e-6)
-  rig_near(m_nested_root.y, 63.0 - 4.0, 1.0e-6)
+  rig_near_pair(
+    m_nested_root.x,
+    m_nested_root.y,
+    20.0 + 2.0 * 7.0,
+    63.0 - 4.0,
+    1.0e-6,
+  )
 
   // Animating parent RootBone length (key 89) via pose moves the child bone tip anchor.
   f.pose[(2, 89)] = @rive.Float32(75)
   let (m_bone_anim, _) = f.world_with(3, identity(), {})
-  rig_near(m_bone_anim.x, 20.0, 1.0e-6)
-  rig_near(m_bone_anim.y, 23.0 + 75.0, 1.0e-6)
+  rig_near_pair(m_bone_anim.x, m_bone_anim.y, 20.0, 23.0 + 75.0, 1.0e-6)
 }
 
 ///|
@@ -409,29 +423,22 @@ test "matrix invert_or_identity and Rive xx/yx/xy/yy property mapping" {
   let m = f.matrix_props(1, 104, 105, 106, 107, 108, 109)
   // Verify (1, 0) maps to (2*cos + 15, 2*sin - 25) and (0, 1) maps to (-3*sin + 15, 3*cos - 25).
   let ex = m.apply(pt(1.0, 0.0))
-  rig_near(ex.x, 2.0 * c + 15.0, 1.0e-6)
-  rig_near(ex.y, 2.0 * s - 25.0, 1.0e-6)
+  rig_near_pair(ex.x, ex.y, 2.0 * c + 15.0, 2.0 * s - 25.0, 1.0e-6)
   let ey = m.apply(pt(0.0, 1.0))
-  rig_near(ey.x, -3.0 * s + 15.0, 1.0e-6)
-  rig_near(ey.y, 3.0 * c - 25.0, 1.0e-6)
+  rig_near_pair(ey.x, ey.y, -3.0 * s + 15.0, 3.0 * c - 25.0, 1.0e-6)
 
   // M * M^-1 == I
   let inv = m.invert_or_identity()
   let prod = m.concat(inv)
-  rig_near(prod.a, 1.0, 1.0e-6)
-  rig_near(prod.b, 0.0, 1.0e-6)
-  rig_near(prod.c, 0.0, 1.0e-6)
-  rig_near(prod.d, 1.0, 1.0e-6)
-  rig_near(prod.x, 0.0, 1.0e-6)
-  rig_near(prod.y, 0.0, 1.0e-6)
+  rig_near_pair(prod.a, prod.b, 1.0, 0.0, 1.0e-6)
+  rig_near_pair(prod.c, prod.d, 0.0, 1.0, 1.0e-6)
+  rig_near_pair(prod.x, prod.y, 0.0, 0.0, 1.0e-6)
 
   // Singular matrix safely falls back to identity.
   let singular : Matrix = { a: 0, b: 0, c: 0, d: 0, x: 10, y: 20, }
   let fallback = singular.invert_or_identity()
-  rig_near(fallback.a, 1.0, 1.0e-9)
-  rig_near(fallback.d, 1.0, 1.0e-9)
-  rig_near(fallback.x, 0.0, 1.0e-9)
-  rig_near(fallback.y, 0.0, 1.0e-9)
+  rig_near_pair(fallback.a, fallback.d, 1.0, 1.0, 1.0e-9)
+  rig_near_pair(fallback.x, fallback.y, 0.0, 0.0, 1.0e-9)
 }
 
 ///|
@@ -506,25 +513,19 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   let vs = f.skinned_vertices(6, 7, {})
   assert_eq(vs.length(), 3)
   // v0: default Weight (255 on slot 1) => (10,0) + (10,5) = (20,5)
-  rig_near(vs[0].p.x, 20.0, 1.0e-6)
-  rig_near(vs[0].p.y, 5.0, 1.0e-6)
+  rig_near_pair(vs[0].p.x, vs[0].p.y, 20.0, 5.0, 1.0e-6)
   // v1: 4-way blend (25*10 + 45*20 + 55*30 + 130*40)/255 = 8000/255, y = (25*5 + 45*10 + 55*15 + 130*20)/255 = 4000/255
-  rig_near(vs[1].p.x, 8000.0 / 255.0, 1.0e-6)
-  rig_near(vs[1].p.y, 4000.0 / 255.0, 1.0e-6)
+  rig_near_pair(vs[1].p.x, vs[1].p.y, 8000.0 / 255.0, 4000.0 / 255.0, 1.0e-6)
   // v2: point on bone 1 => (10, 5), incoming (-10,0) on bone 2 => (10, 10), outgoing (10,0) on bone 4 => (50, 20)
-  rig_near(vs[2].p.x, 10.0, 1.0e-6)
-  rig_near(vs[2].p.y, 5.0, 1.0e-6)
-  rig_near(vs[2].incoming.x, 10.0, 1.0e-6)
-  rig_near(vs[2].incoming.y, 10.0, 1.0e-6)
-  rig_near(vs[2].outgoing.x, 50.0, 1.0e-6)
-  rig_near(vs[2].outgoing.y, 20.0, 1.0e-6)
+  rig_near_pair(vs[2].p.x, vs[2].p.y, 10.0, 5.0, 1.0e-6)
+  rig_near_pair(vs[2].incoming.x, vs[2].incoming.y, 10.0, 10.0, 1.0e-6)
+  rig_near_pair(vs[2].outgoing.x, vs[2].outgoing.y, 50.0, 20.0, 1.0e-6)
 
   // Draw cancels Shape's (50, 40) transform so draw.transform * local_pt lands back at world (20, 5).
   let draw = f.draw_with(5, identity(), 1.0, [], true, {}, []).unwrap()
   let start = draw.paths[0].segments[0]
   let world_start = draw.transform.apply(pt(start[0], start[1]))
-  rig_near(world_start.x, 20.0, 1.0e-6)
-  rig_near(world_start.y, 5.0, 1.0e-6)
+  rig_near_pair(world_start.x, world_start.y, 20.0, 5.0, 1.0e-6)
 }
 
 ///|
@@ -565,20 +566,16 @@ test "bad bone/tendon/weight references, unweighted vertices and non-bone parent
   ])
 
   let (orphan_m, _) = f.world_with(1, identity(), {})
-  rig_near(orphan_m.x, 0.0, 1.0e-9)
-  rig_near(orphan_m.y, 0.0, 1.0e-9)
+  rig_near_pair(orphan_m.x, orphan_m.y, 0.0, 0.0, 1.0e-9)
 
   let vs = f.skinned_vertices(3, 4, {})
   assert_eq(vs.length(), 3)
   // Unweighted straight vertex keeps original local coords (12, 34).
-  rig_near(vs[0].p.x, 12.0, 1.0e-6)
-  rig_near(vs[0].p.y, 34.0, 1.0e-6)
+  rig_near_pair(vs[0].p.x, vs[0].p.y, 12.0, 34.0, 1.0e-6)
   // Out-of-range weight index safely falls back to identity => skin_world * (5,6) = (105, 56).
-  rig_near(vs[1].p.x, 105.0, 1.0e-6)
-  rig_near(vs[1].p.y, 56.0, 1.0e-6)
+  rig_near_pair(vs[1].p.x, vs[1].p.y, 105.0, 56.0, 1.0e-6)
   // CubicVertex with plain Weight(45) does not fit => treated as unweighted, keeps (20, 30).
-  rig_near(vs[2].p.x, 20.0, 1.0e-6)
-  rig_near(vs[2].p.y, 30.0, 1.0e-6)
+  rig_near_pair(vs[2].p.x, vs[2].p.y, 20.0, 30.0, 1.0e-6)
 }
 
 ///|
@@ -646,8 +643,7 @@ test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortes
   let (w3, _) = f.world_with(3, identity(), ov1)
   let tip3 = w3.apply(pt(30.0, 0.0))
   // Bone 3 origin is (10, 60); aiming straight at (10, 90) puts tip at (10, 90).
-  rig_near(tip3.x, 10.0, 1.0e-6)
-  rig_near(tip3.y, 90.0, 1.0e-6)
+  rig_near_pair(tip3.x, tip3.y, 10.0, 90.0, 1.0e-6)
 
   // Move target to angle -2.9 in bone 2's local space so shortest arc from +2.9 crosses +pi (not 0).
   // In Group(rot=pi/2), local vector (cos(-2.9), sin(-2.9)) maps to world (-sin(-2.9), cos(-2.9)).
@@ -662,20 +658,17 @@ test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortes
   let (wa, _) = f.world_with(3, identity(), ov_half_a)
   let (wb, _) = f.world_with(3, identity(), ov_half_b)
   // Repeated solves must not accumulate rotation.
-  rig_near(wa.a, wb.a, 1.0e-12)
-  rig_near(wa.b, wb.b, 1.0e-12)
+  rig_near_pair(wa.a, wa.b, wb.a, wb.b, 1.0e-12)
   // Midpoint of shortest arc between +2.9 and -2.9 is pi; local (-1, 0) rotated by Group(pi/2) is world (0, -1).
   let tip_half = wa.apply(pt(30.0, 0.0))
-  rig_near(tip_half.x, 10.0, 1.0e-5)
-  rig_near(tip_half.y, 30.0, 1.0e-5)
+  rig_near_pair(tip_half.x, tip_half.y, 10.0, 30.0, 1.0e-5)
 
   // Strength 0 preserves original FK rotation (2.9 rad).
   f.pose[(5, 172)] = @rive.Float32(0.0)
   let ov_zero = f.solve_constraints()
   let (w_zero, _) = f.world_with(3, identity(), ov_zero)
   let (w_fk, _) = f.world_with(3, identity(), {})
-  rig_near(w_zero.a, w_fk.a, 1.0e-6)
-  rig_near(w_zero.b, w_fk.b, 1.0e-6)
+  rig_near_pair(w_zero.a, w_zero.b, w_fk.a, w_fk.b, 1.0e-6)
 }
 
 ///|
@@ -707,11 +700,9 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   // Normal direction (invertDirection=false): elbow at (18, +24), tip at (50, 0).
   let ov = f.solve_constraints()
   let (w2, _) = f.world_with(2, identity(), ov)
-  rig_near(w2.x, 18.0, 1.0e-5)
-  rig_near(w2.y, 24.0, 1.0e-5)
+  rig_near_pair(w2.x, w2.y, 18.0, 24.0, 1.0e-5)
   let tip = w2.apply(pt(40.0, 0.0))
-  rig_near(tip.x, 50.0, 1.0e-5)
-  rig_near(tip.y, 0.0, 1.0e-5)
+  rig_near_pair(tip.x, tip.y, 50.0, 0.0, 1.0e-5)
 
   // Skin runs after IK inside display(): vertex at bone 2 bind tip (70,0) lands at IK tip (50,0).
   let draws : Array[Draw] = []
@@ -720,14 +711,10 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   assert_eq(draws.length(), 1)
   assert_eq(bones.length(), 2)
   // Bone debug overlay reflects solved IK positions: root (0,0)->(18,24), child (18,24)->(50,0).
-  rig_near(bones[0].x, 0.0, 1.0e-5)
-  rig_near(bones[0].y, 0.0, 1.0e-5)
-  rig_near(bones[0].tip_x, 18.0, 1.0e-5)
-  rig_near(bones[0].tip_y, 24.0, 1.0e-5)
-  rig_near(bones[1].x, 18.0, 1.0e-5)
-  rig_near(bones[1].y, 24.0, 1.0e-5)
-  rig_near(bones[1].tip_x, 50.0, 1.0e-5)
-  rig_near(bones[1].tip_y, 0.0, 1.0e-5)
+  rig_near_pair(bones[0].x, bones[0].y, 0.0, 0.0, 1.0e-5)
+  rig_near_pair(bones[0].tip_x, bones[0].tip_y, 18.0, 24.0, 1.0e-5)
+  rig_near_pair(bones[1].x, bones[1].y, 18.0, 24.0, 1.0e-5)
+  rig_near_pair(bones[1].tip_x, bones[1].tip_y, 50.0, 0.0, 1.0e-5)
   let seg0 = draws[0].paths[0].segments[0]
   rig_near(seg0[0], 50.0, 1.0e-5)
   rig_near(seg0[1], 0.0, 1.0e-5)
@@ -736,21 +723,17 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   f.pose[(4, 174)] = @rive.Flag(true)
   let ov_inv = f.solve_constraints()
   let (w2_inv, _) = f.world_with(2, identity(), ov_inv)
-  rig_near(w2_inv.x, 18.0, 1.0e-5)
-  rig_near(w2_inv.y, -24.0, 1.0e-5)
+  rig_near_pair(w2_inv.x, w2_inv.y, 18.0, -24.0, 1.0e-5)
   let tip_inv = w2_inv.apply(pt(40.0, 0.0))
-  rig_near(tip_inv.x, 50.0, 1.0e-5)
-  rig_near(tip_inv.y, 0.0, 1.0e-5)
+  rig_near_pair(tip_inv.x, tip_inv.y, 50.0, 0.0, 1.0e-5)
 
   // Target too far (120, 0) > 30 + 40: bones straighten to reach (70, 0).
   f.pose[(3, 13)] = @rive.Float32(120)
   let ov_far = f.solve_constraints()
   let (w2_far, _) = f.world_with(2, identity(), ov_far)
   let tip_far = w2_far.apply(pt(40.0, 0.0))
-  rig_near(w2_far.x, 30.0, 1.0e-5)
-  rig_near(w2_far.y, 0.0, 1.0e-5)
-  rig_near(tip_far.x, 70.0, 1.0e-5)
-  rig_near(tip_far.y, 0.0, 1.0e-5)
+  rig_near_pair(w2_far.x, w2_far.y, 30.0, 0.0, 1.0e-5)
+  rig_near_pair(tip_far.x, tip_far.y, 70.0, 0.0, 1.0e-5)
 
   // Target too close (2, 0) < |40 - 30|: folds back without NaN.
   f.pose[(3, 13)] = @rive.Float32(2)
@@ -759,8 +742,7 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   let tip_near = w2_near.apply(pt(40.0, 0.0))
   assert_true(tip_near.x.is_finite() && tip_near.y.is_finite())
   // With a=40 > b=30, folded reach is at x = 40 - 30 = +10 (first bone points -X, second points +X).
-  rig_near(tip_near.x, 10.0, 1.0e-5)
-  rig_near(tip_near.y, 0.0, 1.0e-5)
+  rig_near_pair(tip_near.x, tip_near.y, 10.0, 0.0, 1.0e-5)
 
   // Zero-length bones and zero-distance target stay finite without NaN.
   f.pose[(1, 89)] = @rive.Float32(0)
@@ -809,8 +791,7 @@ test "chained independent IKs resolve in dependency order regardless of object o
   let (w_b, _) = f.world_with(1, identity(), ov)
   let tip_b = w_b.apply(pt(20.0, 0.0))
   // Node 5 lands at (30, 50); RootBone B at (0, 50) points straight along +X => tip at (20, 50).
-  rig_near(tip_b.x, 20.0, 1.0e-5)
-  rig_near(tip_b.y, 50.0, 1.0e-5)
+  rig_near_pair(tip_b.x, tip_b.y, 20.0, 50.0, 1.0e-5)
 }
 
 ///|
@@ -846,8 +827,7 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   let ov_long = long_chain.frame.solve_constraints()
   let (w_tip3, _) = long_chain.frame.world_with(3, identity(), ov_long)
   let tip3 = w_tip3.apply(pt(20.0, 0.0))
-  rig_near(tip3.x, 30.0, 1.0e-4)
-  rig_near(tip3.y, 25.0, 1.0e-4)
+  rig_near_pair(tip3.x, tip3.y, 30.0, 25.0, 1.0e-4)
 
   // 3) Stacked IKs sharing a bone -> both run in order; zero-strength second IK preserves first.
   let stacked = board_from(
@@ -866,8 +846,7 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   let ov_stacked = stacked.frame.solve_constraints()
   let (w_stacked, _) = stacked.frame.world_with(2, identity(), ov_stacked)
   let tip_stacked = w_stacked.apply(pt(20.0, 0.0))
-  rig_near(tip_stacked.x, 25.0, 1.0e-4)
-  rig_near(tip_stacked.y, 15.0, 1.0e-4)
+  rig_near_pair(tip_stacked.x, tip_stacked.y, 25.0, 15.0, 1.0e-4)
 
   // 4) Cyclic target (target parented under constrained bone) -> warns and skipped without recursion.
   let cyclic = board_from(
@@ -1014,8 +993,35 @@ test "display_artboard collects bone endpoints with artboard origin, hidden opac
   )
   // Only the visible root bone is emitted; zero-opacity child bone is omitted.
   assert_eq(bones.length(), 1)
-  rig_near(bones[0].x, 110.0, 1.0e-6)
-  rig_near(bones[0].y, 20.0, 1.0e-6)
-  rig_near(bones[0].tip_x, 150.0, 1.0e-6)
-  rig_near(bones[0].tip_y, 20.0, 1.0e-6)
+  rig_near_pair(bones[0].x, bones[0].y, 110.0, 20.0, 1.0e-6)
+  rig_near_pair(bones[0].tip_x, bones[0].tip_y, 150.0, 20.0, 1.0e-6)
+}
+
+///|
+#callsite(autofill(loc))
+fn rig_near_pair(
+  a : Double,
+  b : Double,
+  expected_a : Double,
+  expected_b : Double,
+  tol : Double,
+  loc~ : SourceLoc,
+) -> Unit raise {
+  rig_near(a, expected_a, tol, loc~)
+  rig_near(b, expected_b, tol, loc~)
+}
+
+///|
+fn rig_vm_model(
+  name : String,
+  props : Array[(Int32, String)],
+  instance~ : String = "Default",
+  vm~ : UInt32 = 0U,
+) -> Array[@rive.RivObject] {
+  let out : Array[@rive.RivObject] = [rig_obj(435, [(557, Text(name))])]
+  for (kind, prop) in props {
+    out.push(rig_obj(kind, [(557, Text(prop))]))
+  }
+  out.push(rig_obj(437, [(4, Text(instance)), (566, Uint(vm))]))
+  out
 }

@@ -1,36 +1,10 @@
 ///|
-fn wb_obj(
-  kind : Int32,
-  props : Array[(Int32, @rive.RivValue)],
-) -> @rive.RivObject {
-  let m : Map[Int32, @rive.RivValue] = Map([])
-  for p in props {
-    m[p.0] = p.1
-  }
-  { kind, props: m, }
-}
-
-///|
-fn wb_frame(objects : Array[@rive.RivObject]) -> Frame {
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
-  for i in 1..<objects.length() {
-    let p = int_field(objects[i], 5, 0)
-    if p >= 0 && p < children.length() {
-      children[p].push(i)
-    }
-  }
-  Frame::new(objects, children)
-}
-
-///|
 test "ListenerAlignTarget transforms pointer positions into rotated/scaled parent space" {
   // Parent node 1 at (100, 50), rotated +90 deg, scaled (2, 0.5).
   // Child node 2 starts at local (10, 20).
-  let frame = wb_frame([
-    wb_obj(1, [(7, Float32(500.0)), (8, Float32(500.0))]),
-    wb_obj(2, [
+  let frame = plain_frame([
+    rig_obj(1, [(7, Float32(500.0)), (8, Float32(500.0))]),
+    rig_obj(2, [
       (5, Uint(0U)),
       (13, Float32(100.0)),
       (14, Float32(50.0)),
@@ -38,7 +12,7 @@ test "ListenerAlignTarget transforms pointer positions into rotated/scaled paren
       (16, Float32(2.0)),
       (17, Float32(0.5)),
     ]),
-    wb_obj(3, [(5, Uint(1U)), (13, Float32(10.0)), (14, Float32(20.0))]),
+    rig_obj(3, [(5, Uint(1U)), (13, Float32(10.0)), (14, Float32(20.0))]),
   ])
   // Direct follow: world (90, 90) -> relative (-10, 40).
   // Rotated +90 deg maps local +x -> world +y (scale 2) and local +y -> world -x (scale 0.5):
@@ -71,12 +45,12 @@ test "ListenerAlignTarget transforms pointer positions into rotated/scaled paren
 
 ///|
 test "ListenerAlignTarget rejects singular parent, missing/non-Node target, and non-finite input" {
-  let frame = wb_frame([
-    wb_obj(1, [(7, Float32(200.0)), (8, Float32(200.0))]),
-    wb_obj(2, [(5, Uint(0U)), (16, Float32(0.0)), (17, Float32(1.0))]),
-    wb_obj(3, [(5, Uint(1U)), (13, Float32(12.0)), (14, Float32(34.0))]),
-    wb_obj(18, [(5, Uint(0U))]), // SolidColor (not a Node)
-    wb_obj(41, [(5, Uint(0U))]), // RootBone (not a Node)
+  let frame = plain_frame([
+    rig_obj(1, [(7, Float32(200.0)), (8, Float32(200.0))]),
+    rig_obj(2, [(5, Uint(0U)), (16, Float32(0.0)), (17, Float32(1.0))]),
+    rig_obj(3, [(5, Uint(1U)), (13, Float32(12.0)), (14, Float32(34.0))]),
+    rig_obj(18, [(5, Uint(0U))]), // SolidColor (not a Node)
+    rig_obj(41, [(5, Uint(0U))]), // RootBone (not a Node)
   ])
   // Singular parent scaleX == 0 must not mutate child.
   assert_false(

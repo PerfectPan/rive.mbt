@@ -1,17 +1,6 @@
 ///|
 test "only the step crossing the working range leaves time for the next state" {
-  let state : State = {
-    kind: 61,
-    clip: 0,
-    driver: -1,
-    driver_bindable: None,
-    speed: 1.0,
-    reset: false,
-    sources: [],
-    edges: [],
-    fire_actions: [],
-    actions: [],
-  }
+  let state = exit_state(0)
   let clip : @rive.Clip = {
     artboard: 0,
     name: "Window",
@@ -58,18 +47,7 @@ test "a bound duration is whole milliseconds and never negative" {
 
 ///|
 test "the mix accumulates in single precision and ends on the reference's frame" {
-  let state : State = {
-    kind: 61,
-    clip: 0,
-    driver: -1,
-    driver_bindable: None,
-    speed: 1.0,
-    reset: false,
-    sources: [],
-    edges: [],
-    fire_actions: [],
-    actions: [],
-  }
+  let state = exit_state(0)
   let clip : @rive.Clip = {
     artboard: 0,
     name: "Window",
@@ -82,21 +60,7 @@ test "the mix accumulates in single precision and ends on the reference's frame"
     quantize: false,
     tracks: [],
   }
-  let arc : Arc = {
-    to: 1,
-    flags: 0,
-    duration: 800.0,
-    duration_bind: None,
-    exit_time: 0.0,
-    exit_source: 0,
-    interpolator_id: -1,
-    interpolator: None,
-    conditions: [],
-    vm_conditions: [],
-    focus_conditions: [],
-    fire_actions: [],
-    actions: [],
-  }
+  let arc = mix_arc(800.0)
   let layer : Layer = { states: [state], entry: 0, any: -1, durations: [], }
   let clips = [clip]
   let started = fn(milliseconds : Double) {
@@ -150,34 +114,9 @@ test "the mix accumulates in single precision and ends on the reference's frame"
 
 ///|
 test "only the mix in progress decides whether it can be cut short" {
-  let state : State = {
-    kind: 61,
-    clip: 0,
-    driver: -1,
-    driver_bindable: None,
-    speed: 1.0,
-    reset: false,
-    sources: [],
-    edges: [],
-    fire_actions: [],
-    actions: [],
-  }
+  let state = exit_state(0)
   let layer : Layer = { states: [state], entry: 0, any: -1, durations: [], }
-  let arc : Arc = {
-    to: 1,
-    flags: 0,
-    duration: 300.0,
-    duration_bind: None,
-    exit_time: 0.0,
-    exit_source: 0,
-    interpolator_id: -1,
-    interpolator: None,
-    conditions: [],
-    vm_conditions: [],
-    focus_conditions: [],
-    fire_actions: [],
-    actions: [],
-  }
+  let arc = mix_arc(300.0)
   let c = Cursor::new(layer)
   assert_true(c.can_interrupt())
   c.previous = 0
@@ -580,4 +519,23 @@ test "a rebind of the host keeps what the durations on an artboard's local model
   assert_eq(replaced.bound_durations[0], 0.0)
   assert_true(replaced.bound_eases[0] is None)
   assert_true(replaced.bound_reads[0] is None)
+}
+
+///|
+fn mix_arc(duration : Double) -> Arc {
+  {
+    to: 1,
+    flags: 0,
+    duration,
+    duration_bind: None,
+    exit_time: 0.0,
+    exit_source: 0,
+    interpolator_id: -1,
+    interpolator: None,
+    conditions: [],
+    vm_conditions: [],
+    focus_conditions: [],
+    fire_actions: [],
+    actions: [],
+  }
 }

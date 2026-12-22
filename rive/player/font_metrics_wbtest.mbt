@@ -61,24 +61,13 @@ fn test_glyph(
   declared_low : Int32,
   declared_high : Int32,
 ) -> Bytes {
-  test_bytes([
-    be16(1),
-    be16(0),
-    be16(declared_low),
-    be16(400),
-    be16(declared_high),
-    be16(3),
-    be16(0),
-    [1, 1, 1, 1],
-    be16(0),
-    be16(400),
-    be16(0),
-    be16(-400),
-    be16(low),
-    be16(0),
-    be16(high - low),
-    be16(0),
-  ])
+  test_bytes(
+    [
+      ..be16s([1, 0, declared_low, 400, declared_high, 3, 0]),
+      [1, 1, 1, 1],
+      ..be16s([0, 400, 0, -400, low, 0, high - low, 0]),
+    ],
+  )
 }
 
 ///|
@@ -99,44 +88,22 @@ fn test_sfnt(
   loca~ : Int32 = 1,
 ) -> Bytes {
   let count = glyphs.length()
-  let head = test_bytes([
-    be32(0x00010000),
-    be32(0x00010000),
-    be32(0),
-    be32(0x5F0F3CF5),
-    be16(0),
-    be16(1000),
-    be32(0),
-    be32(0),
-    be32(0),
-    be32(0),
-    be16(0),
-    be16(-200),
-    be16(800),
-    be16(800),
-    be16(0),
-    be16(8),
-    be16(2),
-    be16(if loca == 1 { 1 } else { 0 }),
-    be16(0),
-  ])
-  let hhea = test_bytes([
-    be32(0x00010000),
-    be16(800),
-    be16(-200),
-    be16(0),
-    be16(500),
-    be16(0),
-    be16(0),
-    be16(400),
-    be16(1),
-    be16(0),
-    be16(0),
-    be32(0),
-    be32(0),
-    be16(0),
-    be16(count),
-  ])
+  let head = test_bytes(
+    [
+      ..be32s([0x00010000, 0x00010000, 0, 0x5F0F3CF5]),
+      ..be16s([0, 1000]),
+      ..be32s([0, 0, 0, 0]),
+      ..be16s([0, -200, 800, 800, 0, 8, 2, if loca == 1 { 1 } else { 0 }, 0]),
+    ],
+  )
+  let hhea = test_bytes(
+    [
+      be32(0x00010000),
+      ..be16s([800, -200, 0, 500, 0, 0, 400, 1, 0, 0]),
+      ..be32s([0, 0]),
+      ..be16s([0, count]),
+    ],
+  )
   let maxp = test_bytes([be32(0x00010000), be16(count)])
   let hmtx : Array[Byte] = []
   let loca_bytes : Array[Byte] = []
@@ -176,16 +143,10 @@ fn test_sfnt(
   all.sort_by(fn(a, b) { a.0.compare(b.0) })
   let out : Array[Byte] = []
   put(out, be32(0x00010000))
-  put(out, be16(all.length()))
-  put(out, be16(0))
-  put(out, be16(0))
-  put(out, be16(0))
+  put16s(out, [all.length(), 0, 0, 0])
   let mut offset = 12 + all.length() * 16
   for (tag, body) in all {
-    put(out, be32(tag.reinterpret_as_int()))
-    put(out, be32(0))
-    put(out, be32(offset))
-    put(out, be32(body.length()))
+    put32s(out, [tag.reinterpret_as_int(), 0, offset, body.length()])
     offset += body.length()
   }
   for (_, body) in all {
@@ -228,11 +189,7 @@ fn test_cmap4_body(
     out,
     be16(if declared < 0 { 16 + segments.length() * 8 } else { declared }),
   )
-  put(out, be16(0))
-  put(out, be16(segments.length() * 2))
-  put(out, be16(2))
-  put(out, be16(0))
-  put(out, be16(0))
+  put16s(out, [0, segments.length() * 2, 2, 0, 0])
   for (_, end, _) in segments {
     put(out, be16(end))
   }
@@ -257,18 +214,14 @@ fn test_cmap12_body(
   declared : Int32,
 ) -> Bytes {
   let out : Array[Byte] = []
-  put(out, be16(12))
-  put(out, be16(0))
+  put16s(out, [12, 0])
   put(
     out,
     be32(if declared < 0 { 16 + groups.length() * 12 } else { declared }),
   )
-  put(out, be32(0))
-  put(out, be32(groups.length()))
+  put32s(out, [0, groups.length()])
   for (start, end, first) in groups {
-    put(out, be32(start))
-    put(out, be32(end))
-    put(out, be32(first))
+    put32s(out, [start, end, first])
   }
   Bytes::from_array(out)
 }
@@ -277,12 +230,10 @@ fn test_cmap12_body(
 /// A cmap with one encoding record per `(platform, encoding, subtable)`.
 fn test_cmap_of(records : Array[(Int32, Int32, Bytes)]) -> Bytes {
   let out : Array[Byte] = []
-  put(out, be16(0))
-  put(out, be16(records.length()))
+  put16s(out, [0, records.length()])
   let mut offset = 4 + records.length() * 8
   for (platform, encoding, body) in records {
-    put(out, be16(platform))
-    put(out, be16(encoding))
+    put16s(out, [platform, encoding])
     put(out, be32(offset))
     offset += body.length()
   }
@@ -309,23 +260,13 @@ fn test_gpos(lookup_type : Int32, subtables : Array[Bytes]) -> Bytes {
   let out : Array[Byte] = []
   // The script, feature and lookup lists follow the header in that order.
   put(out, be32(0x00010000))
-  put(out, be16(10))
-  put(out, be16(12))
-  put(out, be16(26))
-  put(out, be16(0))
+  put16s(out, [10, 12, 26, 0])
   // One feature, whose table sits right after the list.
   put(out, be16(1))
   put(out, be32(0x6B65726E))
-  put(out, be16(8))
-  put(out, be16(0))
-  put(out, be16(1))
-  put(out, be16(0))
+  put16s(out, [8, 0, 1, 0])
   // One lookup, again right after its list.
-  put(out, be16(1))
-  put(out, be16(4))
-  put(out, be16(lookup_type))
-  put(out, be16(0))
-  put(out, be16(subtables.length()))
+  put16s(out, [1, 4, lookup_type, 0, subtables.length()])
   let mut offset = 6 + subtables.length() * 2
   for body in subtables {
     put(out, be16(offset))
@@ -351,18 +292,13 @@ fn test_pair_pos(covered : Int32, pairs : Array[(Int32, Int32)]) -> Bytes {
   }
   // The header is six 16-bit fields: the format, a coverage offset, two value
   // formats, the pair set count and one pair set offset.
-  test_bytes([
-    be16(1),
-    be16(12 + set.length()),
-    be16(4),
-    be16(0),
-    be16(1),
-    be16(12),
-    set,
-    be16(1),
-    be16(1),
-    be16(covered),
-  ])
+  test_bytes(
+    [
+      ..be16s([1, 12 + set.length(), 4, 0, 1, 12]),
+      set,
+      ..be16s([1, 1, covered]),
+    ],
+  )
 }
 
 ///|
@@ -374,33 +310,15 @@ fn test_pair_pos_classes(records : Array[Int32]) -> Bytes {
   for record in records {
     put(values, be16(record))
   }
-  test_bytes([
-    // The header of eight 16-bit fields, then the records right after it.
-    be16(2),
-    be16(44),
-    be16(4),
-    be16(0),
-    be16(24),
-    be16(34),
-    be16(2),
-    be16(2),
-    values,
-    // ClassDef format 1: a start glyph, a count and one class per glyph.
-    be16(1),
-    be16(1),
-    be16(2),
-    be16(0),
-    be16(1),
-    be16(1),
-    be16(2),
-    be16(2),
-    be16(0),
-    be16(1),
-    be16(1),
-    be16(2),
-    be16(1),
-    be16(2),
-  ])
+  test_bytes(
+    [
+      // The header of eight 16-bit fields, then the records right after it.
+      ..be16s([2, 44, 4, 0, 24, 34, 2, 2]),
+      values,
+      // ClassDef format 1: a start glyph, a count and one class per glyph.
+      ..be16s([1, 1, 2, 0, 1, 1, 2, 2, 0, 1, 1, 2, 1, 2]),
+    ],
+  )
 }
 
 ///|
@@ -476,7 +394,7 @@ fn test_text_frame(
   for field in style_props {
     style_fields.push(field)
   }
-  txt_frame([
+  plain_frame([
     rig_board(500.0, 500.0),
     rig_obj(134, text_fields),
     rig_obj(137, style_fields),
@@ -569,9 +487,7 @@ test "a cmap is read only within the length its subtable declares" {
 
 ///|
 test "characters resolve through format 4 and format 12 and miss outside them" {
-  guard test_font([(test_tag("cmap"), test_cmap())]) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(test_font([(test_tag("cmap"), test_cmap())]))
   assert_eq(font.cmap_fmt, 4)
   assert_eq(font.char_glyph('A'.to_int()), 1)
   assert_eq(font.char_glyph('H'.to_int()), 8)
@@ -585,9 +501,7 @@ test "characters resolve through format 4 and format 12 and miss outside them" {
 
   // Only the format 12 group maps A to 7; what it leaves out stays unmapped.
   let wide_cmap = test_cmap_of([(3, 10, test_cmap12_body([(65, 65, 7)], -1))])
-  guard test_font([(test_tag("cmap"), wide_cmap)]) is Some(wide) else {
-    fail("unreadable font")
-  }
+  let wide = require_font(test_font([(test_tag("cmap"), wide_cmap)]))
   assert_eq(wide.cmap_fmt, 12)
   assert_eq(wide.char_glyph('A'.to_int()), 7)
   assert_eq(wide.char_glyph('B'.to_int()), -1)
@@ -598,18 +512,14 @@ test "characters resolve through format 4 and format 12 and miss outside them" {
     (3, 10, test_cmap12_body([(65, 90, 1)], -1)),
     (3, 1, test_cmap4_body([(97, 122, -70)], -1)),
   ])
-  guard test_font([(test_tag("cmap"), both)]) is Some(shadowed) else {
-    fail("unreadable font")
-  }
+  let shadowed = require_font(test_font([(test_tag("cmap"), both)]))
   assert_eq(shadowed.char_glyph('A'.to_int()), 1)
   assert_eq(shadowed.char_glyph('a'.to_int()), -1)
 }
 
 ///|
 test "cap and x height come from the H and x outlines and a space draws nothing" {
-  guard test_font([(test_tag("cmap"), test_cmap())]) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(test_font([(test_tag("cmap"), test_cmap())]))
   assert_eq(font.variable, false)
   assert_eq(font.ascent, 0.8)
   assert_eq(font.descent, 0.2)
@@ -631,17 +541,13 @@ test "glyph records that a loca entry ends past glyf are left unread" {
   let glyphs = test_glyphs(0, 700)
   let tables : Array[(UInt32, Bytes)] = [(test_tag("cmap"), test_cmap())]
   // Short loca entries that stay inside glyf read like long ones.
-  guard parse_sfnt_font(test_sfnt(tables, glyphs, loca=0)) is Some(short) else {
-    fail("unreadable font")
-  }
+  let short = require_font(parse_sfnt_font(test_sfnt(tables, glyphs, loca=0)))
   assert_eq(short.cap_height, 0.7)
   inspect(ink_of(short, 8) is Some(_), content="true")
   // The entry that ends glyph 8 points past glyf: its record is left unread,
   // while the widths and the characters, which come from other tables, still
   // resolve and the glyphs around it keep their outlines.
-  guard parse_sfnt_font(test_sfnt(tables, glyphs, loca=-1)) is Some(beyond) else {
-    fail("unreadable font")
-  }
+  let beyond = require_font(parse_sfnt_font(test_sfnt(tables, glyphs, loca=-1)))
   assert_eq(beyond.char_glyph('H'.to_int()), 8)
   assert_eq(beyond.glyph_advance(8), 0.5)
   inspect(ink_of(beyond, 7) is Some(_), content="true")
@@ -655,7 +561,7 @@ test "glyph records that a loca entry ends past glyf are left unread" {
 
   // A glyph record shorter than its header of ten bytes is not read at all.
   // Here the long loca entries span one byte at the end of the file.
-  guard test_font([]) is Some(font) else { fail("unreadable font") }
+  let font = require_font(test_font([]))
   let damaged : SfntFont = {
     ..font,
     data: b"\x00\x00\x00\x00\x00\x00\x00\x01\x00",
@@ -685,9 +591,7 @@ test "a variable font is read from its points and a static one from its header" 
   })
   let cmap : (UInt32, Bytes) = (test_tag("cmap"), test_cmap())
   let fvar : (UInt32, Bytes) = (test_tag("fvar"), test_fvar())
-  guard parse_sfnt_font(test_sfnt([cmap, fvar], stale)) is Some(variable) else {
-    fail("unreadable font")
-  }
+  let variable = require_font(parse_sfnt_font(test_sfnt([cmap, fvar], stale)))
   assert_eq(variable.variable, true)
   // The outlines are the ones drawn, not the ones announced.
   assert_eq(variable.cap_height, 0.7)
@@ -697,9 +601,7 @@ test "a variable font is read from its points and a static one from its header" 
   assert_eq(bottom, 0.0)
 
   // The same file without fvar is static and its header box is its outline.
-  guard parse_sfnt_font(test_sfnt([cmap], stale)) is Some(fixed) else {
-    fail("unreadable font")
-  }
+  let fixed = require_font(parse_sfnt_font(test_sfnt([cmap], stale)))
   assert_eq(fixed.variable, false)
   assert_eq(fixed.cap_height, 0.9)
   assert_eq(fixed.x_height, 0.9)
@@ -719,9 +621,9 @@ test "a variable font takes the cap and x height OS/2 declares" {
     (test_tag("fvar"), test_fvar()),
     (test_tag("OS/2"), Bytes::from_array(os2)),
   ]
-  guard parse_sfnt_font(test_sfnt(tables, test_glyphs(0, 700))) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(
+    parse_sfnt_font(test_sfnt(tables, test_glyphs(0, 700))),
+  )
   assert_eq(font.cap_height, 0.733)
   assert_eq(font.x_height, 0.543)
 }
@@ -731,11 +633,7 @@ test "a variable font takes the cap and x height OS/2 declares" {
 /// component records are `parts`.
 fn test_composite(low : Int32, high : Int32, parts : Array[Bytes]) -> Bytes {
   let out : Array[Byte] = []
-  put(out, be16(-1))
-  put(out, be16(0))
-  put(out, be16(low))
-  put(out, be16(400))
-  put(out, be16(high))
+  put16s(out, [-1, 0, low, 400, high])
   for part in parts {
     for i in 0..<part.length() {
       out.push(part[i])
@@ -756,11 +654,9 @@ fn test_component(
   transform : Array[Int32],
 ) -> Bytes {
   let out : Array[Byte] = []
-  put(out, be16(flags))
-  put(out, be16(glyph))
+  put16s(out, [flags, glyph])
   if words {
-    put(out, be16(x))
-    put(out, be16(y))
+    put16s(out, [x, y])
   } else {
     out.push((x & 0xFF).to_byte())
     out.push((y & 0xFF).to_byte())
@@ -781,9 +677,7 @@ fn composite_ink(
     (test_tag("fvar"), test_fvar()),
   ]
   // The fvar table makes the points the outline that is read.
-  guard parse_sfnt_font(test_sfnt(tables, glyphs)) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(parse_sfnt_font(test_sfnt(tables, glyphs)))
   ink_of(font, glyph)
 }
 
@@ -846,24 +740,20 @@ test "kerning stops at the subtable that has the pair" {
     test_pair_pos(1, [(2, -40)]),
     test_pair_pos(1, [(3, 10)]),
   ])
-  guard test_font([(test_tag("GPOS"), gpos)]) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(test_font([(test_tag("GPOS"), gpos)]))
   assert_eq(font.kern_pair(1, 2), -0.04)
   assert_eq(font.kern_pair(1, 3), 0.01)
   assert_eq(font.kern_pair(1, 4), 0.0)
   assert_eq(font.kern_pair(3, 2), 0.0)
   // Without a GPOS table nothing kerns.
-  guard test_font([]) is Some(plain) else { fail("unreadable font") }
+  let plain = require_font(test_font([]))
   assert_eq(plain.kern_pair(1, 2), 0.0)
 }
 
 ///|
 test "class kerning reads each ClassDef from its start glyph" {
   let gpos = test_gpos(2, [test_pair_pos_classes([0, -40, 10, 0])])
-  guard test_font([(test_tag("GPOS"), gpos)]) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(test_font([(test_tag("GPOS"), gpos)]))
   // Glyphs 1 and 2 are left classes 0 and 1; glyphs 2 and 3 right classes 0 and 1.
   assert_eq(font.kern_pair(1, 3), -0.04)
   assert_eq(font.kern_pair(2, 2), 0.01)
@@ -877,9 +767,7 @@ test "class kerning reads each ClassDef from its start glyph" {
 ///|
 test "an extension lookup reaches the pair positioning it points at" {
   let gpos = test_gpos(9, [test_extension(test_pair_pos(8, [(8, -100)]))])
-  guard test_font([(test_tag("GPOS"), gpos)]) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(test_font([(test_tag("GPOS"), gpos)]))
   assert_eq(font.kern_pair(8, 8), -0.1)
   assert_eq(font.kern_pair(8, 1), 0.0)
 }
@@ -1015,18 +903,16 @@ test "a fixed box keeps its size and an unreadable font the constant estimate" {
 
 ///|
 test "a final composite without scale never reads past its offsets" {
-  guard test_font([]) is Some(font) else { fail("unreadable font") }
+  let font = require_font(test_font([]))
   let simple = test_glyphs(0, 700)[0]
   let composite = test_composite(-100, 900, [
     test_component(0x02, 0, false, 0, -50, []),
   ])
   // Why: any bytes from a following table would hide a read after the final
   // component. End the buffer with its signed byte offsets.
-  let loca = test_bytes([
-    be32(0),
-    be32(simple.length()),
-    be32(simple.length() + composite.length()),
-  ])
+  let loca = test_bytes(
+    [..be32s([0, simple.length(), simple.length() + composite.length()])],
+  )
   let data = test_after(loca, test_after(simple, composite))
   let isolated = {
     ..font,
@@ -1060,12 +946,13 @@ fn variation_table(
     out.push(b'\x00')
   }
   for (tag, value) in axes {
-    put(out, be32(test_tag(tag).reinterpret_as_int()))
-    put(out, be32(-2147483648))
-    put(out, be32(value))
-    put(out, be32(2147483647))
-    put(out, be16(0))
-    put(out, be16(256))
+    put32s(out, [
+      test_tag(tag).reinterpret_as_int(),
+      -2147483648,
+      value,
+      2147483647,
+    ])
+    put16s(out, [0, 256])
     for _ in 20..<stride {
       out.push(b'\x00')
     }
@@ -1132,9 +1019,42 @@ test "invalid font variation tables preserve base metrics without reading adjace
     assert_eq(font.glyph_advance(0), 0.5)
   }
   let many = Array::makei(70, i => ("axis", i << 16))
-  guard test_font([(test_tag("fvar"), variation_table(many))]) is Some(font) else {
-    fail("unreadable font")
-  }
+  let font = require_font(
+    test_font([(test_tag("fvar"), variation_table(many))]),
+  )
   assert_eq(font.axis_defaults.length(), 64)
   assert_eq(font.axis_defaults[63].value, 63.0)
+}
+
+///|
+#callsite(autofill(loc))
+fn require_font(font : SfntFont?, loc~ : SourceLoc) -> SfntFont raise {
+  guard font is Some(font) else { fail("unreadable font", loc~) }
+  font
+}
+
+///|
+
+///|
+fn put16s(out : Array[Byte], values : Array[Int32]) -> Unit {
+  for value in values {
+    put(out, be16(value))
+  }
+}
+
+///|
+fn put32s(out : Array[Byte], values : Array[Int32]) -> Unit {
+  for value in values {
+    put(out, be32(value))
+  }
+}
+
+///|
+fn be16s(values : Array[Int32]) -> Array[Array[Byte]] {
+  values.map(be16)
+}
+
+///|
+fn be32s(values : Array[Int32]) -> Array[Array[Byte]] {
+  values.map(be32)
 }

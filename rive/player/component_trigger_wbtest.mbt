@@ -1,14 +1,14 @@
 ///|
 fn bound_trigger(flags : UInt32) -> Player raise {
-  let file = invalid_encode([
-    rig_obj(435, [(557, Text("Item"))]),
-    rig_obj(502, [(557, Text("fire"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(501, [(554, Uint(0U))]),
-    wb_model_board("Main", 0U),
-    rig_obj(613, [(4, Text("Trig")), (5, Uint(0U))]),
-    wb_model_binding(b"\x00\x00", flags, property=870U),
-  ])
+  let file = invalid_encode(
+    [
+      ..rig_vm_model("Item", [(502, "fire")]),
+      rig_obj(501, [(554, Uint(0U))]),
+      wb_model_board("Main", 0U),
+      rig_obj(613, [(4, Text("Trig")), (5, Uint(0U))]),
+      wb_model_binding(b"\x00\x00", flags, property=870U),
+    ],
+  )
   load(file).play()
 }
 

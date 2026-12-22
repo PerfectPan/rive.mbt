@@ -59,12 +59,8 @@ fn wb_model_binding(
 ///|
 fn wb_single_flag_movie(flags : UInt32) -> Movie raise {
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("ChildVM"))]),
-    rig_obj(431, [(557, Text("n"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("ParentVM"))]),
-    rig_obj(431, [(557, Text("p"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    ..rig_vm_model("ChildVM", [(431, "n")]),
+    ..rig_vm_model("ParentVM", [(431, "p")], vm=1U),
     rig_vm_number(0U, 12.0),
     wb_model_board("Main", 1U),
     wb_stateful_host("ChildHost"),
@@ -79,21 +75,26 @@ fn wb_single_flag_movie(flags : UInt32) -> Movie raise {
 ///|
 test "local writes isolate siblings, globals, unbound values and independent players" {
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("ChildVM"))]),
-    rig_obj(431, [(557, Text("num"))]),
-    rig_obj(448, [(557, Text("flag"))]),
-    rig_obj(443, [(557, Text("label"))]),
-    rig_obj(431, [(557, Text("oneway"))]),
-    rig_obj(431, [(557, Text("unbound"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("ParentVM"))]),
-    rig_obj(431, [(557, Text("pNum"))]),
-    rig_obj(448, [(557, Text("pFlag"))]),
-    rig_obj(443, [(557, Text("pLabel"))]),
-    rig_obj(431, [(557, Text("pOneWay"))]),
-    rig_obj(431, [(557, Text("pSibling"))]),
-    rig_obj(431, [(557, Text("pUntouched"))]),
-    rig_obj(437, [(4, Text("A")), (566, Uint(1U))]),
+    ..rig_vm_model("ChildVM", [
+      (431, "num"),
+      (448, "flag"),
+      (443, "label"),
+      (431, "oneway"),
+      (431, "unbound"),
+    ]),
+    ..rig_vm_model(
+      "ParentVM",
+      [
+        (431, "pNum"),
+        (448, "pFlag"),
+        (443, "pLabel"),
+        (431, "pOneWay"),
+        (431, "pSibling"),
+        (431, "pUntouched"),
+      ],
+      instance="A",
+      vm=1U,
+    ),
     rig_vm_number(0U, 12.0),
     rig_obj(449, [(554, Uint(1U)), (593, Flag(false))]),
     rig_vm_string(2U, "init"),
@@ -213,14 +214,13 @@ test "local two-way initialization and later updates follow independent directio
 ///|
 test "rebinding drops previous child writes in both binding directions" {
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("ChildVM"))]),
-    rig_obj(431, [(557, Text("bidi"))]),
-    rig_obj(431, [(557, Text("out"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("ParentVM"))]),
-    rig_obj(431, [(557, Text("pBidi"))]),
-    rig_obj(431, [(557, Text("pOut"))]),
-    rig_obj(437, [(4, Text("A")), (566, Uint(1U))]),
+    ..rig_vm_model("ChildVM", [(431, "bidi"), (431, "out")]),
+    ..rig_vm_model(
+      "ParentVM",
+      [(431, "pBidi"), (431, "pOut")],
+      instance="A",
+      vm=1U,
+    ),
     rig_vm_number(0U, 10.0),
     rig_vm_number(1U, 0.0),
     rig_obj(437, [(4, Text("B")), (566, Uint(1U))]),
@@ -260,16 +260,16 @@ test "two-way bindings reverse their converter and output-only bindings run it f
     rig_obj(500, [(682, Uint(2U)), (681, Float32(2.0))]),
     rig_obj(500, [(682, Uint(0U)), (681, Float32(5.0))]),
     rig_obj(490, [(764, Uint(3U))]),
-    rig_obj(435, [(557, Text("ChildVM"))]),
-    rig_obj(431, [(557, Text("scaled"))]),
-    rig_obj(431, [(557, Text("shifted"))]),
-    rig_obj(431, [(557, Text("formatted"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("ParentVM"))]),
-    rig_obj(431, [(557, Text("pScaled"))]),
-    rig_obj(431, [(557, Text("pShifted"))]),
-    rig_obj(443, [(557, Text("pText"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    ..rig_vm_model("ChildVM", [
+      (431, "scaled"),
+      (431, "shifted"),
+      (431, "formatted"),
+    ]),
+    ..rig_vm_model(
+      "ParentVM",
+      [(431, "pScaled"), (431, "pShifted"), (443, "pText")],
+      vm=1U,
+    ),
     rig_vm_number(0U, 10.0),
     rig_vm_number(1U, 0.0),
     rig_vm_string(2U, ""),
@@ -302,12 +302,8 @@ test "two-way bindings reverse their converter and output-only bindings run it f
 ///|
 test "global overrides and input-only properties do not activate local writeback" {
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("ChildVM"))]),
-    rig_obj(431, [(557, Text("n"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("ParentVM"))]),
-    rig_obj(431, [(557, Text("p"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    ..rig_vm_model("ChildVM", [(431, "n")]),
+    ..rig_vm_model("ParentVM", [(431, "p")], vm=1U),
     rig_obj(435, [(557, Text("GlobalVM")), (981, Uint(2U))]),
     rig_obj(431, [(557, Text("g"))]),
     rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
@@ -331,15 +327,9 @@ test "seeking a static nested model preserves each instance and allows later chi
   for f in 0..<16 {
     let flags = f.reinterpret_as_uint()
     let objects = [
-      rig_obj(435, [(557, Text("LeafVM"))]),
-      rig_obj(431, [(557, Text("l"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-      rig_obj(435, [(557, Text("MidVM"))]),
-      rig_obj(431, [(557, Text("m"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
-      rig_obj(435, [(557, Text("RootVM"))]),
-      rig_obj(431, [(557, Text("p"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      ..rig_vm_model("LeafVM", [(431, "l")]),
+      ..rig_vm_model("MidVM", [(431, "m")], vm=1U),
+      ..rig_vm_model("RootVM", [(431, "p")], vm=2U),
       rig_vm_number(0U, 12.0),
       wb_model_board("Root", 2U),
       wb_stateful_host("MidHost"),
@@ -393,12 +383,8 @@ test "seeking a static nested model preserves each instance and allows later chi
 ///|
 test "seeking a child track resamples its value in the parent" {
   let anim_objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("ChildVM"))]),
-    rig_obj(431, [(557, Text("n"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("ParentVM"))]),
-    rig_obj(431, [(557, Text("p"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    ..rig_vm_model("ChildVM", [(431, "n")]),
+    ..rig_vm_model("ParentVM", [(431, "p")], vm=1U),
     rig_vm_number(0U, 12.0),
     wb_model_board("Main", 1U),
     wb_stateful_host("ChildHost"),

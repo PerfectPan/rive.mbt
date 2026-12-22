@@ -62,25 +62,13 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
   // Version header only is valid.
   let ok_empty : Array[Byte] = []
   gp_push_u32(ok_empty, GAMEPAD_BATCH_WIRE_VERSION)
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(ok_empty), empty_map)
-    is Some([]),
-  )
+  assert_true(gp_parse(ok_empty, empty_map) is Some([]))
 
   // Wrong version and short buffer are rejected.
   let bad_ver : Array[Byte] = []
   gp_push_u32(bad_ver, 1U)
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(bad_ver), empty_map)
-    is None,
-  )
-  assert_true(
-    parse_and_validate_gamepad_batch(
-      Bytes::from_array([b'\x02', b'\x00']),
-      empty_map,
-    )
-    is None,
-  )
+  assert_true(gp_parse(bad_ver, empty_map) is None)
+  assert_true(gp_parse([b'\x02', b'\x00'], empty_map) is None)
 
   // Valid connect -> update -> disconnect sequence parses cleanly.
   let good : Array[Byte] = []
@@ -88,8 +76,7 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
   gp_push_connected(good, 7, 0, [0.0, 1.0], [0.25, -0.5])
   gp_push_update(good, 7, [(0, 0, 1.0), (1, 1, 0.75)])
   gp_push_disconnected(good, 7)
-  guard parse_and_validate_gamepad_batch(Bytes::from_array(good), empty_map)
-    is Some(recs) else {
+  guard gp_parse(good, empty_map) is Some(recs) else {
     fail("expected valid batch")
   }
   assert_eq(recs.length(), 3)
@@ -97,9 +84,7 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
 
   // Update after disconnect inside the same batch fails atomically.
   gp_push_update(good, 7, [(0, 0, 0.0)])
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(good), empty_map) is None,
-  )
+  assert_true(gp_parse(good, empty_map) is None)
 
   // Non-finite float32 (NaN) fails validation.
   let bad_nan : Array[Byte] = []
@@ -111,29 +96,20 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
   bad_nan.push(b'\x01')
   bad_nan.push(b'\x00')
   gp_push_u32(bad_nan, 0x7FC0_0000U) // quiet NaN
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(bad_nan), empty_map)
-    is None,
-  )
+  assert_true(gp_parse(bad_nan, empty_map) is None)
 
   // Out-of-range button index (>= 32) and axis index (>= 16) fail validation.
   let bad_idx : Array[Byte] = []
   gp_push_u32(bad_idx, GAMEPAD_BATCH_WIRE_VERSION)
   gp_push_connected(bad_idx, 1, 0, [], [])
   gp_push_update(bad_idx, 1, [(0, 32, 1.0)])
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(bad_idx), empty_map)
-    is None,
-  )
+  assert_true(gp_parse(bad_idx, empty_map) is None)
 
   let bad_axis : Array[Byte] = []
   gp_push_u32(bad_axis, GAMEPAD_BATCH_WIRE_VERSION)
   gp_push_connected(bad_axis, 1, 0, [], [])
   gp_push_update(bad_axis, 1, [(1, 16, 0.5)])
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(bad_axis), empty_map)
-    is None,
-  )
+  assert_true(gp_parse(bad_axis, empty_map) is None)
 
   // Exceeding GAMEPAD_MAX_DEVICES (64) fails validation.
   let too_many : Array[Byte] = []
@@ -141,10 +117,7 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
   for id in 0..<=GAMEPAD_MAX_DEVICES {
     gp_push_connected(too_many, id, 0, [], [])
   }
-  assert_true(
-    parse_and_validate_gamepad_batch(Bytes::from_array(too_many), empty_map)
-    is None,
-  )
+  assert_true(gp_parse(too_many, empty_map) is None)
 }
 
 ///|
@@ -161,24 +134,9 @@ test "gamepad input filter handles standard vs raw index mapping and button phas
   let btn0_up : GamepadChange = { kind: 0, index: 0, value: 0.2, }
   let axis0 : GamepadChange = { kind: 1, index: 0, value: 0.5, }
 
-  let std_down : GamepadInputSpec = {
-    kind: 0U,
-    mapping: 0U,
-    input_index: 0U,
-    button_phase: 1U,
-  }
-  let std_up : GamepadInputSpec = {
-    kind: 0U,
-    mapping: 0U,
-    input_index: 0U,
-    button_phase: 2U,
-  }
-  let raw_down : GamepadInputSpec = {
-    kind: 0U,
-    mapping: 1U,
-    input_index: 0U,
-    button_phase: 1U,
-  }
+  let std_down = gp_spec(0U, 0U, 0U, 1U)
+  let std_up = gp_spec(0U, 0U, 0U, 2U)
+  let raw_down = gp_spec(0U, 1U, 0U, 1U)
   assert_true(
     gamepad_input_matches(std_down, SrcGamepadEvent(std_snap, btn0_down)),
   )
@@ -218,18 +176,8 @@ test "gamepad input filter handles standard vs raw index mapping and button phas
   )
 
   // Connected / disconnected filters.
-  let conn_spec : GamepadInputSpec = {
-    kind: 2U,
-    mapping: 0U,
-    input_index: 0U,
-    button_phase: 1U,
-  }
-  let disc_spec : GamepadInputSpec = {
-    kind: 3U,
-    mapping: 0U,
-    input_index: 0U,
-    button_phase: 1U,
-  }
+  let conn_spec = gp_spec(2U, 0U, 0U, 1U)
+  let disc_spec = gp_spec(3U, 0U, 0U, 1U)
   assert_true(gamepad_input_matches(conn_spec, SrcGamepadConnected(std_snap)))
   assert_false(gamepad_input_matches(conn_spec, SrcGamepadDisconnected))
   assert_true(gamepad_input_matches(disc_spec, SrcGamepadDisconnected))
@@ -318,4 +266,22 @@ test "resolve_listener_input_value covers all ListenerInputValue kinds and skips
   assert_true(
     resolve_listener_input_value(8U, 5U, 472, SrcGamepadDisconnected) is None,
   )
+}
+
+///|
+fn gp_spec(
+  kind : UInt32,
+  mapping : UInt32,
+  input_index : UInt32,
+  button_phase : UInt32,
+) -> GamepadInputSpec {
+  { kind, mapping, input_index, button_phase, }
+}
+
+///|
+fn gp_parse(
+  buf : Array[Byte],
+  map : Map[Int32, GamepadSnapshot],
+) -> Array[GamepadRecord]? {
+  parse_and_validate_gamepad_batch(Bytes::from_array(buf), map)
 }

@@ -1,6 +1,6 @@
 ///|
 test "text modifiers report animated groups, eased ranges and the characters of a bound run" {
-  let f = txt_frame([
+  let f = plain_frame([
     rig_board(300.0, 200.0),
     rig_obj(134, [(5, Uint(0U))]),
     rig_text_style(1U, 20.0),

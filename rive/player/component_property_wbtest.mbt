@@ -1,13 +1,13 @@
 ///|
 test "custom defaults keep their wire types and never override the live pose" {
-  let frame = wb_frame([
-    wb_obj(1, []),
-    wb_obj(127, []),
-    wb_obj(129, []),
-    wb_obj(130, []),
-    wb_obj(592, [(4, Text("Tint")), (836, Color(0xff8040ffU))]),
-    wb_obj(592, []),
-    wb_obj(616, []),
+  let frame = plain_frame([
+    rig_obj(1, []),
+    rig_obj(127, []),
+    rig_obj(129, []),
+    rig_obj(130, []),
+    rig_obj(592, [(4, Text("Tint")), (836, Color(0xff8040ffU))]),
+    rig_obj(592, []),
+    rig_obj(616, []),
   ])
   assert_eq(frame.value(1, 243), @rive.Float32(0))
   assert_eq(frame.value(2, 245), @rive.Flag(false))
@@ -27,12 +27,12 @@ test "custom defaults keep their wire types and never override the live pose" {
 ///|
 test "unsupported event fields keep their individual warnings" {
   let event = [
-    wb_obj(1, []),
-    wb_obj(128, [(4, Text("Ping"))]),
-    wb_obj(130, [(4, Text("Note")), (5, Uint(1U))]),
-    wb_obj(592, [(4, Text("Tint")), (5, Uint(1U))]),
-    wb_obj(616, [(4, Text("Mode")), (5, Uint(1U))]),
-    wb_obj(613, [(4, Text("Pulse")), (5, Uint(1U))]),
+    rig_obj(1, []),
+    rig_obj(128, [(4, Text("Ping"))]),
+    rig_obj(130, [(4, Text("Note")), (5, Uint(1U))]),
+    rig_obj(592, [(4, Text("Tint")), (5, Uint(1U))]),
+    rig_obj(616, [(4, Text("Mode")), (5, Uint(1U))]),
+    rig_obj(613, [(4, Text("Pulse")), (5, Uint(1U))]),
   ]
   let warnings = board_from(event, []).info.warnings
   assert_eq(warnings.length(), 3)
@@ -44,10 +44,10 @@ test "unsupported event fields keep their individual warnings" {
 ///|
 test "component enum and color comparisons preserve type and alpha" {
   let board = board_from(
-    [wb_obj(1, []), wb_obj(592, []), wb_obj(616, [(873, Uint(0U))])],
+    [rig_obj(1, []), rig_obj(592, []), rig_obj(616, [(873, Uint(0U))])],
     [],
   )
-  let frame = wb_frame(board.frame.objects)
+  let frame = plain_frame(board.frame.objects)
   let store = VmStore::new(empty_vm_catalog())
   fn holds(
     left : VmComparatorSpec,
@@ -84,7 +84,7 @@ test "component enum and color comparisons preserve type and alpha" {
   assert_false(holds(tint, ValueColor(0x008040ffU), 0))
   assert_true(holds(mode, ValueEnum(1U), 1))
   assert_false(holds(mode, ValueEnum(3U), 4))
-  let same = parse_bindable_spec(wb_obj(474, [(637, Uint(2U))]))
+  let same = parse_bindable_spec(rig_obj(474, [(637, Uint(2U))]))
   assert_true(holds(mode, PropertyViewModel(same), 0))
   assert_false(holds(mode, PropertyViewModel(same), 5))
   for op in 0..<6 {

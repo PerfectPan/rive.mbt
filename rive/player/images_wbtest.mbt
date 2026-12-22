@@ -23,6 +23,12 @@ fn img_write_f32(buf : Array[Byte], value : Double) -> Unit {
 }
 
 ///|
+fn img_write_prop_f32(buf : Array[Byte], prop : UInt32, value : Double) -> Unit {
+  img_write_varuint(buf, prop)
+  img_write_f32(buf, value)
+}
+
+///|
 fn img_write_u32(buf : Array[Byte], value : UInt32) -> Unit {
   buf.push((value & 0xFFU).to_byte())
   buf.push(((value >> 8) & 0xFFU).to_byte())
@@ -60,10 +66,8 @@ fn img_header() -> Array[Byte] {
 ///|
 fn img_add_artboard(buf : Array[Byte], w : Double, h : Double) -> Unit {
   img_write_varuint(buf, 1U)
-  img_write_varuint(buf, 7U)
-  img_write_f32(buf, w)
-  img_write_varuint(buf, 8U)
-  img_write_f32(buf, h)
+  img_write_prop_f32(buf, 7U, w)
+  img_write_prop_f32(buf, 8U, h)
   img_write_varuint(buf, 0U)
 }
 
@@ -80,19 +84,15 @@ fn img_add_rect_shape(
   img_write_varuint(buf, 3U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, parent)
-  img_write_varuint(buf, 13U)
-  img_write_f32(buf, x)
-  img_write_varuint(buf, 14U)
-  img_write_f32(buf, y)
+  img_write_prop_f32(buf, 13U, x)
+  img_write_prop_f32(buf, 14U, y)
   img_write_varuint(buf, 0U)
 
   img_write_varuint(buf, 7U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, shape_id)
-  img_write_varuint(buf, 20U)
-  img_write_f32(buf, w)
-  img_write_varuint(buf, 21U)
-  img_write_f32(buf, h)
+  img_write_prop_f32(buf, 20U, w)
+  img_write_prop_f32(buf, 21U, h)
   img_write_varuint(buf, 0U)
 
   img_write_varuint(buf, 20U)
@@ -124,10 +124,8 @@ fn img_add_asset(
   img_write_varuint(buf, 204U)
   img_write_varuint(buf, asset_id)
   if kind == 105U {
-    img_write_varuint(buf, 207U)
-    img_write_f32(buf, h)
-    img_write_varuint(buf, 208U)
-    img_write_f32(buf, w)
+    img_write_prop_f32(buf, 207U, h)
+    img_write_prop_f32(buf, 208U, w)
   }
   img_write_varuint(buf, 0U)
   if !payload.is_empty() {
@@ -157,18 +155,13 @@ test "global file asset numbering counts non-images without shifting artboard co
   img_write_varuint(buf, 100U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 13U)
-  img_write_f32(buf, 80.0)
-  img_write_varuint(buf, 14U)
-  img_write_f32(buf, 50.0)
-  img_write_varuint(buf, 18U)
-  img_write_f32(buf, 0.75)
+  img_write_prop_f32(buf, 13U, 80.0)
+  img_write_prop_f32(buf, 14U, 50.0)
+  img_write_prop_f32(buf, 18U, 0.75)
   img_write_varuint(buf, 206U)
   img_write_varuint(buf, 2U)
-  img_write_varuint(buf, 380U)
-  img_write_f32(buf, 0.25)
-  img_write_varuint(buf, 381U)
-  img_write_f32(buf, 0.75)
+  img_write_prop_f32(buf, 380U, 0.25)
+  img_write_prop_f32(buf, 381U, 0.75)
   img_write_varuint(buf, 0U)
   // Shape 2: slots 6..9 (drawn first)
   img_add_rect_shape(buf, 0U, 6U, 120.0, 20.0, 10.0, 10.0)
@@ -232,24 +225,18 @@ test "skinned mesh deforms vertices with bones while unweighted vertices hold bi
   img_write_varuint(buf, 41U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 89U)
-  img_write_f32(buf, 40.0)
-  img_write_varuint(buf, 90U)
-  img_write_f32(buf, 50.0)
-  img_write_varuint(buf, 91U)
-  img_write_f32(buf, 50.0)
-  img_write_varuint(buf, 15U)
-  img_write_f32(buf, @math.PI / 2.0)
+  img_write_prop_f32(buf, 89U, 40.0)
+  img_write_prop_f32(buf, 90U, 50.0)
+  img_write_prop_f32(buf, 91U, 50.0)
+  img_write_prop_f32(buf, 15U, @math.PI / 2.0)
   img_write_varuint(buf, 0U)
 
   // 2: Image at (99, 99) -> ignored when skinned!
   img_write_varuint(buf, 100U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 13U)
-  img_write_f32(buf, 99.0)
-  img_write_varuint(buf, 14U)
-  img_write_f32(buf, 99.0)
+  img_write_prop_f32(buf, 13U, 99.0)
+  img_write_prop_f32(buf, 14U, 99.0)
   img_write_varuint(buf, 206U)
   img_write_varuint(buf, 0U)
   img_write_varuint(buf, 0U)
@@ -274,24 +261,18 @@ test "skinned mesh deforms vertices with bones while unweighted vertices hold bi
   img_write_varuint(buf, 4U)
   img_write_varuint(buf, 95U)
   img_write_varuint(buf, 1U)
-  img_write_varuint(buf, 100U)
-  img_write_f32(buf, 50.0)
-  img_write_varuint(buf, 101U)
-  img_write_f32(buf, 50.0)
+  img_write_prop_f32(buf, 100U, 50.0)
+  img_write_prop_f32(buf, 101U, 50.0)
   img_write_varuint(buf, 0U)
 
   // 6: ContourMeshVertex (111) at (70, 50), u=1, v=0 (20px right of bone bind -> rotates to (50, 70))
   img_write_varuint(buf, 111U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, 3U)
-  img_write_varuint(buf, 24U)
-  img_write_f32(buf, 70.0)
-  img_write_varuint(buf, 25U)
-  img_write_f32(buf, 50.0)
-  img_write_varuint(buf, 215U)
-  img_write_f32(buf, 1.0)
-  img_write_varuint(buf, 216U)
-  img_write_f32(buf, 0.0)
+  img_write_prop_f32(buf, 24U, 70.0)
+  img_write_prop_f32(buf, 25U, 50.0)
+  img_write_prop_f32(buf, 215U, 1.0)
+  img_write_prop_f32(buf, 216U, 0.0)
   img_write_varuint(buf, 0U)
 
   // 7: Weight under vertex 6 (100% bone slot 1)
@@ -308,28 +289,20 @@ test "skinned mesh deforms vertices with bones while unweighted vertices hold bi
   img_write_varuint(buf, 108U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, 3U)
-  img_write_varuint(buf, 24U)
-  img_write_f32(buf, 10.0)
-  img_write_varuint(buf, 25U)
-  img_write_f32(buf, 20.0)
-  img_write_varuint(buf, 215U)
-  img_write_f32(buf, 0.0)
-  img_write_varuint(buf, 216U)
-  img_write_f32(buf, 0.0)
+  img_write_prop_f32(buf, 24U, 10.0)
+  img_write_prop_f32(buf, 25U, 20.0)
+  img_write_prop_f32(buf, 215U, 0.0)
+  img_write_prop_f32(buf, 216U, 0.0)
   img_write_varuint(buf, 0U)
 
   // 9: MeshVertex (108) unweighted at (10, 80)
   img_write_varuint(buf, 108U)
   img_write_varuint(buf, 5U)
   img_write_varuint(buf, 3U)
-  img_write_varuint(buf, 24U)
-  img_write_f32(buf, 10.0)
-  img_write_varuint(buf, 25U)
-  img_write_f32(buf, 80.0)
-  img_write_varuint(buf, 215U)
-  img_write_f32(buf, 0.0)
-  img_write_varuint(buf, 216U)
-  img_write_f32(buf, 1.0)
+  img_write_prop_f32(buf, 24U, 10.0)
+  img_write_prop_f32(buf, 25U, 80.0)
+  img_write_prop_f32(buf, 215U, 0.0)
+  img_write_prop_f32(buf, 216U, 1.0)
   img_write_varuint(buf, 0U)
 
   img_add_asset(buf, 105U, "tex.png", 1U, 100.0, 100.0, b"\x89PNG\r\n\x1A\n")
@@ -340,17 +313,14 @@ test "skinned mesh deforms vertices with bones while unweighted vertices hold bi
   assert_eq(pic.draws.length(), 1)
   let draw = pic.draws[0]
   // Skinned mesh transform uses artboard content transform (identity), not Image (99, 99).
-  rig_near(draw.transform.x, 0.0, 1.0e-6)
-  rig_near(draw.transform.y, 0.0, 1.0e-6)
+  rig_near_pair(draw.transform.x, draw.transform.y, 0.0, 0.0, 1.0e-6)
   match draw.image {
     Some({ mesh: Some(m), .. }) => {
       assert_eq(m.skinned, true)
       assert_eq(m.positions.length(), 3)
       assert_eq(m.triangles, [0, 1, 2])
-      rig_near(m.positions[0][0], 50.0, 1.0e-4)
-      rig_near(m.positions[0][1], 70.0, 1.0e-4)
-      rig_near(m.positions[1][0], 10.0, 1.0e-6)
-      rig_near(m.positions[1][1], 20.0, 1.0e-6)
+      rig_near_pair(m.positions[0][0], m.positions[0][1], 50.0, 70.0, 1.0e-4)
+      rig_near_pair(m.positions[1][0], m.positions[1][1], 10.0, 20.0, 1.0e-6)
     }
     _ => fail("expected skinned mesh draw")
   }
@@ -387,4 +357,35 @@ test "invalid image asset references and bad mesh index buffers warn safely" {
   assert_eq(movie.info.boards[0].warnings.contains("ImageAsset"), true)
   assert_eq(movie.info.boards[0].warnings.contains("Mesh"), true)
   assert_eq(movie.play().picture().draws.length(), 0)
+}
+
+///|
+fn img_add_draw_rules(
+  buf : Array[Byte],
+  owner : UInt32,
+  target : UInt32,
+) -> Unit {
+  img_write_varuint(buf, 49U)
+  img_write_varuint(buf, 5U)
+  img_write_varuint(buf, owner)
+  img_write_varuint(buf, 121U)
+  img_write_varuint(buf, target)
+  img_write_varuint(buf, 0U)
+}
+
+///|
+fn img_add_draw_target(
+  buf : Array[Byte],
+  parent : UInt32,
+  drawable : UInt32,
+  placement : UInt32,
+) -> Unit {
+  img_write_varuint(buf, 48U)
+  img_write_varuint(buf, 5U)
+  img_write_varuint(buf, parent)
+  img_write_varuint(buf, 119U)
+  img_write_varuint(buf, drawable)
+  img_write_varuint(buf, 120U)
+  img_write_varuint(buf, placement)
+  img_write_varuint(buf, 0U)
 }

@@ -208,40 +208,14 @@ test "sort_semantic_children orders by top-to-bottom left-to-right and preserves
 
 ///|
 test "derive_labels_visit derives text over image, excludes textField, and keeps explicit labels" {
-  let mk = fn(
-    key : String,
-    role : Int32,
-    label : String,
-    children : Array[Int32],
-  ) -> RawSemanticNode {
-    {
-      key,
-      is_boundary: false,
-      hidden: false,
-      focus_scope_id: 0,
-      owner_id: 0,
-      sd_id: 1,
-      host_path: [],
-      role,
-      label,
-      state_flags: 0U,
-      trait_flags: 0U,
-      value: "",
-      hint: "",
-      heading_level: 0U,
-      bounds: empty_semantic_bounds(),
-      actions: [],
-      children,
-    }
-  }
   let arena = [
-    mk("btn", 1, "", [1, 2]),
-    mk("img", 8, "Icon", []),
-    mk("txt", 7, "  Play  ", []),
-    mk("tf", 6, "", [4]),
-    mk("tf_txt", 7, "Search", []),
-    mk("explicit_btn", 1, "Explicit", [6]),
-    mk("explicit_child", 7, "Child", []),
+    semantic_node("btn", 1, "", [1, 2]),
+    semantic_node("img", 8, "Icon", []),
+    semantic_node("txt", 7, "  Play  ", []),
+    semantic_node("tf", 6, "", [4]),
+    semantic_node("tf_txt", 7, "Search", []),
+    semantic_node("explicit_btn", 1, "Explicit", [6]),
+    semantic_node("explicit_child", 7, "Child", []),
   ]
   let derived : Map[Int32, String] = Map([])
   let excluded : Set[Int32] = Set([])
@@ -308,45 +282,24 @@ test "infer_text_semantic_label truncates at full code points across runs" {
 
 ///|
 test "derive_labels_visit handles Unicode and overlong child text without splitting surrogates" {
-  let mk = fn(
-    key : String,
-    role : Int32,
-    label : String,
-    children : Array[Int32],
-  ) -> RawSemanticNode {
-    {
-      key,
-      is_boundary: false,
-      hidden: false,
-      focus_scope_id: 0,
-      owner_id: 0,
-      sd_id: 1,
-      host_path: [],
-      role,
-      label,
-      state_flags: 0U,
-      trait_flags: 0U,
-      value: "",
-      hint: "",
-      heading_level: 0U,
-      bounds: empty_semantic_bounds(),
-      actions: [],
-      children,
-    }
-  }
   let arena = [
-    mk("btn", 1, "", [1, 2, 3]),
-    mk("t1", 7, "x".repeat(4094), []),
-    mk("t2", 7, "🐬中文", []),
-    mk("t3", 7, "after", []),
-    mk("btn2", 1, "", [5, 6]),
-    mk("u1", 7, "  🐬  ", []),
-    mk("u2", 7, "  中文  ", []),
-    mk("btn3", 1, "", [8, 9]),
-    mk("f1", 7, "x".repeat(4093), []),
-    mk("f2", 7, "🐬tail", []),
-    mk("btn4", 1, "", [11]),
-    mk("huge", 7, "   " + "x".repeat(4095) + "🐬" + "z".repeat(4000), []),
+    semantic_node("btn", 1, "", [1, 2, 3]),
+    semantic_node("t1", 7, "x".repeat(4094), []),
+    semantic_node("t2", 7, "🐬中文", []),
+    semantic_node("t3", 7, "after", []),
+    semantic_node("btn2", 1, "", [5, 6]),
+    semantic_node("u1", 7, "  🐬  ", []),
+    semantic_node("u2", 7, "  中文  ", []),
+    semantic_node("btn3", 1, "", [8, 9]),
+    semantic_node("f1", 7, "x".repeat(4093), []),
+    semantic_node("f2", 7, "🐬tail", []),
+    semantic_node("btn4", 1, "", [11]),
+    semantic_node(
+      "huge",
+      7,
+      "   " + "x".repeat(4095) + "🐬" + "z".repeat(4000),
+      [],
+    ),
   ]
   let derived : Map[Int32, String] = Map([])
   let excluded : Set[Int32] = Set([])
@@ -365,4 +318,32 @@ test "derive_labels_visit handles Unicode and overlong child text without splitt
   assert_eq(derived.get(7), Some("x".repeat(4093) + " 🐬"))
   // Overlong single child with leading whitespace truncates cleanly at 4095 before '🐬'.
   assert_eq(derived.get(10), Some("x".repeat(4095)))
+}
+
+///|
+fn semantic_node(
+  key : String,
+  role : Int32,
+  label : String,
+  children : Array[Int32],
+) -> RawSemanticNode {
+  {
+    key,
+    is_boundary: false,
+    hidden: false,
+    focus_scope_id: 0,
+    owner_id: 0,
+    sd_id: 1,
+    host_path: [],
+    role,
+    label,
+    state_flags: 0U,
+    trait_flags: 0U,
+    value: "",
+    hint: "",
+    heading_level: 0U,
+    bounds: empty_semantic_bounds(),
+    actions: [],
+    children,
+  }
 }

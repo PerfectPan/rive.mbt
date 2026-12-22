@@ -34,8 +34,7 @@ fn drawn_at(mesh : NestedMesh, at : Point) -> Point {
 
 ///|
 fn near_point(actual : Point, x : Double, y : Double) -> Unit raise {
-  rig_near(actual.x, x, 1.0e-9)
-  rig_near(actual.y, y, 1.0e-9)
+  rig_near_pair(actual.x, actual.y, x, y, 1.0e-9)
 }
 
 ///|

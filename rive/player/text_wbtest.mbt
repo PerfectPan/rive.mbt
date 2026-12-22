@@ -1,18 +1,4 @@
 ///|
-fn txt_frame(objects : Array[@rive.RivObject]) -> Frame {
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
-  for i in 1..<objects.length() {
-    let parent = int_field(objects[i], 5, 0)
-    if parent >= 0 && parent < objects.length() {
-      children[parent].push(i)
-    }
-  }
-  Frame::new(objects, children)
-}
-
-///|
 test "extract_font_assets tracks global FileAsset indices and ignores pre-Backboard ManifestAsset" {
   let font0 = b"\x00\x01\x00\x00fontA"
   let font2 = b"OTTOfontB"
@@ -100,7 +86,7 @@ test "modifier character counts keep surrogate pairs and separators whole" {
 
 ///|
 test "text trim keeps animated edges independent of the packed field" {
-  let f = txt_frame([rig_obj(1, []), rig_obj(134, [(1026, Uint(257U))])])
+  let f = plain_frame([rig_obj(1, []), rig_obj(134, [(1026, Uint(257U))])])
   assert_eq(f.text_trim(1), (1, 1))
   f.pose[(1, 1027)] = @rive.Uint(2U)
   assert_eq(f.text_trim(1), (2, 1))
@@ -120,7 +106,7 @@ test "text trim keeps animated edges independent of the packed field" {
 test "text_draw_with resolves TextStylePaint, TextStyle(573), axes, paints, masks, opacity and bad refs" {
   let wght_tag : UInt32 = (0x77U << 24) | (0x67U << 16) | (0x68U << 8) | 0x74U
   let slnt_tag : UInt32 = (0x73U << 24) | (0x6CU << 16) | (0x6EU << 8) | 0x74U
-  let f = txt_frame([
+  let f = plain_frame([
     // 0: Artboard
     rig_board(400.0, 300.0),
     // 1: Clip source Shape + Rect

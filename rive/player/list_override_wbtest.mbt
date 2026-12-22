@@ -17,22 +17,22 @@ fn override_test_board(
     style_props.push((596, Uint(1U)))
   }
   let objects : Array[@rive.RivObject] = [
-    wb_obj(1, [
+    rig_obj(1, [
       (4, Text(name)),
       (7, Float32(w)),
       (8, Float32(h)),
       (494, Uint(1U)),
       (583, Uint(vm_id.reinterpret_as_uint())),
     ]),
-    wb_obj(420, style_props),
-    wb_obj(409, [
+    rig_obj(420, style_props),
+    rig_obj(409, [
       (4, Text("Content")),
       (5, Uint(0U)),
       (7, Float32(child_w)),
       (8, Float32(child_h)),
       (494, Uint(3U)),
     ]),
-    wb_obj(420, [(5, Uint(2U)), (607, Uint(1U)), (608, Uint(1U))]),
+    rig_obj(420, [(5, Uint(2U)), (607, Uint(1U)), (608, Uint(1U))]),
   ]
   board_from(objects, [])
 }
@@ -87,28 +87,28 @@ test "row size rules track the current pose, board mapping and hidden entries" {
   let b3 = override_test_board("Hidden", 60.0, 30.0, 2, display_none=true)
 
   let objects : Array[@rive.RivObject] = [
-    wb_obj(1, [(7, Float32(400.0)), (8, Float32(300.0))]),
-    wb_obj(409, [
+    rig_obj(1, [(7, Float32(400.0)), (8, Float32(300.0))]),
+    rig_obj(409, [
       (5, Uint(0U)),
       (7, Float32(400.0)),
       (8, Float32(300.0)),
       (494, Uint(2U)),
     ]),
-    wb_obj(420, [
+    rig_obj(420, [
       (5, Uint(1U)),
       (598, Uint(0U)), // column
       (607, Uint(1U)),
       (608, Uint(1U)),
     ]),
-    wb_obj(559, [(5, Uint(1U))]),
-    wb_obj(447, [(586, Uint(800U)), (588, Blob(b"\x00\x00"))]),
-    wb_obj(606, [
+    rig_obj(559, [(5, Uint(1U))]),
+    rig_obj(447, [(586, Uint(800U)), (588, Blob(b"\x00\x00"))]),
+    rig_obj(606, [
       (5, Uint(3U)),
       (859, Float32(50.0)),
       (856, Uint(2U)), // percent
       (860, Float32(44.0)),
     ]),
-    wb_obj(606, [
+    rig_obj(606, [
       (5, Uint(3U)),
       (858, Uint(1U)), // exact board 1
       (859, Float32(54.0)),
@@ -159,14 +159,14 @@ test "row size rules track the current pose, board mapping and hidden entries" {
 ///|
 test "list paths handle negative offsets, collapsed targets and invalid data" {
   let objects : Array[@rive.RivObject] = [
-    wb_obj(1, [(7, Float32(300.0)), (8, Float32(200.0))]),
-    wb_obj(3, [(5, Uint(0U)), (13, Float32(10.0)), (14, Float32(20.0))]),
-    wb_obj(16, [(5, Uint(1U)), (32, Flag(false))]),
-    wb_obj(5, [(5, Uint(2U)), (24, Float32(0.0)), (25, Float32(0.0))]),
-    wb_obj(5, [(5, Uint(2U)), (24, Float32(100.0)), (25, Float32(0.0))]),
-    wb_obj(559, [(5, Uint(0U))]),
-    wb_obj(447, [(586, Uint(800U)), (588, Blob(b"\x00\x00"))]),
-    wb_obj(625, [
+    rig_obj(1, [(7, Float32(300.0)), (8, Float32(200.0))]),
+    rig_obj(3, [(5, Uint(0U)), (13, Float32(10.0)), (14, Float32(20.0))]),
+    rig_obj(16, [(5, Uint(1U)), (32, Flag(false))]),
+    rig_obj(5, [(5, Uint(2U)), (24, Float32(0.0)), (25, Float32(0.0))]),
+    rig_obj(5, [(5, Uint(2U)), (24, Float32(100.0)), (25, Float32(0.0))]),
+    rig_obj(559, [(5, Uint(0U))]),
+    rig_obj(447, [(586, Uint(800U)), (588, Blob(b"\x00\x00"))]),
+    rig_obj(625, [
       (5, Uint(5U)),
       (173, Uint(1U)),
       (363, Float32(0.2)), // distance
@@ -240,10 +240,10 @@ test "list paths handle negative offsets, collapsed targets and invalid data" {
 
   for
     invalid in [
-      wb_obj(625, [(5, Uint(0U)), (173, Uint(1U))]),
-      wb_obj(625, [(5, Uint(5U))]),
-      wb_obj(625, [(5, Uint(5U)), (173, Uint(5U))]),
-      wb_obj(625, [(5, Uint(5U)), (173, Uint(1U)), (889, Float32(0.0 / 0.0))]),
+      rig_obj(625, [(5, Uint(0U)), (173, Uint(1U))]),
+      rig_obj(625, [(5, Uint(5U))]),
+      rig_obj(625, [(5, Uint(5U)), (173, Uint(5U))]),
+      rig_obj(625, [(5, Uint(5U)), (173, Uint(1U)), (889, Float32(0.0 / 0.0))]),
     ] {
     objects[objects.length() - 1] = invalid
     let bad = board_from(objects, [])

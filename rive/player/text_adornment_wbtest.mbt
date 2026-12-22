@@ -1,6 +1,6 @@
 ///|
 test "text paints follow style order and ignore unused glyph paint after edits" {
-  let f = txt_frame([
+  let f = plain_frame([
     rig_board(300.0, 200.0),
     rig_obj(134, [(5, Uint(0U)), (18, Float32(0.5)), (23, Uint(24U))]),
     rig_text_style(1U, 20.0),

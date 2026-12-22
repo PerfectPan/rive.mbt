@@ -33,40 +33,34 @@ test "FollowPathConstraint positions and orients along open/closed/cubic paths w
 
   // distance=0.25, orient=true (default), strength=1 => world (70, 30), rot=0
   let (w0, _) = f.world_with(6, identity(), f.solve_constraints())
-  rig_near(w0.x, 70.0, 1.0e-4)
-  rig_near(w0.y, 30.0, 1.0e-4)
+  rig_near_pair(w0.x, w0.y, 70.0, 30.0, 1.0e-4)
   rig_near(w0.decompose().rotation, 0.0, 1.0e-4)
 
   // distance=0.75 => 50 units along vertical segment => world (120, 80), tan=(0, 1) => rot=pi/2
   f.pose[(7, 363)] = @rive.Float32(0.75)
   let (w1, _) = f.world_with(6, identity(), f.solve_constraints())
-  rig_near(w1.x, 120.0, 1.0e-4)
-  rig_near(w1.y, 80.0, 1.0e-4)
+  rig_near_pair(w1.x, w1.y, 120.0, 80.0, 1.0e-4)
   rig_near(w1.decompose().rotation, @math.PI / 2.0, 1.0e-4)
 
   // distance=1.0 on open path lands at endpoint (120, 130) (not wrapped to 0)
   f.pose[(7, 363)] = @rive.Float32(1.0)
   let (w_end, _) = f.world_with(6, identity(), f.solve_constraints())
-  rig_near(w_end.x, 120.0, 1.0e-4)
-  rig_near(w_end.y, 130.0, 1.0e-4)
+  rig_near_pair(w_end.x, w_end.y, 120.0, 130.0, 1.0e-4)
 
   // distance=-0.25 wraps to 0.75 => (120, 80); offset=true adds follower local (10, 5) => (130, 85)
   f.pose[(7, 363)] = @rive.Float32(-0.25)
   f.pose[(7, 365)] = @rive.Flag(true)
   f.pose[(7, 364)] = @rive.Flag(false) // orient=false preserves follower rotation 0.4
   let (w2, _) = f.world_with(6, identity(), f.solve_constraints())
-  rig_near(w2.x, 130.0, 1.0e-4)
-  rig_near(w2.y, 85.0, 1.0e-4)
+  rig_near_pair(w2.x, w2.y, 130.0, 85.0, 1.0e-4)
   rig_near(w2.decompose().rotation, 0.4, 1.0e-4)
 
   // strength=0.5 blends translation from (10, 5) to (130, 85) => (70, 45) without accumulation
   f.pose[(7, 172)] = @rive.Float32(0.5)
   let (w3a, _) = f.world_with(6, identity(), f.solve_constraints())
   let (w3b, _) = f.world_with(6, identity(), f.solve_constraints())
-  rig_near(w3a.x, 70.0, 1.0e-4)
-  rig_near(w3a.y, 45.0, 1.0e-4)
-  rig_near(w3b.x, w3a.x, 1.0e-12)
-  rig_near(w3b.y, w3a.y, 1.0e-12)
+  rig_near_pair(w3a.x, w3a.y, 70.0, 45.0, 1.0e-4)
+  rig_near_pair(w3b.x, w3b.y, w3a.x, w3a.y, 1.0e-12)
 }
 
 ///|
@@ -84,8 +78,7 @@ test "FollowPathConstraint handles degenerate zero-length path and bad reference
   assert_true(
     w.a.is_finite() && w.b.is_finite() && w.x.is_finite() && w.y.is_finite(),
   )
-  rig_near(w.x, 45.0, 1.0e-4)
-  rig_near(w.y, 56.0, 1.0e-4)
+  rig_near_pair(w.x, w.y, 45.0, 56.0, 1.0e-4)
 
   // Missing required target or cyclic target warns FollowPathConstraint.
   let bad = board_from(
@@ -135,11 +128,9 @@ test "Solo collapses inactive subtrees, propagates nested solos, excludes proper
   // Constraint 8 targeting collapsed Shape 4 skips (Follower keeps (12, 34)).
   let ov0 = f.solve_constraints(collapsed=col0)
   let (w_solo, _) = f.world_with(1, identity(), ov0)
-  rig_near(w_solo.x, 80.0, 1.0e-5)
-  rig_near(w_solo.y, 80.0, 1.0e-5)
+  rig_near_pair(w_solo.x, w_solo.y, 80.0, 80.0, 1.0e-5)
   let (w_fol0, _) = f.world_with(7, identity(), ov0)
-  rig_near(w_fol0.x, 12.0, 1.0e-5)
-  rig_near(w_fol0.y, 34.0, 1.0e-5)
+  rig_near_pair(w_fol0.x, w_fol0.y, 12.0, 34.0, 1.0e-5)
 
   // Switch outer Solo 1 active to inner Solo 3 => Shape 4 uncollapses, Follower snaps to (80+200, 80+100) = (280, 180)!
   f.pose[(1, 296)] = @rive.Uint(3U)
@@ -149,6 +140,5 @@ test "Solo collapses inactive subtrees, propagates nested solos, excludes proper
   assert_false(is_collapsed(col1, 4))
   let ov1 = f.solve_constraints(collapsed=col1)
   let (w_fol1, _) = f.world_with(7, identity(), ov1)
-  rig_near(w_fol1.x, 280.0, 1.0e-5)
-  rig_near(w_fol1.y, 180.0, 1.0e-5)
+  rig_near_pair(w_fol1.x, w_fol1.y, 280.0, 180.0, 1.0e-5)
 }

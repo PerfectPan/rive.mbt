@@ -6,18 +6,13 @@ test "list items track duplicate List Index, reuse slots after removal, and keep
   // Model 1 ("Host"): items (434)
   //   inst 0 ("Default"): items = [(0,0), (0,1), (0,0)] (duplicate reference to A)
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("Row"))]),
-    rig_obj(564, [(557, Text("List Index"))]),
-    rig_obj(443, [(557, Text("label"))]),
-    rig_obj(437, [(4, Text("A")), (566, Uint(0U))]),
+    ..rig_vm_model("Row", [(564, "List Index"), (443, "label")], instance="A"),
     rig_obj(566, [(554, Uint(0U))]),
     rig_vm_string(1U, "A"),
     rig_obj(437, [(4, Text("B")), (566, Uint(0U))]),
     rig_obj(566, [(554, Uint(0U))]),
     rig_vm_string(1U, "B"),
-    rig_obj(435, [(557, Text("Host"))]),
-    rig_obj(434, [(557, Text("items"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    ..rig_vm_model("Host", [(434, "items")], vm=1U),
     rig_obj(441, [(554, Uint(0U))]),
     rig_obj(427, [(549, Uint(0U)), (550, Uint(0U))]),
     rig_obj(427, [(549, Uint(0U)), (550, Uint(1U))]),
@@ -67,9 +62,7 @@ test "list items track duplicate List Index, reuse slots after removal, and keep
 test "cyclic 427 template drops back-edge and overlong preset list warns at cap" {
   // Model 0 ("Node"): children (434) with direct self cycle [(0, 0)].
   let cycle_objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("Node"))]),
-    rig_obj(434, [(557, Text("children"))]),
-    rig_obj(437, [(4, Text("Self")), (566, Uint(0U))]),
+    ..rig_vm_model("Node", [(434, "children")], instance="Self"),
     rig_obj(441, [(554, Uint(0U))]),
     rig_obj(427, [(549, Uint(0U)), (550, Uint(0U))]),
     rig_board(100.0, 100.0, name="CycleBoard", vm=0U),
@@ -86,11 +79,8 @@ test "cyclic 427 template drops back-edge and overlong preset list warns at cap"
 
   // Overlong preset list (> MAX_VM_LIST_ITEMS) caps cleanly and warns.
   let long_objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("Leaf"))]),
-    rig_obj(437, [(4, Text("One")), (566, Uint(0U))]),
-    rig_obj(435, [(557, Text("Root"))]),
-    rig_obj(434, [(557, Text("rows"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    ..rig_vm_model("Leaf", [], instance="One"),
+    ..rig_vm_model("Root", [(434, "rows")], vm=1U),
     rig_obj(441, [(554, Uint(0U))]),
   ]
   for _ in 0..<(MAX_VM_LIST_ITEMS + 5) {
@@ -112,13 +102,9 @@ test "atomic insert rejects partial budget exhaustion, depth overflow, and prese
   // Model 2 ("Pair"): child -> Leaf (blank, needs 2 slots)
   // Model 3 ("SharedPair"): a -> Leaf, b -> Leaf, template "Shared" pointing both to Leaf("One") (needs 2 slots total!)
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("Root"))]),
-    rig_obj(434, [(557, Text("rows"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    ..rig_vm_model("Root", [(434, "rows")]),
     rig_obj(441, [(554, Uint(0U))]),
-    rig_obj(435, [(557, Text("Leaf"))]),
-    rig_obj(431, [(557, Text("n"))]),
-    rig_obj(437, [(4, Text("One")), (566, Uint(1U))]),
+    ..rig_vm_model("Leaf", [(431, "n")], instance="One", vm=1U),
     rig_vm_number(0U, 7.0),
     rig_obj(435, [(557, Text("Pair"))]),
     rig_obj(436, [(557, Text("child")), (565, Uint(1U))]),
@@ -142,13 +128,7 @@ test "atomic insert rejects partial budget exhaustion, depth overflow, and prese
 
   // Inserting Pair (needs 2 slots: Pair + Leaf) must atomically fail without
   // publishing a half-built Pair, advancing seq, or leaking the 512th slot.
-  let pair_failed = try {
-    ignore(player.vm_list_insert("rows", MAX_VM_INSTANCES - 2, "Pair"))
-    false
-  } catch {
-    _ => true
-  }
-  assert_true(pair_failed)
+  assert_true(insert_fails(player, "rows", MAX_VM_INSTANCES - 2, "Pair"))
   assert_eq(player.vm_list_length("rows"), Some(MAX_VM_INSTANCES - 2))
   assert_eq(player.vm_store.seq, seq_before)
   assert_eq(player.vm_store.live_count, MAX_VM_INSTANCES - 1)
@@ -188,13 +168,7 @@ test "atomic insert rejects partial budget exhaustion, depth overflow, and prese
   }
   let depth_seq = player.vm_store.seq
   let depth_live = player.vm_store.live_count
-  let depth_failed = try {
-    ignore(player.vm_list_insert(path, 0, "Root"))
-    false
-  } catch {
-    _ => true
-  }
-  assert_true(depth_failed)
+  assert_true(insert_fails(player, path, 0, "Root"))
   assert_eq(player.vm_list_length(path), Some(0))
   assert_eq(player.vm_store.seq, depth_seq)
   assert_eq(player.vm_store.live_count, depth_live)
@@ -213,9 +187,7 @@ test "shared DAG height memoization handles high-fanout same-depth and mixed-dep
   //   19: Wrap { b: B } (height 2)
   //   20: MixA { direct: B, wrapped: Wrap } (direct visits B first at depth+1, wrapped reuses B at depth+2 => height 3!)
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, Text("Root"))]),
-    rig_obj(434, [(557, Text("rows"))]),
-    rig_obj(437, [(4, Text("D")), (566, Uint(0U))]),
+    ..rig_vm_model("Root", [(434, "rows")], instance="D"),
     rig_obj(441, [(554, Uint(0U))]),
   ]
   for i in 1..<=16 {
@@ -291,13 +263,7 @@ test "shared DAG height memoization handles high-fanout same-depth and mixed-dep
   assert_true(player.vm_list_insert("rows", 0, "Root"))
   let live_before = player.vm_store.live_count
   let seq_before = player.vm_store.seq
-  let deep_dag_failed = try {
-    ignore(player.vm_list_insert("rows/0/rows", 0, "L1"))
-    false
-  } catch {
-    _ => true
-  }
-  assert_true(deep_dag_failed)
+  assert_true(insert_fails(player, "rows/0/rows", 0, "L1"))
   assert_eq(player.vm_list_length("rows/0/rows"), Some(0))
   assert_eq(player.vm_store.live_count, live_before)
   assert_eq(player.vm_store.seq, seq_before)
@@ -323,13 +289,7 @@ test "shared DAG height memoization handles high-fanout same-depth and mixed-dep
   let deeper = p + "/1/rows"
   let mix_live = player.vm_store.live_count
   let mix_seq = player.vm_store.seq
-  let mix_failed = try {
-    ignore(player.vm_list_insert(deeper, 0, "MixA"))
-    false
-  } catch {
-    _ => true
-  }
-  assert_true(mix_failed)
+  assert_true(insert_fails(player, deeper, 0, "MixA"))
   assert_eq(player.vm_list_length(deeper), Some(0))
   assert_eq(player.vm_store.live_count, mix_live)
   assert_eq(player.vm_store.seq, mix_seq)
@@ -344,14 +304,23 @@ test "shared DAG height memoization handles high-fanout same-depth and mixed-dep
   }
   let outer_live = player.vm_store.live_count
   let outer_seq = player.vm_store.seq
-  let outer_failed = try {
-    ignore(player.vm_list_insert(p2, 0, "Outer"))
+  assert_true(insert_fails(player, p2, 0, "Outer"))
+  assert_eq(player.vm_list_length(p2), Some(0))
+  assert_eq(player.vm_store.live_count, outer_live)
+  assert_eq(player.vm_store.seq, outer_seq)
+}
+
+///|
+fn insert_fails(
+  player : Player,
+  path : String,
+  index : Int32,
+  model : String,
+) -> Bool {
+  try {
+    ignore(player.vm_list_insert(path, index, model))
     false
   } catch {
     _ => true
   }
-  assert_true(outer_failed)
-  assert_eq(player.vm_list_length(p2), Some(0))
-  assert_eq(player.vm_store.live_count, outer_live)
-  assert_eq(player.vm_store.seq, outer_seq)
 }

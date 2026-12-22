@@ -4,9 +4,7 @@ fn swap_host(
   value~ : @rive.RivObject = rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
 ) -> Array[@rive.RivObject] {
   [
-    rig_obj(435, [(557, Text("Model"))]),
-    rig_obj(property, [(557, Text("item"))]),
-    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    ..rig_vm_model("Model", [(property, "item")]),
     value,
     wb_model_board("Main", 0U),
     wb_stateful_host("Slot"),
@@ -152,9 +150,7 @@ test "a slot owns its press, focus and semantic keys until its source changes" {
 test "a nested slot ignores ancestors and follows a new source on seek" {
   let bytes = invalid_encode(
     [
-      rig_obj(435, [(557, Text("Host"))]),
-      rig_obj(598, [(557, Text("item"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      ..rig_vm_model("Host", [(598, "item")]),
       wb_model_board("Root", 0U),
       rig_obj(92, [(4, Text("Outer")), (5, Uint(0U)), (197, Uint(1U))]),
       wb_model_board("Container", 0U),
@@ -193,13 +189,9 @@ test "a list inside a slot releases only its rows and models when cleared" {
   let bytes = invalid_encode(
     [
       rig_obj(568, [(662, Text("Rows")), (816, Uint(1U))]),
-      rig_obj(435, [(557, Text("Host"))]),
-      rig_obj(598, [(557, Text("item"))]),
-      rig_obj(431, [(557, Text("count"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      ..rig_vm_model("Host", [(598, "item"), (431, "count")]),
       rig_vm_number(1U, 2),
-      rig_obj(435, [(557, Text("Item"))]),
-      rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+      ..rig_vm_model("Item", [], vm=1U),
       wb_model_board("Main", 0U),
       rig_obj(92, [(4, Text("Slot")), (5, Uint(0U))]),
       wb_model_binding(b"\x00\x00", 0U, property=197U),
