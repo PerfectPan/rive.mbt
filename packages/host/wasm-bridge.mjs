@@ -72,66 +72,40 @@ export async function createWasmBridge(bytes) {
     return !!e.submitGamepadsRive(idOf(handle), source.byteLength);
   }
 
-  return {
-    backend: "wasm-gc",
-    loadRive,
-    describeRive: call("describeRive"),
-    selectRive: call("selectRive"),
-    selectStaticRive: call("selectStaticRive"),
-    advanceRive: call("advanceRive"),
-    inputsRive: call("inputsRive"),
-    frameRive: call("frameRive"),
-    inputRive: call("inputRive"),
-    pointerRive: flag("pointerRive"),
-    assetBytesRive: bytesOut("assetBytesRive"),
-    currentRive: call("currentRive"),
-    eventsRive: call("eventsRive"),
-    takeEventsRive: call("takeEventsRive"),
-    pointerDownRive: flag("pointerDownRive"),
-    pointerUpRive: flag("pointerUpRive"),
-    pointerMoveRive: flag("pointerMoveRive"),
-    pointerExitRive: flag("pointerExitRive"),
-    scrollRive: flag("scrollRive"),
-    nestedInputRive: call("nestedInputRive"),
-    setNestedInputRive: call("setNestedInputRive"),
-    fireNestedTriggerRive: call("fireNestedTriggerRive"),
-    fireComponentTriggerRive: call("fireComponentTriggerRive"),
-    fontBytesRive: bytesOut("fontBytesRive"),
-    textRunRive: call("textRunRive"),
-    setTextRunRive: flag("setTextRunRive"),
-    setTextRunByIdRive: flag("setTextRunByIdRive"),
-    textRunsByIdsRive: call("textRunsByIdsRive"),
-    vmPropertiesRive: call("vmPropertiesRive"),
-    vmGetRive: call("vmGetRive"),
-    vmSetImageRive: call("vmSetImageRive"),
-    vmSetNumberRive: call("vmSetNumberRive"),
-    vmSetStringRive: call("vmSetStringRive"),
-    vmSetBooleanRive: call("vmSetBooleanRive"),
-    vmSetColorRive: call("vmSetColorRive"),
-    vmSetEnumRive: call("vmSetEnumRive"),
-    vmSetEnumNameRive: call("vmSetEnumNameRive"),
-    vmSetArtboardRive: call("vmSetArtboardRive"),
-    vmTriggerRive: call("vmTriggerRive"),
-    vmListLengthRive: call("vmListLengthRive"),
-    vmListInsertRive: call("vmListInsertRive"),
-    vmListRemoveRive: call("vmListRemoveRive"),
-    vmListSwapRive: call("vmListSwapRive"),
-    resetViewModelRive: call("resetViewModelRive"),
-    componentPropRive: call("componentPropRive"),
-    semanticNodesRive: call("semanticNodesRive"),
-    semanticActionRive: flag("semanticActionRive"),
-    focusSemanticRive: flag("focusSemanticRive"),
-    focusNextRive: flag("focusNextRive"),
-    focusPreviousRive: flag("focusPreviousRive"),
-    clearFocusRive: call("clearFocusRive"),
-    hasFocusRive: flag("hasFocusRive"),
-    hasFocusNodesRive: flag("hasFocusNodesRive"),
-    focusTargetRive: flag("focusTargetRive"),
-    focusBoundsRive: call("focusBoundsRive"),
-    keyInputRive: flag("keyInputRive"),
-    keyInputWithSystemRive: flag("keyInputWithSystemRive"),
-    textInputRive: flag("textInputRive"),
-    setJoystickRive: flag("setJoystickRive"),
-    submitGamepadsRive,
+  const api = { backend: "wasm-gc", loadRive };
+  const addCalls = (...names) => {
+    for (const name of names) api[name] = call(name);
   };
+  const addFlags = (...names) => {
+    for (const name of names) api[name] = flag(name);
+  };
+  addCalls(
+    "describeRive", "selectRive", "selectStaticRive", "advanceRive", "inputsRive",
+    "frameRive", "inputRive",
+  );
+  addFlags("pointerRive");
+  api.assetBytesRive = bytesOut("assetBytesRive");
+  addCalls("currentRive", "eventsRive", "takeEventsRive");
+  addFlags("pointerDownRive", "pointerUpRive", "pointerMoveRive", "pointerExitRive", "scrollRive");
+  addCalls(
+    "nestedInputRive", "setNestedInputRive", "fireNestedTriggerRive",
+    "fireComponentTriggerRive",
+  );
+  api.fontBytesRive = bytesOut("fontBytesRive");
+  addCalls("textRunRive");
+  addFlags("setTextRunRive", "setTextRunByIdRive");
+  addCalls(
+    "textRunsByIdsRive", "vmPropertiesRive", "vmGetRive", "vmSetImageRive",
+    "vmSetNumberRive", "vmSetStringRive", "vmSetBooleanRive", "vmSetColorRive",
+    "vmSetEnumRive", "vmSetEnumNameRive", "vmSetArtboardRive", "vmTriggerRive",
+    "vmListLengthRive", "vmListInsertRive", "vmListRemoveRive", "vmListSwapRive",
+    "resetViewModelRive", "componentPropRive", "semanticNodesRive",
+  );
+  addFlags("semanticActionRive", "focusSemanticRive", "focusNextRive", "focusPreviousRive");
+  addCalls("clearFocusRive");
+  addFlags("hasFocusRive", "hasFocusNodesRive", "focusTargetRive");
+  addCalls("focusBoundsRive");
+  addFlags("keyInputRive", "keyInputWithSystemRive", "textInputRive", "setJoystickRive");
+  api.submitGamepadsRive = submitGamepadsRive;
+  return api;
 }

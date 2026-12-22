@@ -64,19 +64,10 @@ function releaseFaces(faces) {
 
 function detectFontFormat(bytes) {
   if (!bytes || bytes.length < 4) return null;
-  const b0 = bytes[0], b1 = bytes[1], b2 = bytes[2], b3 = bytes[3];
+  const sig = ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
   // TrueType (00 01 00 00) / 'true' / 'OTTO' / 'ttcf' / 'wOFF' / 'wOF2'
-  if (
-    (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) ||
-    (b0 === 0x74 && b1 === 0x72 && b2 === 0x75 && b3 === 0x65) || // true
-    (b0 === 0x4f && b1 === 0x54 && b2 === 0x54 && b3 === 0x4f) || // OTTO
-    (b0 === 0x74 && b1 === 0x74 && b2 === 0x63 && b3 === 0x66) || // ttcf
-    (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && b3 === 0x46) || // wOFF
-    (b0 === 0x77 && b1 === 0x4f && b2 === 0x46 && b3 === 0x32)    // wOF2
-  ) {
-    return "valid";
-  }
-  return null;
+  return [0x00010000, 0x74727565, 0x4f54544f, 0x74746366, 0x774f4646, 0x774f4632].includes(sig)
+    ? "valid" : null;
 }
 
 /**
@@ -137,18 +128,21 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
 
   const fontInfos = movie?.info?.fonts ?? [];
   const tasks = [];
+  const reject = (idx, info, reason) => {
+    state.failed.add(idx);
+    state.warnings.push(`字体「${info.name || "#" + idx}」${reason}`);
+  };
+  const done = () => state.pending--;
 
   for (const fontInfo of fontInfos) {
     const idx = fontInfo.index;
     const raw = typeof movie.fontBytes === "function" ? movie.fontBytes(idx) : null;
     if (!fontInfo.embedded || !raw || raw.byteLength === 0) {
-      state.failed.add(idx);
-      state.warnings.push(`字体「${fontInfo.name || "#" + idx}」未内嵌，已降级系统字体`);
+      reject(idx, fontInfo, "未内嵌，已降级系统字体");
       continue;
     }
     if (!detectFontFormat(raw)) {
-      state.failed.add(idx);
-      state.warnings.push(`字体「${fontInfo.name || "#" + idx}」数据格式无效，已降级系统字体`);
+      reject(idx, fontInfo, "数据格式无效，已降级系统字体");
       continue;
     }
     const family = `RiveFont_${nextFontId++}_${idx}`;
@@ -170,22 +164,17 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
               },
               () => {
                 if (state.disposed) return;
-                state.failed.add(idx);
-                state.warnings.push(`字体「${fontInfo.name || "#" + idx}」加载失败，已降级系统字体`);
+                reject(idx, fontInfo, "加载失败，已降级系统字体");
               },
-            ).finally(() => {
-              state.pending--;
-            }),
+            ).finally(done),
           );
         } else if (res !== false) {
           registerLoaded();
         } else {
-          state.failed.add(idx);
-          state.warnings.push(`字体「${fontInfo.name || "#" + idx}」不可用，已降级系统字体`);
+          reject(idx, fontInfo, "不可用，已降级系统字体");
         }
       } catch {
-        state.failed.add(idx);
-        state.warnings.push(`字体「${fontInfo.name || "#" + idx}」加载异常，已降级系统字体`);
+        reject(idx, fontInfo, "加载异常，已降级系统字体");
       }
       continue;
     }
@@ -210,17 +199,13 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
           },
           () => {
             if (state.disposed) return;
-            state.failed.add(idx);
-            state.warnings.push(`字体「${fontInfo.name || "#" + idx}」解码失败，已降级系统字体`);
+            reject(idx, fontInfo, "解码失败，已降级系统字体");
           },
-        ).finally(() => {
-          state.pending--;
-        }),
+        ).finally(done),
       );
     } else {
       // Headless environment without FontFace (e.g. Node canvas without host hook).
-      state.failed.add(idx);
-      state.warnings.push(`字体「${fontInfo.name || "#" + idx}」当前宿主不支持 FontFace，已降级系统字体`);
+      reject(idx, fontInfo, "当前宿主不支持 FontFace，已降级系统字体");
     }
   }
 
@@ -368,10 +353,7 @@ function measureStyleMetrics(ctx, style, scale, fontMap, emCache, faces) {
 function measureTextAdvance(ctx, text, sm) {
   if (!text) return 0;
   applyStyleFont(ctx, sm.measureFontStr, sm.variation, sm.face);
-  const base = ctx.measureText(text).width * sm.ratio;
-  if (!sm.letterSpacing) return base;
-  const count = splitGraphemes(text).length;
-  return base + sm.letterSpacing * count;
+  return withSpacing(ctx.measureText(text).width * sm.ratio, text, sm);
 }
 
 // Width of a run of a style at the measure size, without letter spacing, as
@@ -707,24 +689,16 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) 
   // Align lines horizontally within boxWidth.
   const alignWidth = autoWidth ? maxWidth : boxWidth;
   for (const line of allLines) {
-    let startX = 0;
     let justifyGap = 0;
-    if (textDraw.align === 1) {
-      startX = alignWidth - line.width;
-    } else if (textDraw.align === 2) {
-      startX = (alignWidth - line.width) / 2;
-    } else if (textDraw.align === 3) {
-      if (!line.isLastInParagraph && !autoWidth && alignWidth > line.width) {
-        let gaps = 0;
-        for (const c of line.chunks) {
-          if (c.isSpace) gaps += splitGraphemes(c.text).length;
-        }
-        if (gaps > 0) {
-          justifyGap = (alignWidth - line.width) / gaps;
-        }
-      } else if (line.direction === "rtl") {
-        startX = alignWidth - line.width;
+    let startX = 0;
+    if (textDraw.align === 3 && !line.isLastInParagraph && !autoWidth && alignWidth > line.width) {
+      let gaps = 0;
+      for (const c of line.chunks) {
+        if (c.isSpace) gaps += splitGraphemes(c.text).length;
       }
+      if (gaps > 0) justifyGap = (alignWidth - line.width) / gaps;
+    } else {
+      startX = alignStartX(textDraw.align, alignWidth, line.width, line.direction);
     }
     line.startX = startX;
     line.justifyGap = justifyGap;
@@ -744,9 +718,16 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) 
   };
 }
 
-function lineStyles(line, styleCount) {
+function alignStartX(align, container, width, direction) {
+  if (align === 1) return container - width;
+  if (align === 2) return (container - width) / 2;
+  if (align === 3 && direction === "rtl") return container - width;
+  return 0;
+}
+
+function lineStyles(chunks, styleCount) {
   const used = new Set();
-  for (const chunk of line.chunks) used.add(chunk.style);
+  for (const chunk of chunks) used.add(chunk.style);
   if (used.size === 0 && styleCount > 0) used.add(0);
   return used;
 }
@@ -781,7 +762,7 @@ function verticalTrim(ctx, textDraw, lines, stylesMetrics) {
       if (ink) topTrim = first.baseline + ink[0] - first.top;
     } else {
       let edge = 0;
-      for (const i of lineStyles(first, stylesMetrics.length)) {
+      for (const i of lineStyles(first.chunks, stylesMetrics.length)) {
         const sm = stylesMetrics[i];
         edge = Math.max(edge, (top === 1 ? sm.em.cap : sm.em.ex) * sm.fontSize);
       }
@@ -803,7 +784,7 @@ function verticalTrim(ctx, textDraw, lines, stylesMetrics) {
         if (ink) bottomTrim = descentBand - ink[1];
       } else {
         let descent = 0;
-        for (const i of lineStyles(last, stylesMetrics.length)) {
+        for (const i of lineStyles(last.chunks, stylesMetrics.length)) {
           descent = Math.max(descent, stylesMetrics[i].naturalDescent);
         }
         bottomTrim = Math.max(0, descentBand - descent);
@@ -1215,11 +1196,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
       );
       // Re-align the ellipsized line
       const ellLine = renderLines[renderLines.length - 1];
-      if (td.align === 1) ellLine.startX = boxWidth - ellLine.width;
-      else if (td.align === 2) ellLine.startX = (boxWidth - ellLine.width) / 2;
-      else if (td.align === 3 && ellLine.direction === "rtl") {
-        ellLine.startX = boxWidth - ellLine.width;
-      }
+      ellLine.startX = alignStartX(td.align, boxWidth, ellLine.width, ellLine.direction);
     }
   }
 

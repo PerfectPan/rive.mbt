@@ -236,34 +236,24 @@ function renderEvents() {
   const entries = eventLog.entries();
   ui.eventsPanel.hidden = entries.length === 0;
   ui.eventList.replaceChildren();
+  const make = (tag, className, text) => {
+    const el = document.createElement(tag);
+    if (className) el.className = className;
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
   for (const item of entries) {
-    const li = document.createElement("li");
-    li.className = "event-item";
-    const head = document.createElement("div");
-    head.className = "event-head";
-    const title = document.createElement("div");
-    title.className = "event-title";
-    const badge = document.createElement("span");
-    badge.className = "event-badge";
-    badge.textContent = item.badge;
-    const name = document.createElement("span");
-    name.textContent = item.source ? item.source + " · " + item.name : item.name;
+    const li = make("li", "event-item");
+    const head = make("div", "event-head");
+    const title = make("div", "event-title");
+    const badge = make("span", "event-badge", item.badge);
+    const name = make("span", undefined, item.source ? item.source + " · " + item.name : item.name);
     name.title = name.textContent;
     title.append(badge, name);
     head.append(title);
-    if (item.count > 1) {
-      const cnt = document.createElement("span");
-      cnt.className = "event-count";
-      cnt.textContent = "×" + item.count;
-      head.append(cnt);
-    }
+    if (item.count > 1) head.append(make("span", "event-count", "×" + item.count));
     li.append(head);
-    if (item.detail) {
-      const detail = document.createElement("div");
-      detail.className = "event-detail";
-      detail.textContent = item.detail;
-      li.append(detail);
-    }
+    if (item.detail) li.append(make("div", "event-detail", item.detail));
     ui.eventList.append(li);
   }
 }
@@ -291,6 +281,16 @@ function buildBindings() {
     label.title = field.path;
     const cid = "vm-field-" + idx;
     label.htmlFor = cid;
+    const makeInput = (type) => {
+      const el = document.createElement("input");
+      el.type = type;
+      el.id = cid;
+      return el;
+    };
+    const finish = (control, node = control, extra = {}) => {
+      row.append(label, node);
+      vmControls.push({ field, control, ...extra });
+    };
 
     if (field.kind === "number") {
       const input = document.createElement("input");
@@ -305,18 +305,14 @@ function buildBindings() {
       input.addEventListener("change", guard(() => {
         if (!Number.isFinite(input.valueAsNumber)) syncBindings(true);
       }));
-      row.append(label, input);
-      vmControls.push({ field, control: input });
+      finish(input);
     } else if (field.kind === "string") {
-      const input = document.createElement("input");
-      input.type = "text";
-      input.id = cid;
+      const input = makeInput("text");
       input.value = String(field.value?.text ?? "");
       input.addEventListener("input", guard(() => {
         applyBindingChange("string", field.path, input.value);
       }));
-      row.append(label, input);
-      vmControls.push({ field, control: input });
+      finish(input);
     } else if (field.kind === "boolean") {
       const input = document.createElement("input");
       input.type = "checkbox";
@@ -326,15 +322,12 @@ function buildBindings() {
       input.addEventListener("change", guard(() => {
         applyBindingChange("boolean", field.path, input.checked);
       }));
-      row.append(label, input);
-      vmControls.push({ field, control: input });
+      finish(input);
     } else if (field.kind === "color") {
       const wrap = document.createElement("div");
       wrap.className = "vm-color";
       const { hex, alpha } = argbToHexAndAlpha(field.value?.color ?? 0xff000000);
-      const picker = document.createElement("input");
-      picker.type = "color";
-      picker.id = cid;
+      const picker = makeInput("color");
       picker.value = hex;
       picker.setAttribute("aria-label", field.label + " 颜色");
       const alphaSlider = document.createElement("input");
@@ -354,8 +347,7 @@ function buildBindings() {
       picker.addEventListener("input", commitColor);
       alphaSlider.addEventListener("input", commitColor);
       wrap.append(picker, alphaSlider, readout);
-      row.append(label, wrap);
-      vmControls.push({ field, control: picker, alphaInput: alphaSlider, alphaReadout: readout });
+      finish(picker, wrap, { alphaInput: alphaSlider, alphaReadout: readout });
     } else if (field.kind === "enum" || field.kind === "artboard" || field.kind === "image") {
       const box = document.createElement("div");
       box.className = "dropdown";
@@ -378,8 +370,7 @@ function buildBindings() {
       use.setAttribute("href", "#arrow");
       arrow.append(use);
       box.append(sel, arrow);
-      row.append(label, box);
-      vmControls.push({ field, control: sel });
+      finish(sel, box);
     } else if (field.kind === "trigger") {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -388,8 +379,7 @@ function buildBindings() {
       btn.addEventListener("click", guard(() => {
         applyBindingChange("trigger", field.path, 1);
       }));
-      row.append(label, btn);
-      vmControls.push({ field, control: btn });
+      finish(btn);
     }
     ui.bindings.append(row);
   });
@@ -545,15 +535,18 @@ function applySelection(what, picture) {
   syncBonesButton();
   pointerBridge.reset();
   clearEventLog();
-  buildInputs();
-  buildTextRuns();
-  buildBindings();
-  semanticPanel.reset();
+  rebuildPanels();
   sizeCanvas();
   show(picture);
   refreshNote();
   setPlaying(!reduced && canPlay());
   announce("");
+}
+function rebuildPanels() {
+  buildInputs();
+  buildTextRuns();
+  buildBindings();
+  semanticPanel.reset();
 }
 function canPlay() {
   return mode !== "static" || !!board?.nested_playing;
@@ -786,6 +779,12 @@ function setPlaying(run) {
   ui.toggle.setAttribute("aria-label", playing ? "暂停" : "播放");
   ui.toggle.disabled = !canPlay();
 }
+function refreshView() {
+  if (!board || !activePicture) return;
+  sizeCanvas();
+  renderCanvas();
+  syncFocusRing();
+}
 function sizeCanvas() {
   const { width, height } = ui.stage.getBoundingClientRect();
   if (!(board?.width > 0 && board?.height > 0) || !(width > 0 && height > 0)) {
@@ -941,10 +940,7 @@ ui.reset.onclick = guard(() => {
   pointerBridge.reset();
   discardEvents();
   const first = select(movie, Number(ui.boards.value), mode);
-  buildInputs();
-  buildTextRuns();
-  buildBindings();
-  semanticPanel.reset();
+  rebuildPanels();
   show(first);
   setPlaying(wasPlaying);
 });
@@ -974,11 +970,7 @@ ui.enlarge.onclick = () => {
   const label = expanded ? "退出放大" : "放大预览";
   ui.enlarge.setAttribute("aria-label", label);
   ui.enlarge.title = label;
-  if (board && activePicture) {
-    sizeCanvas();
-    renderCanvas();
-    syncFocusRing();
-  }
+  refreshView();
 };
 ui.bonesToggle.onclick = () => {
   if (!hasBones) return;
@@ -1068,13 +1060,7 @@ window.addEventListener(
     }
   }),
 );
-new ResizeObserver(() => {
-  if (board && activePicture) {
-    sizeCanvas();
-    renderCanvas();
-    syncFocusRing();
-  }
-}).observe(ui.stage);
+new ResizeObserver(refreshView).observe(ui.stage);
 document.addEventListener("visibilitychange", () => {
   lastTime = 0;
 });

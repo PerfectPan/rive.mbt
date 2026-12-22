@@ -29,19 +29,16 @@ export function resolveStore(picture, explicit) {
 // before handing bytes to any decoder, rejecting oversize pixel bombs early.
 export function inspectImageBytes(bytes) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 12) return null;
-  if (bytes.byteLength > MAX_IMAGE_BYTES) {
+  const len = bytes.byteLength;
+  if (len > MAX_IMAGE_BYTES) {
     return { mime: "", width: 0, height: 0, error: "oversize-bytes" };
   }
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, len);
+  const u32 = (off) => view.getUint32(off, false);
 
   // PNG: 8-byte signature + IHDR chunk (width @ 16, height @ 20)
-  if (
-    bytes.byteLength >= 24 &&
-    bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 &&
-    bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a &&
-    bytes[12] === 0x49 && bytes[13] === 0x48 && bytes[14] === 0x44 && bytes[15] === 0x52
-  ) {
-    return { mime: "image/png", width: view.getUint32(16, false), height: view.getUint32(20, false) };
+  if (len >= 24 && u32(0) === 0x89504e47 && u32(4) === 0x0d0a1a0a && u32(12) === 0x49484452) {
+    return { mime: "image/png", width: u32(16), height: u32(20) };
   }
 
   // JPEG: SOI (FF D8 FF) then scan markers for SOF0..SOF3/SOF5..SOF7/SOF9..SOF11/SOF13..SOF15
@@ -75,10 +72,7 @@ export function inspectImageBytes(bytes) {
   }
 
   // WebP: RIFF....WEBP followed by VP8 / VP8L / VP8X chunk
-  if (
-    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
-    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
-  ) {
+  if (u32(0) === 0x52494646 && u32(8) === 0x57454250) {
     if (bytes.byteLength >= 30 && bytes[12] === 0x56 && bytes[13] === 0x50 && bytes[14] === 0x38) {
       const c = bytes[15];
       if (c === 0x20 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
@@ -225,6 +219,11 @@ export class ImageStore {
     };
   }
 
+  #rejectEntry(id, token, fields) {
+    this.#entries.set(id, this.#entry("error", token, Promise.resolve(null), fields));
+    this.#notify(id);
+  }
+
   // Mark the entry that still owns `token` as failed when its source rejects. A
   // decode that lost its slot to a newer source, or its store, is dropped
   // without a notification.
@@ -278,17 +277,13 @@ export class ImageStore {
     const token = this.#nextToken++;
     const meta = inspectImageBytes(bytes);
     if (!meta || !meta.mime || meta.error) {
-      this.#entries.set(id, this.#entry("error", token, Promise.resolve(null), {
-        error: meta?.error || "unsupported-format", external,
-      }));
-      this.#notify(id);
+      this.#rejectEntry(id, token, { error: meta?.error || "unsupported-format", external });
       return;
     }
     if ((meta.width > 0 || meta.height > 0) && !validDimensions(meta.width, meta.height)) {
-      this.#entries.set(id, this.#entry("error", token, Promise.resolve(null), {
+      this.#rejectEntry(id, token, {
         width: meta.width, height: meta.height, error: "oversize-dimensions", external,
-      }));
-      this.#notify(id);
+      });
       return;
     }
     const entry = this.#entry("loading", token, null, {
@@ -381,10 +376,7 @@ export class ImageStore {
       const { w, h } = sourceSize(source);
       const token = this.#nextToken++;
       if (!validDimensions(w, h)) {
-        this.#entries.set(id, this.#entry("error", token, Promise.resolve(null), {
-          width: w, height: h, error: "oversize-dimensions", external: true,
-        }));
-        this.#notify(id);
+        this.#rejectEntry(id, token, { width: w, height: h, error: "oversize-dimensions", external: true });
         return;
       }
       this.#entries.set(id, this.#entry("ready", token, Promise.resolve(source), {
@@ -552,6 +544,10 @@ function drawAffineQuad(ctx, bitmap, width, height, { positions, uvs, triangles 
   return true;
 }
 
+function finitePair(a, b) {
+  return Number.isFinite(a) && Number.isFinite(b);
+}
+
 function drawMeshTriangles(ctx, bitmap, imgW, imgH, mesh, deviceExpand) {
   const { positions, uvs, triangles } = mesh;
   if (!positions?.length || !uvs?.length || !triangles?.length) return;
@@ -576,14 +572,8 @@ function drawMeshTriangles(ctx, bitmap, imgW, imgH, mesh, deviceExpand) {
     const s0 = uv0[0] * imgW, t0 = uv0[1] * imgH;
     const s1 = uv1[0] * imgW, t1 = uv1[1] * imgH;
     const s2 = uv2[0] * imgW, t2 = uv2[1] * imgH;
-    if (
-      !Number.isFinite(x0) || !Number.isFinite(y0) ||
-      !Number.isFinite(x1) || !Number.isFinite(y1) ||
-      !Number.isFinite(x2) || !Number.isFinite(y2) ||
-      !Number.isFinite(s0) || !Number.isFinite(t0) ||
-      !Number.isFinite(s1) || !Number.isFinite(t1) ||
-      !Number.isFinite(s2) || !Number.isFinite(t2)
-    ) continue;
+    if (!finitePair(x0, y0) || !finitePair(x1, y1) || !finitePair(x2, y2) ||
+        !finitePair(s0, t0) || !finitePair(s1, t1) || !finitePair(s2, t2)) continue;
 
     const dx1 = x1 - x0, dy1 = y1 - y0;
     const dx2 = x2 - x0, dy2 = y2 - y0;
@@ -601,11 +591,7 @@ function drawMeshTriangles(ctx, bitmap, imgW, imgH, mesh, deviceExpand) {
     const d = (dy2 * ds1 - dy1 * ds2) / det;
     const e = x0 - a * s0 - c * t0;
     const f = y0 - b * s0 - d * t0;
-    if (
-      !Number.isFinite(a) || !Number.isFinite(b) ||
-      !Number.isFinite(c) || !Number.isFinite(d) ||
-      !Number.isFinite(e) || !Number.isFinite(f)
-    ) continue;
+    if (!finitePair(a, b) || !finitePair(c, d) || !finitePair(e, f)) continue;
 
     let cx0 = x0, cy0 = y0, cx1 = x1, cy1 = y1, cx2 = x2, cy2 = y2;
     if (expand > 0) {

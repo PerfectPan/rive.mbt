@@ -177,10 +177,7 @@ export function mergeRectsToContours(rawRects) {
     }
   }
   if (rects.length === 0) return [];
-  if (rects.length === 1) {
-    const [x0, y0, x1, y1] = rects[0];
-    return [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
-  }
+  if (rects.length === 1) return [corners(rects[0])];
 
   // Why: disjoint lines need no shared boundary calculation.
   let verticallyDisjoint = true;
@@ -190,9 +187,7 @@ export function mergeRectsToContours(rawRects) {
       break;
     }
   }
-  if (verticallyDisjoint) {
-    return rects.map(([x0, y0, x1, y1]) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]);
-  }
+  if (verticallyDisjoint) return rects.map(corners);
 
   const rawX = new Array(rects.length * 2);
   const rawY = new Array(rects.length * 2);
@@ -470,6 +465,18 @@ function drawAdornmentPass(ctx, shape, helpers, paints, pass, radius) {
   }
 }
 
+function drawAdornmentLayer(ctx, shape, helpers, paints, joined, apart, radius) {
+  if (!apart) {
+    const contours = mergeRectsToContours(joined);
+    if (contours.length === 0) return;
+    for (const paint of paints) paintContours(ctx, shape, helpers, paint, 1, contours, radius);
+    return;
+  }
+  for (const pass of opacityPasses(joined, apart.faded, apart.apart)) {
+    drawAdornmentPass(ctx, shape, helpers, paints, pass, radius);
+  }
+}
+
 /**
  * Inspect styles and collect per-style background rects and decoration spans
  * in a single pass over `renderLines`. Returns null when no style has any
@@ -505,11 +512,8 @@ export function prepareTextAdornments(
 
   const bgRects = needsBg.map((need) => (need ? [] : null));
   const decSpans = needsDec.map((need) => (need ? [] : null));
-  const split = modifiers ? { bg: [], dec: [] } : null;
-  for (let i = 0; i < styles.length; i++) {
-    split?.bg.push(needsBg[i] ? { faded: new Map(), apart: [] } : null);
-    split?.dec.push(needsDec[i] ? { faded: new Map(), apart: [] } : null);
-  }
+  const splitPart = (need) => (need ? { faded: new Map(), apart: [] } : null);
+  const split = modifiers ? { bg: needsBg.map(splitPart), dec: needsDec.map(splitPart) } : null;
 
   const faded = (group, item, opacity) => {
     const list = group.faded.get(opacity);
@@ -588,20 +592,13 @@ export function drawTextBackgrounds(ctx, shape, helpers, state) {
     const bg = styles[i]?.background;
     const rects = state.bgRects[i];
     if (!bg?.paints?.length) continue;
-    if (!state.split) {
-      if (!rects?.length) continue;
-      const contours = mergeRectsToContours(rects);
-      if (contours.length === 0) continue;
-      for (const paint of bg.paints) {
-        paintContours(ctx, shape, helpers, paint, 1, contours, bg.corner_radius);
-      }
-      continue;
-    }
-    const apart = state.split.bg[i];
-    if (!apart || !(rects?.length || apart.faded.size || apart.apart.length)) continue;
-    for (const pass of opacityPasses(rects ?? [], apart.faded, apart.apart)) {
-      drawAdornmentPass(ctx, shape, helpers, bg.paints, pass, bg.corner_radius);
-    }
+    const split = state.split;
+    const joined = rects ?? [];
+    const apart = split ? split.bg[i] : null;
+    if (split) {
+      if (!apart || !(joined.length || apart.faded.size || apart.apart.length)) continue;
+    } else if (!joined.length) continue;
+    drawAdornmentLayer(ctx, shape, helpers, bg.paints, joined, apart, bg.corner_radius);
   }
 }
 
@@ -646,18 +643,14 @@ export function drawTextDecorations(ctx, shape, helpers, state, fontMetricsMap, 
         const top = span.baseline + position + offset;
         return [span.x0, top, span.x1, top + height];
       };
-      if (!apart) {
-        const contours = mergeRectsToContours(spans.map(barRect));
-        if (contours.length === 0) continue;
-        for (const paint of dec.paints) paintContours(ctx, shape, helpers, paint, 1, contours, 0);
-        continue;
-      }
       const joined = (spans ?? []).map(barRect);
-      const fadedDec = new Map([...apart.faded].map(([opacity, list]) => [opacity, list.map(barRect)]));
-      const movedDec = apart.apart.map((entry) => ({ state: entry.state, item: barRect(entry.item), pivot: entry.pivot }));
-      for (const pass of opacityPasses(joined, fadedDec, movedDec)) {
-        drawAdornmentPass(ctx, shape, helpers, dec.paints, pass, 0);
-      }
+      const split = apart
+        ? {
+          faded: new Map([...apart.faded].map(([opacity, list]) => [opacity, list.map(barRect)])),
+          apart: apart.apart.map((entry) => ({ state: entry.state, item: barRect(entry.item), pivot: entry.pivot })),
+        }
+        : null;
+      drawAdornmentLayer(ctx, shape, helpers, dec.paints, joined, split, 0);
     }
   }
 }

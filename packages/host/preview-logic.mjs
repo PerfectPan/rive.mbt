@@ -283,6 +283,14 @@ export function syncDropdownControl(control, field, value, makeOption) {
  */
 export function applyViewModelEdit(movie, kind, path, rawValue) {
   if (!movie || !path) return false;
+  const tryApply = (fn) => {
+    try {
+      fn();
+      return true;
+    } catch {
+      return false;
+    }
+  };
   switch (kind) {
     case "number": {
       const n = Number(rawValue);
@@ -316,22 +324,12 @@ export function applyViewModelEdit(movie, kind, path, rawValue) {
       if (typeof rawValue !== "number" || !Number.isInteger(rawValue) || rawValue < -1) {
         return false;
       }
-      try {
-        movie.vmSetArtboard(path, rawValue);
-      } catch {
-        return false;
-      }
-      return true;
+      return tryApply(() => movie.vmSetArtboard(path, rawValue));
     }
     case "image": {
       if (rawValue !== null &&
           (!Number.isInteger(rawValue) || rawValue < 0 || rawValue > 0x7fffffff)) return false;
-      try {
-        movie.vmSetImage(path, rawValue);
-      } catch {
-        return false;
-      }
-      return true;
+      return tryApply(() => movie.vmSetImage(path, rawValue));
     }
     case "trigger":
       movie.vmTrigger(path);
@@ -417,6 +415,14 @@ export function createPointerBridge({
     return clientToBoard(e.clientX, e.clientY, rect, board.width, board.height);
   }
 
+  function releasePointer(pid) {
+    try {
+      release?.(pid);
+    } catch {
+      // ignore release errors
+    }
+  }
+
   return {
     reset() {
       hovered = false;
@@ -470,13 +476,7 @@ export function createPointerBridge({
       if (activePointerId !== null && pid !== activePointerId) return;
       const wasCaptured = activePointerId !== null;
       activePointerId = null;
-      if (wasCaptured) {
-        try {
-          release?.(pid);
-        } catch {
-          // ignore release errors
-        }
-      }
+      if (wasCaptured) releasePointer(pid);
       const movie = getMovie?.();
       if (!movie) return;
       const pt = locate(e);
@@ -494,11 +494,7 @@ export function createPointerBridge({
     cancel(e) {
       const pid = e?.pointerId ?? activePointerId;
       if (activePointerId !== null) {
-        try {
-          release?.(pid);
-        } catch {
-          // ignore release errors
-        }
+        releasePointer(pid);
         activePointerId = null;
       }
       const movie = getMovie?.();
@@ -506,9 +502,7 @@ export function createPointerBridge({
         hovered = false;
         onCursor?.(false, null);
       }
-      if (movie && movie.pointerExit(-1, -1)) {
-        onAction?.("exit");
-      }
+      if (movie && movie.pointerExit(-1, -1)) onAction?.("exit");
     },
     leave() {
       if (activePointerId !== null) return;

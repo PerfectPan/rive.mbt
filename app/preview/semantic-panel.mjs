@@ -20,19 +20,18 @@ function syncActionButton(btn, item, act) {
   }
 }
 
+function semanticTag(doc, className, text) {
+  const el = doc.createElement("span");
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
 function fillSemanticTags(doc, tagsEl, item) {
   tagsEl.replaceChildren();
-  if (item.roleLabel) {
-    const roleTag = doc.createElement("span");
-    roleTag.className = "sem-tag";
-    roleTag.textContent = item.roleLabel;
-    tagsEl.append(roleTag);
-  }
+  if (item.roleLabel) tagsEl.append(semanticTag(doc, "sem-tag", item.roleLabel));
   for (const stateText of item.states) {
-    const st = doc.createElement("span");
-    st.className = "sem-tag sem-tag-state";
-    st.textContent = stateText;
-    tagsEl.append(st);
+    tagsEl.append(semanticTag(doc, "sem-tag sem-tag-state", stateText));
   }
   tagsEl.hidden = tagsEl.childElementCount === 0;
 }
