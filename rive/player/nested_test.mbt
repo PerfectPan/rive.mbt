@@ -40,6 +40,21 @@ fn riv_header(buf : Array[Byte]) -> Unit {
 }
 
 ///|
+/// A record of `kind` whose properties are all varuints, ended like every record.
+fn ev_record(
+  buf : Array[Byte],
+  kind : UInt32,
+  props : Array[(UInt32, UInt32)],
+) -> Unit {
+  write_varuint(buf, kind)
+  for (key, value) in props {
+    write_varuint(buf, key)
+    write_varuint(buf, value)
+  }
+  write_varuint(buf, 0U)
+}
+
+///|
 fn emit_artboard(buf : Array[Byte], w : Double, h : Double) -> Unit {
   write_varuint(buf, 1U)
   write_varuint(buf, 7U)
@@ -93,15 +108,17 @@ fn emit_rect(
 }
 
 ///|
+/// A nested artboard `artboard_id` under `parent` at `x`, `y`, playing at
+/// `speed`, seeking in steps of `quantize` Hz and `paused`.
 fn emit_nested(
   buf : Array[Byte],
   parent : UInt32,
   artboard_id : UInt32,
   x : Double,
   y : Double,
-  speed : Double,
-  quantize : Double,
-  paused : Bool,
+  speed~ : Double = 1.0,
+  quantize~ : Double = -1.0,
+  paused~ : Bool = false,
 ) -> Unit {
   write_varuint(buf, 92U)
   write_varuint(buf, 5U)
@@ -153,12 +170,7 @@ fn emit_nested_simple(
 
 ///|
 fn emit_nested_sm(buf : Array[Byte], parent : UInt32, anim_id : UInt32) -> Unit {
-  write_varuint(buf, 95U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, parent)
-  write_varuint(buf, 198U)
-  write_varuint(buf, anim_id)
-  write_varuint(buf, 0U)
+  ev_record(buf, 95U, [(5U, parent), (198U, anim_id)])
 }
 
 ///|
@@ -170,38 +182,11 @@ fn emit_linear_slide_clip(
   duration : UInt32,
   loop_mode : UInt32,
 ) -> Unit {
-  write_varuint(buf, 31U)
-  write_varuint(buf, 56U)
-  write_varuint(buf, 60U)
-  write_varuint(buf, 57U)
-  write_varuint(buf, duration)
-  write_varuint(buf, 59U)
-  write_varuint(buf, loop_mode)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 25U)
-  write_varuint(buf, 51U)
-  write_varuint(buf, target_id)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 26U)
-  write_varuint(buf, 53U)
-  write_varuint(buf, 13U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 30U)
-  write_varuint(buf, 67U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 68U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 70U)
-  write_f32(buf, from_x)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 30U)
-  write_varuint(buf, 67U)
-  write_varuint(buf, duration)
-  write_varuint(buf, 68U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 70U)
-  write_f32(buf, to_x)
-  write_varuint(buf, 0U)
+  ev_emit_clip(buf, duration~, loop_mode~)
+  ev_record(buf, 25U, [(51U, target_id)])
+  ev_record(buf, 26U, [(53U, 13U)])
+  ev_emit_keyframe(buf, 0U, from_x)
+  ev_emit_keyframe(buf, duration, to_x)
 }
 
 ///|
@@ -212,30 +197,12 @@ fn chain_file(count : Int32, reverse : Bool) -> Bytes {
     emit_artboard(buf, 100.0, 100.0)
     if reverse {
       if i > 0 {
-        emit_nested(
-          buf,
-          0U,
-          (i - 1).reinterpret_as_uint(),
-          0.0,
-          0.0,
-          1.0,
-          -1.0,
-          false,
-        )
+        emit_nested(buf, 0U, (i - 1).reinterpret_as_uint(), 0.0, 0.0)
       } else {
         emit_rect(buf, 0U, 20.0, 20.0, 10.0, 10.0, 0xffff0000U, 1U)
       }
     } else if i + 1 < count {
-      emit_nested(
-        buf,
-        0U,
-        (i + 1).reinterpret_as_uint(),
-        0.0,
-        0.0,
-        1.0,
-        -1.0,
-        false,
-      )
+      emit_nested(buf, 0U, (i + 1).reinterpret_as_uint(), 0.0, 0.0)
     } else {
       emit_rect(buf, 0U, 20.0, 20.0, 10.0, 10.0, 0xffff0000U, 1U)
     }
@@ -275,7 +242,7 @@ test "cyclic and missing references are isolated while excessive expansion fails
   riv_header(self_cycle)
   emit_artboard(self_cycle, 100.0, 100.0)
   emit_rect(self_cycle, 0U, 10.0, 10.0, 20.0, 20.0, 0xffff0000U, 1U)
-  emit_nested(self_cycle, 0U, 0U, 0.0, 0.0, 1.0, -1.0, false)
+  emit_nested(self_cycle, 0U, 0U, 0.0, 0.0)
   let self_movie = @player.load(Bytes::from_array(self_cycle))
   assert_true(
     self_movie.info.boards[0].warnings.contains("NestedArtboardCycle"),
@@ -286,10 +253,10 @@ test "cyclic and missing references are isolated while excessive expansion fails
   let mutual : Array[Byte] = []
   riv_header(mutual)
   emit_artboard(mutual, 100.0, 100.0)
-  emit_nested(mutual, 0U, 1U, 0.0, 0.0, 1.0, -1.0, false)
+  emit_nested(mutual, 0U, 1U, 0.0, 0.0)
   emit_artboard(mutual, 100.0, 100.0)
   emit_rect(mutual, 0U, 15.0, 15.0, 20.0, 20.0, 0xff00ff00U, 1U)
-  emit_nested(mutual, 0U, 0U, 0.0, 0.0, 1.0, -1.0, false)
+  emit_nested(mutual, 0U, 0U, 0.0, 0.0)
   let mutual_movie = @player.load(Bytes::from_array(mutual))
   assert_true(
     mutual_movie.info.boards[0].warnings.contains("NestedArtboardCycle"),
@@ -305,10 +272,10 @@ test "cyclic and missing references are isolated while excessive expansion fails
   let incoming : Array[Byte] = []
   riv_header(incoming)
   emit_artboard(incoming, 100.0, 100.0)
-  emit_nested(incoming, 0U, 1U, 10.0, 20.0, 1.0, -1.0, false)
+  emit_nested(incoming, 0U, 1U, 10.0, 20.0)
   emit_artboard(incoming, 50.0, 50.0)
   emit_rect(incoming, 0U, 5.0, 5.0, 10.0, 10.0, 0xff0000ffU, 1U)
-  emit_nested(incoming, 0U, 1U, 0.0, 0.0, 1.0, -1.0, false)
+  emit_nested(incoming, 0U, 1U, 0.0, 0.0)
   let incoming_movie = @player.load(Bytes::from_array(incoming))
   assert_true(
     !incoming_movie.info.boards[0].warnings.contains("NestedArtboardCycle"),
@@ -329,8 +296,8 @@ test "cyclic and missing references are isolated while excessive expansion fails
   riv_header(oob)
   emit_artboard(oob, 100.0, 100.0)
   emit_rect(oob, 0U, 20.0, 20.0, 10.0, 10.0, 0xffff0000U, 1U)
-  emit_nested(oob, 0U, 5U, 0.0, 0.0, 1.0, -1.0, false)
-  emit_nested(oob, 0U, 1U, 40.0, 40.0, 1.0, -1.0, false)
+  emit_nested(oob, 0U, 5U, 0.0, 0.0)
+  emit_nested(oob, 0U, 1U, 40.0, 40.0)
   emit_artboard(oob, 40.0, 40.0)
   emit_rect(oob, 0U, 10.0, 10.0, 8.0, 8.0, 0xff0000ffU, 1U)
   let oob_movie = @player.load(Bytes::from_array(oob))
@@ -351,8 +318,8 @@ test "cyclic and missing references are isolated while excessive expansion fails
     emit_artboard(dag, 50.0, 50.0)
     if i < 9 {
       let next = (i + 1).reinterpret_as_uint()
-      emit_nested(dag, 0U, next, 0.0, 0.0, 1.0, -1.0, false)
-      emit_nested(dag, 0U, next, 10.0, 0.0, 1.0, -1.0, false)
+      emit_nested(dag, 0U, next, 0.0, 0.0)
+      emit_nested(dag, 0U, next, 10.0, 0.0)
     } else {
       emit_rect(dag, 0U, 5.0, 5.0, 4.0, 4.0, 0xff00ff00U, 1U)
     }
@@ -372,7 +339,7 @@ test "quantized seek preserves remainder for subsequent advance and picture stay
   let buf : Array[Byte] = []
   riv_header(buf)
   emit_artboard(buf, 200.0, 100.0)
-  emit_nested(buf, 0U, 1U, 0.0, 0.0, 1.0, 10.0, false)
+  emit_nested(buf, 0U, 1U, 0.0, 0.0, quantize=10.0)
   emit_nested_simple(buf, 1U, 0U, true, 1.0)
   // Board 1 (child): rect at x=0 animated 0 -> 100 over 60 frames (1s)
   emit_artboard(buf, 200.0, 100.0)
@@ -407,9 +374,9 @@ test "two instances of the same child keep isolated clocks and invalid nested re
   let buf : Array[Byte] = []
   riv_header(buf)
   emit_artboard(buf, 300.0, 100.0)
-  emit_nested(buf, 0U, 1U, 0.0, 0.0, 2.0, -1.0, false) // id 1
+  emit_nested(buf, 0U, 1U, 0.0, 0.0, speed=2.0) // id 1
   emit_nested_simple(buf, 1U, 0U, true, 1.0) // id 2
-  emit_nested(buf, 0U, 1U, 0.0, 50.0, 1.0, -1.0, true) // id 3 (paused)
+  emit_nested(buf, 0U, 1U, 0.0, 50.0, paused=true) // id 3 (paused)
   emit_nested_simple(buf, 3U, 0U, true, 1.0) // id 4
   emit_nested_simple(buf, 3U, 9U, true, 1.0) // id 5 (invalid clip ref -> warning)
   emit_nested_sm(buf, 3U, 4U) // id 6 (invalid state machine ref -> warning)

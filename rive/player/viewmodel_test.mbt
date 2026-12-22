@@ -16,6 +16,114 @@ fn vm_write_blob_path(
 }
 
 ///|
+fn vm_emit_model(buf : Array[Byte], name : String) -> Unit {
+  write_varuint(buf, 435U)
+  ev_write_str(buf, 557U, name)
+  write_varuint(buf, 0U)
+}
+
+///|
+/// A view model property `name` of record `kind`: of the custom enum `enum_id`
+/// for an enum, and readable as a state machine input when `as_input` is set.
+fn vm_emit_prop(
+  buf : Array[Byte],
+  kind : UInt32,
+  name : String,
+  enum_id? : UInt32,
+  as_input~ : Bool = false,
+) -> Unit {
+  write_varuint(buf, kind)
+  ev_write_str(buf, 557U, name)
+  if enum_id is Some(id) {
+    write_varuint(buf, 574U)
+    write_varuint(buf, id)
+  }
+  if as_input {
+    write_varuint(buf, 957U)
+    write_varuint(buf, 1U)
+  }
+  write_varuint(buf, 0U)
+}
+
+///|
+/// An instance `name` of view model `model`, nested under the instance
+/// `parent` when it has one.
+fn vm_emit_instance(
+  buf : Array[Byte],
+  name : String,
+  model : UInt32,
+  parent? : UInt32,
+) -> Unit {
+  write_varuint(buf, 437U)
+  ev_write_str(buf, 4U, name)
+  if parent is Some(id) {
+    write_varuint(buf, 5U)
+    write_varuint(buf, id)
+  }
+  write_varuint(buf, 566U)
+  write_varuint(buf, model)
+  write_varuint(buf, 0U)
+}
+
+///|
+/// The `value` of property `index` in an instance of record `kind`, nested
+/// under the instance `parent` when it has one.
+fn vm_emit_value(
+  buf : Array[Byte],
+  kind : UInt32,
+  index : UInt32,
+  value : @rive.RivValue,
+  parent? : UInt32,
+) -> Unit {
+  write_varuint(buf, kind)
+  if parent is Some(id) {
+    write_varuint(buf, 5U)
+    write_varuint(buf, id)
+  }
+  write_varuint(buf, 554U)
+  write_varuint(buf, index)
+  match value {
+    @rive.Float32(v) => {
+      write_varuint(buf, 575U)
+      write_f32(buf, v)
+    }
+    @rive.Text(s) => ev_write_str(buf, 561U, s)
+    @rive.Color(c) => {
+      write_varuint(buf, 555U)
+      write_u32(buf, c)
+    }
+    _ => abort("unsupported test value")
+  }
+  write_varuint(buf, 0U)
+}
+
+///|
+/// A data bind of property `prop` to the view model `path`, through the
+/// converter `converter` when it has one. `flags` is written only when given:
+/// a bind that leaves it out is not the same as one set to 0.
+fn vm_emit_bind(
+  buf : Array[Byte],
+  prop : UInt32,
+  path : Array[UInt32],
+  flags? : UInt32,
+  converter? : UInt32,
+) -> Unit {
+  write_varuint(buf, 447U)
+  write_varuint(buf, 586U)
+  write_varuint(buf, prop)
+  if flags is Some(f) {
+    write_varuint(buf, 587U)
+    write_varuint(buf, f)
+  }
+  if converter is Some(id) {
+    write_varuint(buf, 660U)
+    write_varuint(buf, id)
+  }
+  vm_write_blob_path(buf, 588U, path)
+  write_varuint(buf, 0U)
+}
+
+///|
 fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   let buf : Array[Byte] = []
   riv_header(buf)
@@ -40,16 +148,11 @@ fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   write_varuint(buf, 0U)
 
   // Converter 1: BooleanNegate
-  write_varuint(buf, 535U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 535U, [])
 
   // Converter 2: Cyclic DataConverterGroup referencing itself (must stay bounded!)
-  write_varuint(buf, 499U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 498U)
-  write_varuint(buf, 679U)
-  write_varuint(buf, 2U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 499U, [])
+  ev_record(buf, 498U, [(679U, 2U)])
 
   // ViewModel 0 ("Card"):
   // prop 0: number "x"
@@ -58,106 +161,33 @@ fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   // prop 3: boolean "flag"
   // prop 4: enum "mode" (enumId=0)
   // prop 5: trigger "ping"
-  write_varuint(buf, 435U)
-  ev_write_str(buf, 557U, "Card")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 431U)
-  ev_write_str(buf, 557U, "x")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 440U)
-  ev_write_str(buf, 557U, "tint")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 443U)
-  ev_write_str(buf, 557U, "label")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 448U)
-  ev_write_str(buf, 557U, "flag")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 439U)
-  ev_write_str(buf, 557U, "mode")
-  write_varuint(buf, 574U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 502U)
-  ev_write_str(buf, 557U, "ping")
-  write_varuint(buf, 0U)
+  vm_emit_model(buf, "Card")
+  vm_emit_prop(buf, 431U, "x")
+  vm_emit_prop(buf, 440U, "tint")
+  vm_emit_prop(buf, 443U, "label")
+  vm_emit_prop(buf, 448U, "flag")
+  vm_emit_prop(buf, 439U, "mode", enum_id=0U)
+  vm_emit_prop(buf, 502U, "ping")
 
   // Default Instance 0 ("Default")
-  write_varuint(buf, 437U)
-  ev_write_str(buf, 4U, "Default")
-  write_varuint(buf, 566U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 442U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 575U)
-  write_f32(buf, 25.0)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 426U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 555U)
-  write_u32(buf, 0xffff0000U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 433U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 2U)
-  ev_write_str(buf, 561U, "hello")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 449U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 3U)
-  write_varuint(buf, 593U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 432U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 4U)
-  write_varuint(buf, 560U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 501U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 0U)
+  vm_emit_instance(buf, "Default", 0U)
+  vm_emit_value(buf, 442U, 0U, @rive.Float32(25.0))
+  vm_emit_value(buf, 426U, 1U, @rive.Color(0xffff0000U))
+  vm_emit_value(buf, 433U, 2U, @rive.Text("hello"))
+  ev_record(buf, 449U, [(554U, 3U), (593U, 0U)])
+  ev_record(buf, 432U, [(554U, 4U), (560U, 0U)])
+  ev_record(buf, 501U, [(554U, 5U)])
 
   if with_alt {
     // Named Instance 1 ("Alt")
-    write_varuint(buf, 437U)
-    ev_write_str(buf, 4U, "Alt")
-    write_varuint(buf, 566U)
-    write_varuint(buf, 0U)
-    write_varuint(buf, 0U)
-    write_varuint(buf, 442U)
-    write_varuint(buf, 554U)
-    write_varuint(buf, 0U)
-    write_varuint(buf, 575U)
-    write_f32(buf, 40.0)
-    write_varuint(buf, 0U)
-    write_varuint(buf, 433U)
-    write_varuint(buf, 554U)
-    write_varuint(buf, 2U)
-    ev_write_str(buf, 561U, "alt")
-    write_varuint(buf, 0U)
-    write_varuint(buf, 449U)
-    write_varuint(buf, 554U)
-    write_varuint(buf, 3U)
-    write_varuint(buf, 593U)
-    write_varuint(buf, 1U)
-    write_varuint(buf, 0U)
+    vm_emit_instance(buf, "Alt", 0U)
+    vm_emit_value(buf, 442U, 0U, @rive.Float32(40.0))
+    vm_emit_value(buf, 433U, 2U, @rive.Text("alt"))
+    ev_record(buf, 449U, [(554U, 3U), (593U, 1U)])
   }
 
   // Artboard 0 ("Main", viewModelId=0)
-  write_varuint(buf, 1U)
-  ev_write_str(buf, 4U, "Main")
-  write_varuint(buf, 7U)
-  write_f32(buf, 200.0)
-  write_varuint(buf, 8U)
-  write_f32(buf, 100.0)
-  write_varuint(buf, 583U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_emit_artboard_named(buf, "Main", 200.0, 100.0, vm=0U)
 
   // Slot 1: Shape with bound x (prop 13) via Converter 0 (multiply by 2)
   write_varuint(buf, 3U)
@@ -169,15 +199,7 @@ fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   write_varuint(buf, 14U)
   write_f32(buf, 50.0)
   write_varuint(buf, 0U)
-  write_varuint(buf, 447U)
-  write_varuint(buf, 586U)
-  write_varuint(buf, 13U)
-  write_varuint(buf, 587U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 660U)
-  write_varuint(buf, 0U)
-  vm_write_blob_path(buf, 588U, [0U, 0U])
-  write_varuint(buf, 0U)
+  vm_emit_bind(buf, 13U, [0U, 0U], flags=0U, converter=0U)
   // Slot 2: Rectangle
   write_varuint(buf, 7U)
   write_varuint(buf, 5U)
@@ -188,10 +210,7 @@ fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   write_f32(buf, 20.0)
   write_varuint(buf, 0U)
   // Slot 3: Fill
-  write_varuint(buf, 20U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 20U, [(5U, 1U)])
   // Slot 4: SolidColor bound to VM color (prop 1)
   write_varuint(buf, 18U)
   write_varuint(buf, 5U)
@@ -199,35 +218,13 @@ fn vm_card_fixture(with_alt~ : Bool = false) -> Bytes {
   write_varuint(buf, 37U)
   write_u32(buf, 0xff111111U)
   write_varuint(buf, 0U)
-  write_varuint(buf, 447U)
-  write_varuint(buf, 586U)
-  write_varuint(buf, 37U)
-  write_varuint(buf, 587U)
-  write_varuint(buf, 0U)
-  vm_write_blob_path(buf, 588U, [0U, 1U])
-  write_varuint(buf, 0U)
+  vm_emit_bind(buf, 37U, [0U, 1U], flags=0U)
   // Slot 5: CustomPropertyString bound to label (prop 2) with cyclic group converter (stays bounded)
   ev_emit_custom_str(buf, 0U, "Tag", "init")
-  write_varuint(buf, 447U)
-  write_varuint(buf, 586U)
-  write_varuint(buf, 246U)
-  write_varuint(buf, 587U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 660U)
-  write_varuint(buf, 2U)
-  vm_write_blob_path(buf, 588U, [0U, 2U])
-  write_varuint(buf, 0U)
+  vm_emit_bind(buf, 246U, [0U, 2U], flags=0U, converter=2U)
   // Slot 6: CustomPropertyBoolean bound to flag (prop 3) via BooleanNegate (Converter 1)
   ev_emit_custom_bool(buf, 0U, "Inv", false)
-  write_varuint(buf, 447U)
-  write_varuint(buf, 586U)
-  write_varuint(buf, 245U)
-  write_varuint(buf, 587U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 660U)
-  write_varuint(buf, 1U)
-  vm_write_blob_path(buf, 588U, [0U, 3U])
-  write_varuint(buf, 0U)
+  vm_emit_bind(buf, 245U, [0U, 3U], flags=0U, converter=1U)
 
   Bytes::from_array(buf)
 }
@@ -302,40 +299,15 @@ test "TransitionViewModelCondition, ListenerViewModelChange, and StateMachineFir
   riv_header(buf)
 
   // ViewModel 0 ("Ctrl"): prop 0 number "level", prop 1 trigger "bump", prop 2 trigger "done"
-  write_varuint(buf, 435U)
-  ev_write_str(buf, 557U, "Ctrl")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 431U)
-  ev_write_str(buf, 557U, "level")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 502U)
-  ev_write_str(buf, 557U, "bump")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 502U)
-  ev_write_str(buf, 557U, "done")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 437U)
-  ev_write_str(buf, 4U, "Default")
-  write_varuint(buf, 566U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 442U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 575U)
-  write_f32(buf, 0.0)
-  write_varuint(buf, 0U)
+  vm_emit_model(buf, "Ctrl")
+  vm_emit_prop(buf, 431U, "level")
+  vm_emit_prop(buf, 502U, "bump")
+  vm_emit_prop(buf, 502U, "done")
+  vm_emit_instance(buf, "Default", 0U)
+  vm_emit_value(buf, 442U, 0U, @rive.Float32(0.0))
 
   // Artboard 0 (viewModelId=0), Button rect at (50, 50), Event "Ack" at slot 5
-  write_varuint(buf, 1U)
-  ev_write_str(buf, 4U, "CtrlBoard")
-  write_varuint(buf, 7U)
-  write_f32(buf, 100.0)
-  write_varuint(buf, 8U)
-  write_f32(buf, 100.0)
-  write_varuint(buf, 583U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_emit_artboard_named(buf, "CtrlBoard", 100.0, 100.0, vm=0U)
   emit_rect(buf, 0U, 50.0, 50.0, 60.0, 60.0, 0xff2563ebU, 1U) // slots 1..4
   ev_emit_event(buf, 128U, 0U, "Ack") // slot 5
 
@@ -343,71 +315,40 @@ test "TransitionViewModelCondition, ListenerViewModelChange, and StateMachineFir
   emit_linear_slide_clip(buf, 1U, 80.0, 80.0, 60U, 0U) // Clip 1
 
   // SM 0: State 0 (Clip 0) -> State 1 (Clip 1) when level >= 5, firing VM trigger "done" on entry!
-  write_varuint(buf, 53U)
-  ev_write_str(buf, 55U, "SM")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 57U)
-  write_varuint(buf, 0U)
+  ev_emit_machine(buf, "SM")
+  ev_record(buf, 57U, [])
   // State 0
-  write_varuint(buf, 61U)
-  write_varuint(buf, 149U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 61U, [(149U, 0U)])
   // Transition 0 -> 1 with TransitionViewModelCondition (level >= 5)
-  write_varuint(buf, 65U)
-  write_varuint(buf, 151U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 65U, [(151U, 1U)])
   write_varuint(buf, 482U)
   write_varuint(buf, 650U)
   write_varuint(buf, 3U) // >=
   write_varuint(buf, 0U)
   // Left comparator: BindablePropertyNumber -> DataBindContext([0, 0]) -> TransitionPropertyViewModelComparator
-  write_varuint(buf, 473U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 447U)
-  write_varuint(buf, 586U)
-  write_varuint(buf, 636U)
-  write_varuint(buf, 587U)
-  write_varuint(buf, 0U)
-  vm_write_blob_path(buf, 588U, [0U, 0U])
-  write_varuint(buf, 0U)
-  write_varuint(buf, 479U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 473U, [])
+  vm_emit_bind(buf, 636U, [0U, 0U], flags=0U)
+  ev_record(buf, 479U, [])
   // Right comparator: TransitionValueNumberComparator(5.0)
   write_varuint(buf, 484U)
   write_varuint(buf, 652U)
   write_f32(buf, 5.0)
   write_varuint(buf, 0U)
   // State 1: on enter fires VM trigger "done" (path [0, 2])
-  write_varuint(buf, 61U)
-  write_varuint(buf, 149U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 61U, [(149U, 1U)])
   write_varuint(buf, 614U)
   write_varuint(buf, 393U)
   write_varuint(buf, 0U)
   vm_write_blob_path(buf, 871U, [0U, 2U])
   write_varuint(buf, 0U)
   // Any / Entry -> 0 / Exit
-  write_varuint(buf, 62U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 63U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 65U)
-  write_varuint(buf, 151U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 64U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 62U, [])
+  ev_record(buf, 63U, [])
+  ev_record(buf, 65U, [(151U, 0U)])
+  ev_record(buf, 64U, [])
 
   // Pointer down listener on slot 1 -> ListenerViewModelChange sets level = 10.0
-  write_varuint(buf, 114U)
-  write_varuint(buf, 224U)
-  write_varuint(buf, 1U)
-  write_varuint(buf, 225U)
-  write_varuint(buf, 2U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 114U, [(224U, 1U), (225U, 2U)])
   write_varuint(buf, 473U)
   write_varuint(buf, 636U)
   write_f32(buf, 10.0)
@@ -419,21 +360,14 @@ test "TransitionViewModelCondition, ListenerViewModelChange, and StateMachineFir
   write_varuint(buf, 1U) // ToSource
   vm_write_blob_path(buf, 588U, [0U, 0U])
   write_varuint(buf, 0U)
-  write_varuint(buf, 487U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 487U, [])
 
   // VM listener on "done" ([0, 2]) -> fires Event "Ack" (slot 5)
-  write_varuint(buf, 654U)
-  write_varuint(buf, 224U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 654U, [(224U, 0U)])
   write_varuint(buf, 660U)
   vm_write_blob_path(buf, 963U, [0U, 2U])
   write_varuint(buf, 0U)
-  write_varuint(buf, 168U)
-  write_varuint(buf, 389U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 168U, [(389U, 5U)])
 
   let movie = @player.load(Bytes::from_array(buf))
   assert_eq(movie.info.boards[0].warnings.length(), 0)
@@ -468,39 +402,15 @@ test "VM-bound Solo skips property children, preserves active on OOB, and relayo
   riv_header(buf)
 
   // ViewModel 0 ("Pages"): prop 0 number "index" (default 0)
-  write_varuint(buf, 435U)
-  ev_write_str(buf, 557U, "Pages")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 431U)
-  ev_write_str(buf, 557U, "index")
-  write_varuint(buf, 0U)
-  write_varuint(buf, 437U)
-  ev_write_str(buf, 4U, "Default")
-  write_varuint(buf, 566U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 442U)
-  write_varuint(buf, 554U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 575U)
-  write_f32(buf, 0.0)
-  write_varuint(buf, 0U)
+  vm_emit_model(buf, "Pages")
+  vm_emit_prop(buf, 431U, "index")
+  vm_emit_instance(buf, "Default", 0U)
+  vm_emit_value(buf, 442U, 0U, @rive.Float32(0.0))
 
   // Board 0: Main (400x300, vm=0)
-  write_varuint(buf, 1U)
-  ev_write_str(buf, 4U, "Main")
-  write_varuint(buf, 7U)
-  write_f32(buf, 400.0)
-  write_varuint(buf, 8U)
-  write_f32(buf, 300.0)
-  write_varuint(buf, 583U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_emit_artboard_named(buf, "Main", 400.0, 300.0, vm=0U)
   // Slot 1: LayoutComponentStyle (fixed 400x300)
-  write_varuint(buf, 420U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 420U, [(5U, 0U)])
   // Slot 2: LayoutComponent "Host" (400x300, styleId=1)
   write_varuint(buf, 409U)
   ev_write_str(buf, 4U, "Host")
@@ -514,24 +424,10 @@ test "VM-bound Solo skips property children, preserves active on OOB, and relayo
   write_varuint(buf, 1U)
   write_varuint(buf, 0U)
   // Slot 3: Solo (parent=2, active=5) + DataBindContext prop 296 -> Pages.index [0, 0]
-  write_varuint(buf, 147U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 2U)
-  write_varuint(buf, 296U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 0U)
-  write_varuint(buf, 447U)
-  write_varuint(buf, 586U)
-  write_varuint(buf, 296U)
-  write_varuint(buf, 587U)
-  write_varuint(buf, 0U)
-  vm_write_blob_path(buf, 588U, [0U, 0U])
-  write_varuint(buf, 0U)
+  ev_record(buf, 147U, [(5U, 2U), (296U, 5U)])
+  vm_emit_bind(buf, 296U, [0U, 0U], flags=0U)
   // Slot 4: FocusData (653, parent=3) -- skipped by Solo index
-  write_varuint(buf, 653U)
-  write_varuint(buf, 5U)
-  write_varuint(buf, 3U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 653U, [(5U, 3U)])
   // Slot 5: NestedArtboardLayout "A" (artboardId=1, fill x fill: 667=1, 668=1)
   write_varuint(buf, 452U)
   ev_write_str(buf, 4U, "A")
@@ -559,22 +455,9 @@ test "VM-bound Solo skips property children, preserves active on OOB, and relayo
 
   // Helper: emit child page artboard (200x100) with fill x fill Pane painted with argb
   for page in [("A", 0xffff0000U), ("B", 0xff00ff00U)] {
-    write_varuint(buf, 1U)
-    ev_write_str(buf, 4U, page.0)
-    write_varuint(buf, 7U)
-    write_f32(buf, 200.0)
-    write_varuint(buf, 8U)
-    write_f32(buf, 100.0)
-    write_varuint(buf, 0U)
+    ev_emit_artboard_named(buf, page.0, 200.0, 100.0)
     // Slot 1: LayoutComponentStyle (w_scale=1 fill, h_scale=1 fill)
-    write_varuint(buf, 420U)
-    write_varuint(buf, 5U)
-    write_varuint(buf, 0U)
-    write_varuint(buf, 655U)
-    write_varuint(buf, 1U)
-    write_varuint(buf, 656U)
-    write_varuint(buf, 1U)
-    write_varuint(buf, 0U)
+    ev_record(buf, 420U, [(5U, 0U), (655U, 1U), (656U, 1U)])
     // Slot 2: LayoutComponent "Pane" (200x100, styleId=1)
     write_varuint(buf, 409U)
     ev_write_str(buf, 4U, "Pane")
@@ -588,10 +471,7 @@ test "VM-bound Solo skips property children, preserves active on OOB, and relayo
     write_varuint(buf, 1U)
     write_varuint(buf, 0U)
     // Slot 3: Fill + Slot 4: SolidColor
-    write_varuint(buf, 20U)
-    write_varuint(buf, 5U)
-    write_varuint(buf, 2U)
-    write_varuint(buf, 0U)
+    ev_record(buf, 20U, [(5U, 2U)])
     write_varuint(buf, 18U)
     write_varuint(buf, 5U)
     write_varuint(buf, 3U)

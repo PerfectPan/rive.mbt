@@ -7,8 +7,7 @@ fn files_with_dimensions(
   let buf : Array[Byte] = [
     b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00',
   ]
-  write_varuint(buf, 23U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 23U, [])
   for _ in 0..<count {
     write_varuint(buf, 1U)
     write_varuint(buf, 7U)
@@ -68,8 +67,7 @@ test "high-density total component count across artboards is rejected safely" {
   let buf : Array[Byte] = [
     b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00',
   ]
-  write_varuint(buf, 23U)
-  write_varuint(buf, 0U)
+  ev_record(buf, 23U, [])
   let f10 : UInt32 = 0x41200000U
   for _ in 0..<10 {
     write_varuint(buf, 1U)
@@ -80,8 +78,7 @@ test "high-density total component count across artboards is rejected safely" {
     write_varuint(buf, 0U)
     for _ in 0..<10500 {
       // Minimal Node (kind=2, default parentId=0)
-      write_varuint(buf, 2U)
-      write_varuint(buf, 0U)
+      ev_record(buf, 2U, [])
     }
   }
   let err = try {
