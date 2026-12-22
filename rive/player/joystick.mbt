@@ -207,6 +207,34 @@ fn update_joystick_from_handle(
 }
 
 ///|
+fn apply_joystick_axis(
+  board : Board,
+  frame : Frame,
+  spec : JoystickSpec,
+  clip_index : Int32,
+  prop : Int32,
+  invert_flag : UInt32,
+  store : VmStore,
+  vm_context : Array[Int32],
+) -> Unit {
+  guard board.clips.get(clip_index) is Some(clip) else { return }
+  let raw = frame.num(spec.id, prop, 0.0)
+  guard joystick_axis_frame(clip, raw, (spec.flags & invert_flag) != 0U)
+    is Some(at) else {
+    return
+  }
+  frame.apply_clip(
+    clip,
+    at,
+    1.0,
+    key_binds?=board.clip_key_binds.get(clip_index),
+    store~,
+    vm_context~,
+    eases=Some(frame.key_eases(joystick_ease_site(spec.id), clip_index)),
+  )
+}
+
+///|
 fn apply_single_joystick(
   board : Board,
   frame : Frame,
@@ -214,44 +242,26 @@ fn apply_single_joystick(
   store : VmStore,
   vm_context : Array[Int32],
 ) -> Unit {
-  if board.clips.get(spec.x_clip) is Some(x_clip) {
-    let raw_x = frame.num(spec.id, 299, 0.0)
-    if joystick_axis_frame(
-        x_clip,
-        raw_x,
-        (spec.flags & JOYSTICK_FLAG_INVERT_X) != 0U,
-      )
-      is Some(at) {
-      frame.apply_clip(
-        x_clip,
-        at,
-        1.0,
-        key_binds?=board.clip_key_binds.get(spec.x_clip),
-        store~,
-        vm_context~,
-        eases=Some(frame.key_eases(joystick_ease_site(spec.id), spec.x_clip)),
-      )
-    }
-  }
-  if board.clips.get(spec.y_clip) is Some(y_clip) {
-    let raw_y = frame.num(spec.id, 300, 0.0)
-    if joystick_axis_frame(
-        y_clip,
-        raw_y,
-        (spec.flags & JOYSTICK_FLAG_INVERT_Y) != 0U,
-      )
-      is Some(at) {
-      frame.apply_clip(
-        y_clip,
-        at,
-        1.0,
-        key_binds?=board.clip_key_binds.get(spec.y_clip),
-        store~,
-        vm_context~,
-        eases=Some(frame.key_eases(joystick_ease_site(spec.id), spec.y_clip)),
-      )
-    }
-  }
+  apply_joystick_axis(
+    board,
+    frame,
+    spec,
+    spec.x_clip,
+    299,
+    JOYSTICK_FLAG_INVERT_X,
+    store,
+    vm_context,
+  )
+  apply_joystick_axis(
+    board,
+    frame,
+    spec,
+    spec.y_clip,
+    300,
+    JOYSTICK_FLAG_INVERT_Y,
+    store,
+    vm_context,
+  )
 }
 
 ///|
@@ -392,20 +402,7 @@ pub fn Player::set_joystick(
     self.frame.pose[(id, 299)] = @rive.Float32(x)
     self.frame.pose[(id, 300)] = @rive.Float32(y)
     let ctx = self.vm_context()
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      self.vm_store,
-      ctx,
-      self.applied_once,
-      self.bind_sync,
-    )
+    self.apply_joysticks(ctx)
     return true
   }
   let mut cur_nested = self.nested
@@ -435,19 +432,6 @@ pub fn Player::set_joystick(
   inst.joystick_overrides[id] = (x, y)
   inst.frame.pose[(id, 299)] = @rive.Float32(x)
   inst.frame.pose[(id, 300)] = @rive.Float32(y)
-  apply_board_joysticks(
-    inst.board,
-    inst.frame,
-    inst.nested,
-    inst.nested_by_id,
-    inst.scrolls,
-    inst.scroll_bars,
-    inst.lists,
-    inst.lists_by_id,
-    self.vm_store,
-    cur_ctx,
-    inst.applied_once,
-    inst.bind_sync,
-  )
+  inst.apply_joysticks(self.vm_store, cur_ctx, refresh_remaps=true)
   true
 }

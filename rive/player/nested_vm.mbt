@@ -235,59 +235,41 @@ fn apply_parent_vm_prop_to_cell(
   val : @rive.RivValue,
   bump_seq~ : Bool,
 ) -> Unit {
-  match (kind, val) {
-    (442, @rive.Float32(v)) =>
-      if v.is_finite() && cell.number != v {
-        cell.number = v
-        if bump_seq {
-          store.cell_changed(cell)
-        }
-      }
-    (433, @rive.Text(s)) =>
-      if cell.text != s {
-        cell.text = s
-        if bump_seq {
-          store.cell_changed(cell)
-        }
-      }
-    (449, @rive.Flag(b)) =>
-      if cell.boolean != b {
-        cell.boolean = b
-        if bump_seq {
-          store.cell_changed(cell)
-        }
-      }
-    (426, @rive.Color(c)) =>
-      if cell.color != c {
-        cell.color = c
-        if bump_seq {
-          store.cell_changed(cell)
-        }
-      }
+  let changed = match (kind, val) {
+    (442, @rive.Float32(v)) if v.is_finite() && cell.number != v => {
+      cell.number = v
+      true
+    }
+    (433, @rive.Text(s)) if cell.text != s => {
+      cell.text = s
+      true
+    }
+    (449, @rive.Flag(b)) if cell.boolean != b => {
+      cell.boolean = b
+      true
+    }
+    (426, @rive.Color(c)) if cell.color != c => {
+      cell.color = c
+      true
+    }
     (432, @rive.Uint(u)) => {
       let idx = u.reinterpret_as_int()
       if cell.enum_index != idx {
         cell.enum_index = idx
-        if bump_seq {
-          store.cell_changed(cell)
-        }
+        true
+      } else {
+        false
       }
     }
-    (501, @rive.Uint(u)) =>
-      if cell.trigger_count != u {
-        cell.trigger_count = u
-        if bump_seq {
-          store.cell_changed(cell)
-        }
-      }
-    (566, @rive.Uint(u)) =>
-      if cell.symbol_index != u {
-        cell.symbol_index = u
-        if bump_seq {
-          store.cell_changed(cell)
-        }
-      }
-    (587, @rive.Uint(u)) =>
+    (501, @rive.Uint(u)) if cell.trigger_count != u => {
+      cell.trigger_count = u
+      true
+    }
+    (566, @rive.Uint(u)) if cell.symbol_index != u => {
+      cell.symbol_index = u
+      true
+    }
+    (587, @rive.Uint(u)) => {
       store.assign_image(
         cell,
         store.image_slot(u),
@@ -297,7 +279,12 @@ fn apply_parent_vm_prop_to_cell(
           Initialize
         },
       )
-    _ => ()
+      false
+    }
+    _ => false
+  }
+  if changed && bump_seq {
+    store.cell_changed(cell)
   }
 }
 
@@ -530,49 +517,19 @@ fn flush_nested_local_vm_writebacks_tree(
 ) -> Bool {
   let mut any_wrote = false
   for inst in nested {
-    let child_ctx = inst.effective_vm_context(store, parent_ctx)
-    if flush_nested_local_vm_writebacks_tree(
-        inst.frame,
-        inst.nested,
-        inst.lists,
-        store,
-        child_ctx,
-      ) {
-      apply_board_bindings(
-        inst.board,
-        inst.frame,
-        store,
-        child_ctx,
-        inst.applied_once,
-        inst.bind_sync,
-      )
-    }
-    if inst.local_active_vm is Some(rt) {
-      if sync_nested_vm_to_parent(rt, parent_frame, store) {
-        any_wrote = true
-      }
+    flush_child_vm_writebacks(inst, store, parent_ctx)
+    match inst.local_active_vm {
+      Some(rt) =>
+        if sync_nested_vm_to_parent(rt, parent_frame, store) {
+          any_wrote = true
+        }
+      None => ()
     }
   }
   for list_state in lists {
     for row_opt in list_state.rows {
       if row_opt is Some(row) {
-        let row_ctx = row.inst.effective_vm_context(store, parent_ctx)
-        if flush_nested_local_vm_writebacks_tree(
-            row.inst.frame,
-            row.inst.nested,
-            row.inst.lists,
-            store,
-            row_ctx,
-          ) {
-          apply_board_bindings(
-            row.inst.board,
-            row.inst.frame,
-            store,
-            row_ctx,
-            row.inst.applied_once,
-            row.inst.bind_sync,
-          )
-        }
+        flush_child_vm_writebacks(row.inst, store, parent_ctx)
       }
     }
   }
@@ -590,18 +547,36 @@ fn sync_nested_local_vms_tree(
 ) -> Unit {
   for inst in nested {
     inst.sync_local_vms(parent_frame, store)
-    sync_nested_local_vms_tree(inst.frame, inst.nested, inst.lists, store)
+    sync_child_local_vms(inst, store)
   }
   for list_state in lists {
     for row_opt in list_state.rows {
       if row_opt is Some(row) {
-        sync_nested_local_vms_tree(
-          row.inst.frame,
-          row.inst.nested,
-          row.inst.lists,
-          store,
-        )
+        sync_child_local_vms(row.inst, store)
       }
     }
   }
+}
+
+///|
+fn flush_child_vm_writebacks(
+  inst : NestedInstance,
+  store : VmStore,
+  parent_ctx : Array[Int32],
+) -> Unit {
+  let child_ctx = inst.effective_vm_context(store, parent_ctx)
+  if flush_nested_local_vm_writebacks_tree(
+      inst.frame,
+      inst.nested,
+      inst.lists,
+      store,
+      child_ctx,
+    ) {
+    inst.apply_bindings(store, child_ctx)
+  }
+}
+
+///|
+fn sync_child_local_vms(inst : NestedInstance, store : VmStore) -> Unit {
+  sync_nested_local_vms_tree(inst.frame, inst.nested, inst.lists, store)
 }

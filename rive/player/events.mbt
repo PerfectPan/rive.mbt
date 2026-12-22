@@ -864,84 +864,6 @@ fn listener_matches_event(
 }
 
 ///|
-fn notify_event_listeners(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
-  batch : Array[EventRecord],
-  source_nested_id : Int32,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-) -> Bool {
-  if batch.is_empty() {
-    return false
-  }
-  let ctx = ListenerContext::new(
-    board,
-    frame,
-    machine,
-    values,
-    nested,
-    source_path,
-    store,
-    vm_context,
-    queue,
-    local_pending~,
-    bubble_out~,
-  )
-  let mut changed = false
-  for listener in machine.listener_defs {
-    for ev in batch {
-      if listener_matches_event(listener, ev.event_id, source_nested_id, board) {
-        if ctx.run_actions(listener.actions, None) {
-          changed = true
-        }
-        break
-      }
-    }
-  }
-  changed
-}
-
-///|
-/// Drain local self-event listeners up to `MAX_EVENT_ITERATIONS` to break cycles.
-fn apply_local_events(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-) -> Bool {
-  let mut any_changed = false
-  let mut iter = 0
-  while !local_pending.is_empty() && iter < MAX_EVENT_ITERATIONS {
-    let batch = local_pending.copy()
-    local_pending.clear()
-    if notify_event_listeners(
-        board, frame, machine, values, nested, source_path, batch, -1, store, vm_context,
-        queue, local_pending, bubble_out,
-      ) {
-      any_changed = true
-    }
-    iter += 1
-  }
-  local_pending.clear()
-  any_changed
-}
-
-///|
 fn nested_path_label(inst : NestedInstance) -> String {
   if inst.name != "" {
     inst.name
@@ -2042,21 +1964,20 @@ fn dispatch_pointer_artboard(
         any_opaque = true
       }
       if !c_bubble.is_empty() && machine is Some(m) {
-        if notify_event_listeners(
-            board,
-            frame,
-            m,
-            values,
-            nested,
-            source_path,
-            c_bubble,
-            inst.spec.id,
-            store,
-            vm_context,
-            queue,
-            local_pending,
-            bubble_out,
-          ) {
+        let ctx = ListenerContext::new(
+          board,
+          frame,
+          m,
+          values,
+          nested,
+          source_path,
+          store,
+          vm_context,
+          queue,
+          local_pending~,
+          bubble_out~,
+        )
+        if ctx.notify(c_bubble, inst.spec.id) {
           any_fired = true
         }
       }
@@ -2138,10 +2059,20 @@ fn dispatch_pointer_artboard(
           running_can_hit = false
         }
         if !c_bubble.is_empty() && machine is Some(m) {
-          if notify_event_listeners(
-              board, frame, m, values, nested, source_path, c_bubble, id, store,
-              vm_context, queue, local_pending, bubble_out,
-            ) {
+          let ctx = ListenerContext::new(
+            board,
+            frame,
+            m,
+            values,
+            nested,
+            source_path,
+            store,
+            vm_context,
+            queue,
+            local_pending~,
+            bubble_out~,
+          )
+          if ctx.notify(c_bubble, id) {
             any_fired = true
           }
         }

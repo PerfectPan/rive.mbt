@@ -110,30 +110,17 @@ fn extract_component_lists(
   let specs : Array[ComponentListSpec] = []
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if obj.kind == 648 {
+    if obj.kind is (648 | 606 | 625) {
       let parent_id = int_field(obj, 5, 0)
       if parent_id <= 0 ||
         parent_id >= objects.length() ||
         objects[parent_id].kind != 559 {
-        warnings.insert("ArtboardListMapRule")
-      }
-      continue
-    }
-    if obj.kind == 606 {
-      let parent_id = int_field(obj, 5, 0)
-      if parent_id <= 0 ||
-        parent_id >= objects.length() ||
-        objects[parent_id].kind != 559 {
-        warnings.insert("ArtboardComponentListOverride")
-      }
-      continue
-    }
-    if obj.kind == 625 {
-      let parent_id = int_field(obj, 5, 0)
-      if parent_id <= 0 ||
-        parent_id >= objects.length() ||
-        objects[parent_id].kind != 559 {
-        warnings.insert("ListFollowPathConstraint")
+        let warning = match obj.kind {
+          648 => "ArtboardListMapRule"
+          606 => "ArtboardComponentListOverride"
+          _ => "ListFollowPathConstraint"
+        }
+        warnings.insert(warning)
       }
       continue
     }
@@ -315,10 +302,7 @@ fn eval_number_to_list_items(
   if !raw_count.is_finite() ||
     vm_id < 0 ||
     vm_id >= store.catalog.models.length() {
-    if !list_state.num_to_list_items.is_empty() {
-      list_state.num_to_list_items.clear()
-      reclaim_vm.val = true
-    }
+    clear_num_to_list_items(list_state, reclaim_vm)
     list_state.num_to_list_vm_id = -1
     return []
   }
@@ -327,10 +311,7 @@ fn eval_number_to_list_items(
     .clamp(min=0.0, max=MAX_VM_LIST_ITEMS.to_double())
     .to_int()
   if list_state.num_to_list_vm_id != vm_id {
-    if !list_state.num_to_list_items.is_empty() {
-      list_state.num_to_list_items.clear()
-      reclaim_vm.val = true
-    }
+    clear_num_to_list_items(list_state, reclaim_vm)
     list_state.num_to_list_vm_id = vm_id
   }
   while list_state.num_to_list_items.length() > count {
@@ -427,10 +408,7 @@ fn eval_list_converter(
             ),
           )
         _ => {
-          if !list_state.num_to_list_items.is_empty() {
-            list_state.num_to_list_items.clear()
-            reclaim_vm.val = true
-          }
+          clear_num_to_list_items(list_state, reclaim_vm)
           (Empty, Some([]))
         }
       }
@@ -449,11 +427,8 @@ fn resolve_list_items_for_host(
   reclaim_vm : Ref[Bool],
 ) -> (Array[VmListItem], (Int32, Int32)?) {
   let spec = list_state.spec
-  if !spec.has_valid_bind || parent_ctx.is_empty() {
-    if !list_state.num_to_list_items.is_empty() {
-      list_state.num_to_list_items.clear()
-      reclaim_vm.val = true
-    }
+  guard spec.has_valid_bind && !parent_ctx.is_empty() else {
+    clear_num_to_list_items(list_state, reclaim_vm)
     return ([], None)
   }
   guard store.resolve_bind_path(
@@ -462,18 +437,12 @@ fn resolve_list_items_for_host(
       spec.bind_flags,
     )
     is Some((src_inst_id, src_prop_idx)) else {
-    if !list_state.num_to_list_items.is_empty() {
-      list_state.num_to_list_items.clear()
-      reclaim_vm.val = true
-    }
+    clear_num_to_list_items(list_state, reclaim_vm)
     return ([], None)
   }
   guard store.get_inst(src_inst_id) is Some(src_inst) &&
     src_inst.cells.get(src_prop_idx) is Some(cell) else {
-    if !list_state.num_to_list_items.is_empty() {
-      list_state.num_to_list_items.clear()
-      reclaim_vm.val = true
-    }
+    clear_num_to_list_items(list_state, reclaim_vm)
     return ([], None)
   }
   if spec.bind_converter_id < 0 {
@@ -725,4 +694,15 @@ fn list_row_source_path(
 /// join only when `DrawableFlag::ParticipatesInLayout` (bit 8 = 256) is set.
 fn list_joins_layout(f : Frame, list_id : Int32, through_group : Bool) -> Bool {
   !through_group || (f.int_prop(list_id, 129, 0) & 256) != 0
+}
+
+///|
+fn clear_num_to_list_items(
+  list_state : ComponentListState,
+  reclaim_vm : Ref[Bool],
+) -> Unit {
+  if !list_state.num_to_list_items.is_empty() {
+    list_state.num_to_list_items.clear()
+    reclaim_vm.val = true
+  }
 }

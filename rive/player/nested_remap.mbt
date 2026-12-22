@@ -235,21 +235,7 @@ fn NestedInstance::settle_remap_chain(
     return false
   }
   if !self.board.joysticks.is_empty() {
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      store,
-      vm_context,
-      self.applied_once,
-      self.bind_sync,
-      refresh_remaps=false,
-    )
+    self.apply_joysticks(store, vm_context, refresh_remaps=false)
   }
   let collapsed = self.frame.compute_collapsed()
   for child in self.nested {

@@ -175,22 +175,12 @@ fn Player::sync_swapped_host(
   let kept = held.get_or_init(spec.id, () => { child: None, globals: [], })
   if shown is Some((_, outgoing)) {
     let outgoing_path = join_source_path(path, nested_path_label(outgoing))
-    ignore(
-      exit_instance_pointers_on_teardown(
-        outgoing,
-        outgoing_path,
-        self.vm_store,
-        parent_ctx,
-        self.events,
-        0,
-      ),
-    )
-    blur_instance_focus_on_teardown(
+    teardown_instance_events(
       outgoing,
       outgoing_path,
-      self.focus,
       self.vm_store,
       parent_ctx,
+      self.focus,
       self.events,
     )
     if outgoing.local_active_vm is Some(runtime) {

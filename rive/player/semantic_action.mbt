@@ -290,25 +290,20 @@ fn dispatch_semantic_along_path(
     if !child_bubble.is_empty() {
       for entry in machines {
         let (m, vals) = entry
-        if notify_event_listeners(
-            board, frame, m, vals, nested, source_path, child_bubble, host_id, store,
-            vm_context, queue, local_pending, bubble_out,
-          ) {
-          let ctx = ListenerContext::new(
-            board,
-            frame,
-            m,
-            vals,
-            nested,
-            source_path,
-            store,
-            vm_context,
-            queue,
-            local_pending~,
-            bubble_out~,
-          )
-          ignore(ctx.apply_local())
-        }
+        let ctx = ListenerContext::new(
+          board,
+          frame,
+          m,
+          vals,
+          nested,
+          source_path,
+          store,
+          vm_context,
+          queue,
+          local_pending~,
+          bubble_out~,
+        )
+        ignore(ctx.dispatch(child_bubble, host_id))
       }
     }
     return bubble_out

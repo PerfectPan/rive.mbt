@@ -109,14 +109,7 @@ fn init_new_instance(
   parent_ctx : Array[Int32],
 ) -> Unit {
   let child_ctx = inst.effective_vm_context(store, parent_ctx)
-  apply_board_bindings(
-    inst.board,
-    inst.frame,
-    store,
-    child_ctx,
-    inst.applied_once,
-    inst.bind_sync,
-  )
+  inst.apply_bindings(store, child_ctx)
   sync_text_inputs(inst.frame, inst.text_inputs)
   let empty_pending : Array[EventRecord] = []
   let empty_bubble : Array[EventRecord] = []
@@ -132,11 +125,8 @@ fn init_new_instance(
           store,
           child_ctx,
         ) {
-        evaluate_nested_machine(
-          inst.board,
-          inst.frame,
+        inst.evaluate_machine(
           sm,
-          inst.nested,
           "",
           Some(0.0),
           false,
@@ -149,14 +139,7 @@ fn init_new_instance(
       }
     }
   }
-  apply_board_bindings(
-    inst.board,
-    inst.frame,
-    store,
-    child_ctx,
-    inst.applied_once,
-    inst.bind_sync,
-  )
+  inst.apply_bindings(store, child_ctx)
   sync_text_inputs(inst.frame, inst.text_inputs)
 }
 
@@ -205,6 +188,25 @@ fn flush_teardown_vm_listeners(
       break
     }
   }
+  let listener : ListenerContext? = match primary_sm {
+    Some(sm) =>
+      Some(
+        ListenerContext::new(
+          inst.board,
+          inst.frame,
+          sm.machine,
+          sm.values,
+          inst.nested,
+          my_path,
+          store,
+          child_ctx,
+          queue,
+          local_pending~,
+          bubble_out~,
+        ),
+      )
+    None => None
+  }
   for child in inst.nested {
     let child_path = join_source_path(my_path, nested_path_label(child))
     let (cf, cb) = flush_teardown_vm_listeners(
@@ -218,24 +220,8 @@ fn flush_teardown_vm_listeners(
     if cf {
       any_fired = true
     }
-    if !cb.is_empty() && primary_sm is Some(sm) {
-      if notify_event_listeners(
-          inst.board,
-          inst.frame,
-          sm.machine,
-          sm.values,
-          inst.nested,
-          my_path,
-          cb,
-          child.spec.id,
-          store,
-          child_ctx,
-          queue,
-          local_pending,
-          bubble_out,
-        ) {
-        any_fired = true
-      }
+    if !cb.is_empty() && listener is Some(ctx) && ctx.notify(cb, child.spec.id) {
+      any_fired = true
     }
   }
   for list_state in inst.lists {
@@ -253,30 +239,15 @@ fn flush_teardown_vm_listeners(
       if cf {
         any_fired = true
       }
-      if !cb.is_empty() && primary_sm is Some(sm) {
-        if notify_event_listeners(
-            inst.board,
-            inst.frame,
-            sm.machine,
-            sm.values,
-            inst.nested,
-            my_path,
-            cb,
-            list_state.spec.id,
-            store,
-            child_ctx,
-            queue,
-            local_pending,
-            bubble_out,
-          ) {
-          any_fired = true
-        }
+      if !cb.is_empty() &&
+        listener is Some(ctx) &&
+        ctx.notify(cb, list_state.spec.id) {
+        any_fired = true
       }
     }
   }
-  if primary_sm is Some(sm) {
-    let prev_scope = queue.focus.active_scope
-    queue.focus.active_scope = inst.focus_scope_id
+  if primary_sm is Some(sm) && listener is Some(ctx) {
+    let prev_scope = queue.enter_focus(inst.focus_scope_id)
     if check_vm_listeners(
         inst.board,
         inst.frame,
@@ -294,22 +265,10 @@ fn flush_teardown_vm_listeners(
       ) {
       any_fired = true
     }
-    if apply_local_events(
-        inst.board,
-        inst.frame,
-        sm.machine,
-        sm.values,
-        inst.nested,
-        my_path,
-        store,
-        child_ctx,
-        queue,
-        local_pending,
-        bubble_out,
-      ) {
+    if ctx.apply_local() {
       any_fired = true
     }
-    queue.focus.active_scope = prev_scope
+    queue.restore_focus(prev_scope)
   }
   (any_fired, bubble_out)
 }
@@ -348,6 +307,25 @@ fn exit_instance_pointers_on_teardown(
   // Exit nested artboards and nested list rows first so their events reach
   // this row's state machine before the row itself is torn down.
   let mut any_fired = false
+  let listener : ListenerContext? = match primary_sm {
+    Some(m) =>
+      Some(
+        ListenerContext::new(
+          inst.board,
+          inst.frame,
+          m,
+          primary_vals,
+          inst.nested,
+          my_path,
+          store,
+          child_ctx,
+          queue,
+          local_pending~,
+          bubble_out~,
+        ),
+      )
+    None => None
+  }
   for child in inst.nested {
     let child_path = join_source_path(my_path, nested_path_label(child))
     let child_bubble = exit_instance_pointers_on_teardown(
@@ -358,24 +336,10 @@ fn exit_instance_pointers_on_teardown(
       queue,
       depth + 1,
     )
-    if !child_bubble.is_empty() && primary_sm is Some(m) {
-      if notify_event_listeners(
-          inst.board,
-          inst.frame,
-          m,
-          primary_vals,
-          inst.nested,
-          my_path,
-          child_bubble,
-          child.spec.id,
-          store,
-          child_ctx,
-          queue,
-          local_pending,
-          bubble_out,
-        ) {
-        any_fired = true
-      }
+    if !child_bubble.is_empty() &&
+      listener is Some(ctx) &&
+      ctx.notify(child_bubble, child.spec.id) {
+      any_fired = true
     }
   }
   for list_state in inst.lists {
@@ -390,28 +354,13 @@ fn exit_instance_pointers_on_teardown(
         queue,
         depth + 1,
       )
-      if !child_bubble.is_empty() && primary_sm is Some(m) {
-        if notify_event_listeners(
-            inst.board,
-            inst.frame,
-            m,
-            primary_vals,
-            inst.nested,
-            my_path,
-            child_bubble,
-            list_state.spec.id,
-            store,
-            child_ctx,
-            queue,
-            local_pending,
-            bubble_out,
-          ) {
-          any_fired = true
-        }
+      if !child_bubble.is_empty() &&
+        listener is Some(ctx) &&
+        ctx.notify(child_bubble, list_state.spec.id) {
+        any_fired = true
       }
     }
   }
-
   let has_hover = !inst.pointer_state.hovered.is_empty()
   let has_press = !inst.pointer_state.pressed.is_empty()
   // Why: this machine is discarded here and gets no frame to read what its
@@ -420,8 +369,7 @@ fn exit_instance_pointers_on_teardown(
     release_held_events(store, events, local_pending, flush=true)
   }
   if (has_hover || has_press) && primary_sm is Some(m) {
-    let prev_scope = queue.focus.active_scope
-    queue.focus.active_scope = inst.focus_scope_id
+    let prev_scope = queue.enter_focus(inst.focus_scope_id)
     for prev in inst.pointer_state.hovered {
       if fire_pointer_listeners(
           inst.board,
@@ -443,24 +391,11 @@ fn exit_instance_pointers_on_teardown(
         any_fired = true
       }
     }
-    queue.focus.active_scope = prev_scope
+    queue.restore_focus(prev_scope)
   }
   inst.pointer_state.clear()
-
-  if primary_sm is Some(m) {
-    if apply_local_events(
-        inst.board,
-        inst.frame,
-        m,
-        primary_vals,
-        inst.nested,
-        my_path,
-        store,
-        child_ctx,
-        queue,
-        local_pending,
-        bubble_out,
-      ) {
+  if listener is Some(ctx) {
+    if ctx.apply_local() {
       any_fired = true
     }
     // Deliver chained VM listeners (e.g. badge watching row's leftEvent)
@@ -483,24 +418,8 @@ fn exit_instance_pointers_on_teardown(
           if vm_ran {
             child_mut = true
           }
-          if !vm_bubble.is_empty() {
-            if notify_event_listeners(
-                inst.board,
-                inst.frame,
-                m,
-                primary_vals,
-                inst.nested,
-                my_path,
-                vm_bubble,
-                child.spec.id,
-                store,
-                child_ctx,
-                queue,
-                local_pending,
-                bubble_out,
-              ) {
-              child_mut = true
-            }
+          if !vm_bubble.is_empty() && ctx.notify(vm_bubble, child.spec.id) {
+            child_mut = true
           }
           ignore(
             child.settle(inst.frame, child_path, store, child_ctx, Some(queue)),
@@ -512,19 +431,7 @@ fn exit_instance_pointers_on_teardown(
         if self_vm_ran {
           child_mut = true
         }
-        if apply_local_events(
-            inst.board,
-            inst.frame,
-            m,
-            primary_vals,
-            inst.nested,
-            my_path,
-            store,
-            child_ctx,
-            queue,
-            local_pending,
-            bubble_out,
-          ) {
+        if ctx.apply_local() {
           child_mut = true
         }
         if !child_mut && store.seq == seq_before {
@@ -610,24 +517,7 @@ fn teardown_list_row(
   reclaim_vm : Ref[Bool],
 ) -> Unit {
   let row_path = list_row_source_path(parent_path, list_state, row_idx)
-  ignore(
-    exit_instance_pointers_on_teardown(
-      row.inst,
-      row_path,
-      store,
-      parent_ctx,
-      queue,
-      0,
-    ),
-  )
-  blur_instance_focus_on_teardown(
-    row.inst,
-    row_path,
-    focus,
-    store,
-    parent_ctx,
-    queue,
-  )
+  teardown_instance_events(row.inst, row_path, store, parent_ctx, focus, queue)
   reclaim_vm.val = true
   budget.val -= count_instance_tree(row.inst)
   if budget.val < 0 {
@@ -726,9 +616,7 @@ fn sync_component_list_host(
   if items_same {
     for i in 0..<new_len {
       let (item, bid) = desired[i]
-      if old_items[i].item_id != item.item_id ||
-        old_items[i].inst_id != item.inst_id ||
-        old_boards[i] != bid {
+      if !wanted_item_matches(old_items, old_boards, i, item, bid) {
         items_same = false
         break
       }
@@ -751,9 +639,7 @@ fn sync_component_list_host(
     let mut prefix = 0
     while prefix < ends {
       let (item, bid) = desired[prefix]
-      if old_items[prefix].item_id != item.item_id ||
-        old_items[prefix].inst_id != item.inst_id ||
-        old_boards[prefix] != bid {
+      if !wanted_item_matches(old_items, old_boards, prefix, item, bid) {
         break
       }
       prefix += 1
@@ -762,9 +648,7 @@ fn sync_component_list_host(
     while suffix < ends - prefix {
       let (item, bid) = desired[new_len - 1 - suffix]
       let old_i = old_len - 1 - suffix
-      if old_items[old_i].item_id != item.item_id ||
-        old_items[old_i].inst_id != item.inst_id ||
-        old_boards[old_i] != bid {
+      if !wanted_item_matches(old_items, old_boards, old_i, item, bid) {
         break
       }
       suffix += 1
@@ -812,9 +696,7 @@ fn sync_component_list_host(
       }
       for k in prefix..<old_mid_end {
         if !claimed[k] &&
-          old_items[k].item_id == item.item_id &&
-          old_items[k].inst_id == item.inst_id &&
-          old_boards[k] == bid {
+          wanted_item_matches(old_items, old_boards, k, item, bid) {
           claimed[k] = true
           if k < old_rows.length() {
             new_rows[i] = old_rows[k]
@@ -998,17 +880,21 @@ fn advance_component_lists(
       )
       if !child_bubble.is_empty() {
         if parent_machine is Some(m) && queue is Some(q) {
-          if notify_event_listeners(
-              parent_board, parent_frame, m, parent_values, parent_nested, parent_path,
-              child_bubble, host_id, store, parent_ctx, q, local_pending, bubble_out,
-            ) {
+          let listener = ListenerContext::new(
+            parent_board,
+            parent_frame,
+            m,
+            parent_values,
+            parent_nested,
+            parent_path,
+            store,
+            parent_ctx,
+            q,
+            local_pending~,
+            bubble_out~,
+          )
+          if listener.dispatch(child_bubble, host_id) {
             mutated = true
-            ignore(
-              apply_local_events(
-                parent_board, parent_frame, m, parent_values, parent_nested, parent_path,
-                store, parent_ctx, q, local_pending, bubble_out,
-              ),
-            )
           }
         }
       }
@@ -1046,17 +932,20 @@ fn settle_component_lists(
       )
       if !child_bubble.is_empty() {
         if parent_machine is Some(m) && queue is Some(q) {
-          if notify_event_listeners(
-              parent_board, parent_frame, m, parent_values, parent_nested, parent_path,
-              child_bubble, host_id, store, parent_ctx, q, local_pending, bubble_out,
-            ) {
-            ignore(
-              apply_local_events(
-                parent_board, parent_frame, m, parent_values, parent_nested, parent_path,
-                store, parent_ctx, q, local_pending, bubble_out,
-              ),
-            )
-          }
+          let listener = ListenerContext::new(
+            parent_board,
+            parent_frame,
+            m,
+            parent_values,
+            parent_nested,
+            parent_path,
+            store,
+            parent_ctx,
+            q,
+            local_pending~,
+            bubble_out~,
+          )
+          ignore(listener.dispatch(child_bubble, host_id))
         }
       }
     }
@@ -1093,4 +982,32 @@ fn reset_component_lists(lists : Array[ComponentListState]) -> Unit {
       }
     }
   }
+}
+
+///|
+fn wanted_item_matches(
+  old_items : Array[VmListItem],
+  old_boards : Array[Int32],
+  idx : Int32,
+  item : VmListItem,
+  bid : Int32,
+) -> Bool {
+  old_items[idx].item_id == item.item_id &&
+  old_items[idx].inst_id == item.inst_id &&
+  old_boards[idx] == bid
+}
+
+///|
+fn teardown_instance_events(
+  inst : NestedInstance,
+  path : String,
+  store : VmStore,
+  parent_ctx : Array[Int32],
+  focus : FocusManager,
+  queue : EventQueue,
+) -> Unit {
+  ignore(
+    exit_instance_pointers_on_teardown(inst, path, store, parent_ctx, queue, 0),
+  )
+  blur_instance_focus_on_teardown(inst, path, focus, store, parent_ctx, queue)
 }

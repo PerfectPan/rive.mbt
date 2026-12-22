@@ -175,27 +175,19 @@ fn extract_nested(
           for sub_id in children[child_id] {
             let sub = objects[sub_id]
             match sub.kind {
-              123 =>
+              123 | 124 | 122 => {
+                let prop = match sub.kind {
+                  123 => 238
+                  124 => 239
+                  _ => 401
+                }
                 inputs.push({
                   id: sub_id,
-                  kind: 123,
+                  kind: sub.kind,
                   input_id: int_field(sub, 237, -1),
-                  prop: 238,
+                  prop,
                 })
-              124 =>
-                inputs.push({
-                  id: sub_id,
-                  kind: 124,
-                  input_id: int_field(sub, 237, -1),
-                  prop: 239,
-                })
-              122 =>
-                inputs.push({
-                  id: sub_id,
-                  kind: 122,
-                  input_id: int_field(sub, 237, -1),
-                  prop: 401,
-                })
+              }
               _ => ()
             }
           }
@@ -206,20 +198,19 @@ fn extract_nested(
             inputs,
           })
         }
-        96 =>
+        96 | 98 => {
+          let kind : NestedAnimKind = if child.kind == 96 {
+            Simple
+          } else {
+            Remap(initial_time=number(child.props.get(202), 0.0))
+          }
           animations.push({
             id: child_id,
-            kind: Simple,
+            kind,
             animation_id: int_field(child, 198, -1),
             inputs: [],
           })
-        98 =>
-          animations.push({
-            id: child_id,
-            kind: Remap(initial_time=number(child.props.get(202), 0.0)),
-            animation_id: int_field(child, 198, -1),
-            inputs: [],
-          })
+        }
         _ => ()
       }
     }
@@ -902,7 +893,7 @@ fn evaluate_nested_machine(
   if tick is Some(_) {
     if queue is Some(q) && !scrubbing {
       ignore(
-        apply_local_events(
+        ListenerContext::new(
           board,
           frame,
           sm.machine,
@@ -912,9 +903,9 @@ fn evaluate_nested_machine(
           store,
           vm_context,
           q,
-          local_pending,
-          bubble_out,
-        ),
+          local_pending~,
+          bubble_out~,
+        ).apply_local(),
       )
     }
     for i, input in sm.machine.inputs {
@@ -1048,28 +1039,10 @@ fn NestedInstance::settle(
   }
   self.sync_local_vms(parent_frame, store)
   let child_ctx = self.effective_vm_context(store, parent_ctx)
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    child_ctx,
-    self.applied_once,
-    self.bind_sync,
-  )
+  self.apply_bindings(store, child_ctx)
   sync_text_inputs(self.frame, self.text_inputs)
-  let prev_scope = match queue {
-    Some(q) => {
-      let prev = q.focus.active_scope
-      q.focus.active_scope = self.focus_scope_id
-      prev
-    }
-    None => 0
-  }
-  let my_path = if self.list_row_key >= 0 {
-    parent_path
-  } else {
-    join_source_path(parent_path, nested_path_label(self))
-  }
+  let prev_scope = enter_focus_scope(queue, self.focus_scope_id)
+  let my_path = self.source_path(parent_path)
   let local_pending : Array[EventRecord] = []
   let mut active_sm : NestedMachineState? = None
   self.adopt_remap_time(parent_frame)
@@ -1088,11 +1061,8 @@ fn NestedInstance::settle(
           store,
           child_ctx,
         ) {
-        evaluate_nested_machine(
-          self.board,
-          self.frame,
+        self.evaluate_machine(
           sm,
-          self.nested,
           my_path,
           Some(0.0),
           false,
@@ -1122,37 +1092,20 @@ fn NestedInstance::settle(
     )
     if !child_bubble.is_empty() {
       if active_sm is Some(sm) && queue is Some(q) {
-        if notify_event_listeners(
-            self.board,
-            self.frame,
-            sm.machine,
-            sm.values,
-            self.nested,
-            my_path,
-            child_bubble,
-            child.spec.id,
-            store,
-            child_ctx,
-            q,
-            local_pending,
-            bubble_out,
-          ) {
-          ignore(
-            apply_local_events(
-              self.board,
-              self.frame,
-              sm.machine,
-              sm.values,
-              self.nested,
-              my_path,
-              store,
-              child_ctx,
-              q,
-              local_pending,
-              bubble_out,
-            ),
-          )
-        }
+        let listener = ListenerContext::new(
+          self.board,
+          self.frame,
+          sm.machine,
+          sm.values,
+          self.nested,
+          my_path,
+          store,
+          child_ctx,
+          q,
+          local_pending~,
+          bubble_out~,
+        )
+        ignore(listener.dispatch(child_bubble, child.spec.id))
       }
     }
   }
@@ -1175,53 +1128,11 @@ fn NestedInstance::settle(
     local_pending,
     bubble_out,
   )
-  if queue is Some(q) {
-    q.focus.active_scope = prev_scope
-  }
-  if self.board.has_nested_vm_writeback &&
-    (!self.nested.is_empty() || !self.lists.is_empty()) {
-    ignore(
-      flush_nested_local_vm_writebacks_tree(
-        self.frame,
-        self.nested,
-        self.lists,
-        store,
-        child_ctx,
-      ),
-    )
-  }
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    child_ctx,
-    self.applied_once,
-    self.bind_sync,
-  )
+  restore_focus_scope(queue, prev_scope)
+  self.flush_writebacks(store, child_ctx)
+  self.apply_bindings(store, child_ctx)
   if !self.board.joysticks.is_empty() {
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-      refresh_remaps=true,
-    )
-    apply_board_bindings(
-      self.board,
-      self.frame,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-    )
+    self.apply_joystick_bindings(store, child_ctx, refresh_remaps=true)
   }
   sync_text_inputs(self.frame, self.text_inputs)
   self.frame.update_text_paths(self.board.media)
@@ -1261,29 +1172,11 @@ fn NestedInstance::advance(
     runtime.host_syncs(step, syncs)
   }
   let child_ctx = self.effective_vm_context(store, parent_ctx)
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    child_ctx,
-    self.applied_once,
-    self.bind_sync,
-  )
+  self.apply_bindings(store, child_ctx)
   sync_text_inputs(self.frame, self.text_inputs)
   stage_nested_remaps(self.nested, self.frame)
-  let prev_scope = match queue {
-    Some(q) => {
-      let prev = q.focus.active_scope
-      q.focus.active_scope = self.focus_scope_id
-      prev
-    }
-    None => 0
-  }
-  let my_path = if self.list_row_key >= 0 {
-    parent_path
-  } else {
-    join_source_path(parent_path, nested_path_label(self))
-  }
+  let prev_scope = enter_focus_scope(queue, self.focus_scope_id)
+  let my_path = self.source_path(parent_path)
   let local_pending : Array[EventRecord] = []
   let seq_before_joysticks = store.seq
   let mut axes_after_first : Array[(Double, Double)] = []
@@ -1300,11 +1193,8 @@ fn NestedInstance::advance(
           has_machine = true
           active_sm = Some(sm)
           sync_nested_inputs(parent_frame, anim.spec, sm)
-          evaluate_nested_machine(
-            self.board,
-            self.frame,
+          self.evaluate_machine(
             sm,
-            self.nested,
             my_path,
             Some(local_dt),
             false,
@@ -1343,21 +1233,7 @@ fn NestedInstance::advance(
         Inactive => ()
       }
     }
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-      refresh_remaps=false,
-    )
+    self.apply_joysticks(store, child_ctx, refresh_remaps=false)
     stage_nested_remaps(self.nested, self.frame, ids=self.board.joystick_remaps)
     if !self.board.joysticks.is_empty() {
       axes_after_first = snapshot_joystick_axes(self.board, self.frame)
@@ -1379,37 +1255,20 @@ fn NestedInstance::advance(
       )
       if !child_bubble.is_empty() {
         if active_sm is Some(sm) && queue is Some(q) {
-          if notify_event_listeners(
-              self.board,
-              self.frame,
-              sm.machine,
-              sm.values,
-              self.nested,
-              my_path,
-              child_bubble,
-              child.spec.id,
-              store,
-              child_ctx,
-              q,
-              local_pending,
-              bubble_out,
-            ) {
-            ignore(
-              apply_local_events(
-                self.board,
-                self.frame,
-                sm.machine,
-                sm.values,
-                self.nested,
-                my_path,
-                store,
-                child_ctx,
-                q,
-                local_pending,
-                bubble_out,
-              ),
-            )
-          }
+          let listener = ListenerContext::new(
+            self.board,
+            self.frame,
+            sm.machine,
+            sm.values,
+            self.nested,
+            my_path,
+            store,
+            child_ctx,
+            q,
+            local_pending~,
+            bubble_out~,
+          )
+          ignore(listener.dispatch(child_bubble, child.spec.id))
         }
       }
     }
@@ -1437,29 +1296,9 @@ fn NestedInstance::advance(
       ),
     )
   }
-  if queue is Some(q) {
-    q.focus.active_scope = prev_scope
-  }
-  if self.board.has_nested_vm_writeback &&
-    (!self.nested.is_empty() || !self.lists.is_empty()) {
-    ignore(
-      flush_nested_local_vm_writebacks_tree(
-        self.frame,
-        self.nested,
-        self.lists,
-        store,
-        child_ctx,
-      ),
-    )
-  }
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    child_ctx,
-    self.applied_once,
-    self.bind_sync,
-  )
+  restore_focus_scope(queue, prev_scope)
+  self.flush_writebacks(store, child_ctx)
+  self.apply_bindings(store, child_ctx)
   if !self.board.joysticks.is_empty() &&
     (
       quantized_skip ||
@@ -1467,29 +1306,7 @@ fn NestedInstance::advance(
       !self.board.joysticks_before_update ||
       joystick_axes_changed(self.board, self.frame, axes_after_first)
     ) {
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-      refresh_remaps=false,
-    )
-    apply_board_bindings(
-      self.board,
-      self.frame,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-    )
+    self.apply_joystick_bindings(store, child_ctx, refresh_remaps=false)
   }
   if !self.board.joysticks.is_empty() {
     settle_joystick_remaps(
@@ -1704,14 +1521,7 @@ fn NestedInstance::seek(
   }
   self.sync_local_vms(parent_frame, store)
   let child_ctx = self.effective_vm_context(store, parent_ctx)
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    child_ctx,
-    self.applied_once,
-    self.bind_sync,
-  )
+  self.apply_bindings(store, child_ctx)
   let host_speed = parent_frame.num(self.spec.id, 907, 1.0)
   let mult = if host_speed >= 0.0 { host_speed } else { 1.0 }
   let raw_sec = seconds * mult
@@ -1745,11 +1555,8 @@ fn NestedInstance::seek(
           has_machine = true
           sync_nested_inputs(parent_frame, anim.spec, sm)
           // Resolve entry transitions at t=0, then position active states at local_sec.
-          evaluate_nested_machine(
-            self.board,
-            self.frame,
+          self.evaluate_machine(
             sm,
-            self.nested,
             "",
             Some(0.0),
             true,
@@ -1760,11 +1567,8 @@ fn NestedInstance::seek(
             empty_bubble,
           )
           if local_sec > 0.0 {
-            evaluate_nested_machine(
-              self.board,
-              self.frame,
+            self.evaluate_machine(
               sm,
-              self.nested,
               "",
               Some(local_sec),
               true,
@@ -1799,21 +1603,7 @@ fn NestedInstance::seek(
         Inactive => ()
       }
     }
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-      refresh_remaps=false,
-    )
+    self.apply_joysticks(store, child_ctx, refresh_remaps=false)
     if !self.board.joysticks.is_empty() {
       axes_after_first = snapshot_joystick_axes(self.board, self.frame)
     }
@@ -1838,26 +1628,8 @@ fn NestedInstance::seek(
       child_ctx,
     )
   }
-  if self.board.has_nested_vm_writeback &&
-    (!self.nested.is_empty() || !self.lists.is_empty()) {
-    ignore(
-      flush_nested_local_vm_writebacks_tree(
-        self.frame,
-        self.nested,
-        self.lists,
-        store,
-        child_ctx,
-      ),
-    )
-  }
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    child_ctx,
-    self.applied_once,
-    self.bind_sync,
-  )
+  self.flush_writebacks(store, child_ctx)
+  self.apply_bindings(store, child_ctx)
   if !self.board.joysticks.is_empty() &&
     (
       quantized_skip ||
@@ -1865,29 +1637,7 @@ fn NestedInstance::seek(
       !self.board.joysticks_before_update ||
       joystick_axes_changed(self.board, self.frame, axes_after_first)
     ) {
-    apply_board_joysticks(
-      self.board,
-      self.frame,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      self.lists,
-      self.lists_by_id,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-      refresh_remaps=true,
-    )
-    apply_board_bindings(
-      self.board,
-      self.frame,
-      store,
-      child_ctx,
-      self.applied_once,
-      self.bind_sync,
-    )
+    self.apply_joystick_bindings(store, child_ctx, refresh_remaps=true)
   }
   sync_text_inputs(self.frame, self.text_inputs)
   if settle {
@@ -2418,4 +2168,146 @@ fn display_artboard(
       out.push(item)
     }
   }
+}
+
+///|
+fn EventQueue::enter_focus(self : EventQueue, scope : Int32) -> Int32 {
+  let prev = self.focus.active_scope
+  self.focus.active_scope = scope
+  prev
+}
+
+///|
+fn EventQueue::restore_focus(self : EventQueue, prev : Int32) -> Unit {
+  self.focus.active_scope = prev
+}
+
+///|
+fn enter_focus_scope(queue : EventQueue?, scope : Int32) -> Int32 {
+  match queue {
+    Some(q) => q.enter_focus(scope)
+    None => 0
+  }
+}
+
+///|
+fn restore_focus_scope(queue : EventQueue?, prev : Int32) -> Unit {
+  match queue {
+    Some(q) => q.restore_focus(prev)
+    None => ()
+  }
+}
+
+///|
+fn NestedInstance::source_path(
+  self : NestedInstance,
+  parent_path : String,
+) -> String {
+  if self.list_row_key >= 0 {
+    parent_path
+  } else {
+    join_source_path(parent_path, nested_path_label(self))
+  }
+}
+
+///|
+fn NestedInstance::apply_bindings(
+  self : NestedInstance,
+  store : VmStore,
+  context : Array[Int32],
+) -> Unit {
+  apply_board_bindings(
+    self.board,
+    self.frame,
+    store,
+    context,
+    self.applied_once,
+    self.bind_sync,
+  )
+}
+
+///|
+fn NestedInstance::apply_joysticks(
+  self : NestedInstance,
+  store : VmStore,
+  context : Array[Int32],
+  refresh_remaps~ : Bool,
+) -> Unit {
+  apply_board_joysticks(
+    self.board,
+    self.frame,
+    self.nested,
+    self.nested_by_id,
+    self.scrolls,
+    self.scroll_bars,
+    self.lists,
+    self.lists_by_id,
+    store,
+    context,
+    self.applied_once,
+    self.bind_sync,
+    refresh_remaps~,
+  )
+}
+
+///|
+fn NestedInstance::apply_joystick_bindings(
+  self : NestedInstance,
+  store : VmStore,
+  context : Array[Int32],
+  refresh_remaps~ : Bool,
+) -> Unit {
+  self.apply_joysticks(store, context, refresh_remaps~)
+  self.apply_bindings(store, context)
+}
+
+///|
+fn NestedInstance::flush_writebacks(
+  self : NestedInstance,
+  store : VmStore,
+  context : Array[Int32],
+) -> Unit {
+  if self.board.has_nested_vm_writeback &&
+    (!self.nested.is_empty() || !self.lists.is_empty()) {
+    ignore(
+      flush_nested_local_vm_writebacks_tree(
+        self.frame,
+        self.nested,
+        self.lists,
+        store,
+        context,
+      ),
+    )
+  }
+}
+
+///|
+fn NestedInstance::evaluate_machine(
+  self : NestedInstance,
+  sm : NestedMachineState,
+  path : String,
+  tick : Double?,
+  scrubbing : Bool,
+  store : VmStore,
+  context : Array[Int32],
+  queue : EventQueue?,
+  pending : Array[EventRecord],
+  bubble : Array[EventRecord],
+  deferred~ : HostSyncs = [],
+) -> Unit {
+  evaluate_nested_machine(
+    self.board,
+    self.frame,
+    sm,
+    self.nested,
+    path,
+    tick,
+    scrubbing,
+    store,
+    context,
+    queue,
+    pending,
+    bubble,
+    deferred~,
+  )
 }
