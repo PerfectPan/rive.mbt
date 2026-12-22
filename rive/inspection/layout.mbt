@@ -14,8 +14,7 @@ priv struct LayoutField {
 #export_name("layoutProperties")
 pub fn layout_properties(data : Bytes) -> String {
   let (file, offsets) = @rive.decode_with_offsets(data, kind=409) catch {
-    err =>
-      return Json::object({ "error": @json.to_json(Show::to_string(err)) }).stringify()
+    err => return decode_error_json(err)
   }
   let fields : Array[LayoutField] = []
   for index, obj in file.objects {

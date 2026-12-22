@@ -1,4 +1,9 @@
 ///|
+fn decode_error_json(err : @rive.DecodeError) -> String {
+  Json::object({ "error": @json.to_json(Show::to_string(err)) }).stringify()
+}
+
+///|
 /// Return an empty string if a local, non-scripted file can be handed to the
 /// optional Web SDK. The caller keeps and loads the exact bytes checked here.
 #export_name("checkOfficial")

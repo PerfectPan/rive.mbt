@@ -73,53 +73,37 @@ fn Handle::render(h : Handle, seconds : Double, seek : Bool) -> String {
 
 ///|
 fn Handle::inputs(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.input_values()).stringify()
+  h.active_json(fn(p) { @json.to_json(p.input_values()) })
 }
 
 ///|
 fn Handle::set_value(h : Handle, id : Int32, value : Double) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.input(id, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.input(id, value) })
 }
 
 ///|
 fn Handle::pointer(h : Handle, id : Int32, event : Int32) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer(id, event)
+  h.active is Some(p) && p.pointer(id, event)
 }
 
 ///|
 fn Handle::asset_bytes(h : Handle, index : Int32) -> Bytes {
-  match h.movie {
-    Ok(movie) =>
-      match movie.asset_bytes(index) {
-        Some(data) => data
-        None => b""
-      }
-    Err(_) => b""
-  }
+  h.movie_bytes(fn(movie) { movie.asset_bytes(index) })
 }
 
 ///|
 fn Handle::current(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.picture()).stringify()
+  h.active_json(fn(p) { @json.to_json(p.picture()) })
 }
 
 ///|
 fn Handle::events(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.events()).stringify()
+  h.active_json(fn(p) { @json.to_json(p.events()) })
 }
 
 ///|
 fn Handle::take_events(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.take_events()).stringify()
+  h.active_json(fn(p) { @json.to_json(p.take_events()) })
 }
 
 ///|
@@ -129,8 +113,7 @@ fn Handle::pointer_down(
   y : Double,
   button : Int32,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_down(x, y, button~)
+  h.active is Some(p) && p.pointer_down(x, y, button~)
 }
 
 ///|
@@ -140,20 +123,17 @@ fn Handle::pointer_up(
   y : Double,
   button : Int32,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_up(x, y, button~)
+  h.active is Some(p) && p.pointer_up(x, y, button~)
 }
 
 ///|
 fn Handle::pointer_move(h : Handle, x : Double, y : Double) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_move(x, y)
+  h.active is Some(p) && p.pointer_move(x, y)
 }
 
 ///|
 fn Handle::pointer_exit(h : Handle, x : Double, y : Double) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.pointer_exit(x, y)
+  h.active is Some(p) && p.pointer_exit(x, y)
 }
 
 ///|
@@ -164,8 +144,7 @@ fn Handle::scroll(
   dx : Double,
   dy : Double,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.scroll(x, y, dx, dy)
+  h.active is Some(p) && p.scroll(x, y, dx, dy)
 }
 
 ///|
@@ -184,11 +163,7 @@ fn Handle::set_nested_input(
   name : String,
   value : Double,
 ) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.set_nested_input(path, name, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.set_nested_input(path, name, value) })
 }
 
 ///|
@@ -197,11 +172,7 @@ fn Handle::fire_nested_trigger(
   path : String,
   name : String,
 ) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.fire_nested_trigger(path, name) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.fire_nested_trigger(path, name) })
 }
 
 ///|
@@ -210,20 +181,12 @@ fn Handle::fire_component_trigger(
   name : String,
   path : String,
 ) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.fire_component_trigger(name, path~) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.fire_component_trigger(name, path~) })
 }
 
 ///|
 fn Handle::font_bytes(h : Handle, index : Int32) -> Bytes {
-  guard h.movie is Ok(movie) else { return b"" }
-  match movie.font_bytes(index) {
-    Some(b) => b
-    None => b""
-  }
+  h.movie_bytes(fn(movie) { movie.font_bytes(index) })
 }
 
 ///|
@@ -243,15 +206,13 @@ fn Handle::set_text_run(
   value : String,
   path : String,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  let segments = parse_nested_path(path)
-  p.set_text_run(name, value, path=segments)
+  h.active is Some(p) &&
+  p.set_text_run(name, value, path=parse_nested_path(path))
 }
 
 ///|
 fn Handle::set_text_run_by_id(h : Handle, id : Int32, value : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.set_text_run_by_id(id, value)
+  h.active is Some(p) && p.set_text_run_by_id(id, value)
 }
 
 ///|
@@ -276,8 +237,7 @@ fn Handle::text_runs_by_ids(h : Handle, ids_json : String) -> String {
 
 ///|
 fn Handle::vm_properties(h : Handle, path : String) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.vm_properties(path~)).stringify()
+  h.active_json(fn(p) { @json.to_json(p.vm_properties(path~)) })
 }
 
 ///|
@@ -291,84 +251,50 @@ fn Handle::vm_get(h : Handle, path : String) -> String {
 
 ///|
 fn Handle::vm_set_image(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  let selection : Int32? = if index == -1 { None } else { Some(index) }
-  p.vm_set_image(path, selection) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise {
+    let selection : Int32? = if index == -1 { None } else { Some(index) }
+    p.vm_set_image(path, selection)
+  })
 }
 
 ///|
 fn Handle::vm_set_number(h : Handle, path : String, value : Double) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_number(path, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_number(path, value) })
 }
 
 ///|
 fn Handle::vm_set_string(h : Handle, path : String, value : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_string(path, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_string(path, value) })
 }
 
 ///|
 fn Handle::vm_set_boolean(h : Handle, path : String, value : Bool) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_boolean(path, value) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_boolean(path, value) })
 }
 
 ///|
 fn Handle::vm_set_color(h : Handle, path : String, argb : UInt32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_color(path, argb) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_color(path, argb) })
 }
 
 ///|
 fn Handle::vm_set_enum(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_enum(path, index) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_enum(path, index) })
 }
 
 ///|
 fn Handle::vm_set_enum_name(h : Handle, path : String, name : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_enum_name(path, name) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_enum_name(path, name) })
 }
 
 ///|
 fn Handle::vm_set_artboard(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_set_artboard(path, index) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_set_artboard(path, index) })
 }
 
 ///|
 fn Handle::vm_trigger(h : Handle, path : String) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.vm_trigger(path) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.vm_trigger(path) })
 }
 
 ///|
@@ -388,20 +314,12 @@ fn Handle::vm_list_insert(
   model : String,
   instance : String,
 ) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let ok = p.vm_list_insert(path, index, model, instance~) catch {
-    err => return error_json(err.to_string())
-  }
-  ({ "ok": ok } : Json).stringify()
+  h.list_action(fn(p) raise { p.vm_list_insert(path, index, model, instance~) })
 }
 
 ///|
 fn Handle::vm_list_remove(h : Handle, path : String, index : Int32) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let ok = p.vm_list_remove(path, index) catch {
-    err => return error_json(err.to_string())
-  }
-  ({ "ok": ok } : Json).stringify()
+  h.list_action(fn(p) raise { p.vm_list_remove(path, index) })
 }
 
 ///|
@@ -411,20 +329,12 @@ fn Handle::vm_list_swap(
   first : Int32,
   second : Int32,
 ) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  let ok = p.vm_list_swap(path, first, second) catch {
-    err => return error_json(err.to_string())
-  }
-  ({ "ok": ok } : Json).stringify()
+  h.list_action(fn(p) raise { p.vm_list_swap(path, first, second) })
 }
 
 ///|
 fn Handle::reset_view_model(h : Handle, name : String, blank : Bool) -> String {
-  guard h.active is Some(p) else { return "No active artboard" }
-  p.reset_view_model(name~, blank~) catch {
-    err => return err.to_string()
-  }
-  ""
+  h.active_call(fn(p) raise { p.reset_view_model(name~, blank~) })
 }
 
 ///|
@@ -434,38 +344,34 @@ fn Handle::component_prop(
   property : Int32,
   path : String,
 ) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  ({ "value": p.component_prop_json(name, property, path~) } : Json).stringify()
+  h.active_json(fn(p) {
+    { "value": p.component_prop_json(name, property, path~) }
+  })
 }
 
 ///|
 fn Handle::semantic_nodes(h : Handle) -> String {
-  guard h.active is Some(p) else { return error_json("No active artboard") }
-  @json.to_json(p.semantic_nodes()).stringify()
+  h.active_json(fn(p) { @json.to_json(p.semantic_nodes()) })
 }
 
 ///|
 fn Handle::semantic_action(h : Handle, key : String, action : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.semantic_action(key, action)
+  h.active is Some(p) && p.semantic_action(key, action)
 }
 
 ///|
 fn Handle::focus_semantic(h : Handle, key : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_semantic(key)
+  h.active is Some(p) && p.focus_semantic(key)
 }
 
 ///|
 fn Handle::focus_next(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_next()
+  h.active is Some(p) && p.focus_next()
 }
 
 ///|
 fn Handle::focus_previous(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_previous()
+  h.active is Some(p) && p.focus_previous()
 }
 
 ///|
@@ -477,31 +383,29 @@ fn Handle::clear_focus(h : Handle) -> Unit {
 
 ///|
 fn Handle::has_focus(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.has_focus()
+  h.active is Some(p) && p.has_focus()
 }
 
 ///|
 fn Handle::has_focus_nodes(h : Handle) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.has_focus_nodes()
+  h.active is Some(p) && p.has_focus_nodes()
 }
 
 ///|
 fn Handle::focus_target(h : Handle, target : Int32, path : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.focus_target(target, path~)
+  h.active is Some(p) && p.focus_target(target, path~)
 }
 
 ///|
 fn Handle::focus_bounds(h : Handle) -> String {
   guard h.active is Some(p) else { return error_json("No active artboard") }
   let b = p.focus_bounds()
-  if b.length() == 4 {
-    ({ "bounds": @json.to_json(b) } : Json).stringify()
+  let bounds : Json = if b.length() == 4 {
+    @json.to_json(b)
   } else {
-    ({ "bounds": Json::null() } : Json).stringify()
+    Json::null()
   }
+  ({ "bounds": bounds } : Json).stringify()
 }
 
 ///|
@@ -512,8 +416,7 @@ fn Handle::key_input(
   is_down : Bool,
   repeat : Bool,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.key_input(key, modifiers~, is_down~, repeat~)
+  h.active is Some(p) && p.key_input(key, modifiers~, is_down~, repeat~)
 }
 
 ///|
@@ -525,14 +428,13 @@ fn Handle::key_input_with_system(
   repeat : Bool,
   system_modifier : Int32,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
+  h.active is Some(p) &&
   p.key_input(key, modifiers~, is_down~, repeat~, system_modifier~)
 }
 
 ///|
 fn Handle::text_input(h : Handle, text : String) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.text_input(text)
+  h.active is Some(p) && p.text_input(text)
 }
 
 ///|
@@ -543,19 +445,53 @@ fn Handle::set_joystick(
   y : Double,
   path : String,
 ) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.set_joystick(id, x, y, path~)
+  h.active is Some(p) && p.set_joystick(id, x, y, path~)
 }
 
 ///|
 fn Handle::submit_gamepads(h : Handle, data : Bytes) -> Bool {
-  guard h.active is Some(p) else { return false }
-  p.submit_gamepads(data)
+  h.active is Some(p) && p.submit_gamepads(data)
 }
 
 ///|
 fn error_json(message : String) -> String {
   ({ "error": message } : Json).stringify()
+}
+
+///|
+fn Handle::active_call(
+  h : Handle,
+  run : (@player.Player) -> Unit raise,
+) -> String {
+  guard h.active is Some(p) else { return "No active artboard" }
+  run(p) catch {
+    err => return err.to_string()
+  }
+  ""
+}
+
+///|
+fn Handle::active_json(h : Handle, run : (@player.Player) -> Json) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  run(p).stringify()
+}
+
+///|
+fn Handle::list_action(
+  h : Handle,
+  run : (@player.Player) -> Bool raise,
+) -> String {
+  guard h.active is Some(p) else { return error_json("No active artboard") }
+  let ok = run(p) catch { err => return error_json(err.to_string()) }
+  ({ "ok": ok } : Json).stringify()
+}
+
+///|
+fn Handle::movie_bytes(h : Handle, pick : (@player.Movie) -> Bytes?) -> Bytes {
+  match h.movie {
+    Ok(movie) => pick(movie).unwrap_or(b"")
+    Err(_) => b""
+  }
 }
 
 ///|
@@ -565,15 +501,7 @@ fn parse_nested_path(raw : String) -> Array[String] {
   }
   let parsed = @json.parse(raw) catch { _ => return [raw] }
   match parsed {
-    Array(items) => {
-      let out : Array[String] = []
-      for item in items {
-        if item is String(s) {
-          out.push(s)
-        }
-      }
-      out
-    }
+    Array(items) => [ for item in items if item is String(s) => s ]
     String(s) => if s.is_empty() { [] } else { [s] }
     _ => []
   }

@@ -87,6 +87,29 @@ fn value_json(value : @rive.RivValue) -> Json raise {
 }
 
 ///|
+fn props_json(
+  obj : @rive.RivObject,
+  allowed : Array[Int32]?,
+) -> Map[String, Json] raise {
+  let props : Map[String, Json] = Map([])
+  for k, v in obj.props {
+    if allowed is Some(keys) && !keys.contains(k) {
+      fail("unsupported property \{k} on " + @rive.type_name(obj.kind))
+    }
+    if k == 588 ||
+      (obj.kind is (30 | 37) && k == 69 && v is @rive.Uint(0xFFFF_FFFFU)) {
+      continue
+    }
+    props[k.to_string()] = if rig_weight_field(obj.kind, k) {
+      rig_weight_json(v)
+    } else {
+      value_json(v)
+    }
+  }
+  props
+}
+
+///|
 /// Why: serialize the effective easing, not the raw interpolation enum. The
 /// player ignores an interpolator when interpolation is Hold and maps a
 /// non-zero mode without an interpolator to Linear. A curve is encoded as
@@ -151,6 +174,26 @@ fn lower_clip(c : @rive.Clip) -> Json raise {
 }
 
 ///|
+fn clips_json(clips : Array[@rive.Clip], board : Int32) -> Array[Json] raise {
+  [
+    for c in clips if c.artboard == board => lower_clip(c)
+  ]
+}
+
+///|
+fn require_board(
+  movie : @player.Movie,
+  index : Int32,
+) -> @player.BoardInfo raise {
+  guard movie.info.boards.get(index) is Some(b) else {
+    fail("unknown artboard")
+  }
+  guard b.width > 0 && b.height > 0 else { fail("empty artboard") }
+  guard b.warnings.is_empty() else { fail("unsupported " + b.warnings[0]) }
+  b
+}
+
+///|
 /// Why: a root layout style only carries the editor's zero-sized margin,
 /// padding and gap units. Anything that could drive layout is rejected, and
 /// every artboard, selected or not, must reference its own style uniquely.
@@ -196,17 +239,10 @@ fn check_artboard_styles(
 ///|
 fn check_root_styles(source : @rive.RivFile) -> Unit raise {
   let objects = source.objects
-  let mut start = -1
-  for i, obj in objects {
-    if obj.kind == 1 {
-      if start >= 0 {
-        check_artboard_styles(objects, start, i)
-      }
-      start = i
-    }
-  }
-  if start >= 0 {
-    check_artboard_styles(objects, start, objects.length())
+  let starts = board_starts(objects)
+  for bi, start in starts {
+    let (_, stop) = board_bounds(starts, bi, objects.length())
+    check_artboard_styles(objects, start, stop)
   }
 }
 
@@ -216,25 +252,12 @@ fn board_records_json(
   start : Int32,
   stop : Int32,
 ) -> Array[Json] raise {
-  let out : Array[Json] = []
-  for i = start; i < stop; i = i + 1 {
-    let obj = objects[i]
-    let props : Map[String, Json] = Map([])
-    for k, v in obj.props {
-      let no_curve = obj.kind is (30 | 37) &&
-        k == 69 &&
-        v is @rive.Uint(0xFFFF_FFFFU)
-      if k != 588 && !no_curve {
-        props[k.to_string()] = if rig_weight_field(obj.kind, k) {
-          rig_weight_json(v)
-        } else {
-          value_json(v)
-        }
-      }
+  [
+    for i in start..<stop => {
+      let obj = objects[i]
+      { "kind": obj.kind, "props": @json.to_json(props_json(obj, None)) }
     }
-    out.push({ "kind": obj.kind, "props": @json.to_json(props) })
-  }
-  out
+  ]
 }
 
 ///|
@@ -280,22 +303,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       v == 0xFFFF_FFFFU {
       fail("unassigned nested artboard")
     }
-    let props : Map[String, Json] = Map([])
-    for k, v in obj.props {
-      guard allowed.contains(k) else {
-        fail("unsupported property \{k} on " + @rive.type_name(obj.kind))
-      }
-      let no_curve = obj.kind is (30 | 37) &&
-        k == 69 &&
-        v is @rive.Uint(0xFFFF_FFFFU)
-      if k != 588 && !no_curve {
-        props[k.to_string()] = if rig_weight_field(obj.kind, k) {
-          rig_weight_json(v)
-        } else {
-          value_json(v)
-        }
-      }
-    }
+    let props = props_json(obj, Some(allowed))
     for field in [16, 17] {
       if obj.get(field) is Some(@rive.Float32(scale)) && scale.abs() > 256 {
         fail("scale limit exceeded")
@@ -352,17 +360,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let edges = check_nested_graph(source.objects, all_clips)
   check_rig_graph(source.objects, all_clips)
   let movie = @player.load(data)
-  guard movie.info.boards.get(board) is Some(b) else {
-    fail("unknown artboard")
-  }
-  guard b.width > 0 && b.height > 0 else { fail("empty artboard") }
-  guard b.warnings.is_empty() else { fail("unsupported " + b.warnings[0]) }
-  let clips : Array[Json] = []
-  for c in all_clips {
-    if c.artboard == board {
-      clips.push(lower_clip(c))
-    }
-  }
+  let b = require_board(movie, board)
+  let clips = clips_json(all_clips, board)
   let definitions : Array[Json] = []
   if !tabs {
     let starts = board_starts(source.objects)
@@ -384,28 +383,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
       for idx in 0..<boards {
         if seen[idx] && idx != board {
-          let start = starts[idx]
-          let stop = if idx + 1 < boards {
-            starts[idx + 1]
-          } else {
-            source.objects.length()
-          }
-          guard movie.info.boards.get(idx) is Some(def_board) else {
-            fail("unknown artboard")
-          }
-          guard def_board.width > 0 && def_board.height > 0 else {
-            fail("empty artboard")
-          }
-          guard def_board.warnings.is_empty() else {
-            fail("unsupported " + def_board.warnings[0])
-          }
+          let (start, stop) = board_bounds(starts, idx, source.objects.length())
+          let def_board = require_board(movie, idx)
           let def_records = board_records_json(source.objects, start, stop)
-          let def_clips : Array[Json] = []
-          for c in all_clips {
-            if c.artboard == idx {
-              def_clips.push(lower_clip(c))
-            }
-          }
+          let def_clips = clips_json(all_clips, idx)
           let def_draws = movie.vector_geometry(board=idx)
           definitions.push({
             "index": idx,

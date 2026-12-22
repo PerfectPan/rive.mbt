@@ -47,6 +47,21 @@ fn push_boundary(
 }
 
 ///|
+fn authored_boundary(
+  entries : Array[Boundary],
+  input : Int32,
+  obj : @rive.RivObject,
+  key : Int32,
+  index : Int32,
+  kind : String,
+) -> Bool {
+  match authored_number(obj, key, 0.0) {
+    Some(value) => !push_boundary(entries, input, value, index, kind)
+    None => false
+  }
+}
+
+///|
 fn scan_selected_machine(
   file : @rive.RivFile,
   board : Int32,
@@ -86,10 +101,7 @@ pub fn numeric_boundaries(
   board : Int32,
   machine : Int32,
 ) -> String {
-  let file = @rive.decode(data) catch {
-    err =>
-      return Json::object({ "error": @json.to_json(Show::to_string(err)) }).stringify()
-  }
+  let file = @rive.decode(data) catch { err => return decode_error_json(err) }
   let entries : Array[Boundary] = []
   let mut blend = -1
   let mut truncated = false
@@ -105,33 +117,19 @@ pub fn numeric_boundaries(
       }
       70 => {
         let input = input_id(obj, 155)
-        if input >= 0 {
-          match authored_number(obj, 157, 0.0) {
-            Some(value) =>
-              if !push_boundary(entries, input, value, index, "condition") {
-                truncated = true
-                false
-              } else {
-                true
-              }
-            None => true
-          }
+        if input >= 0 &&
+          authored_boundary(entries, input, obj, 157, index, "condition") {
+          truncated = true
+          false
         } else {
           true
         }
       }
       75 =>
-        if blend >= 0 {
-          match authored_number(obj, 166, 0.0) {
-            Some(value) =>
-              if !push_boundary(entries, blend, value, index, "blend") {
-                truncated = true
-                false
-              } else {
-                true
-              }
-            None => true
-          }
+        if blend >= 0 &&
+          authored_boundary(entries, blend, obj, 166, index, "blend") {
+          truncated = true
+          false
         } else {
           true
         }
@@ -160,8 +158,7 @@ priv struct MutableSite {
 #export_name("mutableSites")
 pub fn mutable_sites(data : Bytes, board : Int32, machine : Int32) -> String {
   let (file, offsets) = @rive.decode_with_offsets(data, kind=70) catch {
-    err =>
-      return Json::object({ "error": @json.to_json(Show::to_string(err)) }).stringify()
+    err => return decode_error_json(err)
   }
   let input_kinds : Array[String] = []
   let candidates : Array[MutableSite] = []

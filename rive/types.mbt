@@ -19,36 +19,25 @@ pub suberror DecodeError {
 
 ///|
 pub impl Show for DecodeError with fn output(self, logger) {
-  match self {
-    InvalidMagic(got) =>
-      logger.write_string("invalid RIVE header magic (len=\{got.length()})")
-    UnsupportedMajorVersion(major) =>
-      logger.write_string("unsupported RIVE major version \{major}, expected 7")
-    UnexpectedEof(offset~, context~) =>
-      logger.write_string(
-        "unexpected EOF at byte \{offset} while reading \{context}",
-      )
-    VarUintOverflow(offset~, context~) =>
-      logger.write_string(
-        "varuint64 overflow at byte \{offset} while reading \{context}",
-      )
-    IntRangeOverflow(offset~, value~, context~) =>
-      logger.write_string(
-        "integer range overflow (\{value}) at byte \{offset} while reading \{context}",
-      )
-    InvalidLength(offset~, length~, remaining~, context~) =>
-      logger.write_string(
-        "invalid length/count \{length} (allowed \{remaining}) at byte \{offset} while reading \{context}",
-      )
-    InvalidUtf8(offset~, property~) =>
-      logger.write_string(
-        "invalid UTF-8 bytes at byte \{offset} for string property \{property} (\{property_name(property)})",
-      )
-    UnknownField(offset~, object_kind~, property~) =>
-      logger.write_string(
-        "unknown property \{property} on object kind \{object_kind} (\{type_name(object_kind)}) at byte \{offset}, missing from schema and ToC",
-      )
-  }
+  logger.write_string(
+    match self {
+      InvalidMagic(got) => "invalid RIVE header magic (len=\{got.length()})"
+      UnsupportedMajorVersion(major) =>
+        "unsupported RIVE major version \{major}, expected 7"
+      UnexpectedEof(offset~, context~) =>
+        "unexpected EOF at byte \{offset} while reading \{context}"
+      VarUintOverflow(offset~, context~) =>
+        "varuint64 overflow at byte \{offset} while reading \{context}"
+      IntRangeOverflow(offset~, value~, context~) =>
+        "integer range overflow (\{value}) at byte \{offset} while reading \{context}"
+      InvalidLength(offset~, length~, remaining~, context~) =>
+        "invalid length/count \{length} (allowed \{remaining}) at byte \{offset} while reading \{context}"
+      InvalidUtf8(offset~, property~) =>
+        "invalid UTF-8 bytes at byte \{offset} for string property \{property} (\{property_name(property)})"
+      UnknownField(offset~, object_kind~, property~) =>
+        "unknown property \{property} on object kind \{object_kind} (\{type_name(object_kind)}) at byte \{offset}, missing from schema and ToC"
+    },
+  )
 }
 
 ///|

@@ -46,12 +46,11 @@ fn Reader::read_u32_le(self : Reader, ctx : String) -> UInt32 raise DecodeError 
     raise UnexpectedEof(offset=self.pos, context=ctx)
   }
   let p = self.pos
-  let b0 = self.data[p].to_uint()
-  let b1 = self.data[p + 1].to_uint()
-  let b2 = self.data[p + 2].to_uint()
-  let b3 = self.data[p + 3].to_uint()
   self.pos = p + 4
-  b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+  self.data[p].to_uint() |
+  (self.data[p + 1].to_uint() << 8) |
+  (self.data[p + 2].to_uint() << 16) |
+  (self.data[p + 3].to_uint() << 24)
 }
 
 ///|
@@ -187,6 +186,23 @@ fn read_property_value(
 }
 
 ///|
+fn limit(
+  offset : Int32,
+  count : Int32,
+  max : Int32,
+  context : String,
+) -> Unit raise DecodeError {
+  if count >= max {
+    raise InvalidLength(
+      offset~,
+      length=count.to_uint64() + 1UL,
+      remaining=max,
+      context~,
+    )
+  }
+}
+
+///|
 fn decode_bounded(
   data : Bytes,
   max_toc : Int32,
@@ -219,14 +235,7 @@ fn decode_bounded(
     if key == 0 {
       break
     }
-    if toc_keys.length() >= max_toc {
-      raise InvalidLength(
-        offset=key_offset,
-        length=(toc_keys.length() + 1).to_uint64(),
-        remaining=max_toc,
-        context="header.toc entry limit",
-      )
-    }
+    limit(key_offset, toc_keys.length(), max_toc, "header.toc entry limit")
     toc_keys.push(key)
   }
 
@@ -250,14 +259,7 @@ fn decode_bounded(
   let mut total_props = 0
   while !reader.at_end() {
     let obj_offset = reader.pos
-    if objects.length() >= max_objects {
-      raise InvalidLength(
-        offset=obj_offset,
-        length=(objects.length() + 1).to_uint64(),
-        remaining=max_objects,
-        context="object count limit",
-      )
-    }
+    limit(obj_offset, objects.length(), max_objects, "object count limit")
     let kind = reader.read_varuint_int("object.kind")
     let props : Map[Int32, RivValue] = Map([])
     while true {
@@ -266,14 +268,9 @@ fn decode_bounded(
       if prop_key == 0 {
         break
       }
-      if total_props >= max_total_props {
-        raise InvalidLength(
-          offset=prop_offset,
-          length=(total_props + 1).to_uint64(),
-          remaining=max_total_props,
-          context="total property count limit",
-        )
-      }
+      limit(
+        prop_offset, total_props, max_total_props, "total property count limit",
+      )
       total_props += 1
       if locations is Some((wanted, positions)) && kind == wanted {
         positions[(objects.length(), prop_key)] = reader.pos

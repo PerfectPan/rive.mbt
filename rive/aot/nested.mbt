@@ -10,13 +10,19 @@ fn number_value(value : @rive.RivValue) -> Double? {
 
 ///|
 fn board_starts(objects : Array[@rive.RivObject]) -> Array[Int32] {
-  let starts : Array[Int32] = []
-  for i, obj in objects {
-    if obj.kind == 1 {
-      starts.push(i)
-    }
-  }
-  starts
+  [
+    for i, obj in objects if obj.kind == 1 => i
+  ]
+}
+
+///|
+fn board_bounds(
+  starts : Array[Int32],
+  index : Int32,
+  total : Int32,
+) -> (Int32, Int32) {
+  let stop = if index + 1 < starts.length() { starts[index + 1] } else { total }
+  (starts[index], stop)
 }
 
 ///|
@@ -80,13 +86,9 @@ fn nested_measure(
       count_memo,
       level + 1,
     )
-    if child_depth + 1 > depth {
-      depth = child_depth + 1
-    }
-    count = count + 1 + child_count
-    if count > 128 {
-      count = 129
-    }
+    depth = if child_depth + 1 > depth { child_depth + 1 } else { depth }
+    count += 1 + child_count
+    count = if count > 128 { 129 } else { count }
   }
   guard level + depth <= 8 else { fail("nested artboard depth limit exceeded") }
   guard count <= 128 else { fail("nested artboard instance limit exceeded") }
@@ -106,8 +108,7 @@ fn check_nested_graph(
   let starts = board_starts(objects)
   let boards = starts.length()
   let bounds : Array[(Int32, Int32)] = Array::makei(boards, fn(i) {
-    let stop = if i + 1 < boards { starts[i + 1] } else { objects.length() }
-    (starts[i], stop)
+    board_bounds(starts, i, objects.length())
   })
   let clip_counts = Array::makei(boards, fn(_) { 0 })
   for c in clips {
@@ -217,18 +218,20 @@ fn check_nested_graph(
         let speed = match obj.get(199) {
           None => 1.0
           Some(value) =>
-            match number_value(value) {
-              Some(v) => v
-              None => fail("invalid nested speed")
+            if number_value(value) is Some(v) {
+              v
+            } else {
+              fail("invalid nested speed")
             }
         }
         guard speed.is_finite() else { fail("invalid nested speed") }
         let mix = match obj.get(200) {
           None => 1.0
           Some(value) =>
-            match number_value(value) {
-              Some(v) => v
-              None => fail("unsupported nested mix")
+            if number_value(value) is Some(v) {
+              v
+            } else {
+              fail("unsupported nested mix")
             }
         }
         guard mix == 1.0 else { fail("unsupported nested mix") }

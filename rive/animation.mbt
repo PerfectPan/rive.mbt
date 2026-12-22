@@ -83,15 +83,6 @@ const PROP_LINEAR_LOOP : Int32 = 59
 const PROP_CUBIC_X1 : Int32 = 63
 
 ///|
-const PROP_CUBIC_Y1 : Int32 = 64
-
-///|
-const PROP_CUBIC_X2 : Int32 = 65
-
-///|
-const PROP_CUBIC_Y2 : Int32 = 66
-
-///|
 const PROP_KEYFRAME_FRAME : Int32 = 67
 
 ///|
@@ -119,15 +110,6 @@ const PROP_KEYFRAME_STRING_VALUE : Int32 = 280
 const PROP_CUBIC_COMP_X1 : Int32 = 337
 
 ///|
-const PROP_CUBIC_COMP_Y1 : Int32 = 338
-
-///|
-const PROP_CUBIC_COMP_X2 : Int32 = 339
-
-///|
-const PROP_CUBIC_COMP_Y2 : Int32 = 340
-
-///|
 const PROP_ELASTIC_EASING : Int32 = 405
 
 ///|
@@ -141,41 +123,42 @@ const PROP_KEYFRAME_UINT_VALUE : Int32 = 631
 
 ///|
 fn prop_uint(obj : RivObject, key : Int32, default : UInt32) -> UInt32 {
-  match obj.props.get(key) {
-    Some(Uint(v)) => v
-    _ => default
+  if obj.props.get(key) is Some(Uint(v)) {
+    v
+  } else {
+    default
   }
 }
 
 ///|
 fn prop_int(obj : RivObject, key : Int32, default : Int32) -> Int32 {
-  match obj.props.get(key) {
-    Some(Uint(v)) => v.reinterpret_as_int()
-    _ => default
-  }
+  prop_uint(obj, key, default.reinterpret_as_uint()).reinterpret_as_int()
 }
 
 ///|
 fn prop_double(obj : RivObject, key : Int32, default : Double) -> Double {
-  match obj.props.get(key) {
-    Some(Float32(v)) => v
-    _ => default
+  if obj.props.get(key) is Some(Float32(v)) {
+    v
+  } else {
+    default
   }
 }
 
 ///|
 fn prop_string(obj : RivObject, key : Int32, default : String) -> String {
-  match obj.props.get(key) {
-    Some(Text(v)) => v
-    _ => default
+  if obj.props.get(key) is Some(Text(v)) {
+    v
+  } else {
+    default
   }
 }
 
 ///|
 fn prop_color(obj : RivObject, key : Int32, default : UInt32) -> UInt32 {
-  match obj.props.get(key) {
-    Some(Color(v)) => v
-    _ => default
+  if obj.props.get(key) is Some(Color(v)) {
+    v
+  } else {
+    default
   }
 }
 
@@ -199,36 +182,35 @@ fn parse_interpolation(raw : Int32) -> Interpolation {
 }
 
 ///|
+fn cubic_props(
+  obj : RivObject,
+  x1_key : Int32,
+) -> (Double, Double, Double, Double) {
+  // Cubic x1/y1/x2/y2 keys are consecutive in the core property table.
+  (
+    prop_double(obj, x1_key, 0.42),
+    prop_double(obj, x1_key + 1, 0.0),
+    prop_double(obj, x1_key + 2, 0.58),
+    prop_double(obj, x1_key + 3, 1.0),
+  )
+}
+
+///|
 /// Parse an interpolator core object (`28`, `138`, `163`, `174`) into `Interpolator`.
 pub fn parse_interpolator(obj : RivObject) -> Interpolator? {
   match obj.kind {
-    TYPE_CUBIC_EASE_INTERPOLATOR =>
-      Some(
-        CubicEase(
-          x1=prop_double(obj, PROP_CUBIC_X1, 0.42),
-          y1=prop_double(obj, PROP_CUBIC_Y1, 0.0),
-          x2=prop_double(obj, PROP_CUBIC_X2, 0.58),
-          y2=prop_double(obj, PROP_CUBIC_Y2, 1.0),
-        ),
-      )
-    TYPE_CUBIC_VALUE_INTERPOLATOR =>
-      Some(
-        CubicValue(
-          x1=prop_double(obj, PROP_CUBIC_X1, 0.42),
-          y1=prop_double(obj, PROP_CUBIC_Y1, 0.0),
-          x2=prop_double(obj, PROP_CUBIC_X2, 0.58),
-          y2=prop_double(obj, PROP_CUBIC_Y2, 1.0),
-        ),
-      )
-    TYPE_CUBIC_INTERPOLATOR_COMPONENT =>
-      Some(
-        CubicEase(
-          x1=prop_double(obj, PROP_CUBIC_COMP_X1, 0.42),
-          y1=prop_double(obj, PROP_CUBIC_COMP_Y1, 0.0),
-          x2=prop_double(obj, PROP_CUBIC_COMP_X2, 0.58),
-          y2=prop_double(obj, PROP_CUBIC_COMP_Y2, 1.0),
-        ),
-      )
+    TYPE_CUBIC_EASE_INTERPOLATOR => {
+      let (x1, y1, x2, y2) = cubic_props(obj, PROP_CUBIC_X1)
+      Some(CubicEase(x1~, y1~, x2~, y2~))
+    }
+    TYPE_CUBIC_VALUE_INTERPOLATOR => {
+      let (x1, y1, x2, y2) = cubic_props(obj, PROP_CUBIC_X1)
+      Some(CubicValue(x1~, y1~, x2~, y2~))
+    }
+    TYPE_CUBIC_INTERPOLATOR_COMPONENT => {
+      let (x1, y1, x2, y2) = cubic_props(obj, PROP_CUBIC_COMP_X1)
+      Some(CubicEase(x1~, y1~, x2~, y2~))
+    }
     TYPE_ELASTIC_INTERPOLATOR =>
       Some(
         Elastic(
@@ -260,13 +242,6 @@ fn parse_keyframe_value(obj : RivObject) -> RivValue? {
 }
 
 ///|
-priv struct IndexedKey {
-  key : Key
-  source : Int32
-  index : Int32
-}
-
-///|
 /// Stable O(n log n) sort by keyframe number with an O(n) fast path when
 /// keyframes are already ordered (the common `.riv` export case). When
 /// `sources` is provided, its entries permute identically to `keys`.
@@ -285,26 +260,16 @@ fn sort_keys_by_frame(keys : Array[Key], sources? : Array[Int32]) -> Unit {
   if sorted {
     return
   }
-  let indexed : Array[IndexedKey] = Array::makei(n, i => {
-    key: keys[i],
-    source: match sources {
-      Some(s) => s[i]
-      None => -1
-    },
-    index: i,
-  })
-  indexed.sort_by((a, b) => {
-    let cmp = a.key.frame.compare(b.key.frame)
-    if cmp != 0 {
-      cmp
-    } else {
-      a.index.compare(b.index)
-    }
-  })
-  for i = 0; i < n; i = i + 1 {
-    keys[i] = indexed[i].key
-    if sources is Some(s) {
-      s[i] = indexed[i].source
+  let order = Array::makei(n, i => i)
+  order.sort_by((a, b) => (keys[a].frame, a).compare((keys[b].frame, b)))
+  let sorted_keys = Array::makei(n, i => keys[order[i]])
+  for i in 0..<n {
+    keys[i] = sorted_keys[i]
+  }
+  if sources is Some(s) {
+    let sorted_sources = Array::makei(n, i => s[order[i]])
+    for i in 0..<n {
+      s[i] = sorted_sources[i]
     }
   }
 }
@@ -748,6 +713,19 @@ fn elastic_actual_amplitude(
 }
 
 ///|
+fn elastic_wave(
+  amplitude : Double,
+  s : Double,
+  period : Double,
+  time : Double,
+) -> Double {
+  let two_pi = 2.0 * @math.PI
+  amplitude *
+  @math.pow(2.0, -10.0 * time) *
+  @math.sin((time - s) * two_pi / period)
+}
+
+///|
 fn elastic_factor(
   easing : Int32,
   amplitude : Double,
@@ -766,32 +744,20 @@ fn elastic_factor(
     0 => {
       let time = factor - 1.0
       let amp = elastic_actual_amplitude(amplitude, s, time)
-      -(amp *
-      @math.pow(2.0, 10.0 * time) *
-      @math.sin((-time - s) * two_pi / period))
+      -elastic_wave(amp, s, period, -time)
     }
     1 => {
       let time = factor
       let amp = elastic_actual_amplitude(amplitude, s, time)
-      amp *
-      @math.pow(2.0, -10.0 * time) *
-      @math.sin((time - s) * two_pi / period) +
-      1.0
+      elastic_wave(amp, s, period, time) + 1.0
     }
     2 => {
       let time = factor * 2.0 - 1.0
       let amp = elastic_actual_amplitude(amplitude, s, time)
       if time < 0.0 {
-        -0.5 *
-        amp *
-        @math.pow(2.0, 10.0 * time) *
-        @math.sin((-time - s) * two_pi / period)
+        -elastic_wave(0.5 * amp, s, period, -time)
       } else {
-        0.5 *
-        amp *
-        @math.pow(2.0, -10.0 * time) *
-        @math.sin((time - s) * two_pi / period) +
-        1.0
+        elastic_wave(0.5 * amp, s, period, time) + 1.0
       }
     }
     _ => factor
@@ -823,29 +789,12 @@ fn eval_float_segment(
   f : Double,
 ) -> Double {
   match from.interpolator {
-    Some(CubicEase(x1~, y1~, x2~, y2~)) => {
-      let t = cubic_ease_factor(x1, y1, x2, y2, f)
-      v0 + (v1 - v0) * t
-    }
     Some(CubicValue(x1~, y1~, x2~, y2~)) =>
       cubic_value_eval(x1, y1, x2, y2, v0, v1, f)
-    Some(Elastic(easing~, amplitude~, period~)) => {
-      let t = elastic_factor(easing, amplitude, period, f)
+    _ => {
+      let t = eval_factor_segment(from, f)
       v0 + (v1 - v0) * t
     }
-    None =>
-      match from.interpolation {
-        Hold => v0
-        Linear => v0 + (v1 - v0) * f
-        Cubic => {
-          let t = cubic_ease_factor(0.42, 0.0, 0.58, 1.0, f)
-          v0 + (v1 - v0) * t
-        }
-        Elastic => {
-          let t = elastic_factor(1, 1.0, 1.0, f)
-          v0 + (v1 - v0) * t
-        }
-      }
   }
 }
 
@@ -875,13 +824,10 @@ pub fn ease_factor(
 
 ///|
 fn eval_factor_segment(from : Key, f : Double) -> Double {
-  match from.interpolator {
-    Some(_) => ease_factor(from.interpolation, from.interpolator, f)
-    None =>
-      match from.interpolation {
-        Hold => 0.0
-        _ => ease_factor(from.interpolation, None, f)
-      }
+  if from.interpolator is None && from.interpolation is Hold {
+    0.0
+  } else {
+    ease_factor(from.interpolation, from.interpolator, f)
   }
 }
 

@@ -2,15 +2,7 @@
 /// Why: 46 CubicWeight packs four byte channels into one UInt32. Weight lanes
 /// may set the top bit, while ordinary component ids must stay in signed range.
 fn rig_weight_field(kind : Int32, key : Int32) -> Bool {
-  kind == 46 &&
-  (
-    key == 102 ||
-    key == 103 ||
-    key == 110 ||
-    key == 111 ||
-    key == 112 ||
-    key == 113
-  )
+  kind == 46 && key is (102 | 103 | 110 | 111 | 112 | 113)
 }
 
 ///|
@@ -110,8 +102,7 @@ fn check_rig_graph(
   let starts = board_starts(objects)
   let boards = starts.length()
   for bi in 0..<boards {
-    let start = starts[bi]
-    let stop = if bi + 1 < boards { starts[bi + 1] } else { objects.length() }
+    let (start, stop) = board_bounds(starts, bi, objects.length())
     let mut comp_stop = stop
     for j = start; j < stop; j = j + 1 {
       if objects[j].kind is (31 | 53) {
@@ -126,10 +117,7 @@ fn check_rig_graph(
         fail("misplaced rig component")
       }
     }
-    let is_bone = Array::makei(n, fn(i) {
-      let kind = objects[start + i].kind
-      kind == 40 || kind == 41
-    })
+    let is_bone = Array::makei(n, i => objects[start + i].kind is (40 | 41))
     let parents = Array::makei(n, fn(_) { 0 })
     for i in 1..<n {
       parents[i] = rig_parent(objects[start + i], n)
@@ -144,7 +132,7 @@ fn check_rig_graph(
         let parent = parents[i]
         let pk = objects[start + parent].kind
         if obj.kind == 40 {
-          guard pk == 40 || pk == 41 else { fail("invalid bone parent") }
+          guard pk is (40 | 41) else { fail("invalid bone parent") }
         } else {
           guard pk is (1 | 2 | 40 | 41) else { fail("invalid bone parent") }
         }
