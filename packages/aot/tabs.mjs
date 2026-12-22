@@ -92,8 +92,11 @@ export function tabPlan(schema, nodes, machine, clips, check) {
       check(!nodes[at].slots.size, "animated tab geometry is unsupported");
       if (!at) break;
     }
+    const { value, hint, heading_level: headingLevel } = n;
+    check(typeof value === "string" && typeof hint === "string" &&
+      Number.isInteger(headingLevel) && headingLevel >= 0, "invalid tab semantic text");
     const row = { key, parentKey: n.parent_key || null, role, label, x, y, width, height,
-      stateFlags: n.state_flags, traitFlags: n.trait_flags, actions: n.actions };
+      stateFlags: n.state_flags, traitFlags: n.trait_flags, actions: n.actions, value, hint, headingLevel };
     if (role === 13) {
       check(nodes[owner].kind === 409 && !n.parent_key && !n.actions.length && !node.slots.size,
         "unsupported tab group");

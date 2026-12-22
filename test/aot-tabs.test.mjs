@@ -17,12 +17,14 @@ async function standalone(bytes) {
 
 // Why: the labels, enum values, state indices and animation order are
 // independent. The second option is initially selected and has a moving dot.
-function transport({ movingTab, movingMask } = {}) {
+function transport({ movingTab, movingMask, keyedText } = {}) {
   const board = new Board("Transport", 320, 122, { 583: 0 });
   const modes = ["rail", "cycle"];
+  // One option authors distinct text with exact whitespace; the other keeps defaults.
+  const text = [{ 984: "  两轮 🚲  100 %  ", 985: "拖动\n调整  ", 986: 2 }, {}];
   const targets = ["Bicycle", "Train"].map((label, i) => {
     const button = board.rect(0, 80 + i * 160, 46, 120, 52, 18, "007BC0");
-    const semantic = board.add(668, { 5: button.id, 982: 12, 983: label, 987: 34 });
+    const semantic = board.add(668, { 5: button.id, 982: 12, 983: label, ...text[i], 987: 34 });
     return { button, semantic, option: 1 - i };
   });
   const mask = board.rect(0, 160, 100, 280, 24, 6, "00000000");
@@ -36,6 +38,7 @@ function transport({ movingTab, movingMask } = {}) {
       const selected = tab.option === option;
       tracks.push([tab.semantic, 997, [[0, selected]]]);
       tracks.push([tab.button.color, 37, [[0, rgb(selected ? "D68222" : "007BC0")]]]);
+      if (keyedText) tracks.push([tab.semantic, 984, [[0, "animated"]]]);
     }
     const target = movingTab ? targets[1].button : movingMask ? mask : dot;
     tracks.push([target.id, 13, [[0, 16], [60, option ? 304 : 92]]]);
@@ -80,10 +83,10 @@ function checkSemantics(player, movie, official) {
   assert.equal(rows.length, reference.length);
   for (const [i, row] of rows.entries()) {
     const m = actual[i], r = reference[i];
-    const { role, label, x, y, width, height, stateFlags, traitFlags } = row;
-    const expected = [role, label, x, y, width, height, stateFlags, traitFlags];
-    assert.deepEqual([m.role, m.label, m.x, m.y, m.width, m.height, m.state_flags, m.trait_flags], expected);
-    assert.deepEqual([r.role, r.label, r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY, r.stateFlags, r.traitFlags], expected);
+    const { role, label, value, hint, headingLevel, x, y, width, height, stateFlags, traitFlags } = row;
+    const expected = [role, label, value, hint, headingLevel, x, y, width, height, stateFlags, traitFlags];
+    assert.deepEqual([m.role, m.label, m.value, m.hint, m.heading_level, m.x, m.y, m.width, m.height, m.state_flags, m.trait_flags], expected);
+    assert.deepEqual([r.role, r.label, r.value, r.hint, r.headingLevel, r.minX, r.minY, r.maxX - r.minX, r.maxY - r.minY, r.stateFlags, r.traitFlags], expected);
     const parent = rows.findIndex(t => t.key === row.parentKey);
     assert.equal(parent, actual.findIndex(t => t.key === m.parent_key));
     assert.equal(parent, reference.findIndex(t => t.id === r.parentId));
@@ -219,9 +222,11 @@ test("AOT refuses malformed models, mismatched selection keys and dynamic tab or
   await assert.rejects(compile(transport().bytes(), { clip: 0 }), /require their state machine/);
   await assert.rejects(compile(transport({ movingTab: true }).bytes()), /animated tab geometry/);
   await assert.rejects(compile(transport({ movingMask: true }).bytes()), /animated clipping source/);
+  await assert.rejects(compile(transport({ keyedText: true }).bytes()), /unsupported record 142 KeyFrameString/);
   for (const [edit, pattern] of [
     [b => { b.records.find(r => r[0] === 445)[1][578] = "cycle"; }, /duplicate enum/],
     [b => { b.records.find(r => r[0] === 447)[1][588] = [0, 1]; }, /binding path/],
+    [b => { b.records.findLast(r => r[0] === 447)[1][586] = 984; }, /binding path/],
     [b => { b.records.find(r => r[0] === 447)[1][587] = 1; }, /comparison must read/],
     [b => { b.records.findLast(r => r[0] === 447)[1][587] = 0; }, /listener must write/],
     [b => { b.records.find(r => r[0] === 669)[1][965] = 6; }, /listener|semantic/i],

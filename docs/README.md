@@ -26,5 +26,4 @@ English documentation is canonical, with paired Simplified Chinese translations.
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
-| How will semantic comparisons change? / 如何检测语义文本变化？ | [Semantic text / 语义文本](plans/0017-semantic-text.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
