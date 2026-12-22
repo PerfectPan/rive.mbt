@@ -40,7 +40,7 @@ fn riv_header(buf : Array[Byte]) -> Unit {
 }
 
 ///|
-/// A record of `kind` whose properties are all varuints, ended like every record.
+/// A record of `kind` with varuint `props`, ended by the key 0 like every record.
 fn ev_record(
   buf : Array[Byte],
   kind : UInt32,
@@ -108,8 +108,6 @@ fn emit_rect(
 }
 
 ///|
-/// A nested artboard `artboard_id` under `parent` at `x`, `y`, playing at
-/// `speed`, seeking in steps of `quantize` Hz and `paused`.
 fn emit_nested(
   buf : Array[Byte],
   parent : UInt32,

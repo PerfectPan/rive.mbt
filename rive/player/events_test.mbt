@@ -29,7 +29,7 @@ fn ev_emit_artboard_named(
 }
 
 ///|
-/// A clip of `duration` frames at 60 fps, looping as `loop_mode` says.
+/// A clip of `duration` frames at a fixed 60 fps, looping as `loop_mode` says.
 fn ev_emit_clip(
   buf : Array[Byte],
   name? : String,
@@ -57,7 +57,6 @@ fn ev_emit_machine(buf : Array[Byte], name : String) -> Unit {
 }
 
 ///|
-/// A boolean input `name`, which starts false unless `value` is given.
 fn ev_emit_input_bool(buf : Array[Byte], name : String, value? : Bool) -> Unit {
   write_varuint(buf, 59U)
   ev_write_str(buf, 138U, name)

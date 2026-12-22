@@ -8,11 +8,11 @@ fn make_text_input_frame(
   select_all_on_focus~ : Bool = false,
 ) -> Frame {
   let ti_props : Map[Int32, @rive.RivValue] = Map([
-    (5, @rive.Uint(0U)),
-    (817, @rive.Text(initial_text)),
-    (979, @rive.Flag(multiline)),
-    (1095, @rive.Flag(obscured)),
-    (1099, @rive.Flag(select_all_on_focus)),
+    (5, Uint(0U)),
+    (817, Text(initial_text)),
+    (979, Flag(multiline)),
+    (1095, Flag(obscured)),
+    (1099, Flag(select_all_on_focus)),
   ])
   if max_chars > 0U {
     ti_props[489] = @rive.Uint(max_chars)
@@ -21,33 +21,18 @@ fn make_text_input_frame(
     ti_props[490] = @rive.Uint(max_lines)
   }
   let objects : Array[@rive.RivObject] = [
-    {
-      kind: 1,
-      props: Map([(7, @rive.Float32(400.0)), (8, @rive.Float32(200.0))]),
-    },
+    { kind: 1, props: Map([(7, Float32(400.0)), (8, Float32(200.0))]), },
     { kind: 569, props: ti_props, },
-    {
-      kind: 573,
-      props: Map([(5, @rive.Uint(1U)), (274, @rive.Float32(20.0))]),
-    },
-    { kind: 572, props: Map([(5, @rive.Uint(1U))]), },
-    { kind: 20, props: Map([(5, @rive.Uint(3U))]), },
-    {
-      kind: 18,
-      props: Map([(5, @rive.Uint(4U)), (37, @rive.Color(0xFFFFFFFFU))]),
-    },
-    { kind: 574, props: Map([(5, @rive.Uint(1U))]), },
-    { kind: 20, props: Map([(5, @rive.Uint(6U))]), },
-    {
-      kind: 18,
-      props: Map([(5, @rive.Uint(7U)), (37, @rive.Color(0x800088FFU))]),
-    },
-    { kind: 571, props: Map([(5, @rive.Uint(1U))]), },
-    { kind: 20, props: Map([(5, @rive.Uint(9U))]), },
-    {
-      kind: 18,
-      props: Map([(5, @rive.Uint(10U)), (37, @rive.Color(0xFFFFAA00U))]),
-    },
+    { kind: 573, props: Map([(5, Uint(1U)), (274, Float32(20.0))]), },
+    { kind: 572, props: Map([(5, Uint(1U))]), },
+    { kind: 20, props: Map([(5, Uint(3U))]), },
+    { kind: 18, props: Map([(5, Uint(4U)), (37, Color(0xFFFFFFFFU))]), },
+    { kind: 574, props: Map([(5, Uint(1U))]), },
+    { kind: 20, props: Map([(5, Uint(6U))]), },
+    { kind: 18, props: Map([(5, Uint(7U)), (37, Color(0x800088FFU))]), },
+    { kind: 571, props: Map([(5, Uint(1U))]), },
+    { kind: 20, props: Map([(5, Uint(9U))]), },
+    { kind: 18, props: Map([(5, Uint(10U)), (37, Color(0xFFFFAA00U))]), },
   ]
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []

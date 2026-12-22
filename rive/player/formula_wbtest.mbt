@@ -412,20 +412,12 @@ test "deep nesting and long formulas evaluate in bounded work" {
 /// A view model with the numbers `value` and `a`, starting at 4 and 3.
 fn fx_model() -> Array[@rive.RivObject] {
   [
-    rig_obj(435, [(557, @rive.Text("VM"))]),
-    rig_obj(431, [(557, @rive.Text("value"))]),
-    rig_obj(431, [(557, @rive.Text("a"))]),
-    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-    rig_obj(442, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(0U)),
-      (575, @rive.Float32(4.0)),
-    ]),
-    rig_obj(442, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(1U)),
-      (575, @rive.Float32(3.0)),
-    ]),
+    rig_obj(435, [(557, Text("VM"))]),
+    rig_obj(431, [(557, Text("value"))]),
+    rig_obj(431, [(557, Text("a"))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    rig_vm_number(0U, 4.0, parent=0U),
+    rig_vm_number(1U, 3.0, parent=0U),
   ]
 }
 
@@ -449,7 +441,7 @@ fn fx_bound_formula(
 
 ///|
 fn fx_bind_a() -> @rive.RivObject {
-  rig_obj(447, [(586, @rive.Uint(777U)), (588, @rive.Blob(b"\x00\x01"))])
+  rig_obj(447, [(586, Uint(777U)), (588, Blob(b"\x00\x01"))])
 }
 
 ///|
@@ -498,8 +490,8 @@ test "a formula, a group and a converter with a bind keep evaluation state" {
       rig_obj(536, []),
       rig_obj(545, []),
       rig_obj(499, []),
-      rig_obj(498, [(679, @rive.Uint(0U))]),
-      rig_obj(498, [(679, @rive.Uint(2U))]),
+      rig_obj(498, [(679, Uint(0U))]),
+      rig_obj(498, [(679, Uint(2U))]),
       rig_obj(534, []),
       ..fx_model(),
     ],

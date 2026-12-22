@@ -135,12 +135,12 @@ test "manifest rejects malformed UTF-8, truncated sections, section size mismatc
 test "name-based resolve_bind_path never falls back to numeric [vm, prop] and sparse overrides fall through to globals" {
   let objs = [
     wb_obj(23, []),
-    wb_obj(435, [(557, @rive.Text("GlobalLabels")), (981, @rive.Uint(2U))]),
-    wb_obj(443, [(557, @rive.Text("s1"))]),
-    wb_obj(443, [(557, @rive.Text("s2"))]),
-    wb_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-    wb_obj(433, [(554, @rive.Uint(0U)), (561, @rive.Text("global-s1"))]),
-    wb_obj(433, [(554, @rive.Uint(1U)), (561, @rive.Text("global-s2"))]),
+    wb_obj(435, [(557, Text("GlobalLabels")), (981, Uint(2U))]),
+    wb_obj(443, [(557, Text("s1"))]),
+    wb_obj(443, [(557, Text("s2"))]),
+    wb_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    wb_obj(433, [(554, Uint(0U)), (561, Text("global-s1"))]),
+    wb_obj(433, [(554, Uint(1U)), (561, Text("global-s2"))]),
   ]
   let catalog = extract_vm_catalog(objs)
   let global_ids = extract_global_vm_ids(objs)
@@ -212,7 +212,7 @@ test "name-based resolve_bind_path never falls back to numeric [vm, prop] and sp
 ///|
 test "only named contexts select the first decoded ID" {
   fn source(kind : Int32, flags : Int32, bytes : Bytes) -> Array[Int32] {
-    let record = wb_obj(kind, [(588, @rive.Blob(bytes))])
+    let record = wb_obj(kind, [(588, Blob(bytes))])
     data_bind_source_path(record, flags)
   }
 
@@ -228,14 +228,10 @@ test "only named contexts select the first decoded ID" {
 ///|
 test "keyed 501 trigger callback (property 1016) increments target pose once without emitting events" {
   let objs = [
-    wb_obj(1, [
-      (4, @rive.Text("Main")),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-    ]),
-    wb_obj(92, [(5, @rive.Uint(0U)), (197, @rive.Uint(1U))]),
-    wb_obj(437, [(5, @rive.Uint(1U)), (566, @rive.Uint(0U))]),
-    wb_obj(501, [(5, @rive.Uint(2U)), (554, @rive.Uint(0U))]),
+    wb_obj(1, [(4, Text("Main")), (7, Float32(100.0)), (8, Float32(100.0))]),
+    wb_obj(92, [(5, Uint(0U)), (197, Uint(1U))]),
+    wb_obj(437, [(5, Uint(1U)), (566, Uint(0U))]),
+    wb_obj(501, [(5, Uint(2U)), (554, Uint(0U))]),
   ]
   let clip : @rive.Clip = {
     artboard: 0,

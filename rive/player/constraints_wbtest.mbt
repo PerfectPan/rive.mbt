@@ -13,30 +13,22 @@ test "TranslationConstraint supports world/local spaces, per-axis copy, offset, 
   // 5: TranslationConstraint on Owner targeting Target
   let half_pi = @math.PI / 2.0
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(300)), (8, @rive.Float32(300))]),
+    rig_board(300, 300),
     rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(20)),
-      (15, @rive.Float32(half_pi)),
+      (5, Uint(0U)),
+      (13, Float32(50)),
+      (14, Float32(20)),
+      (15, Float32(half_pi)),
     ]),
+    rig_node(1U, 10, 30),
     rig_obj(2, [
-      (5, @rive.Uint(1U)),
-      (13, @rive.Float32(10)),
-      (14, @rive.Float32(30)),
+      (5, Uint(0U)),
+      (13, Float32(100)),
+      (14, Float32(40)),
+      (16, Float32(2)),
     ]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(100)),
-      (14, @rive.Float32(40)),
-      (16, @rive.Float32(2)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(3U)),
-      (13, @rive.Float32(5)),
-      (14, @rive.Float32(7)),
-    ]),
-    rig_obj(87, [(5, @rive.Uint(4U)), (173, @rive.Uint(2U))]),
+    rig_node(3U, 5, 7),
+    rig_obj(87, [(5, Uint(4U)), (173, Uint(2U))]),
   ])
 
   // Default: world -> world, full copy, strength 1 => owner world matches target world (20, 30).
@@ -79,46 +71,30 @@ test "TranslationConstraint supports world/local spaces, per-axis copy, offset, 
 ///|
 test "ScaleConstraint supports untargeted clamp, world/local spaces, copyFactor, offset and strength" {
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (16, @rive.Float32(2.0)),
-      (17, @rive.Float32(0.5)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(1U)),
-      (16, @rive.Float32(1.5)),
-      (17, @rive.Float32(3.0)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (16, @rive.Float32(0.8)),
-      (17, @rive.Float32(1.2)),
-    ]),
+    rig_board(200, 200),
+    rig_obj(2, [(5, Uint(0U)), (16, Float32(2.0)), (17, Float32(0.5))]),
+    rig_obj(2, [(5, Uint(1U)), (16, Float32(1.5)), (17, Float32(3.0))]),
+    rig_obj(2, [(5, Uint(0U)), (16, Float32(0.8)), (17, Float32(1.2))]),
     rig_obj(88, [
-      (5, @rive.Uint(3U)),
-      (173, @rive.Uint(2U)),
-      (179, @rive.Uint(1U)), // sourceSpace=local => target local scale (1.5, 3.0)
-      (182, @rive.Float32(2.0)), // copyFactorX = 2 => 3.0
-      (188, @rive.Flag(true)), // offset => sx = 3.0 * 0.8 = 2.4, sy = 3.0 * 1.2 = 3.6
-      (191, @rive.Flag(true)),
-      (184, @rive.Float32(2.0)), // maxX = 2.0 => sx clamped to 2.0
-      (194, @rive.Flag(true)),
-      (187, @rive.Float32(3.0)), // maxY = 3.0 => sy clamped to 3.0
-      (172, @rive.Float32(0.5)), // blend from (0.8, 1.2) => (1.4, 2.1)
+      (5, Uint(3U)),
+      (173, Uint(2U)),
+      (179, Uint(1U)), // sourceSpace=local => target local scale (1.5, 3.0)
+      (182, Float32(2.0)), // copyFactorX = 2 => 3.0
+      (188, Flag(true)), // offset => sx = 3.0 * 0.8 = 2.4, sy = 3.0 * 1.2 = 3.6
+      (191, Flag(true)),
+      (184, Float32(2.0)), // maxX = 2.0 => sx clamped to 2.0
+      (194, Flag(true)),
+      (187, Float32(3.0)), // maxY = 3.0 => sy clamped to 3.0
+      (172, Float32(0.5)), // blend from (0.8, 1.2) => (1.4, 2.1)
     ]),
     // Untargeted ScaleConstraint clamping scaleX >= 1.5
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (16, @rive.Float32(0.4)),
-      (17, @rive.Float32(2.5)),
-    ]),
+    rig_obj(2, [(5, Uint(0U)), (16, Float32(0.4)), (17, Float32(2.5))]),
     rig_obj(88, [
-      (5, @rive.Uint(5U)),
-      (190, @rive.Flag(true)),
-      (183, @rive.Float32(1.5)),
-      (194, @rive.Flag(true)),
-      (187, @rive.Float32(2.0)),
+      (5, Uint(5U)),
+      (190, Flag(true)),
+      (183, Float32(1.5)),
+      (194, Flag(true)),
+      (187, Float32(2.0)),
     ]),
   ])
 
@@ -150,14 +126,14 @@ test "RotationConstraint matches all upstream off-center limit wrap cases and sh
   for tc in cases {
     let (rot_deg, has_min, min_deg, has_max, max_deg, exp_deg) = tc
     let f = rig_frame([
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(2, [(5, @rive.Uint(0U)), (15, @rive.Float32(c_deg(rot_deg)))]),
+      rig_board(100, 100),
+      rig_obj(2, [(5, Uint(0U)), (15, Float32(c_deg(rot_deg)))]),
       rig_obj(89, [
-        (5, @rive.Uint(1U)),
-        (190, @rive.Flag(has_min)),
-        (183, @rive.Float32(c_deg(min_deg))),
-        (191, @rive.Flag(has_max)),
-        (184, @rive.Float32(c_deg(max_deg))),
+        (5, Uint(1U)),
+        (190, Flag(has_min)),
+        (183, Float32(c_deg(min_deg))),
+        (191, Flag(has_max)),
+        (184, Float32(c_deg(max_deg))),
       ]),
     ])
     let ov = f.solve_constraints()
@@ -173,14 +149,10 @@ test "RotationConstraint matches all upstream off-center limit wrap cases and sh
 
   // Shortest-arc strength blending crosses +/-pi instead of sweeping through 0.
   let f2 = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-    rig_obj(2, [(5, @rive.Uint(0U)), (15, @rive.Float32(c_deg(170.0)))]),
-    rig_obj(2, [(5, @rive.Uint(0U)), (15, @rive.Float32(c_deg(-170.0)))]),
-    rig_obj(89, [
-      (5, @rive.Uint(1U)),
-      (173, @rive.Uint(2U)),
-      (172, @rive.Float32(0.5)),
-    ]),
+    rig_board(100, 100),
+    rig_obj(2, [(5, Uint(0U)), (15, Float32(c_deg(170.0)))]),
+    rig_obj(2, [(5, Uint(0U)), (15, Float32(c_deg(-170.0)))]),
+    rig_obj(89, [(5, Uint(1U)), (173, Uint(2U)), (172, Float32(0.5))]),
   ])
   let ov2 = f2.solve_constraints()
   let (w2, _) = f2.world_with(1, identity(), ov2)
@@ -192,28 +164,24 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
   // TransformConstraint with sourceSpace=local, destSpace=local, strength=0.5
   let half_pi = @math.PI / 2.0
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(300)), (8, @rive.Float32(300))]),
-    rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(100))]),
+    rig_board(300, 300),
+    rig_obj(2, [(5, Uint(0U)), (13, Float32(100))]),
     rig_obj(2, [
-      (5, @rive.Uint(1U)),
-      (13, @rive.Float32(20)),
-      (14, @rive.Float32(40)),
-      (15, @rive.Float32(half_pi)),
-      (16, @rive.Float32(2.0)),
-      (17, @rive.Float32(0.5)),
+      (5, Uint(1U)),
+      (13, Float32(20)),
+      (14, Float32(40)),
+      (15, Float32(half_pi)),
+      (16, Float32(2.0)),
+      (17, Float32(0.5)),
     ]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(10)),
-      (14, @rive.Float32(20)),
-    ]),
-    rig_obj(2, [(5, @rive.Uint(3U))]),
+    rig_node(0U, 10, 20),
+    rig_obj(2, [(5, Uint(3U))]),
     rig_obj(83, [
-      (5, @rive.Uint(4U)),
-      (173, @rive.Uint(2U)),
-      (179, @rive.Uint(1U)),
-      (180, @rive.Uint(1U)),
-      (172, @rive.Float32(0.5)),
+      (5, Uint(4U)),
+      (173, Uint(2U)),
+      (179, Uint(1U)),
+      (180, Uint(1U)),
+      (172, Float32(0.5)),
     ]),
   ])
   let ov = f.solve_constraints()
@@ -229,22 +197,14 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
 
   // DistanceConstraint modes 0 (Closer), 1 (Further), 2 (Exact) + coincident guard
   let fd = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(300)), (8, @rive.Float32(300))]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(100)),
-      (14, @rive.Float32(100)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(160)),
-      (14, @rive.Float32(100)),
-    ]),
+    rig_board(300, 300),
+    rig_node(0U, 100, 100),
+    rig_node(0U, 160, 100),
     rig_obj(82, [
-      (5, @rive.Uint(2U)),
-      (173, @rive.Uint(1U)),
-      (177, @rive.Float32(40)),
-      (178, @rive.Uint(0U)), // Closer: dist 60 > 40 => pulls to (140, 100)
+      (5, Uint(2U)),
+      (173, Uint(1U)),
+      (177, Float32(40)),
+      (178, Uint(0U)), // Closer: dist 60 > 40 => pulls to (140, 100)
     ]),
   ])
   let (wd0, _) = fd.world_with(2, identity(), fd.solve_constraints())
@@ -280,41 +240,25 @@ test "IK over RotationConstraint, IK over DistanceConstraint, sibling dependency
   // 1) RootBone with DistanceConstraint pinned near (100, 100) + Bone 1 with 2-bone IK:
   //    IK keeps RootBone pinned at distance 1 from (100, 101) while Bone 1 tip reaches (160, 130).
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(300)), (8, @rive.Float32(300))]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(100)),
-      (14, @rive.Float32(101)),
-    ]), // 1: dist target
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(160)),
-      (14, @rive.Float32(130)),
-    ]), // 2: ik target
+    rig_board(300, 300),
+    rig_node(0U, 100, 101), // 1: dist target
+    rig_node(0U, 160, 130), // 2: ik target
     rig_obj(41, [
-      (5, @rive.Uint(0U)),
-      (90, @rive.Float32(100)),
-      (91, @rive.Float32(80)),
-      (89, @rive.Float32(50)),
+      (5, Uint(0U)),
+      (90, Float32(100)),
+      (91, Float32(80)),
+      (89, Float32(50)),
     ]), // 3: RootBone
     rig_obj(82, [
-      (5, @rive.Uint(3U)),
-      (173, @rive.Uint(1U)),
-      (177, @rive.Float32(1)),
-      (178, @rive.Uint(0U)), // Closer => pins RootBone 1px from (100, 101) => (100, 100)
+      (5, Uint(3U)),
+      (173, Uint(1U)),
+      (177, Float32(1)),
+      (178, Uint(0U)), // Closer => pins RootBone 1px from (100, 101) => (100, 100)
     ]),
-    rig_obj(40, [(5, @rive.Uint(3U)), (89, @rive.Float32(40))]), // 5: Bone 1
-    rig_obj(81, [
-      (5, @rive.Uint(5U)),
-      (173, @rive.Uint(2U)),
-      (175, @rive.Uint(1U)),
-    ]),
+    rig_obj(40, [(5, Uint(3U)), (89, Float32(40))]), // 5: Bone 1
+    rig_ik(5U, 2U, 1U),
     // Non-chain sibling child of RootBone (id 7) must inherit POST-IK RootBone transform!
-    rig_obj(2, [
-      (5, @rive.Uint(3U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(0)),
-    ]),
+    rig_node(3U, 50, 0),
   ])
   let ov = f.solve_constraints()
   let (w_root, _) = f.world_with(3, identity(), ov)
@@ -331,15 +275,15 @@ test "IK over RotationConstraint, IK over DistanceConstraint, sibling dependency
   // 2) Bad references emit exact constraint type warnings and never crash.
   let bad = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(2, [(5, @rive.Uint(0U))]),
-      rig_obj(2, [(5, @rive.Uint(0U))]),
-      rig_obj(82, [(5, @rive.Uint(1U))]), // DistanceConstraint missing required target
-      rig_obj(83, [(5, @rive.Uint(1U)), (173, @rive.Uint(999U))]), // TransformConstraint OOB target
-      rig_obj(87, [(5, @rive.Uint(1U)), (173, @rive.Uint(1U))]), // TranslationConstraint self-cycle
-      rig_obj(88, [(5, @rive.Uint(1U)), (173, @rive.Uint(2U))]), // Mutual cycle: 1 -> 2
-      rig_obj(89, [(5, @rive.Uint(2U)), (173, @rive.Uint(1U))]), // Mutual cycle: 2 -> 1
-      rig_obj(81, [(5, @rive.Uint(1U)), (173, @rive.Uint(2U))]), // IK on non-bone Node
+      rig_board(100, 100),
+      rig_obj(2, [(5, Uint(0U))]),
+      rig_obj(2, [(5, Uint(0U))]),
+      rig_obj(82, [(5, Uint(1U))]), // DistanceConstraint missing required target
+      rig_obj(83, [(5, Uint(1U)), (173, Uint(999U))]), // TransformConstraint OOB target
+      rig_obj(87, [(5, Uint(1U)), (173, Uint(1U))]), // TranslationConstraint self-cycle
+      rig_obj(88, [(5, Uint(1U)), (173, Uint(2U))]), // Mutual cycle: 1 -> 2
+      rig_obj(89, [(5, Uint(2U)), (173, Uint(1U))]), // Mutual cycle: 2 -> 1
+      rig_obj(81, [(5, Uint(1U)), (173, Uint(2U))]), // IK on non-bone Node
     ],
     [],
   )

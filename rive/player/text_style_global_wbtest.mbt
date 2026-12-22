@@ -17,10 +17,10 @@ fn style_number_vm(
   default : Double,
 ) -> Array[@rive.RivObject] {
   [
-    rig_obj(435, [(557, @rive.Text(name))]),
-    rig_obj(431, [(557, @rive.Text("fontSize")), (957, @rive.Uint(1U))]),
-    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(vm))]),
-    rig_obj(442, [(554, @rive.Uint(0U)), (575, @rive.Float32(default))]),
+    rig_obj(435, [(557, Text(name))]),
+    rig_obj(431, [(557, Text("fontSize")), (957, Uint(1U))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(vm))]),
+    rig_vm_number(0U, default),
   ]
 }
 
@@ -33,20 +33,11 @@ fn bound_style_board(
   color : UInt32,
 ) -> Array[@rive.RivObject] {
   [
-    rig_obj(1, [
-      (4, @rive.Text(name)),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(vm)),
-    ]),
-    rig_obj(137, [
-      (5, @rive.Uint(0U)),
-      (274, @rive.Float32(99.0)),
-      (279, @rive.Uint(0U)),
-    ]),
-    rig_obj(447, [(586, @rive.Uint(274U)), (588, style_bind_path([vm, 0U]))]),
-    rig_obj(20, [(5, @rive.Uint(1U))]),
-    rig_obj(18, [(5, @rive.Uint(2U)), (37, @rive.Color(color))]),
+    rig_board(100.0, 100.0, name~, vm~),
+    rig_text_style(0U, 99.0, font=0U),
+    rig_obj(447, [(586, Uint(274U)), (588, style_bind_path([vm, 0U]))]),
+    rig_obj(20, [(5, Uint(1U))]),
+    rig_obj(18, [(5, Uint(2U)), (37, Color(color))]),
   ]
 }
 
@@ -58,18 +49,10 @@ fn plain_style_board(
   color : UInt32,
 ) -> Array[@rive.RivObject] {
   [
-    rig_obj(1, [
-      (4, @rive.Text(name)),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-    ]),
-    rig_obj(137, [
-      (5, @rive.Uint(0U)),
-      (274, @rive.Float32(font_size)),
-      (279, @rive.Uint(0U)),
-    ]),
-    rig_obj(20, [(5, @rive.Uint(1U))]),
-    rig_obj(18, [(5, @rive.Uint(2U)), (37, @rive.Color(color))]),
+    rig_board(100.0, 100.0, name~),
+    rig_text_style(0U, font_size, font=0U),
+    rig_obj(20, [(5, Uint(1U))]),
+    rig_obj(18, [(5, Uint(2U)), (37, Color(color))]),
   ]
 }
 
@@ -78,13 +61,13 @@ fn plain_style_board(
 fn local_style(first : UInt32, color : UInt32) -> Array[@rive.RivObject] {
   [
     rig_obj(137, [
-      (4, @rive.Text("Local")),
-      (5, @rive.Uint(first - 1U)),
-      (274, @rive.Float32(12.0)),
-      (279, @rive.Uint(0U)),
+      (4, Text("Local")),
+      (5, Uint(first - 1U)),
+      (274, Float32(12.0)),
+      (279, Uint(0U)),
     ]),
-    rig_obj(20, [(5, @rive.Uint(first))]),
-    rig_obj(18, [(5, @rive.Uint(first + 1U)), (37, @rive.Color(color))]),
+    rig_obj(20, [(5, Uint(first))]),
+    rig_obj(18, [(5, Uint(first + 1U)), (37, Color(color))]),
   ]
 }
 
@@ -98,23 +81,11 @@ fn style_handle(
   path : Array[UInt32],
 ) -> Array[@rive.RivObject] {
   [
-    rig_obj(1101, [(5, @rive.Uint(parent)), (493, @rive.Uint(authored))]),
-    rig_obj(447, [(586, @rive.Uint(493U)), (588, style_bind_path(path))]),
-    rig_obj(437, [
-      (4, @rive.Text("Custom")),
-      (5, @rive.Uint(parent + 1U)),
-      (566, @rive.Uint(0U)),
-    ]),
-    rig_obj(442, [
-      (5, @rive.Uint(parent + 2U)),
-      (554, @rive.Uint(0U)),
-      (575, @rive.Float32(48.0)),
-    ]),
-    rig_obj(135, [
-      (5, @rive.Uint(parent)),
-      (268, @rive.Text("A")),
-      (272, @rive.Uint(parent + 1U)),
-    ]),
+    rig_obj(1101, [(5, Uint(parent)), (493, Uint(authored))]),
+    rig_obj(447, [(586, Uint(493U)), (588, style_bind_path(path))]),
+    rig_obj(437, [(4, Text("Custom")), (5, Uint(parent + 1U)), (566, Uint(0U))]),
+    rig_vm_number(0U, 48.0, parent=parent + 2U),
+    rig_run(parent, "A", parent + 1U),
   ]
 }
 
@@ -125,16 +96,16 @@ fn style_machine_records(target : Int32) -> Array[@rive.RivObject] {
   let listener : @rive.RivObject = if target < 0 {
     rig_obj(654, [])
   } else {
-    rig_obj(654, [(224, @rive.Uint(target.reinterpret_as_uint()))])
+    rig_obj(654, [(224, Uint(target.reinterpret_as_uint()))])
   }
   [
-    rig_obj(53, [(55, @rive.Text("SM"))]),
+    rig_obj(53, [(55, Text("SM"))]),
     rig_obj(57, []),
     rig_obj(63, []),
-    rig_obj(59, [(138, @rive.Text("hover"))]),
+    rig_obj(59, [(138, Text("hover"))]),
     listener,
-    rig_obj(658, [(965, @rive.Uint(0U))]),
-    rig_obj(117, [(227, @rive.Uint(0U)), (228, @rive.Uint(1U))]),
+    rig_obj(658, [(965, Uint(0U))]),
+    rig_obj(117, [(227, Uint(0U)), (228, Uint(1U))]),
   ]
 }
 
@@ -147,25 +118,16 @@ fn style_handle_file(initial~ : UInt32 = 1U, authored~ : UInt32 = 1U) -> Bytes {
     [
       ..style_number_vm(0U, "HeadingVM", 17.0),
       ..style_number_vm(1U, "BodyVM", 30.0),
-      rig_obj(435, [(557, @rive.Text("MainVM"))]),
-      rig_obj(598, [(557, @rive.Text("style"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(2U))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(initial))]),
-      rig_obj(1, [
-        (4, @rive.Text("Main")),
-        (7, @rive.Float32(200.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(2U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
+      rig_obj(435, [(557, Text("MainVM"))]),
+      rig_obj(598, [(557, Text("style"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(initial))]),
+      rig_board(200.0, 100.0, name="Main", vm=2U),
+      rig_obj(134, [(5, Uint(0U))]),
       ..style_handle(1U, authored, [2U, 0U]),
       ..bound_style_board("Heading", 0U, 0xffb40000U),
       ..bound_style_board("Body", 1U, 0xff0000ffU),
-      rig_obj(1, [
-        (4, @rive.Text("Plain")),
-        (7, @rive.Float32(100.0)),
-        (8, @rive.Float32(100.0)),
-      ]),
+      rig_board(100.0, 100.0, name="Plain"),
     ],
   )
 }
@@ -204,7 +166,7 @@ test "swapping a handle's style many times keeps resolving and never grows the v
 test "a handle reads its artboardId from the pose: the cleared sentinel and values outside the file name no style" {
   let objects : Array[@rive.RivObject] = [
     rig_obj(1, []),
-    rig_obj(1101, [(5, @rive.Uint(0U)), (493, @rive.Uint(1U))]),
+    rig_obj(1101, [(5, Uint(0U)), (493, Uint(1U))]),
   ]
   let f = wb_frame(objects)
   let slot : TextStyleGlobalSlot = {
@@ -238,20 +200,14 @@ test "a text style artboard is analyzed by its paint and by what its default sta
   assert_false(analyze_text_style(plain).has_machine)
   assert_false(analyze_text_style(plain).listens)
 
-  let paint : @rive.RivObject = rig_obj(137, [
-    (5, @rive.Uint(0U)),
-    (274, @rive.Float32(12.0)),
-    (279, @rive.Uint(0U)),
-  ])
+  let paint : @rive.RivObject = rig_text_style(0U, 12.0, font=0U)
   let still = board_from([rig_obj(1, []), paint], [])
   assert_eq(analyze_text_style(still).paint_id, 1)
   assert_false(analyze_text_style(still).has_machine)
   assert_false(analyze_text_style(still).listens)
 
   // Only the artboard's default state machine speaks for the style.
-  let with_default_machine : @rive.RivObject = rig_obj(1, [
-    (236, @rive.Uint(0U)),
-  ])
+  let with_default_machine : @rive.RivObject = rig_obj(1, [(236, Uint(0U))])
   let targeted = board_from(
     [with_default_machine, paint, ..style_machine_records(0)],
     [],
@@ -285,7 +241,7 @@ test "a listener without a target is dropped outside a text style, keeping its w
 test "run hit areas follow the advances the resolved styles are measured with" {
   let objects : Array[@rive.RivObject] = [
     rig_obj(1, []),
-    rig_obj(134, [(5, @rive.Uint(0U))]),
+    rig_obj(134, [(5, Uint(0U))]),
   ]
   let f = wb_frame(objects)
   fn run(text : String, size : Double, key : Int32) -> StyledRun {
@@ -343,31 +299,18 @@ test "run hit areas follow the advances the resolved styles are measured with" {
 fn bound_run_file() -> Bytes {
   invalid_encode(
     [
-      rig_obj(435, [(557, @rive.Text("MainVM"))]),
-      rig_obj(598, [(557, @rive.Text("styleA"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(1U))]),
+      rig_obj(435, [(557, Text("MainVM"))]),
+      rig_obj(598, [(557, Text("styleA"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
       ..style_number_vm(1U, "BodyVM", 30.0),
-      rig_obj(1, [
-        (4, @rive.Text("Main")),
-        (7, @rive.Float32(200.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(0U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
+      rig_board(200.0, 100.0, name="Main", vm=0U),
+      rig_obj(134, [(5, Uint(0U))]),
       ..local_style(2U, 0xffffffffU),
-      rig_obj(135, [
-        (5, @rive.Uint(1U)),
-        (268, @rive.Text("A")),
-        (272, @rive.Uint(2U)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(272U)), (588, style_bind_path([0U, 0U]))]),
+      rig_run(1U, "A", 2U),
+      rig_obj(447, [(586, Uint(272U)), (588, style_bind_path([0U, 0U]))]),
       ..bound_style_board("Body", 1U, 0xff0000ffU),
-      rig_obj(1, [
-        (4, @rive.Text("Plain")),
-        (7, @rive.Float32(100.0)),
-        (8, @rive.Float32(100.0)),
-      ]),
+      rig_board(100.0, 100.0, name="Plain"),
     ],
   )
 }
@@ -408,40 +351,28 @@ test "a run whose styleId binds to an artboard property draws that style or its 
 fn list_run_file() -> Bytes {
   invalid_encode(
     [
-      rig_obj(435, [(557, @rive.Text("ItemVM"))]),
-      rig_obj(598, [
-        (557, @rive.Text("globalTextStyle")),
-        (875, @rive.Uint(17U)),
-      ]),
-      rig_obj(443, [(557, @rive.Text("textContent")), (875, @rive.Uint(14U))]),
-      rig_obj(443, [(557, @rive.Text("textStyle")), (875, @rive.Uint(13U))]),
-      rig_obj(437, [(4, @rive.Text("Init")), (566, @rive.Uint(0U))]),
-      rig_obj(433, [(554, @rive.Uint(1U)), (561, @rive.Text("x"))]),
-      rig_obj(433, [(554, @rive.Uint(2U)), (561, @rive.Text("Local"))]),
-      rig_obj(437, [(4, @rive.Text("Body")), (566, @rive.Uint(0U))]),
-      rig_obj(433, [(554, @rive.Uint(1U)), (561, @rive.Text("Body "))]),
-      rig_obj(433, [(554, @rive.Uint(2U)), (561, @rive.Text("Local"))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(1U))]),
-      rig_obj(435, [(557, @rive.Text("MainVM"))]),
-      rig_obj(434, [(557, @rive.Text("items"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(1U))]),
-      rig_obj(441, [(554, @rive.Uint(0U))]),
-      rig_obj(427, [(549, @rive.Uint(0U)), (550, @rive.Uint(1U))]),
-      rig_obj(1, [
-        (4, @rive.Text("Main")),
-        (7, @rive.Float32(200.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(1U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
-      rig_obj(447, [(586, @rive.Uint(932U)), (588, style_bind_path([1U, 0U]))]),
+      rig_obj(435, [(557, Text("ItemVM"))]),
+      rig_obj(598, [(557, Text("globalTextStyle")), (875, Uint(17U))]),
+      rig_obj(443, [(557, Text("textContent")), (875, Uint(14U))]),
+      rig_obj(443, [(557, Text("textStyle")), (875, Uint(13U))]),
+      rig_obj(437, [(4, Text("Init")), (566, Uint(0U))]),
+      rig_vm_string(1U, "x"),
+      rig_vm_string(2U, "Local"),
+      rig_obj(437, [(4, Text("Body")), (566, Uint(0U))]),
+      rig_vm_string(1U, "Body "),
+      rig_vm_string(2U, "Local"),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
+      rig_obj(435, [(557, Text("MainVM"))]),
+      rig_obj(434, [(557, Text("items"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+      rig_obj(441, [(554, Uint(0U))]),
+      rig_obj(427, [(549, Uint(0U)), (550, Uint(1U))]),
+      rig_board(200.0, 100.0, name="Main", vm=1U),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(447, [(586, Uint(932U)), (588, style_bind_path([1U, 0U]))]),
       ..local_style(2U, 0xffffffffU),
       ..plain_style_board("Body", 30.0, 0xff0000ffU),
-      rig_obj(1, [
-        (4, @rive.Text("Plain")),
-        (7, @rive.Float32(100.0)),
-        (8, @rive.Float32(100.0)),
-      ]),
+      rig_board(100.0, 100.0, name="Plain"),
     ],
   )
 }
@@ -509,46 +440,36 @@ fn nested_handle_file() -> Bytes {
   invalid_encode(
     [
       ..style_number_vm(0U, "HeadingVM", 17.0),
-      rig_obj(435, [(557, @rive.Text("CardVM"))]),
-      rig_obj(598, [(557, @rive.Text("style"))]),
-      rig_obj(437, [(4, @rive.Text("Heading")), (566, @rive.Uint(1U))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(1U))]),
-      rig_obj(437, [(4, @rive.Text("Body")), (566, @rive.Uint(1U))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(2U))]),
-      rig_obj(435, [(557, @rive.Text("MainVM"))]),
-      rig_obj(436, [(557, @rive.Text("first")), (565, @rive.Uint(1U))]),
-      rig_obj(436, [(557, @rive.Text("second")), (565, @rive.Uint(1U))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(2U))]),
-      rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(1U))]),
-      rig_obj(444, [(554, @rive.Uint(1U)), (577, @rive.Uint(0U))]),
+      rig_obj(435, [(557, Text("CardVM"))]),
+      rig_obj(598, [(557, Text("style"))]),
+      rig_obj(437, [(4, Text("Heading")), (566, Uint(1U))]),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
+      rig_obj(437, [(4, Text("Body")), (566, Uint(1U))]),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(2U))]),
+      rig_obj(435, [(557, Text("MainVM"))]),
+      rig_obj(436, [(557, Text("first")), (565, Uint(1U))]),
+      rig_obj(436, [(557, Text("second")), (565, Uint(1U))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      rig_obj(444, [(554, Uint(0U)), (577, Uint(1U))]),
+      rig_obj(444, [(554, Uint(1U)), (577, Uint(0U))]),
       ..style_number_vm(3U, "BodyVM", 30.0),
-      rig_obj(1, [
-        (4, @rive.Text("Main")),
-        (7, @rive.Float32(200.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(2U)),
-      ]),
+      rig_board(200.0, 100.0, name="Main", vm=2U),
       rig_obj(92, [
-        (4, @rive.Text("First")),
-        (5, @rive.Uint(0U)),
-        (197, @rive.Uint(3U)),
+        (4, Text("First")),
+        (5, Uint(0U)),
+        (197, Uint(3U)),
         (582, style_bind_path([2U, 0U])),
       ]),
       rig_obj(92, [
-        (4, @rive.Text("Second")),
-        (5, @rive.Uint(0U)),
-        (197, @rive.Uint(3U)),
+        (4, Text("Second")),
+        (5, Uint(0U)),
+        (197, Uint(3U)),
         (582, style_bind_path([2U, 1U])),
       ]),
       ..bound_style_board("Heading", 0U, 0xffb40000U),
       ..bound_style_board("Body", 3U, 0xff0000ffU),
-      rig_obj(1, [
-        (4, @rive.Text("Card")),
-        (7, @rive.Float32(100.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(1U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
+      rig_board(100.0, 100.0, name="Card", vm=1U),
+      rig_obj(134, [(5, Uint(0U))]),
       ..style_handle(1U, 1U, [1U, 0U]),
     ],
   )
@@ -591,28 +512,24 @@ fn stateful_style_board(
   bind_ink~ : Bool = false,
 ) -> Array[@rive.RivObject] {
   let fill : Array[@rive.RivObject] = [
-    rig_obj(20, [(5, @rive.Uint(1U))]),
-    rig_obj(18, [(5, @rive.Uint(2U)), (37, @rive.Color(color))]),
+    rig_obj(20, [(5, Uint(1U))]),
+    rig_obj(18, [(5, Uint(2U)), (37, Color(color))]),
   ]
   if bind_ink {
     fill.push(
-      rig_obj(447, [(586, @rive.Uint(37U)), (588, style_bind_path([vm, 1U]))]),
+      rig_obj(447, [(586, Uint(37U)), (588, style_bind_path([vm, 1U]))]),
     )
   }
   [
     rig_obj(1, [
-      (4, @rive.Text(name)),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(vm)),
-      (236, @rive.Uint(0U)),
+      (4, Text(name)),
+      (7, Float32(100.0)),
+      (8, Float32(100.0)),
+      (583, Uint(vm)),
+      (236, Uint(0U)),
     ]),
-    rig_obj(137, [
-      (5, @rive.Uint(0U)),
-      (274, @rive.Float32(99.0)),
-      (279, @rive.Uint(0U)),
-    ]),
-    rig_obj(447, [(586, @rive.Uint(274U)), (588, style_bind_path([vm, 0U]))]),
+    rig_text_style(0U, 99.0, font=0U),
+    rig_obj(447, [(586, Uint(274U)), (588, style_bind_path([vm, 0U]))]),
     ..fill,
     ..style_machine_records(-1),
   ]
@@ -649,46 +566,21 @@ fn per_run_file() -> Bytes {
     [
       ..style_number_vm(0U, "HeadingVM", 17.0),
       ..style_number_vm(1U, "BodyVM", 30.0),
-      rig_obj(435, [(557, @rive.Text("MainVM"))]),
-      rig_obj(598, [(557, @rive.Text("style"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(2U))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(1U))]),
-      rig_obj(1, [
-        (4, @rive.Text("Main")),
-        (7, @rive.Float32(200.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(2U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
-      rig_obj(1101, [(5, @rive.Uint(1U)), (493, @rive.Uint(1U))]),
-      rig_obj(437, [
-        (4, @rive.Text("Custom")),
-        (5, @rive.Uint(2U)),
-        (566, @rive.Uint(0U)),
-      ]),
-      rig_obj(442, [
-        (5, @rive.Uint(3U)),
-        (554, @rive.Uint(0U)),
-        (575, @rive.Float32(48.0)),
-      ]),
-      rig_obj(135, [
-        (5, @rive.Uint(1U)),
-        (268, @rive.Text("A")),
-        (272, @rive.Uint(2U)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(272U)), (588, style_bind_path([2U, 0U]))]),
-      rig_obj(135, [
-        (5, @rive.Uint(1U)),
-        (268, @rive.Text("B")),
-        (272, @rive.Uint(2U)),
-      ]),
+      rig_obj(435, [(557, Text("MainVM"))]),
+      rig_obj(598, [(557, Text("style"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
+      rig_board(200.0, 100.0, name="Main", vm=2U),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(1101, [(5, Uint(1U)), (493, Uint(1U))]),
+      rig_obj(437, [(4, Text("Custom")), (5, Uint(2U)), (566, Uint(0U))]),
+      rig_vm_number(0U, 48.0, parent=3U),
+      rig_run(1U, "A", 2U),
+      rig_obj(447, [(586, Uint(272U)), (588, style_bind_path([2U, 0U]))]),
+      rig_run(1U, "B", 2U),
       ..stateful_style_board("Heading", 0U, 0xffb40000U),
       ..bound_style_board("Body", 1U, 0xff0000ffU),
-      rig_obj(1, [
-        (4, @rive.Text("Plain")),
-        (7, @rive.Float32(100.0)),
-        (8, @rive.Float32(100.0)),
-      ]),
+      rig_board(100.0, 100.0, name="Plain"),
     ],
   )
 }
@@ -754,80 +646,39 @@ test "a run bound to the stateful style its Text's handle shows draws its own in
 fn exposed_follow_file() -> Bytes {
   invalid_encode(
     [
-      rig_obj(435, [(557, @rive.Text("TintVM"))]),
-      rig_obj(431, [(557, @rive.Text("fontSize")), (957, @rive.Uint(1U))]),
-      rig_obj(440, [(557, @rive.Text("ink"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-      rig_obj(442, [(554, @rive.Uint(0U)), (575, @rive.Float32(17.0))]),
-      rig_obj(426, [(554, @rive.Uint(1U)), (555, @rive.Color(0xff000000U))]),
-      rig_obj(435, [(557, @rive.Text("MainVM"))]),
-      rig_obj(598, [(557, @rive.Text("style"))]),
-      rig_obj(431, [(557, @rive.Text("size"))]),
-      rig_obj(440, [(557, @rive.Text("ink"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(1U))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(1U))]),
-      rig_obj(442, [(554, @rive.Uint(1U)), (575, @rive.Float32(48.0))]),
-      rig_obj(426, [(554, @rive.Uint(2U)), (555, @rive.Color(0xffb40000U))]),
-      rig_obj(1, [
-        (4, @rive.Text("Main")),
-        (7, @rive.Float32(200.0)),
-        (8, @rive.Float32(100.0)),
-        (583, @rive.Uint(1U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
-      rig_obj(1101, [(5, @rive.Uint(1U)), (493, @rive.Uint(1U))]),
-      rig_obj(437, [
-        (4, @rive.Text("Exposed")),
-        (5, @rive.Uint(2U)),
-        (566, @rive.Uint(0U)),
-      ]),
-      rig_obj(442, [
-        (5, @rive.Uint(3U)),
-        (554, @rive.Uint(0U)),
-        (575, @rive.Float32(48.0)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(575U)), (588, style_bind_path([1U, 1U]))]),
-      rig_obj(426, [
-        (5, @rive.Uint(3U)),
-        (554, @rive.Uint(1U)),
-        (555, @rive.Color(0xffb40000U)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(555U)), (588, style_bind_path([1U, 2U]))]),
-      rig_obj(135, [
-        (5, @rive.Uint(1U)),
-        (268, @rive.Text("A")),
-        (272, @rive.Uint(2U)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(272U)), (588, style_bind_path([1U, 0U]))]),
-      rig_obj(135, [
-        (5, @rive.Uint(1U)),
-        (268, @rive.Text("B")),
-        (272, @rive.Uint(2U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
-      rig_obj(1101, [(5, @rive.Uint(8U)), (493, @rive.Uint(1U))]),
-      rig_obj(437, [
-        (4, @rive.Text("Fixed")),
-        (5, @rive.Uint(9U)),
-        (566, @rive.Uint(0U)),
-      ]),
-      rig_obj(442, [
-        (5, @rive.Uint(10U)),
-        (554, @rive.Uint(0U)),
-        (575, @rive.Float32(30.0)),
-      ]),
-      rig_obj(135, [
-        (5, @rive.Uint(8U)),
-        (268, @rive.Text("C")),
-        (272, @rive.Uint(9U)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(272U)), (588, style_bind_path([1U, 0U]))]),
+      rig_obj(435, [(557, Text("TintVM"))]),
+      rig_obj(431, [(557, Text("fontSize")), (957, Uint(1U))]),
+      rig_obj(440, [(557, Text("ink"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      rig_vm_number(0U, 17.0),
+      rig_obj(426, [(554, Uint(1U)), (555, Color(0xff000000U))]),
+      rig_obj(435, [(557, Text("MainVM"))]),
+      rig_obj(598, [(557, Text("style"))]),
+      rig_obj(431, [(557, Text("size"))]),
+      rig_obj(440, [(557, Text("ink"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
+      rig_vm_number(1U, 48.0),
+      rig_obj(426, [(554, Uint(2U)), (555, Color(0xffb40000U))]),
+      rig_board(200.0, 100.0, name="Main", vm=1U),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(1101, [(5, Uint(1U)), (493, Uint(1U))]),
+      rig_obj(437, [(4, Text("Exposed")), (5, Uint(2U)), (566, Uint(0U))]),
+      rig_vm_number(0U, 48.0, parent=3U),
+      rig_obj(447, [(586, Uint(575U)), (588, style_bind_path([1U, 1U]))]),
+      rig_obj(426, [(5, Uint(3U)), (554, Uint(1U)), (555, Color(0xffb40000U))]),
+      rig_obj(447, [(586, Uint(555U)), (588, style_bind_path([1U, 2U]))]),
+      rig_run(1U, "A", 2U),
+      rig_obj(447, [(586, Uint(272U)), (588, style_bind_path([1U, 0U]))]),
+      rig_run(1U, "B", 2U),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(1101, [(5, Uint(8U)), (493, Uint(1U))]),
+      rig_obj(437, [(4, Text("Fixed")), (5, Uint(9U)), (566, Uint(0U))]),
+      rig_vm_number(0U, 30.0, parent=10U),
+      rig_run(8U, "C", 9U),
+      rig_obj(447, [(586, Uint(272U)), (588, style_bind_path([1U, 0U]))]),
       ..stateful_style_board("Tint", 0U, 0xffffffffU, bind_ink=true),
-      rig_obj(1, [
-        (4, @rive.Text("Plain")),
-        (7, @rive.Float32(100.0)),
-        (8, @rive.Float32(100.0)),
-      ]),
+      rig_board(100.0, 100.0, name="Plain"),
     ],
   )
 }
@@ -891,51 +742,38 @@ test "a bound run's instance follows the handle's inputs only, keeps what it wri
 fn dual_list_file() -> Bytes {
   invalid_encode(
     [
-      rig_obj(435, [(557, @rive.Text("Root"))]),
-      rig_obj(434, [(557, @rive.Text("items"))]),
-      rig_obj(431, [(557, @rive.Text("left"))]),
-      rig_obj(431, [(557, @rive.Text("right"))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-      rig_obj(441, [(554, @rive.Uint(0U))]),
-      rig_obj(427, [(549, @rive.Uint(2U)), (550, @rive.Uint(0U))]),
-      rig_obj(442, [(554, @rive.Uint(1U)), (575, @rive.Float32(48.0))]),
-      rig_obj(442, [(554, @rive.Uint(2U)), (575, @rive.Float32(33.0))]),
-      rig_obj(435, [(557, @rive.Text("HeadingVM"))]),
-      rig_obj(431, [(557, @rive.Text("fontSize")), (957, @rive.Uint(1U))]),
-      rig_obj(437, [(4, @rive.Text("First")), (566, @rive.Uint(1U))]),
-      rig_obj(442, [(554, @rive.Uint(0U)), (575, @rive.Float32(17.0))]),
-      rig_obj(435, [(557, @rive.Text("ItemVM"))]),
-      rig_obj(598, [(557, @rive.Text("source")), (875, @rive.Uint(17U))]),
-      rig_obj(443, [(557, @rive.Text("title")), (875, @rive.Uint(14U))]),
-      rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(2U))]),
-      rig_obj(433, [(554, @rive.Uint(1U)), (561, @rive.Text("Test"))]),
-      rig_obj(599, [(554, @rive.Uint(0U)), (846, @rive.Uint(1U))]),
-      rig_obj(1, [
-        (4, @rive.Text("Host")),
-        (7, @rive.Float32(400.0)),
-        (8, @rive.Float32(260.0)),
-        (583, @rive.Uint(0U)),
-      ]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
-      rig_obj(447, [(586, @rive.Uint(932U)), (588, style_bind_path([0U, 0U]))]),
-      rig_obj(1101, [(5, @rive.Uint(1U)), (493, @rive.Uint(1U))]),
-      rig_obj(437, [(5, @rive.Uint(2U)), (566, @rive.Uint(1U))]),
-      rig_obj(442, [
-        (5, @rive.Uint(3U)),
-        (554, @rive.Uint(0U)),
-        (575, @rive.Float32(40.0)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(575U)), (588, style_bind_path([0U, 1U]))]),
-      rig_obj(134, [(5, @rive.Uint(0U))]),
-      rig_obj(447, [(586, @rive.Uint(932U)), (588, style_bind_path([0U, 0U]))]),
-      rig_obj(1101, [(5, @rive.Uint(5U)), (493, @rive.Uint(1U))]),
-      rig_obj(437, [(5, @rive.Uint(6U)), (566, @rive.Uint(1U))]),
-      rig_obj(442, [
-        (5, @rive.Uint(7U)),
-        (554, @rive.Uint(0U)),
-        (575, @rive.Float32(41.0)),
-      ]),
-      rig_obj(447, [(586, @rive.Uint(575U)), (588, style_bind_path([0U, 2U]))]),
+      rig_obj(435, [(557, Text("Root"))]),
+      rig_obj(434, [(557, Text("items"))]),
+      rig_obj(431, [(557, Text("left"))]),
+      rig_obj(431, [(557, Text("right"))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+      rig_obj(441, [(554, Uint(0U))]),
+      rig_obj(427, [(549, Uint(2U)), (550, Uint(0U))]),
+      rig_vm_number(1U, 48.0),
+      rig_vm_number(2U, 33.0),
+      rig_obj(435, [(557, Text("HeadingVM"))]),
+      rig_obj(431, [(557, Text("fontSize")), (957, Uint(1U))]),
+      rig_obj(437, [(4, Text("First")), (566, Uint(1U))]),
+      rig_vm_number(0U, 17.0),
+      rig_obj(435, [(557, Text("ItemVM"))]),
+      rig_obj(598, [(557, Text("source")), (875, Uint(17U))]),
+      rig_obj(443, [(557, Text("title")), (875, Uint(14U))]),
+      rig_obj(437, [(4, Text("Default")), (566, Uint(2U))]),
+      rig_vm_string(1U, "Test"),
+      rig_obj(599, [(554, Uint(0U)), (846, Uint(1U))]),
+      rig_board(400.0, 260.0, name="Host", vm=0U),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(447, [(586, Uint(932U)), (588, style_bind_path([0U, 0U]))]),
+      rig_obj(1101, [(5, Uint(1U)), (493, Uint(1U))]),
+      rig_obj(437, [(5, Uint(2U)), (566, Uint(1U))]),
+      rig_vm_number(0U, 40.0, parent=3U),
+      rig_obj(447, [(586, Uint(575U)), (588, style_bind_path([0U, 1U]))]),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(447, [(586, Uint(932U)), (588, style_bind_path([0U, 0U]))]),
+      rig_obj(1101, [(5, Uint(5U)), (493, Uint(1U))]),
+      rig_obj(437, [(5, Uint(6U)), (566, Uint(1U))]),
+      rig_vm_number(0U, 41.0, parent=7U),
+      rig_obj(447, [(586, Uint(575U)), (588, style_bind_path([0U, 2U]))]),
       ..stateful_style_board("Heading", 1U, 0xffb40000U),
     ],
   )

@@ -4,11 +4,11 @@
 /// converter 0 again.
 fn ease_test_store(duration : Double, items : Array[Int32]) -> VmStore {
   let objects : Array[@rive.RivObject] = [
-    { kind: 534, props: Map([(756, @rive.Float32(duration))]), },
+    { kind: 534, props: Map([(756, Float32(duration))]), },
     { kind: 499, props: Map([]), },
   ]
   for _ in items {
-    objects.push({ kind: 498, props: Map([(679, @rive.Uint(0U))]), })
+    objects.push({ kind: 498, props: Map([(679, Uint(0U))]), })
   }
   VmStore::new(extract_vm_catalog(objects))
 }
@@ -258,27 +258,27 @@ test "interpolators reach groups in one sweep and flag a scripted slot" {
     {
       kind: 28,
       props: Map([
-        (63, @rive.Float32(0.42)),
-        (64, @rive.Float32(0.0)),
-        (65, @rive.Float32(1.0)),
-        (66, @rive.Float32(1.0)),
+        (63, Float32(0.42)),
+        (64, Float32(0.0)),
+        (65, Float32(1.0)),
+        (66, Float32(1.0)),
       ]),
     },
     // Converters, by index: 0 eases with the scripted slot, 1 with a curve,
     // 2 holds 1, 3 holds 2 and 4, 4 holds 0 and 3, 5 holds only itself, and 6
     // rounds.
-    { kind: 534, props: Map([(758, @rive.Uint(0U))]), },
-    { kind: 534, props: Map([(758, @rive.Uint(2U))]), },
+    { kind: 534, props: Map([(758, Uint(0U))]), },
+    { kind: 534, props: Map([(758, Uint(2U))]), },
     { kind: 499, props: Map([]), },
-    { kind: 498, props: Map([(679, @rive.Uint(1U))]), },
+    { kind: 498, props: Map([(679, Uint(1U))]), },
     { kind: 499, props: Map([]), },
-    { kind: 498, props: Map([(679, @rive.Uint(2U))]), },
-    { kind: 498, props: Map([(679, @rive.Uint(4U))]), },
+    { kind: 498, props: Map([(679, Uint(2U))]), },
+    { kind: 498, props: Map([(679, Uint(4U))]), },
     { kind: 499, props: Map([]), },
-    { kind: 498, props: Map([(679, @rive.Uint(0U))]), },
-    { kind: 498, props: Map([(679, @rive.Uint(3U))]), },
+    { kind: 498, props: Map([(679, Uint(0U))]), },
+    { kind: 498, props: Map([(679, Uint(3U))]), },
     { kind: 499, props: Map([]), },
-    { kind: 498, props: Map([(679, @rive.Uint(5U))]), },
+    { kind: 498, props: Map([(679, Uint(5U))]), },
     { kind: 489, props: Map([]), },
   ]
   let catalog = extract_vm_catalog(objects)
@@ -301,20 +301,14 @@ test "interpolators reach groups in one sweep and flag a scripted slot" {
 test "interpolator duration follows its own bind" {
   // Converter 0 reads its duration from property 1 through the bind after it.
   let objects : Array[@rive.RivObject] = [
-    { kind: 534, props: Map([(756, @rive.Float32(2.0))]), },
-    {
-      kind: 447,
-      props: Map([(586, @rive.Uint(756U)), (588, @rive.Blob(b"\x00\x01"))]),
-    },
-    { kind: 534, props: Map([(756, @rive.Float32(3.0))]), },
-    { kind: 435, props: Map([(557, @rive.Text("vm"))]), },
-    { kind: 431, props: Map([(557, @rive.Text("value"))]), },
-    { kind: 431, props: Map([(557, @rive.Text("seconds"))]), },
-    { kind: 437, props: Map([(4, @rive.Text("Default"))]), },
-    {
-      kind: 442,
-      props: Map([(554, @rive.Uint(1U)), (575, @rive.Float32(0.5))]),
-    },
+    { kind: 534, props: Map([(756, Float32(2.0))]), },
+    { kind: 447, props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01"))]), },
+    { kind: 534, props: Map([(756, Float32(3.0))]), },
+    { kind: 435, props: Map([(557, Text("vm"))]), },
+    { kind: 431, props: Map([(557, Text("value"))]), },
+    { kind: 431, props: Map([(557, Text("seconds"))]), },
+    { kind: 437, props: Map([(4, Text("Default"))]), },
+    { kind: 442, props: Map([(554, Uint(1U)), (575, Float32(0.5))]), },
   ]
   let store = VmStore::new(extract_vm_catalog(objects))
   let root = store.instantiate_default(0)
@@ -364,12 +358,12 @@ test "interpolator duration follows its own bind" {
 ///|
 test "a broken item cannot allocate a clock past the group budget" {
   let objects : Array[@rive.RivObject] = [
-    { kind: 534, props: Map([(756, @rive.Float32(1.0))]), },
+    { kind: 534, props: Map([(756, Float32(1.0))]), },
     { kind: 499, props: Map([]), },
-    { kind: 498, props: Map([(679, @rive.Uint(0U))]), },
+    { kind: 498, props: Map([(679, Uint(0U))]), },
   ]
   for _ in 0..<160 {
-    objects.push({ kind: 498, props: Map([(679, @rive.Uint(7U))]), })
+    objects.push({ kind: 498, props: Map([(679, Uint(7U))]), })
   }
   let store = VmStore::new(extract_vm_catalog(objects))
   let frame = ease_test_frame()
@@ -388,7 +382,7 @@ test "only an evaluated item with an interpolator below it keeps a node" {
   // 0: an interpolator. 1: an operation. Then a chain of groups, each holding
   // the interpolator, the operation, a missing converter and the next group.
   let objects : Array[@rive.RivObject] = [
-    { kind: 534, props: Map([(756, @rive.Float32(1.0))]), },
+    { kind: 534, props: Map([(756, Float32(1.0))]), },
     { kind: 500, props: Map([]), },
   ]
   let count = MAX_CONVERTER_DEPTH + 4
@@ -398,7 +392,7 @@ test "only an evaluated item with an interpolator below it keeps a node" {
     for item in [0, 1, 99, next] {
       objects.push({
         kind: 498,
-        props: Map([(679, @rive.Uint(item.reinterpret_as_uint()))]),
+        props: Map([(679, Uint(item.reinterpret_as_uint()))]),
       })
     }
   }
@@ -426,41 +420,26 @@ test "a bind keeps a node only for a converter with an interpolator" {
   // to operation 2 and to a missing converter. The binds follow their
   // converter.
   let objects : Array[@rive.RivObject] = [
-    { kind: 534, props: Map([(756, @rive.Float32(1.0))]), },
+    { kind: 534, props: Map([(756, Float32(1.0))]), },
     {
       kind: 447,
-      props: Map([
-        (586, @rive.Uint(756U)),
-        (588, @rive.Blob(b"\x00\x01")),
-        (660, @rive.Uint(1U)),
-      ]),
+      props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01")), (660, Uint(1U))]),
     },
     {
       kind: 447,
-      props: Map([
-        (586, @rive.Uint(756U)),
-        (588, @rive.Blob(b"\x00\x01")),
-        (660, @rive.Uint(2U)),
-      ]),
+      props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01")), (660, Uint(2U))]),
     },
     {
       kind: 447,
-      props: Map([
-        (586, @rive.Uint(756U)),
-        (588, @rive.Blob(b"\x00\x01")),
-        (660, @rive.Uint(9U)),
-      ]),
+      props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01")), (660, Uint(9U))]),
     },
-    { kind: 534, props: Map([(756, @rive.Float32(0.5))]), },
+    { kind: 534, props: Map([(756, Float32(0.5))]), },
     { kind: 500, props: Map([]), },
-    { kind: 435, props: Map([(557, @rive.Text("vm"))]), },
-    { kind: 431, props: Map([(557, @rive.Text("value"))]), },
-    { kind: 431, props: Map([(557, @rive.Text("seconds"))]), },
-    { kind: 437, props: Map([(4, @rive.Text("Default"))]), },
-    {
-      kind: 442,
-      props: Map([(554, @rive.Uint(1U)), (575, @rive.Float32(0.5))]),
-    },
+    { kind: 435, props: Map([(557, Text("vm"))]), },
+    { kind: 431, props: Map([(557, Text("value"))]), },
+    { kind: 431, props: Map([(557, Text("seconds"))]), },
+    { kind: 437, props: Map([(4, Text("Default"))]), },
+    { kind: 442, props: Map([(554, Uint(1U)), (575, Float32(0.5))]), },
   ]
   let store = VmStore::new(extract_vm_catalog(objects))
   let frame = ease_test_frame()
@@ -512,20 +491,12 @@ test "an advance marks the converter dirty only with time left to cover" {
 /// A view model with the numbers `v` and `t`.
 fn ease_play_vm(v : Double, t : Double) -> Array[@rive.RivObject] {
   [
-    rig_obj(435, [(557, @rive.Text("VM"))]),
-    rig_obj(431, [(557, @rive.Text("v"))]),
-    rig_obj(431, [(557, @rive.Text("t"))]),
-    rig_obj(437, [(4, @rive.Text("Default"))]),
-    rig_obj(442, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(0U)),
-      (575, @rive.Float32(v)),
-    ]),
-    rig_obj(442, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(1U)),
-      (575, @rive.Float32(t)),
-    ]),
+    rig_obj(435, [(557, Text("VM"))]),
+    rig_obj(431, [(557, Text("v"))]),
+    rig_obj(431, [(557, Text("t"))]),
+    rig_obj(437, [(4, Text("Default"))]),
+    rig_vm_number(0U, v, parent=0U),
+    rig_vm_number(1U, t, parent=0U),
   ]
 }
 
@@ -538,7 +509,7 @@ fn ease_play_board(
 ) -> Array[@rive.RivObject] {
   [
     wb_model_board("Main", 0U),
-    rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(0.0))]),
+    rig_obj(2, [(5, Uint(0U)), (13, Float32(0.0))]),
     wb_model_binding(b"\x00\x00", flags, property=13U, converter~),
   ]
 }
@@ -571,7 +542,7 @@ fn ease_play_start(player : Player, x : Double) -> Unit raise {
 ///|
 test "an easing binding eases its next change after the read that mounted it" {
   let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, @rive.Float32(0.25))]),
+    rig_obj(534, [(756, Float32(0.25))]),
     ..ease_play_vm(20.0, 0.5),
     ..ease_play_board(0U),
   ]
@@ -589,7 +560,7 @@ test "an easing binding eases its next change after the read that mounted it" {
 ///|
 test "a read between an input change and the next frame leaves it to the frame" {
   let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, @rive.Float32(0.25))]),
+    rig_obj(534, [(756, Float32(0.25))]),
     ..ease_play_vm(20.0, 0.5),
     ..ease_play_board(0U),
   ]
@@ -619,7 +590,7 @@ test "a read between an input change and the next frame leaves it to the frame" 
 test "a tween that lands because its duration shrank waits for the next change" {
   // The duration of the interpolator is bound to `t`.
   let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, @rive.Float32(0.25))]),
+    rig_obj(534, [(756, Float32(0.25))]),
     wb_model_binding(b"\x00\x01", 0U, property=756U),
     ..ease_play_vm(20.0, 0.5),
     ..ease_play_board(0U),
@@ -656,7 +627,7 @@ test "a tween that lands because its duration shrank waits for the next change" 
 ///|
 test "an input that changes as a tween lands applies the landed value" {
   let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, @rive.Float32(0.25))]),
+    rig_obj(534, [(756, Float32(0.25))]),
     wb_model_binding(b"\x00\x01", 0U, property=756U),
     ..ease_play_vm(20.0, 0.5),
     ..ease_play_board(0U),
@@ -681,7 +652,7 @@ test "an input that changes as a tween lands applies the landed value" {
 ///|
 test "a two-way binding with an interpolator keeps applying while it eases" {
   let file : Array[@rive.RivObject] = [
-    rig_obj(534, [(756, @rive.Float32(0.25))]),
+    rig_obj(534, [(756, Float32(0.25))]),
     ..ease_play_vm(20.0, 0.5),
     ..ease_play_board(0U, flags=2U),
   ]

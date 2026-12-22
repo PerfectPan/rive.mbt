@@ -125,13 +125,13 @@ test "zero-sized virtual grid tracks are finite" {
 test "scroll providers are direct children even when a group contains a participant" {
   let objs : Array[@rive.RivObject] = [
     rig_obj(1, []),
-    rig_obj(409, [(5, @rive.Uint(0U))]),
-    rig_obj(3, [(5, @rive.Uint(1U))]),
-    rig_obj(1066, [(5, @rive.Uint(2U))]),
-    rig_obj(2, [(5, @rive.Uint(1U))]),
-    rig_obj(3, [(5, @rive.Uint(4U))]),
-    rig_obj(1066, [(5, @rive.Uint(5U))]),
-    rig_obj(559, [(5, @rive.Uint(1U))]),
+    rig_item(0U),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_obj(1066, [(5, Uint(2U))]),
+    rig_obj(2, [(5, Uint(1U))]),
+    rig_obj(3, [(5, Uint(4U))]),
+    rig_obj(1066, [(5, Uint(5U))]),
+    rig_obj(559, [(5, Uint(1U))]),
   ]
   let frame = rig_frame(objs)
   let collapsed = frame.compute_collapsed()

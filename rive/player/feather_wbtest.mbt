@@ -6,23 +6,15 @@ fn feather_values(fx : FeatherDraw) -> (Double, Double, Double, Bool, Bool) {
 ///|
 fn feather_shape() -> Array[@rive.RivObject] {
   [
-    wb_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-    wb_obj(3, [(5, @rive.Uint(0U)), (16, @rive.Float32(4))]),
-    wb_obj(7, [
-      (5, @rive.Uint(1U)),
-      (20, @rive.Float32(10)),
-      (21, @rive.Float32(10)),
-    ]),
-    wb_obj(20, [(5, @rive.Uint(1U))]),
-    wb_obj(18, [(5, @rive.Uint(3U))]),
-    wb_obj(533, [(5, @rive.Uint(3U))]),
-    wb_obj(24, [(5, @rive.Uint(1U)), (47, @rive.Float32(2))]),
-    wb_obj(18, [(5, @rive.Uint(6U))]),
-    wb_obj(533, [
-      (5, @rive.Uint(6U)),
-      (752, @rive.Flag(true)),
-      (749, @rive.Float32(30)),
-    ]),
+    wb_obj(1, [(7, Float32(100)), (8, Float32(100))]),
+    wb_obj(3, [(5, Uint(0U)), (16, Float32(4))]),
+    wb_obj(7, [(5, Uint(1U)), (20, Float32(10)), (21, Float32(10))]),
+    wb_obj(20, [(5, Uint(1U))]),
+    wb_obj(18, [(5, Uint(3U))]),
+    wb_obj(533, [(5, Uint(3U))]),
+    wb_obj(24, [(5, Uint(1U)), (47, Float32(2))]),
+    wb_obj(18, [(5, Uint(6U))]),
+    wb_obj(533, [(5, Uint(6U)), (752, Flag(true)), (749, Float32(30))]),
   ]
 }
 
@@ -35,7 +27,7 @@ fn feather_draw_at(f : Frame, placement : Matrix) -> Draw {
 test "the last feather under a paint supplies its animated values" {
   let objects = feather_shape()
   objects[5].props[749] = @rive.Float32(55)
-  objects.push(wb_obj(533, [(5, @rive.Uint(3U))]))
+  objects.push(wb_obj(533, [(5, Uint(3U))]))
   let f = txt_frame(objects)
   let get = fn() {
     feather_draw_at(f, identity()).paints
@@ -88,33 +80,21 @@ test "the parent placement changes world directions once, leaving local offsets 
 ///|
 test "glyph, background and decoration preserve shared offsets across draws" {
   let f = txt_frame([
-    wb_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-    wb_obj(134, [(5, @rive.Uint(0U))]),
-    wb_obj(137, [(5, @rive.Uint(1U)), (274, @rive.Float32(20))]),
-    wb_obj(20, [(5, @rive.Uint(2U))]),
-    wb_obj(18, [(5, @rive.Uint(3U))]),
-    wb_obj(533, [
-      (5, @rive.Uint(3U)),
-      (750, @rive.Float32(3)),
-      (751, @rive.Float32(4)),
-    ]),
-    wb_obj(1069, [(5, @rive.Uint(2U))]),
-    wb_obj(20, [(5, @rive.Uint(6U))]),
-    wb_obj(18, [(5, @rive.Uint(7U))]),
-    wb_obj(533, [
-      (5, @rive.Uint(7U)),
-      (748, @rive.Uint(1U)),
-      (750, @rive.Float32(2)),
-    ]),
-    wb_obj(207, [(5, @rive.Uint(2U))]),
-    wb_obj(20, [(5, @rive.Uint(10U))]),
-    wb_obj(18, [(5, @rive.Uint(11U))]),
-    wb_obj(533, [(5, @rive.Uint(11U)), (750, @rive.Float32(-1))]),
-    wb_obj(135, [
-      (5, @rive.Uint(1U)),
-      (272, @rive.Uint(2U)),
-      (268, @rive.Text("Hi")),
-    ]),
+    wb_obj(1, [(7, Float32(200)), (8, Float32(100))]),
+    wb_obj(134, [(5, Uint(0U))]),
+    wb_obj(137, [(5, Uint(1U)), (274, Float32(20))]),
+    wb_obj(20, [(5, Uint(2U))]),
+    wb_obj(18, [(5, Uint(3U))]),
+    wb_obj(533, [(5, Uint(3U)), (750, Float32(3)), (751, Float32(4))]),
+    wb_obj(1069, [(5, Uint(2U))]),
+    wb_obj(20, [(5, Uint(6U))]),
+    wb_obj(18, [(5, Uint(7U))]),
+    wb_obj(533, [(5, Uint(7U)), (748, Uint(1U)), (750, Float32(2))]),
+    wb_obj(207, [(5, Uint(2U))]),
+    wb_obj(20, [(5, Uint(10U))]),
+    wb_obj(18, [(5, Uint(11U))]),
+    wb_obj(533, [(5, Uint(11U)), (750, Float32(-1))]),
+    wb_obj(135, [(5, Uint(1U)), (272, Uint(2U)), (268, Text("Hi"))]),
   ])
   let style = f.resolve_text_style(2, 1)
   f.styled_runs[1] = [{ text: "Hi", style, key: 2, run_id: 14, }]
@@ -139,7 +119,7 @@ test "glyph, background and decoration preserve shared offsets across draws" {
 test "text input glyphs, cursor and selected range use the same world offset" {
   let objs = make_text_input_frame("input", multiline=false).objects.copy()
   for parent in [4U, 7U, 10U] {
-    objs.push(wb_obj(533, [(5, @rive.Uint(parent)), (750, @rive.Float32(3))]))
+    objs.push(wb_obj(533, [(5, Uint(parent)), (750, Float32(3))]))
   }
   let f = txt_frame(objs)
   let state = build_text_input_states(f).get(1).unwrap()
@@ -183,8 +163,8 @@ test "an invalid parent or space independently retains the feather diagnostic" {
   assert_false(valid.info.boards[0].warnings.contains("Feather"))
   for
     replacement in [
-      wb_obj(533, [(5, @rive.Uint(1U))]),
-      wb_obj(533, [(5, @rive.Uint(3U)), (748, @rive.Uint(7U))]),
+      wb_obj(533, [(5, Uint(1U))]),
+      wb_obj(533, [(5, Uint(3U)), (748, Uint(7U))]),
     ] {
     objects[5] = replacement
     let broken = load(invalid_encode(objects))

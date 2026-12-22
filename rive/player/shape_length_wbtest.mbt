@@ -1,14 +1,10 @@
 ///|
 test "shape length reads are local to the solved pose and player" {
   let base = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(480.0)), (8, @rive.Float32(300.0))]),
-    rig_obj(2, [(5, @rive.Uint(0U)), (16, @rive.Float32(-2.0))]),
-    rig_obj(3, [(5, @rive.Uint(1U))]),
-    rig_obj(7, [
-      (5, @rive.Uint(2U)),
-      (20, @rive.Float32(60.0)),
-      (21, @rive.Float32(40.0)),
-    ]),
+    rig_board(480.0, 300.0),
+    rig_obj(2, [(5, Uint(0U)), (16, Float32(-2.0))]),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(2U, 60.0, 40.0),
   ])
   let f = base.instantiate()
   let peer = base.instantiate()
@@ -33,16 +29,10 @@ test "shape length reads are local to the solved pose and player" {
 test "an inactive Solo branch contributes no edges to the measured shape" {
   let frame = rig_frame(
     [
-      rig_obj(1, [(7, @rive.Float32(320.0)), (8, @rive.Float32(200.0))]),
-      rig_obj(3, [(5, @rive.Uint(0U))]),
-      rig_obj(147, [(5, @rive.Uint(1U)), (296, @rive.Uint(3U))]),
-      ..[60.0, 10.0].map(w => {
-        rig_obj(7, [
-          (5, @rive.Uint(2U)),
-          (20, @rive.Float32(w)),
-          (21, @rive.Float32(20.0)),
-        ])
-      }),
+      rig_board(320.0, 200.0),
+      rig_obj(3, [(5, Uint(0U))]),
+      rig_obj(147, [(5, Uint(1U)), (296, Uint(3U))]),
+      ..[60.0, 10.0].map(w => rig_rect(2U, w, 20.0)),
     ],
   )
   assert_eq(frame.shape_measures().length(1), 160.0)

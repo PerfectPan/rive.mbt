@@ -8,83 +8,53 @@ test "layout hit-testing enforces layout bounds, display:none collapse, hidden a
   // - Hidden Layout 3 (id 7, drawableFlags 129=1): 100x100
   //   - Child Shape (id 9) with Rect (id 10, 60x60 at 200,150) — hidden via ancestor!
   let objects : Array[@rive.RivObject] = [
-    rig_obj(1, [(7, @rive.Float32(300)), (8, @rive.Float32(200))]),
+    rig_board(300, 200),
     // 1: Layout 1 (409), 100x100, styleId=2
-    rig_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(100)),
-      (8, @rive.Float32(100)),
-      (494, @rive.Uint(2U)),
-    ]),
+    rig_item(0U, width=100, height=100, style=2U),
     // 2: LayoutComponentStyle (420) for Layout 1: position=absolute(2)
-    rig_obj(420, [(5, @rive.Uint(1U)), (597, @rive.Uint(2U))]),
+    rig_obj(420, [(5, Uint(1U)), (597, Uint(2U))]),
     // 3: Overflowing child Shape under Layout 1
-    rig_obj(3, [
-      (5, @rive.Uint(1U)),
-      (13, @rive.Float32(120)),
-      (14, @rive.Float32(50)),
-    ]),
+    rig_shape(1U, 120, 50),
     // 4: Rectangle 240x80
-    rig_obj(7, [
-      (5, @rive.Uint(3U)),
-      (20, @rive.Float32(240)),
-      (21, @rive.Float32(80)),
-    ]),
+    rig_rect(3U, 240, 80),
     // 5: Collapsed Layout 2 (409), 100x100, styleId=6
-    rig_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(100)),
-      (8, @rive.Float32(100)),
-      (494, @rive.Uint(6U)),
-    ]),
+    rig_item(0U, width=100, height=100, style=6U),
     // 6: LayoutComponentStyle (420) display:none (596=1), absolute
-    rig_obj(420, [
-      (5, @rive.Uint(5U)),
-      (596, @rive.Uint(1U)),
-      (597, @rive.Uint(2U)),
-    ]),
+    rig_obj(420, [(5, Uint(5U)), (596, Uint(1U)), (597, Uint(2U))]),
     // 7: Explicitly hidden Layout 3 (409, drawableFlags 129=1), 100x100
     rig_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(100)),
-      (8, @rive.Float32(100)),
-      (129, @rive.Uint(1U)),
-      (494, @rive.Uint(8U)),
+      (5, Uint(0U)),
+      (7, Float32(100)),
+      (8, Float32(100)),
+      (129, Uint(1U)),
+      (494, Uint(8U)),
     ]),
     // 8: Style for Layout 3: absolute
-    rig_obj(420, [(5, @rive.Uint(7U)), (597, @rive.Uint(2U))]),
+    rig_obj(420, [(5, Uint(7U)), (597, Uint(2U))]),
     // 9: Child Shape under hidden Layout 3 at (200, 150)
-    rig_obj(3, [
-      (5, @rive.Uint(7U)),
-      (13, @rive.Float32(200)),
-      (14, @rive.Float32(150)),
-    ]),
+    rig_shape(7U, 200, 150),
     // 10: Rectangle 60x60
-    rig_obj(7, [
-      (5, @rive.Uint(9U)),
-      (20, @rive.Float32(60)),
-      (21, @rive.Float32(60)),
-    ]),
+    rig_rect(9U, 60, 60),
     // StateMachine (53)
-    rig_obj(53, [(55, @rive.Text("SM"))]),
-    rig_obj(59, [(138, @rive.Text("hitLayout1"))]),
-    rig_obj(59, [(138, @rive.Text("hitChild3"))]),
-    rig_obj(59, [(138, @rive.Text("hitCollapsed5"))]),
-    rig_obj(59, [(138, @rive.Text("hitHidden9"))]),
+    rig_obj(53, [(55, Text("SM"))]),
+    rig_obj(59, [(138, Text("hitLayout1"))]),
+    rig_obj(59, [(138, Text("hitChild3"))]),
+    rig_obj(59, [(138, Text("hitCollapsed5"))]),
+    rig_obj(59, [(138, Text("hitHidden9"))]),
     rig_obj(57, []),
     rig_obj(63, []),
     // Listener 0: target Layout 1 (id 1), down (2), set bool input 0 = 1
-    rig_obj(114, [(224, @rive.Uint(1U)), (225, @rive.Uint(2U))]),
-    rig_obj(117, [(227, @rive.Uint(0U)), (228, @rive.Uint(1U))]),
+    rig_obj(114, [(224, Uint(1U)), (225, Uint(2U))]),
+    rig_obj(117, [(227, Uint(0U)), (228, Uint(1U))]),
     // Listener 1: target Shape 3 (id 3), down (2), set bool input 1 = 1
-    rig_obj(114, [(224, @rive.Uint(3U)), (225, @rive.Uint(2U))]),
-    rig_obj(117, [(227, @rive.Uint(1U)), (228, @rive.Uint(1U))]),
+    rig_obj(114, [(224, Uint(3U)), (225, Uint(2U))]),
+    rig_obj(117, [(227, Uint(1U)), (228, Uint(1U))]),
     // Listener 2: target Collapsed Layout 2 (id 5), down (2), set bool input 2 = 1
-    rig_obj(114, [(224, @rive.Uint(5U)), (225, @rive.Uint(2U))]),
-    rig_obj(117, [(227, @rive.Uint(2U)), (228, @rive.Uint(1U))]),
+    rig_obj(114, [(224, Uint(5U)), (225, Uint(2U))]),
+    rig_obj(117, [(227, Uint(2U)), (228, Uint(1U))]),
     // Listener 3: target Shape 9 under hidden Layout 3, down (2), set bool input 3 = 1
-    rig_obj(114, [(224, @rive.Uint(9U)), (225, @rive.Uint(2U))]),
-    rig_obj(117, [(227, @rive.Uint(3U)), (228, @rive.Uint(1U))]),
+    rig_obj(114, [(224, Uint(9U)), (225, Uint(2U))]),
+    rig_obj(117, [(227, Uint(3U)), (228, Uint(1U))]),
   ]
   let movie = load(invalid_encode(objects))
   let player = movie.play(machine=0)

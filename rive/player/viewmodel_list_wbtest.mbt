@@ -6,28 +6,23 @@ test "list items track duplicate List Index, reuse slots after removal, and keep
   // Model 1 ("Host"): items (434)
   //   inst 0 ("Default"): items = [(0,0), (0,1), (0,0)] (duplicate reference to A)
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, @rive.Text("Row"))]),
-    rig_obj(564, [(557, @rive.Text("List Index"))]),
-    rig_obj(443, [(557, @rive.Text("label"))]),
-    rig_obj(437, [(4, @rive.Text("A")), (566, @rive.Uint(0U))]),
-    rig_obj(566, [(554, @rive.Uint(0U))]),
-    rig_obj(433, [(554, @rive.Uint(1U)), (561, @rive.Text("A"))]),
-    rig_obj(437, [(4, @rive.Text("B")), (566, @rive.Uint(0U))]),
-    rig_obj(566, [(554, @rive.Uint(0U))]),
-    rig_obj(433, [(554, @rive.Uint(1U)), (561, @rive.Text("B"))]),
-    rig_obj(435, [(557, @rive.Text("Host"))]),
-    rig_obj(434, [(557, @rive.Text("items"))]),
-    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(1U))]),
-    rig_obj(441, [(554, @rive.Uint(0U))]),
-    rig_obj(427, [(549, @rive.Uint(0U)), (550, @rive.Uint(0U))]),
-    rig_obj(427, [(549, @rive.Uint(0U)), (550, @rive.Uint(1U))]),
-    rig_obj(427, [(549, @rive.Uint(0U)), (550, @rive.Uint(0U))]),
-    rig_obj(1, [
-      (4, @rive.Text("Board")),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(1U)),
-    ]),
+    rig_obj(435, [(557, Text("Row"))]),
+    rig_obj(564, [(557, Text("List Index"))]),
+    rig_obj(443, [(557, Text("label"))]),
+    rig_obj(437, [(4, Text("A")), (566, Uint(0U))]),
+    rig_obj(566, [(554, Uint(0U))]),
+    rig_vm_string(1U, "A"),
+    rig_obj(437, [(4, Text("B")), (566, Uint(0U))]),
+    rig_obj(566, [(554, Uint(0U))]),
+    rig_vm_string(1U, "B"),
+    rig_obj(435, [(557, Text("Host"))]),
+    rig_obj(434, [(557, Text("items"))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    rig_obj(441, [(554, Uint(0U))]),
+    rig_obj(427, [(549, Uint(0U)), (550, Uint(0U))]),
+    rig_obj(427, [(549, Uint(0U)), (550, Uint(1U))]),
+    rig_obj(427, [(549, Uint(0U)), (550, Uint(0U))]),
+    rig_board(100.0, 100.0, name="Board", vm=1U),
   ]
   let movie = load(invalid_encode(objects))
   let player = movie.play(board=0)
@@ -72,17 +67,12 @@ test "list items track duplicate List Index, reuse slots after removal, and keep
 test "cyclic 427 template drops back-edge and overlong preset list warns at cap" {
   // Model 0 ("Node"): children (434) with direct self cycle [(0, 0)].
   let cycle_objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, @rive.Text("Node"))]),
-    rig_obj(434, [(557, @rive.Text("children"))]),
-    rig_obj(437, [(4, @rive.Text("Self")), (566, @rive.Uint(0U))]),
-    rig_obj(441, [(554, @rive.Uint(0U))]),
-    rig_obj(427, [(549, @rive.Uint(0U)), (550, @rive.Uint(0U))]),
-    rig_obj(1, [
-      (4, @rive.Text("CycleBoard")),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(0U)),
-    ]),
+    rig_obj(435, [(557, Text("Node"))]),
+    rig_obj(434, [(557, Text("children"))]),
+    rig_obj(437, [(4, Text("Self")), (566, Uint(0U))]),
+    rig_obj(441, [(554, Uint(0U))]),
+    rig_obj(427, [(549, Uint(0U)), (550, Uint(0U))]),
+    rig_board(100.0, 100.0, name="CycleBoard", vm=0U),
   ]
   let cycle_movie = load(invalid_encode(cycle_objects))
   let cycle_player = cycle_movie.play(board=0)
@@ -96,26 +86,17 @@ test "cyclic 427 template drops back-edge and overlong preset list warns at cap"
 
   // Overlong preset list (> MAX_VM_LIST_ITEMS) caps cleanly and warns.
   let long_objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, @rive.Text("Leaf"))]),
-    rig_obj(437, [(4, @rive.Text("One")), (566, @rive.Uint(0U))]),
-    rig_obj(435, [(557, @rive.Text("Root"))]),
-    rig_obj(434, [(557, @rive.Text("rows"))]),
-    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(1U))]),
-    rig_obj(441, [(554, @rive.Uint(0U))]),
+    rig_obj(435, [(557, Text("Leaf"))]),
+    rig_obj(437, [(4, Text("One")), (566, Uint(0U))]),
+    rig_obj(435, [(557, Text("Root"))]),
+    rig_obj(434, [(557, Text("rows"))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(1U))]),
+    rig_obj(441, [(554, Uint(0U))]),
   ]
   for _ in 0..<(MAX_VM_LIST_ITEMS + 5) {
-    long_objects.push(
-      rig_obj(427, [(549, @rive.Uint(0U)), (550, @rive.Uint(0U))]),
-    )
+    long_objects.push(rig_obj(427, [(549, Uint(0U)), (550, Uint(0U))]))
   }
-  long_objects.push(
-    rig_obj(1, [
-      (4, @rive.Text("LongBoard")),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(1U)),
-    ]),
-  )
+  long_objects.push(rig_board(100.0, 100.0, name="LongBoard", vm=1U))
   let long_movie = load(invalid_encode(long_objects))
   assert_true(long_movie.info.boards[0].warnings.contains("ViewModelListLimit"))
   let long_player = long_movie.play(board=0)
@@ -131,28 +112,23 @@ test "atomic insert rejects partial budget exhaustion, depth overflow, and prese
   // Model 2 ("Pair"): child -> Leaf (blank, needs 2 slots)
   // Model 3 ("SharedPair"): a -> Leaf, b -> Leaf, template "Shared" pointing both to Leaf("One") (needs 2 slots total!)
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, @rive.Text("Root"))]),
-    rig_obj(434, [(557, @rive.Text("rows"))]),
-    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-    rig_obj(441, [(554, @rive.Uint(0U))]),
-    rig_obj(435, [(557, @rive.Text("Leaf"))]),
-    rig_obj(431, [(557, @rive.Text("n"))]),
-    rig_obj(437, [(4, @rive.Text("One")), (566, @rive.Uint(1U))]),
-    rig_obj(442, [(554, @rive.Uint(0U)), (575, @rive.Float32(7.0))]),
-    rig_obj(435, [(557, @rive.Text("Pair"))]),
-    rig_obj(436, [(557, @rive.Text("child")), (565, @rive.Uint(1U))]),
-    rig_obj(435, [(557, @rive.Text("SharedPair"))]),
-    rig_obj(436, [(557, @rive.Text("a")), (565, @rive.Uint(1U))]),
-    rig_obj(436, [(557, @rive.Text("b")), (565, @rive.Uint(1U))]),
-    rig_obj(437, [(4, @rive.Text("Shared")), (566, @rive.Uint(3U))]),
-    rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(0U))]),
-    rig_obj(444, [(554, @rive.Uint(1U)), (577, @rive.Uint(0U))]),
-    rig_obj(1, [
-      (4, @rive.Text("BudgetBoard")),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(0U)),
-    ]),
+    rig_obj(435, [(557, Text("Root"))]),
+    rig_obj(434, [(557, Text("rows"))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    rig_obj(441, [(554, Uint(0U))]),
+    rig_obj(435, [(557, Text("Leaf"))]),
+    rig_obj(431, [(557, Text("n"))]),
+    rig_obj(437, [(4, Text("One")), (566, Uint(1U))]),
+    rig_vm_number(0U, 7.0),
+    rig_obj(435, [(557, Text("Pair"))]),
+    rig_obj(436, [(557, Text("child")), (565, Uint(1U))]),
+    rig_obj(435, [(557, Text("SharedPair"))]),
+    rig_obj(436, [(557, Text("a")), (565, Uint(1U))]),
+    rig_obj(436, [(557, Text("b")), (565, Uint(1U))]),
+    rig_obj(437, [(4, Text("Shared")), (566, Uint(3U))]),
+    rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]),
+    rig_obj(444, [(554, Uint(1U)), (577, Uint(0U))]),
+    rig_board(100.0, 100.0, name="BudgetBoard", vm=0U),
   ]
   let movie = load(invalid_encode(objects))
   let player = movie.play(board=0)
@@ -237,95 +213,70 @@ test "shared DAG height memoization handles high-fanout same-depth and mixed-dep
   //   19: Wrap { b: B } (height 2)
   //   20: MixA { direct: B, wrapped: Wrap } (direct visits B first at depth+1, wrapped reuses B at depth+2 => height 3!)
   let objects : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, @rive.Text("Root"))]),
-    rig_obj(434, [(557, @rive.Text("rows"))]),
-    rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(0U))]),
-    rig_obj(441, [(554, @rive.Uint(0U))]),
+    rig_obj(435, [(557, Text("Root"))]),
+    rig_obj(434, [(557, Text("rows"))]),
+    rig_obj(437, [(4, Text("D")), (566, Uint(0U))]),
+    rig_obj(441, [(554, Uint(0U))]),
   ]
   for i in 1..<=16 {
-    objects.push(rig_obj(435, [(557, @rive.Text("L" + i.to_string()))]))
+    objects.push(rig_obj(435, [(557, Text("L" + i.to_string()))]))
     if i < 16 {
-      objects.push(rig_obj(434, [(557, @rive.Text("items"))]))
+      objects.push(rig_obj(434, [(557, Text("items"))]))
       objects.push(
-        rig_obj(437, [
-          (4, @rive.Text("D")),
-          (566, @rive.Uint(i.reinterpret_as_uint())),
-        ]),
+        rig_obj(437, [(4, Text("D")), (566, Uint(i.reinterpret_as_uint()))]),
       )
-      objects.push(rig_obj(441, [(554, @rive.Uint(0U))]))
+      objects.push(rig_obj(441, [(554, Uint(0U))]))
       for _ in 0..<4 {
         objects.push(
           rig_obj(427, [
-            (549, @rive.Uint((i + 1).reinterpret_as_uint())),
-            (550, @rive.Uint(0U)),
+            (549, Uint((i + 1).reinterpret_as_uint())),
+            (550, Uint(0U)),
           ]),
         )
       }
     } else {
-      objects.push(rig_obj(431, [(557, @rive.Text("v"))]))
+      objects.push(rig_obj(431, [(557, Text("v"))]))
       objects.push(
-        rig_obj(437, [
-          (4, @rive.Text("D")),
-          (566, @rive.Uint(i.reinterpret_as_uint())),
-        ]),
+        rig_obj(437, [(4, Text("D")), (566, Uint(i.reinterpret_as_uint()))]),
       )
-      objects.push(
-        rig_obj(442, [(554, @rive.Uint(0U)), (575, @rive.Float32(5.0))]),
-      )
+      objects.push(rig_vm_number(0U, 5.0))
     }
   }
   // 17: Leaf
-  objects.push(rig_obj(435, [(557, @rive.Text("Leaf"))]))
-  objects.push(rig_obj(431, [(557, @rive.Text("v"))]))
-  objects.push(rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(17U))]))
-  objects.push(rig_obj(442, [(554, @rive.Uint(0U)), (575, @rive.Float32(9.0))]))
+  objects.push(rig_obj(435, [(557, Text("Leaf"))]))
+  objects.push(rig_obj(431, [(557, Text("v"))]))
+  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(17U))]))
+  objects.push(rig_vm_number(0U, 9.0))
   // 18: B { leaf: Leaf }
-  objects.push(rig_obj(435, [(557, @rive.Text("B"))]))
-  objects.push(
-    rig_obj(436, [(557, @rive.Text("leaf")), (565, @rive.Uint(17U))]),
-  )
-  objects.push(rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(18U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(0U))]))
+  objects.push(rig_obj(435, [(557, Text("B"))]))
+  objects.push(rig_obj(436, [(557, Text("leaf")), (565, Uint(17U))]))
+  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(18U))]))
+  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
   // 19: Wrap { b: B }
-  objects.push(rig_obj(435, [(557, @rive.Text("Wrap"))]))
-  objects.push(rig_obj(436, [(557, @rive.Text("b")), (565, @rive.Uint(18U))]))
-  objects.push(rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(19U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(0U))]))
+  objects.push(rig_obj(435, [(557, Text("Wrap"))]))
+  objects.push(rig_obj(436, [(557, Text("b")), (565, Uint(18U))]))
+  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(19U))]))
+  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
   // 20: MixA { direct: B, wrapped: Wrap }
-  objects.push(rig_obj(435, [(557, @rive.Text("MixA"))]))
-  objects.push(
-    rig_obj(436, [(557, @rive.Text("direct")), (565, @rive.Uint(18U))]),
-  )
-  objects.push(
-    rig_obj(436, [(557, @rive.Text("wrapped")), (565, @rive.Uint(19U))]),
-  )
-  objects.push(rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(20U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(0U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(1U)), (577, @rive.Uint(0U))]))
+  objects.push(rig_obj(435, [(557, Text("MixA"))]))
+  objects.push(rig_obj(436, [(557, Text("direct")), (565, Uint(18U))]))
+  objects.push(rig_obj(436, [(557, Text("wrapped")), (565, Uint(19U))]))
+  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(20U))]))
+  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
+  objects.push(rig_obj(444, [(554, Uint(1U)), (577, Uint(0U))]))
   // 21: OuterWrap { m: MixA } (height 4)
-  objects.push(rig_obj(435, [(557, @rive.Text("OuterWrap"))]))
-  objects.push(rig_obj(436, [(557, @rive.Text("m")), (565, @rive.Uint(20U))]))
-  objects.push(rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(21U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(0U))]))
+  objects.push(rig_obj(435, [(557, Text("OuterWrap"))]))
+  objects.push(rig_obj(436, [(557, Text("m")), (565, Uint(20U))]))
+  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(21U))]))
+  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
   // 22: Outer { short: MixA, deep: OuterWrap } (reuses MixA at depth+1 and depth+2)
-  objects.push(rig_obj(435, [(557, @rive.Text("Outer"))]))
-  objects.push(
-    rig_obj(436, [(557, @rive.Text("short")), (565, @rive.Uint(20U))]),
-  )
-  objects.push(
-    rig_obj(436, [(557, @rive.Text("deep")), (565, @rive.Uint(21U))]),
-  )
-  objects.push(rig_obj(437, [(4, @rive.Text("D")), (566, @rive.Uint(22U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(0U)), (577, @rive.Uint(0U))]))
-  objects.push(rig_obj(444, [(554, @rive.Uint(1U)), (577, @rive.Uint(0U))]))
-  objects.push(
-    rig_obj(1, [
-      (4, @rive.Text("DagBoard")),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-      (583, @rive.Uint(0U)),
-    ]),
-  )
+  objects.push(rig_obj(435, [(557, Text("Outer"))]))
+  objects.push(rig_obj(436, [(557, Text("short")), (565, Uint(20U))]))
+  objects.push(rig_obj(436, [(557, Text("deep")), (565, Uint(21U))]))
+  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(22U))]))
+  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
+  objects.push(rig_obj(444, [(554, Uint(1U)), (577, Uint(0U))]))
+  objects.push(rig_board(100.0, 100.0, name="DagBoard", vm=0U))
 
   let movie = load(invalid_encode(objects))
   let player = movie.play(board=0)

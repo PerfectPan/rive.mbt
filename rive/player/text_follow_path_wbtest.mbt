@@ -1,6 +1,6 @@
 ///|
 fn follow_parent(id : Int32) -> (Int32, @rive.RivValue) {
-  (5, @rive.Uint(id.reinterpret_as_uint()))
+  (5, Uint(id.reinterpret_as_uint()))
 }
 
 ///|
@@ -10,15 +10,15 @@ fn text_path_board(
   count~ : Int32 = 1,
 ) -> (Board, Int32) raise {
   let objects = [
-    txt_obj(1, [(7, @rive.Float32(420.0)), (8, @rive.Float32(260.0))]),
-    txt_obj(3, [follow_parent(0)]),
+    rig_board(420.0, 260.0),
+    rig_obj(3, [follow_parent(0)]),
     ..paths,
   ]
   let text = objects.length()
-  objects.push(txt_obj(134, [follow_parent(0)]))
-  objects.push(txt_obj(159, [follow_parent(text)]))
+  objects.push(rig_obj(134, [follow_parent(0)]))
+  objects.push(rig_obj(159, [follow_parent(text)]))
   for _ in 0..<count {
-    let modifier = txt_obj(547, [follow_parent(text + 1)])
+    let modifier = rig_obj(547, [follow_parent(text + 1)])
     if target >= 0 {
       modifier.props[778] = @rive.Uint(target.reinterpret_as_uint())
     }
@@ -42,10 +42,10 @@ fn followed_lines(count : Int32) -> Array[@rive.RivObject] {
   let paths : Array[@rive.RivObject] = []
   for i in 0..<count {
     let path = paths.length() + 2
-    paths.push(txt_obj(16, [follow_parent(1)]))
+    paths.push(rig_obj(16, [follow_parent(1)]))
     for x in [4 * i, 4 * i + 1] {
       paths.push(
-        txt_obj(5, [follow_parent(path), (24, @rive.Float32(x.to_double()))]),
+        rig_obj(5, [follow_parent(path), (24, Float32(x.to_double()))]),
       )
     }
   }
@@ -82,17 +82,17 @@ test "a cubic arch is measured and sampled by arc length" {
   // uses 24 chords, a little shorter than the continuous arc (123.30245).
   let reach = pt(40, 60).length()
   let (board, id) = text_path_board([
-    txt_obj(16, [follow_parent(1)]),
-    txt_obj(6, [
+    rig_obj(16, [follow_parent(1)]),
+    rig_obj(6, [
       follow_parent(2),
-      (86, @rive.Float32(@math.atan2(-60, 40))),
-      (87, @rive.Float32(reach)),
+      (86, Float32(@math.atan2(-60, 40))),
+      (87, Float32(reach)),
     ]),
-    txt_obj(6, [
+    rig_obj(6, [
       follow_parent(2),
-      (24, @rive.Float32(80.0)),
-      (84, @rive.Float32(@math.atan2(-60, -40))),
-      (85, @rive.Float32(reach)),
+      (24, Float32(80.0)),
+      (84, Float32(@math.atan2(-60, -40))),
+      (85, Float32(reach)),
     ]),
   ])
   let arch = followed(board.frame, id)
@@ -113,11 +113,7 @@ test "a cubic arch is measured and sampled by arc length" {
 ///|
 test "a closed path wraps only across its whole range" {
   let (board, id) = text_path_board([
-    txt_obj(7, [
-      follow_parent(1),
-      (20, @rive.Float32(100.0)),
-      (21, @rive.Float32(60.0)),
-    ]),
+    rig_obj(7, [follow_parent(1), (20, Float32(100.0)), (21, Float32(60.0))]),
   ])
   let f = board.frame.instantiate()
   let full = followed(f, id)
@@ -168,8 +164,8 @@ test "an invalid target is diagnosed and a degenerate transform is inert" {
     assert_true(path.spans.is_empty())
   }
   let (flat, id) = text_path_board([
-    txt_obj(16, [follow_parent(1)]),
-    txt_obj(5, [follow_parent(2)]),
+    rig_obj(16, [follow_parent(1)]),
+    rig_obj(5, [follow_parent(2)]),
   ])
   assert_true(followed(flat.frame, id).spans.is_empty())
   let (board, id) = text_path_board(followed_lines(1))

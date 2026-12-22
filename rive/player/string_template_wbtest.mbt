@@ -37,17 +37,17 @@ fn tpl_describe(
 
 ///|
 fn tpl_arg_number(name : String, value : Double) -> @rive.RivObject {
-  rig_obj(176, [(481, @rive.Text(name)), (483, @rive.Float32(value))])
+  rig_obj(176, [(481, Text(name)), (483, Float32(value))])
 }
 
 ///|
 fn tpl_arg_string(name : String, value : String) -> @rive.RivObject {
-  rig_obj(157, [(481, @rive.Text(name)), (482, @rive.Text(value))])
+  rig_obj(157, [(481, Text(name)), (482, Text(value))])
 }
 
 ///|
 fn tpl_template(open : String, close : String) -> @rive.RivObject {
-  rig_obj(177, [(485, @rive.Text(open)), (486, @rive.Text(close))])
+  rig_obj(177, [(485, Text(open)), (486, Text(close))])
 }
 
 ///|
@@ -60,46 +60,22 @@ fn tpl_vm(
   extra~ : Array[(String, String)] = [],
 ) -> Array[@rive.RivObject] {
   let file : Array[@rive.RivObject] = [
-    rig_obj(435, [(557, @rive.Text("VM"))]),
-    rig_obj(443, [(557, @rive.Text("message"))]),
-    rig_obj(431, [(557, @rive.Text("score"))]),
-    rig_obj(443, [(557, @rive.Text("player"))]),
+    rig_obj(435, [(557, Text("VM"))]),
+    rig_obj(443, [(557, Text("message"))]),
+    rig_obj(431, [(557, Text("score"))]),
+    rig_obj(443, [(557, Text("player"))]),
   ]
   for item in extra {
     let (name, _) = item
-    file.push(rig_obj(443, [(557, @rive.Text(name))]))
+    file.push(rig_obj(443, [(557, Text(name))]))
   }
-  file.push(rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]))
-  file.push(
-    rig_obj(442, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(1U)),
-      (575, @rive.Float32(score)),
-    ]),
-  )
-  file.push(
-    rig_obj(433, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(2U)),
-      (561, @rive.Text(player)),
-    ]),
-  )
-  file.push(
-    rig_obj(433, [
-      (5, @rive.Uint(0U)),
-      (554, @rive.Uint(0U)),
-      (561, @rive.Text(message)),
-    ]),
-  )
+  file.push(rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]))
+  file.push(rig_vm_number(1U, score, parent=0U))
+  file.push(rig_vm_string(2U, player, parent=0U))
+  file.push(rig_vm_string(0U, message, parent=0U))
   for i, item in extra {
     let (_, value) = item
-    file.push(
-      rig_obj(433, [
-        (5, @rive.Uint(0U)),
-        (554, @rive.Uint((3 + i).reinterpret_as_uint())),
-        (561, @rive.Text(value)),
-      ]),
-    )
+    file.push(rig_vm_string((3 + i).reinterpret_as_uint(), value, parent=0U))
   }
   file
 }
@@ -110,12 +86,8 @@ fn tpl_vm(
 fn tpl_board(converter : UInt32) -> Array[@rive.RivObject] {
   [
     wb_model_board("Main", 0U),
-    rig_obj(2, [(5, @rive.Uint(0U))]),
-    rig_obj(130, [
-      (4, @rive.Text("result")),
-      (5, @rive.Uint(1U)),
-      (246, @rive.Text("-")),
-    ]),
+    rig_obj(2, [(5, Uint(0U))]),
+    rig_obj(130, [(4, Text("result")), (5, Uint(1U)), (246, Text("-"))]),
     wb_model_binding(b"\x00\x00", 0U, property=246U, converter~),
   ]
 }
@@ -387,11 +359,7 @@ test "a template written after an earlier artboard keeps its arguments and binds
   // the template with its argument and bind, then the artboard that uses them.
   let file : Array[@rive.RivObject] = [
     ..tpl_vm(0.0, "abc", "hello {value}"),
-    rig_obj(1, [
-      (4, @rive.Text("Other")),
-      (7, @rive.Float32(10.0)),
-      (8, @rive.Float32(10.0)),
-    ]),
+    rig_board(10.0, 10.0, name="Other"),
     tpl_template("{", "}"),
     tpl_arg_string("value", "literal"),
     wb_model_binding(b"\x00\x02", 0U, property=482U),
@@ -513,18 +481,10 @@ test "one converter used by two binds captures separately for each" {
     wb_model_binding(b"\x00\x02", 4U, property=482U),
     ..tpl_vm(0.0, "one", "{u}"),
     wb_model_board("Main", 0U),
-    rig_obj(2, [(5, @rive.Uint(0U))]),
-    rig_obj(130, [
-      (4, @rive.Text("result")),
-      (5, @rive.Uint(1U)),
-      (246, @rive.Text("-")),
-    ]),
+    rig_obj(2, [(5, Uint(0U))]),
+    rig_obj(130, [(4, Text("result")), (5, Uint(1U)), (246, Text("-"))]),
     wb_model_binding(b"\x00\x00", 0U, property=246U, converter=0U),
-    rig_obj(130, [
-      (4, @rive.Text("copy")),
-      (5, @rive.Uint(1U)),
-      (246, @rive.Text("-")),
-    ]),
+    rig_obj(130, [(4, Text("copy")), (5, Uint(1U)), (246, Text("-"))]),
     wb_model_binding(b"\x00\x00", 0U, property=246U, converter=0U),
   ]
   let player = tpl_play(file)
@@ -547,8 +507,8 @@ test "argument converters run before the template" {
   // score * 3 through an operation, and score as text through a converter
   // that rounds and removes trailing zeros.
   let file : Array[@rive.RivObject] = [
-    rig_obj(500, [(681, @rive.Float32(3.0)), (682, @rive.Uint(2U))]),
-    rig_obj(490, [(764, @rive.Uint(3U))]),
+    rig_obj(500, [(681, Float32(3.0)), (682, Uint(2U))]),
+    rig_obj(490, [(764, Uint(3U))]),
     tpl_template("{", "}"),
     tpl_arg_number("x", 0.0),
     wb_model_binding(b"\x00\x01", 0U, property=483U, converter=0U),
@@ -569,15 +529,15 @@ test "a template inside a converter group expands between the other items" {
   // 0 trims both ends, 1 is the template, 2 removes zeros, 3 runs them in
   // that order.
   let file : Array[@rive.RivObject] = [
-    rig_obj(532, [(746, @rive.Uint(3U))]),
+    rig_obj(532, [(746, Uint(3U))]),
     tpl_template("{", "}"),
     tpl_arg_string("u", ""),
     wb_model_binding(b"\x00\x02", 0U, property=482U),
     rig_obj(531, []),
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(0U))]),
-    rig_obj(498, [(679, @rive.Uint(1U))]),
-    rig_obj(498, [(679, @rive.Uint(2U))]),
+    rig_obj(498, [(679, Uint(0U))]),
+    rig_obj(498, [(679, Uint(1U))]),
+    rig_obj(498, [(679, Uint(2U))]),
     ..tpl_vm(0.0, "7.50", "  {u}  "),
     ..tpl_board(3U),
   ]
@@ -600,8 +560,8 @@ test "a bind whose converter leads back to its template runs without one" {
     tpl_arg_number("y", 0.0),
     wb_model_binding(b"\x00\x01", 0U, property=483U, converter=0U),
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(0U))]),
-    rig_obj(498, [(679, @rive.Uint(1U))]),
+    rig_obj(498, [(679, Uint(0U))]),
+    rig_obj(498, [(679, Uint(1U))]),
     ..tpl_vm(8.25, "", "{x}"),
     ..tpl_board(0U),
   ]
@@ -639,7 +599,7 @@ test "a template chain reports a missing or unsupported converter" {
   assert_eq(tpl_warnings(scripted), ["DataConverter"])
   let grouped : Array[@rive.RivObject] = [
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(1U))]),
+    rig_obj(498, [(679, Uint(1U))]),
     tpl_template("{", "}"),
     tpl_arg_string("value", "lit"),
     wb_model_binding(b"\x00\x02", 0U, property=482U, converter=2U),
@@ -655,7 +615,7 @@ test "a template chain reports a missing or unsupported converter" {
   // converter, are not defects.
   let ordinary : Array[@rive.RivObject] = [
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(1U))]),
+    rig_obj(498, [(679, Uint(1U))]),
     tpl_template("{", "}"),
     tpl_arg_string("value", "lit"),
     wb_model_binding(b"\x00\x02", 0U, property=482U),
@@ -669,7 +629,7 @@ test "a template chain reports a missing or unsupported converter" {
     tpl_arg_string("value", "lit"),
     wb_model_binding(b"\x00\x02", 0U, property=482U, converter=1U),
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(0U))]),
+    rig_obj(498, [(679, Uint(0U))]),
     ..message,
   ]
   assert_eq(tpl_warnings(cyclic), [])
@@ -681,7 +641,7 @@ test "arguments without a template and missing sources are skipped" {
     // Arguments that follow no template, or another kind of converter, are
     // discarded without affecting the rest of the file.
     tpl_arg_string("a", "dropped"),
-    rig_obj(490, [(764, @rive.Uint(3U))]),
+    rig_obj(490, [(764, Uint(3U))]),
     tpl_arg_string("b", "dropped"),
     wb_model_binding(b"\x00\x02", 0U, property=482U),
     tpl_template("{", "}"),
@@ -846,8 +806,8 @@ test "callers without instance state share one budget across the chain" {
   let grouped : Array[@rive.RivObject] = [
     ..heavy,
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(1U))]),
-    rig_obj(498, [(679, @rive.Uint(1U))]),
+    rig_obj(498, [(679, Uint(1U))]),
+    rig_obj(498, [(679, Uint(1U))]),
     ..tpl_vm(0.0, "<>", ""),
   ]
   let store = VmStore::new(extract_vm_catalog(grouped))
@@ -865,8 +825,8 @@ test "callers without instance state share one budget across the chain" {
     tpl_template("{", "}"),
     tpl_arg_string("u", "X"),
     rig_obj(499, []),
-    rig_obj(498, [(679, @rive.Uint(0U))]),
-    rig_obj(498, [(679, @rive.Uint(0U))]),
+    rig_obj(498, [(679, Uint(0U))]),
+    rig_obj(498, [(679, Uint(0U))]),
     ..tpl_vm(0.0, "", ""),
   ]
   let small_store = VmStore::new(extract_vm_catalog(small))

@@ -1,17 +1,4 @@
 ///|
-fn lay_obj(
-  kind : Int32,
-  props : Array[(Int32, @rive.RivValue)],
-) -> @rive.RivObject {
-  let map : Map[Int32, @rive.RivValue] = Map([])
-  for entry in props {
-    let (k, v) = entry
-    map[k] = v
-  }
-  { kind, props: map, }
-}
-
-///|
 fn lay_frame(objects : Array[@rive.RivObject]) -> Frame {
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
@@ -41,51 +28,37 @@ fn lay_near(actual : Double, expected : Double, loc~ : SourceLoc) -> Unit raise 
 test "flex row/column, reverse, RTL, gap, padding, margin, fill weights and wrap" {
   // Artboard 300x200, row-reverse, paddingL=10, paddingR=20, gapH=10
   let f = lay_frame([
-    lay_obj(1, [
-      (7, @rive.Float32(300.0)),
-      (8, @rive.Float32(200.0)),
-      (494, @rive.Uint(1U)),
-    ]),
-    lay_obj(420, [
-      (5, @rive.Uint(0U)),
-      (598, @rive.Uint(3U)), // RowReverse
-      (512, @rive.Float32(10.0)),
-      (617, @rive.Uint(1U)),
-      (513, @rive.Float32(20.0)),
-      (618, @rive.Uint(1U)),
-      (498, @rive.Float32(10.0)),
-      (625, @rive.Uint(1U)),
+    rig_board(300.0, 200.0, layout=1U),
+    rig_obj(420, [
+      (5, Uint(0U)),
+      (598, Uint(3U)), // RowReverse
+      (512, Float32(10.0)),
+      (617, Uint(1U)),
+      (513, Float32(20.0)),
+      (618, Uint(1U)),
+      (498, Float32(10.0)),
+      (625, Uint(1U)),
     ]),
     // Child A: fixed 60x40
-    lay_obj(409, [
-      (4, @rive.Text("A")),
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(60.0)),
-      (8, @rive.Float32(40.0)),
-      (494, @rive.Uint(3U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(2U))]),
+    rig_item(0U, name="A", width=60.0, height=40.0, style=3U),
+    rig_obj(420, [(5, Uint(2U))]),
     // Child B: fill width (weight 1), fixed height 40
-    lay_obj(409, [
-      (4, @rive.Text("B")),
-      (5, @rive.Uint(0U)),
-      (8, @rive.Float32(40.0)),
-      (706, @rive.Float32(1.0)),
-      (494, @rive.Uint(5U)),
+    rig_obj(409, [
+      (4, Text("B")),
+      (5, Uint(0U)),
+      (8, Float32(40.0)),
+      (706, Float32(1.0)),
+      (494, Uint(5U)),
     ]),
-    lay_obj(420, [(5, @rive.Uint(4U)), (655, @rive.Uint(1U))]),
+    rig_obj(420, [(5, Uint(4U)), (655, Uint(1U))]),
     // Child C: fill width (weight 2), fill height
-    lay_obj(409, [
-      (4, @rive.Text("C")),
-      (5, @rive.Uint(0U)),
-      (706, @rive.Float32(2.0)),
-      (494, @rive.Uint(7U)),
+    rig_obj(409, [
+      (4, Text("C")),
+      (5, Uint(0U)),
+      (706, Float32(2.0)),
+      (494, Uint(7U)),
     ]),
-    lay_obj(420, [
-      (5, @rive.Uint(6U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_layout_style(6U, width_scale=1U, height_scale=1U),
   ])
   let sol = f.solve_layout(300.0, 200.0, [], Map([]))
   // Inner width = 300 - 10 - 20 = 270; gaps = 20; fixed A = 60 -> remaining = 190 (B=63.333, C=126.667)
@@ -109,76 +82,47 @@ test "flex row/column, reverse, RTL, gap, padding, margin, fill weights and wrap
 test "display none hides subtree, absolute positioning and hug text relayout on text update" {
   let f = lay_frame([
     // 0: Artboard 400x200 row
-    lay_obj(1, [
-      (7, @rive.Float32(400.0)),
-      (8, @rive.Float32(200.0)),
-      (494, @rive.Uint(1U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(0U)), (598, @rive.Uint(2U))]),
+    rig_board(400.0, 200.0, layout=1U),
+    rig_obj(420, [(5, Uint(0U)), (598, Uint(2U))]),
     // 2: Hug container wrapping Text (5)
-    lay_obj(409, [
-      (4, @rive.Text("Badge")),
-      (5, @rive.Uint(0U)),
-      (494, @rive.Uint(3U)),
-    ]),
-    lay_obj(420, [
-      (5, @rive.Uint(2U)),
-      (655, @rive.Uint(2U)), // hug width
-      (656, @rive.Uint(2U)), // hug height
-      (512, @rive.Float32(10.0)),
-      (617, @rive.Uint(1U)),
-      (513, @rive.Float32(10.0)),
-      (618, @rive.Uint(1U)),
+    rig_item(0U, name="Badge", style=3U),
+    rig_obj(420, [
+      (5, Uint(2U)),
+      (655, Uint(2U)), // hug width
+      (656, Uint(2U)), // hug height
+      (512, Float32(10.0)),
+      (617, Uint(1U)),
+      (513, Float32(10.0)),
+      (618, Uint(1U)),
     ]),
     // 4: Hidden container (display: none) with nested child (8)
-    lay_obj(409, [
-      (4, @rive.Text("Hidden")),
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(90.0)),
-      (8, @rive.Float32(50.0)),
-      (494, @rive.Uint(9U)),
-    ]),
+    rig_item(0U, name="Hidden", width=90.0, height=50.0, style=9U),
     // 5: Text under Badge (2)
-    lay_obj(134, [(5, @rive.Uint(2U))]),
+    rig_obj(134, [(5, Uint(2U))]),
     // 6: TextStylePaint
-    lay_obj(137, [(5, @rive.Uint(5U)), (274, @rive.Float32(20.0))]),
+    rig_text_style(5U, 20.0),
     // 7: TextValueRun
-    lay_obj(135, [
-      (4, @rive.Text("Label")),
-      (5, @rive.Uint(5U)),
-      (272, @rive.Uint(6U)),
-      (268, @rive.Text("Hi")),
+    rig_obj(135, [
+      (4, Text("Label")),
+      (5, Uint(5U)),
+      (272, Uint(6U)),
+      (268, Text("Hi")),
     ]),
     // 8: Child inside Hidden (4)
-    lay_obj(409, [
-      (5, @rive.Uint(4U)),
-      (7, @rive.Float32(20.0)),
-      (8, @rive.Float32(20.0)),
-    ]),
+    rig_item(4U, width=20.0, height=20.0),
     // 9: Style for Hidden (4) -> displayValue=1 (none)
-    lay_obj(420, [(5, @rive.Uint(4U)), (596, @rive.Uint(1U))]),
+    rig_obj(420, [(5, Uint(4U)), (596, Uint(1U))]),
     // 10: Sibling after Hidden -> should sit right next to Badge (Hidden takes 0 space)
-    lay_obj(409, [
-      (4, @rive.Text("Next")),
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(50.0)),
-      (8, @rive.Float32(40.0)),
-    ]),
+    rig_item(0U, name="Next", width=50.0, height=40.0),
     // 11: Absolute overlay pinned right=15, bottom=12
-    lay_obj(409, [
-      (4, @rive.Text("Overlay")),
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(40.0)),
-      (8, @rive.Float32(30.0)),
-      (494, @rive.Uint(12U)),
-    ]),
-    lay_obj(420, [
-      (5, @rive.Uint(11U)),
-      (597, @rive.Uint(2U)), // absolute
-      (517, @rive.Float32(15.0)),
-      (622, @rive.Uint(1U)),
-      (519, @rive.Float32(12.0)),
-      (624, @rive.Uint(1U)),
+    rig_item(0U, name="Overlay", width=40.0, height=30.0, style=12U),
+    rig_obj(420, [
+      (5, Uint(11U)),
+      (597, Uint(2U)), // absolute
+      (517, Float32(15.0)),
+      (622, Uint(1U)),
+      (519, Float32(12.0)),
+      (624, Uint(1U)),
     ]),
   ])
   let sol1 = f.solve_layout(400.0, 200.0, [], Map([]))
@@ -219,29 +163,15 @@ fn stack_layout(
   children : Array[(Double, Double, Array[(Int32, @rive.RivValue)])],
   style~ : Array[(Int32, @rive.RivValue)] = [],
 ) -> LayoutSolution {
-  let root = lay_obj(420, style)
+  let root = rig_obj(420, style)
   root.props[1059] = @rive.Uint(2U)
   root.props[632] = @rive.Uint(alignment)
-  let objects = [
-    lay_obj(1, [
-      (7, @rive.Float32(width)),
-      (8, @rive.Float32(height)),
-      (494, @rive.Uint(1U)),
-    ]),
-    root,
-  ]
+  let objects = [rig_board(width, height, layout=1U), root]
   // Each child occupies an even component slot, followed by its style.
   for (w, h, props) in children {
     let id = objects.length().reinterpret_as_uint()
-    objects.push(
-      lay_obj(409, [
-        (5, @rive.Uint(0U)),
-        (7, @rive.Float32(w)),
-        (8, @rive.Float32(h)),
-        (494, @rive.Uint(id + 1U)),
-      ]),
-    )
-    let child = lay_obj(420, props)
+    objects.push(rig_item(0U, width=w, height=h, style=id + 1U))
+    let child = rig_obj(420, props)
     child.props[5] = @rive.Uint(id)
     objects.push(child)
   }
@@ -281,8 +211,8 @@ test "stack shares the padded cell across fixed, fill and hidden children" {
       200.0,
       alignment,
       [
-        (0.0, 0.0, [(655, @rive.Uint(1U)), (656, @rive.Uint(1U))]),
-        (90.0, 90.0, [(596, @rive.Uint(1U))]),
+        (0.0, 0.0, [(655, Uint(1U)), (656, Uint(1U))]),
+        (90.0, 90.0, [(596, Uint(1U))]),
         (40.0, 30.0, []),
       ],
       style=padding,
@@ -316,21 +246,21 @@ test "stack applies relative offsets after child alignment, reversing inline off
       40.0,
       32.0,
       [
-        (1046, @rive.Uint(9U)),
-        (517, @rive.Float32(10.0)),
-        (622, @rive.Uint(1U)),
-        (519, @rive.Float32(6.0)),
-        (624, @rive.Uint(1U)),
+        (1046, Uint(9U)),
+        (517, Float32(10.0)),
+        (622, Uint(1U)),
+        (519, Float32(6.0)),
+        (624, Uint(1U)),
       ],
     ),
     (
       40.0,
       32.0,
       [
-        (516, @rive.Float32(10.0)),
-        (621, @rive.Uint(2U)),
-        (518, @rive.Float32(10.0)),
-        (623, @rive.Uint(2U)),
+        (516, Float32(10.0)),
+        (621, Uint(2U)),
+        (518, Float32(10.0)),
+        (623, Uint(2U)),
       ],
     ),
   ])
@@ -338,7 +268,7 @@ test "stack applies relative offsets after child alignment, reversing inline off
   assert_eq(s.boxes.get(4), Some((150.0, 58.0, 40.0, 32.0)))
   assert_eq(s.boxes.get(6), Some((100.0, 80.0, 40.0, 32.0)))
   let rtl = stack_layout(200.0, 160.0, 4U, [(40.0, 32.0, offset)], style=[
-    (599, @rive.Uint(2U)),
+    (599, Uint(2U)),
   ])
   assert_eq(rtl.boxes.get(2), Some((65.0, 69.0, 40.0, 32.0)))
 }
@@ -350,19 +280,15 @@ test "stack clamps fill at the start edge and lets auto margins consume free spa
       40.0,
       32.0,
       [
-        (656, @rive.Uint(1U)),
-        (501, @rive.Float32(60.0)),
-        (630, @rive.Uint(1U)),
-        (510, @rive.Float32(9.0)),
-        (615, @rive.Uint(1U)),
+        (656, Uint(1U)),
+        (501, Float32(60.0)),
+        (630, Uint(1U)),
+        (510, Float32(9.0)),
+        (615, Uint(1U)),
       ],
     ),
-    (
-      40.0,
-      32.0,
-      [(613, @rive.Uint(3U)), (509, @rive.Float32(15.0)), (614, @rive.Uint(1U))],
-    ),
-    (40.0, 32.0, [(655, @rive.Uint(1U)), (613, @rive.Uint(3U))]),
+    (40.0, 32.0, [(613, Uint(3U)), (509, Float32(15.0)), (614, Uint(1U))]),
+    (40.0, 32.0, [(655, Uint(1U)), (613, Uint(3U))]),
   ])
   assert_eq(s.boxes.get(2), Some((80.0, 9.0, 40.0, 60.0)))
   assert_eq(s.boxes.get(4), Some((145.0, 64.0, 40.0, 32.0)))
@@ -371,12 +297,7 @@ test "stack clamps fill at the start edge and lets auto margins consume free spa
     (
       40.0,
       32.0,
-      [
-        (613, @rive.Uint(3U)),
-        (614, @rive.Uint(3U)),
-        (615, @rive.Uint(3U)),
-        (616, @rive.Uint(3U)),
-      ],
+      [(613, Uint(3U)), (614, Uint(3U)), (615, Uint(3U)), (616, Uint(3U))],
     ),
   ])
   assert_eq(both.boxes.get(2), Some((80.0, 64.0, 40.0, 32.0)))
@@ -385,44 +306,28 @@ test "stack clamps fill at the start edge and lets auto margins consume free spa
 ///|
 test "a hugging stack uses the widest and tallest children plus padding" {
   let hug_f = lay_frame([
-    lay_obj(1, [
-      (7, @rive.Float32(400.0)),
-      (8, @rive.Float32(400.0)),
-      (494, @rive.Uint(1U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(0U)), (598, @rive.Uint(2U))]),
+    rig_board(400.0, 400.0, layout=1U),
+    rig_obj(420, [(5, Uint(0U)), (598, Uint(2U))]),
     // 2: Hug stack container with padding 5 on all sides
-    lay_obj(409, [
-      (4, @rive.Text("HugStack")),
-      (5, @rive.Uint(0U)),
-      (494, @rive.Uint(3U)),
-    ]),
-    lay_obj(420, [
-      (5, @rive.Uint(2U)),
-      (1059, @rive.Uint(2U)), // Stack
-      (655, @rive.Uint(2U)), // hug w
-      (656, @rive.Uint(2U)), // hug h
-      (512, @rive.Float32(5.0)),
-      (617, @rive.Uint(1U)),
-      (513, @rive.Float32(5.0)),
-      (618, @rive.Uint(1U)),
-      (514, @rive.Float32(5.0)),
-      (619, @rive.Uint(1U)),
-      (515, @rive.Float32(5.0)),
-      (620, @rive.Uint(1U)),
+    rig_item(0U, name="HugStack", style=3U),
+    rig_obj(420, [
+      (5, Uint(2U)),
+      (1059, Uint(2U)), // Stack
+      (655, Uint(2U)), // hug w
+      (656, Uint(2U)), // hug h
+      (512, Float32(5.0)),
+      (617, Uint(1U)),
+      (513, Float32(5.0)),
+      (618, Uint(1U)),
+      (514, Float32(5.0)),
+      (619, Uint(1U)),
+      (515, Float32(5.0)),
+      (620, Uint(1U)),
     ]),
     // 4: Child A 120x30
-    lay_obj(409, [
-      (5, @rive.Uint(2U)),
-      (7, @rive.Float32(120.0)),
-      (8, @rive.Float32(30.0)),
-    ]),
+    rig_item(2U, width=120.0, height=30.0),
     // 5: Child B 60x80
-    lay_obj(409, [
-      (5, @rive.Uint(2U)),
-      (7, @rive.Float32(60.0)),
-      (8, @rive.Float32(80.0)),
-    ]),
+    rig_item(2U, width=60.0, height=80.0),
   ])
   let hug_sol = hug_f.solve_layout(400.0, 400.0, [], Map([]))
   guard hug_sol.boxes.get(2) is Some((_, _, sw, sh)) else {
@@ -437,9 +342,9 @@ test "a grid without tracks and scroll without a constraint warn independently o
   let warnings : Set[String] = Set([])
   validate_layout_warnings(
     [
-      lay_obj(420, [(1059, @rive.Uint(1U))]), // grid
-      lay_obj(420, [(1059, @rive.Uint(2U))]), // stack (supported)
-      lay_obj(420, [(605, @rive.Uint(2U))]), // scroll
+      rig_obj(420, [(1059, Uint(1U))]), // grid
+      rig_obj(420, [(1059, Uint(2U))]), // stack (supported)
+      rig_obj(420, [(605, Uint(2U))]), // scroll
     ],
     warnings,
   )

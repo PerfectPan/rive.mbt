@@ -116,7 +116,7 @@ test "refuses_nested_list_row isolates same-source cycles and respects depth cap
 test "extract_component_lists preserves warnings for unsupported list setups" {
   let catalog : VmCatalog = {
     enums: [],
-    converters: [parse_converter(wb_obj(568, [(816, @rive.Uint(0U))]))],
+    converters: [parse_converter(wb_obj(568, [(816, Uint(0U))]))],
     interpolators: [],
     models: [{ name: "Item", properties: [], instances: [], }],
   }
@@ -124,13 +124,9 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
   // 1. Valid 559 with 648 map rule and 568 converter -> no warnings.
   let ok_objs = [
     wb_obj(1, []),
-    wb_obj(409, [(5, @rive.Uint(0U))]),
-    wb_obj(559, [(5, @rive.Uint(1U))]),
-    wb_obj(648, [
-      (5, @rive.Uint(2U)),
-      (934, @rive.Uint(1U)),
-      (935, @rive.Uint(0U)),
-    ]),
+    wb_obj(409, [(5, Uint(0U))]),
+    wb_obj(559, [(5, Uint(1U))]),
+    wb_obj(648, [(5, Uint(2U)), (934, Uint(1U)), (935, Uint(0U))]),
   ]
   let ok_children : Array[Array[Int32]] = [[1], [2], [3], []]
   let ok_binds : Array[ComponentBindSpec] = [
@@ -153,8 +149,8 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
   // 2. Unbound 559 + orphan 648 -> keeps both warnings.
   let bad_objs = [
     wb_obj(1, []),
-    wb_obj(559, [(5, @rive.Uint(0U))]),
-    wb_obj(648, [(5, @rive.Uint(0U))]),
+    wb_obj(559, [(5, Uint(0U))]),
+    wb_obj(648, [(5, Uint(0U))]),
   ]
   let bad_children : Array[Array[Int32]] = [[1, 2], [], []]
   let w_bad : Set[String] = Set([])
@@ -164,9 +160,9 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
 
   let virt_objs = [
     wb_obj(1, []),
-    wb_obj(409, [(5, @rive.Uint(0U))]),
-    wb_obj(559, [(5, @rive.Uint(1U))]),
-    wb_obj(521, [(5, @rive.Uint(1U)), (850, @rive.Flag(true))]),
+    wb_obj(409, [(5, Uint(0U))]),
+    wb_obj(559, [(5, Uint(1U))]),
+    wb_obj(521, [(5, Uint(1U)), (850, Flag(true))]),
   ]
   let virt_children : Array[Array[Int32]] = [[1], [2, 3], [], []]
   let w_virt : Set[String] = Set([])
@@ -174,7 +170,7 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
     extract_component_lists(virt_objs, virt_children, ok_binds, catalog, w_virt),
   )
   assert_true(w_virt.is_empty())
-  virt_objs[3] = wb_obj(521, [(5, @rive.Uint(1U)), (851, @rive.Flag(true))])
+  virt_objs[3] = wb_obj(521, [(5, Uint(1U)), (851, Flag(true))])
   let unsupported : Set[String] = Set([])
   ignore(
     extract_component_lists(
@@ -186,9 +182,9 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
   // 4. Valid 606 override parses cleanly; invalid scaleType / orphan 606 warn.
   let ov_objs = [
     wb_obj(1, []),
-    wb_obj(409, [(5, @rive.Uint(0U))]),
-    wb_obj(559, [(5, @rive.Uint(1U))]),
-    wb_obj(606, [(5, @rive.Uint(2U))]),
+    wb_obj(409, [(5, Uint(0U))]),
+    wb_obj(559, [(5, Uint(1U))]),
+    wb_obj(606, [(5, Uint(2U))]),
   ]
   let ov_children : Array[Array[Int32]] = [[1], [2], [3], []]
   let w_ov : Set[String] = Set([])
@@ -199,10 +195,10 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
   assert_eq(specs_ov[0].overrides.length(), 1)
   let bad_ov_objs = [
     wb_obj(1, []),
-    wb_obj(409, [(5, @rive.Uint(0U))]),
-    wb_obj(559, [(5, @rive.Uint(1U))]),
-    wb_obj(606, [(5, @rive.Uint(2U)), (862, @rive.Uint(9U))]),
-    wb_obj(606, [(5, @rive.Uint(0U))]),
+    wb_obj(409, [(5, Uint(0U))]),
+    wb_obj(559, [(5, Uint(1U))]),
+    wb_obj(606, [(5, Uint(2U)), (862, Uint(9U))]),
+    wb_obj(606, [(5, Uint(0U))]),
   ]
   let bad_ov_children : Array[Array[Int32]] = [[1, 4], [2], [3], [], []]
   let w_bad_ov : Set[String] = Set([])
@@ -216,25 +212,17 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
 ///|
 test "virtualizing a list suspends its path without discarding the rule" {
   let objects : Array[@rive.RivObject] = [
-    wb_obj(1, [(7, @rive.Float32(160.0)), (8, @rive.Float32(120.0))]),
-    wb_obj(409, [(5, @rive.Uint(0U))]),
-    wb_obj(409, [(5, @rive.Uint(1U))]),
-    wb_obj(521, [(5, @rive.Uint(2U)), (850, @rive.Flag(true))]),
-    wb_obj(3, [(5, @rive.Uint(0U))]),
-    wb_obj(16, [(5, @rive.Uint(4U)), (32, @rive.Flag(false))]),
-    wb_obj(5, [
-      (5, @rive.Uint(5U)),
-      (24, @rive.Float32(10.0)),
-      (25, @rive.Float32(20.0)),
-    ]),
-    wb_obj(5, [
-      (5, @rive.Uint(5U)),
-      (24, @rive.Float32(100.0)),
-      (25, @rive.Float32(20.0)),
-    ]),
-    wb_obj(559, [(5, @rive.Uint(2U))]),
-    wb_obj(447, [(586, @rive.Uint(800U)), (588, @rive.Blob(b"\x00\x00"))]),
-    wb_obj(625, [(5, @rive.Uint(8U)), (173, @rive.Uint(4U))]),
+    wb_obj(1, [(7, Float32(160.0)), (8, Float32(120.0))]),
+    wb_obj(409, [(5, Uint(0U))]),
+    wb_obj(409, [(5, Uint(1U))]),
+    wb_obj(521, [(5, Uint(2U)), (850, Flag(true))]),
+    wb_obj(3, [(5, Uint(0U))]),
+    wb_obj(16, [(5, Uint(4U)), (32, Flag(false))]),
+    wb_obj(5, [(5, Uint(5U)), (24, Float32(10.0)), (25, Float32(20.0))]),
+    wb_obj(5, [(5, Uint(5U)), (24, Float32(100.0)), (25, Float32(20.0))]),
+    wb_obj(559, [(5, Uint(2U))]),
+    wb_obj(447, [(586, Uint(800U)), (588, Blob(b"\x00\x00"))]),
+    wb_obj(625, [(5, Uint(8U)), (173, Uint(4U))]),
   ]
   let host = board_from(objects, [])
   assert_false(host.info.warnings.contains("ArtboardComponentList"))
@@ -243,7 +231,7 @@ test "virtualizing a list suspends its path without discarding the rule" {
   assert_eq(host.lists[0].follow_constraints.length(), 1)
 
   let row_board = board_from(
-    [wb_obj(1, [(7, @rive.Float32(60.0)), (8, @rive.Float32(20.0))])],
+    [wb_obj(1, [(7, Float32(60.0)), (8, Float32(20.0))])],
     [],
   )
   let (lists, _) = build_component_list_states(host)
@@ -266,14 +254,14 @@ test "virtualizing a list suspends its path without discarding the rule" {
   assert_true((m.y - 20.0).abs() < 1.0e-5)
 
   // Invalid 625 under virtualized scroll still emits a diagnostic.
-  objects[10] = wb_obj(625, [(5, @rive.Uint(8U))])
+  objects[10] = wb_obj(625, [(5, Uint(8U))])
   let bad_path = board_from(objects, [])
   assert_true(bad_path.info.warnings.contains("ListFollowPathConstraint"))
   assert_true(bad_path.lists[0].follow_constraints.is_empty())
 
   // Non-virtualized infinite scroll retains diagnostics for both 559 and 625.
-  objects[3] = wb_obj(521, [(5, @rive.Uint(2U)), (851, @rive.Flag(true))])
-  objects[10] = wb_obj(625, [(5, @rive.Uint(8U)), (173, @rive.Uint(4U))])
+  objects[3] = wb_obj(521, [(5, Uint(2U)), (851, Flag(true))])
+  objects[10] = wb_obj(625, [(5, Uint(8U)), (173, Uint(4U))])
   let inf_only = board_from(objects, [])
   assert_true(inf_only.info.warnings.contains("ArtboardComponentList"))
   assert_true(inf_only.info.warnings.contains("ListFollowPathConstraint"))

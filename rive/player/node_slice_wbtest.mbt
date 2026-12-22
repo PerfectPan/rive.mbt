@@ -2,8 +2,8 @@
 test "sliced axes sort the current stops and preserve overhangs after reflection" {
   let f = rig_frame([
     rig_obj(1, []),
-    rig_obj(495, [(675, @rive.Float32(80))]),
-    rig_obj(495, [(675, @rive.Float32(0.2)), (676, @rive.Flag(true))]),
+    rig_obj(495, [(675, Float32(80))]),
+    rig_obj(495, [(675, Float32(0.2)), (676, Flag(true))]),
   ])
   let axis = f.slice_axis([1, 2], 100, -160)
   for
@@ -27,25 +27,19 @@ test "sliced axes sort the current stops and preserve overhangs after reflection
 test "an excessive number of slice axes retains the warning and the original geometry" {
   let data = invalid_encode(
     [
-      rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
+      rig_board(200, 100),
       rig_obj(508, [
-        (5, @rive.Uint(0U)),
-        (697, @rive.Float32(100)),
-        (698, @rive.Float32(100)),
-        (699, @rive.Float32(200)),
-        (700, @rive.Float32(100)),
+        (5, Uint(0U)),
+        (697, Float32(100)),
+        (698, Float32(100)),
+        (699, Float32(200)),
+        (700, Float32(100)),
       ]),
-      rig_obj(3, [(5, @rive.Uint(1U))]),
-      rig_obj(7, [
-        (5, @rive.Uint(2U)),
-        (20, @rive.Float32(40)),
-        (21, @rive.Float32(20)),
-      ]),
-      rig_obj(20, [(5, @rive.Uint(2U))]),
-      rig_obj(18, [(5, @rive.Uint(4U)), (37, @rive.Color(0xffff0000U))]),
-      ..Array::makei(MAX_SLICE_AXES + 1, _ => {
-        rig_obj(495, [(5, @rive.Uint(1U))])
-      }),
+      rig_obj(3, [(5, Uint(1U))]),
+      rig_rect(2U, 40, 20),
+      rig_obj(20, [(5, Uint(2U))]),
+      rig_obj(18, [(5, Uint(4U)), (37, Color(0xffff0000U))]),
+      ..Array::makei(MAX_SLICE_AXES + 1, _ => rig_obj(495, [(5, Uint(1U))])),
     ],
   )
   let movie = load(data)

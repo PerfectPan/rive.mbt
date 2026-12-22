@@ -10,8 +10,8 @@ test "resolve_semantic_state_flags merges bit overrides and tri-state check fiel
   let obj : @rive.RivObject = {
     kind: 668,
     props: Map([
-      (5, @rive.Uint(0U)),
-      (988, @rive.Uint(2U | 16U)), // Selected | Toggled
+      (5, Uint(0U)),
+      (988, Uint(2U | 16U)), // Selected | Toggled
     ]),
   }
   let frame = {
@@ -34,19 +34,11 @@ test "resolve_semantic_state_flags merges bit overrides and tri-state check fiel
 test "semantic focus requires an exposed key and an eligible FocusData sibling" {
   let p = load(
     invalid_rect_file(extra=[
-      rig_obj(653, [(5, @rive.Uint(1U))]),
-      rig_obj(668, [
-        (5, @rive.Uint(1U)),
-        (982, @rive.Uint(1U)),
-        (983, @rive.Text("Open")),
-      ]),
-      rig_obj(2, [(5, @rive.Uint(1U))]),
-      rig_obj(653, [(5, @rive.Uint(7U))]),
-      rig_obj(668, [
-        (5, @rive.Uint(7U)),
-        (982, @rive.Uint(7U)),
-        (983, @rive.Text("Caption")),
-      ]),
+      rig_obj(653, [(5, Uint(1U))]),
+      rig_semantic(1U, 1U, "Open"),
+      rig_obj(2, [(5, Uint(1U))]),
+      rig_obj(653, [(5, Uint(7U))]),
+      rig_semantic(7U, 7U, "Caption"),
     ]),
   ).play()
   guard p.semantic_nodes() is [button, caption] else { fail("missing nodes") }
@@ -71,29 +63,25 @@ test "semantic_nodes report authored value, hint and heading level and never der
   // An unnamed button owns a text node and a labelled button.
   let movie = load(
     invalid_rect_file(extra=[
-      rig_obj(2, [(5, @rive.Uint(1U))]),
-      rig_obj(668, [(5, @rive.Uint(5U)), (982, @rive.Uint(1U))]),
-      rig_obj(2, [(5, @rive.Uint(5U))]),
+      rig_obj(2, [(5, Uint(1U))]),
+      rig_obj(668, [(5, Uint(5U)), (982, Uint(1U))]),
+      rig_obj(2, [(5, Uint(5U))]),
       rig_obj(668, [
-        (5, @rive.Uint(7U)),
-        (982, @rive.Uint(7U)),
-        (983, @rive.Text("Dusk")),
-        (984, @rive.Text("75")),
-        (985, @rive.Text("Drag")),
+        (5, Uint(7U)),
+        (982, Uint(7U)),
+        (983, Text("Dusk")),
+        (984, Text("75")),
+        (985, Text("Drag")),
       ]),
-      rig_obj(2, [(5, @rive.Uint(5U))]),
+      rig_obj(2, [(5, Uint(5U))]),
+      rig_semantic(9U, 1U, "Inner"),
       rig_obj(668, [
-        (5, @rive.Uint(9U)),
-        (982, @rive.Uint(1U)),
-        (983, @rive.Text("Inner")),
-      ]),
-      rig_obj(668, [
-        (5, @rive.Uint(1U)),
-        (982, @rive.Uint(1U)),
-        (983, @rive.Text("Dawn")),
-        (984, @rive.Text("25%")),
-        (985, @rive.Text("Select dawn")),
-        (986, @rive.Uint(3U)),
+        (5, Uint(1U)),
+        (982, Uint(1U)),
+        (983, Text("Dawn")),
+        (984, Text("25%")),
+        (985, Text("Select dawn")),
+        (986, Uint(3U)),
       ]),
     ]),
   )
@@ -129,22 +117,22 @@ test "keyed semantic text and heading level follow each player's timeline" {
   let movie = load(
     invalid_rect_file(extra=[
       rig_obj(668, [
-        (5, @rive.Uint(1U)),
-        (982, @rive.Uint(1U)),
-        (983, @rive.Text("Dawn")),
-        (984, @rive.Text("25%")),
+        (5, Uint(1U)),
+        (982, Uint(1U)),
+        (983, Text("Dawn")),
+        (984, Text("25%")),
       ]),
-      rig_obj(31, [(56, @rive.Uint(60U)), (57, @rive.Uint(60U))]),
-      rig_obj(25, [(51, @rive.Uint(5U))]),
-      rig_obj(26, [(53, @rive.Uint(984U))]),
-      rig_obj(142, [(67, @rive.Uint(0U)), (280, @rive.Text("50"))]),
-      rig_obj(142, [(67, @rive.Uint(30U)), (280, @rive.Text("75"))]),
-      rig_obj(26, [(53, @rive.Uint(985U))]),
-      rig_obj(142, [(67, @rive.Uint(0U)), (280, @rive.Text("Select dawn"))]),
-      rig_obj(142, [(67, @rive.Uint(30U)), (280, @rive.Text("Drag to adjust"))]),
-      rig_obj(26, [(53, @rive.Uint(986U))]),
-      rig_obj(450, [(67, @rive.Uint(0U)), (631, @rive.Uint(3U))]),
-      rig_obj(450, [(67, @rive.Uint(30U)), (631, @rive.Uint(2U))]),
+      rig_obj(31, [(56, Uint(60U)), (57, Uint(60U))]),
+      rig_obj(25, [(51, Uint(5U))]),
+      rig_obj(26, [(53, Uint(984U))]),
+      rig_obj(142, [(67, Uint(0U)), (280, Text("50"))]),
+      rig_obj(142, [(67, Uint(30U)), (280, Text("75"))]),
+      rig_obj(26, [(53, Uint(985U))]),
+      rig_obj(142, [(67, Uint(0U)), (280, Text("Select dawn"))]),
+      rig_obj(142, [(67, Uint(30U)), (280, Text("Drag to adjust"))]),
+      rig_obj(26, [(53, Uint(986U))]),
+      rig_obj(450, [(67, Uint(0U)), (631, Uint(3U))]),
+      rig_obj(450, [(67, Uint(30U)), (631, Uint(2U))]),
     ]),
   )
   let keyed = movie.play(clip=0)
@@ -290,19 +278,10 @@ test "infer_text_semantic_label truncates at full code points across runs" {
   let frame = Frame::new(
     [
       { kind: 1, props: Map([]), },
-      { kind: 134, props: Map([(5, @rive.Uint(0U))]), },
-      {
-        kind: 135,
-        props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("x".repeat(4095)))]),
-      },
-      {
-        kind: 135,
-        props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("🐬中文"))]),
-      },
-      {
-        kind: 135,
-        props: Map([(5, @rive.Uint(1U)), (268, @rive.Text("tail"))]),
-      },
+      { kind: 134, props: Map([(5, Uint(0U))]), },
+      { kind: 135, props: Map([(5, Uint(1U)), (268, Text("x".repeat(4095)))]), },
+      { kind: 135, props: Map([(5, Uint(1U)), (268, Text("🐬中文"))]), },
+      { kind: 135, props: Map([(5, Uint(1U)), (268, Text("tail"))]), },
     ],
     [[1], [2, 3, 4], [], [], []],
   )
@@ -313,12 +292,12 @@ test "infer_text_semantic_label truncates at full code points across runs" {
   let single = Frame::new(
     [
       { kind: 1, props: Map([]), },
-      { kind: 134, props: Map([(5, @rive.Uint(0U))]), },
+      { kind: 134, props: Map([(5, Uint(0U))]), },
       {
         kind: 135,
         props: Map([
-          (5, @rive.Uint(1U)),
-          (268, @rive.Text("x".repeat(4095) + "🐬" + "y".repeat(2000))),
+          (5, Uint(1U)),
+          (268, Text("x".repeat(4095) + "🐬" + "y".repeat(2000))),
         ]),
       },
     ],

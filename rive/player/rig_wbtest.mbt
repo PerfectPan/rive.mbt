@@ -29,6 +29,265 @@ fn rig_obj(
 }
 
 ///|
+fn rig_board(
+  width : Double,
+  height : Double,
+  name? : String,
+  vm? : UInt32,
+  layout? : UInt32,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = []
+  if name is Some(n) {
+    fields.push((4, @rive.Text(n)))
+  }
+  fields.push((7, @rive.Float32(width)))
+  fields.push((8, @rive.Float32(height)))
+  if vm is Some(id) {
+    fields.push((583, @rive.Uint(id)))
+  }
+  if layout is Some(id) {
+    fields.push((494, @rive.Uint(id)))
+  }
+  rig_obj(1, fields)
+}
+
+///|
+fn rig_node(parent : UInt32, x : Double, y : Double) -> @rive.RivObject {
+  rig_obj(2, [
+    (5, @rive.Uint(parent)),
+    (13, @rive.Float32(x)),
+    (14, @rive.Float32(y)),
+  ])
+}
+
+///|
+fn rig_shape(parent : UInt32, x : Double, y : Double) -> @rive.RivObject {
+  rig_obj(3, [
+    (5, @rive.Uint(parent)),
+    (13, @rive.Float32(x)),
+    (14, @rive.Float32(y)),
+  ])
+}
+
+///|
+fn rig_vertex(path : UInt32, x : Double, y : Double) -> @rive.RivObject {
+  rig_obj(5, [
+    (5, @rive.Uint(path)),
+    (24, @rive.Float32(x)),
+    (25, @rive.Float32(y)),
+  ])
+}
+
+///|
+fn rig_rect(
+  parent : UInt32,
+  width : Double,
+  height : Double,
+) -> @rive.RivObject {
+  rig_obj(7, [
+    (5, @rive.Uint(parent)),
+    (20, @rive.Float32(width)),
+    (21, @rive.Float32(height)),
+  ])
+}
+
+///|
+fn rig_item(
+  parent : UInt32,
+  style? : UInt32,
+  width? : Double,
+  height? : Double,
+  name? : String,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = []
+  if name is Some(n) {
+    fields.push((4, @rive.Text(n)))
+  }
+  fields.push((5, @rive.Uint(parent)))
+  if width is Some(w) {
+    fields.push((7, @rive.Float32(w)))
+  }
+  if height is Some(h) {
+    fields.push((8, @rive.Float32(h)))
+  }
+  if style is Some(id) {
+    fields.push((494, @rive.Uint(id)))
+  }
+  rig_obj(409, fields)
+}
+
+///|
+fn rig_vm_number(
+  prop : UInt32,
+  value : Double,
+  parent? : UInt32,
+) -> @rive.RivObject {
+  rig_vm_value(442, prop, parent, @rive.Float32(value), 575)
+}
+
+///|
+fn rig_vm_string(
+  prop : UInt32,
+  value : String,
+  parent? : UInt32,
+) -> @rive.RivObject {
+  rig_vm_value(433, prop, parent, @rive.Text(value), 561)
+}
+
+///|
+fn rig_vm_value(
+  kind : Int32,
+  prop : UInt32,
+  parent : UInt32?,
+  value : @rive.RivValue,
+  value_key : Int32,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = []
+  if parent is Some(id) {
+    fields.push((5, @rive.Uint(id)))
+  }
+  fields.push((554, @rive.Uint(prop)))
+  fields.push((value_key, value))
+  rig_obj(kind, fields)
+}
+
+///|
+fn rig_grid_track(
+  parent : UInt32,
+  track_type : UInt32,
+  value : Double,
+  collection? : UInt32,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = [(5, @rive.Uint(parent))]
+  if collection is Some(id) {
+    fields.push((1061, @rive.Uint(id)))
+  }
+  fields.push((1062, @rive.Uint(track_type)))
+  fields.push((1063, @rive.Float32(value)))
+  rig_obj(1058, fields)
+}
+
+///|
+fn rig_layout_style(
+  parent : UInt32,
+  width_scale~ : UInt32,
+  height_scale~ : UInt32,
+  units? : (UInt32, UInt32),
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = [(5, @rive.Uint(parent))]
+  if units is Some((w, h)) {
+    fields.push((607, @rive.Uint(w)))
+    fields.push((608, @rive.Uint(h)))
+  }
+  fields.push((655, @rive.Uint(width_scale)))
+  fields.push((656, @rive.Uint(height_scale)))
+  rig_obj(420, fields)
+}
+
+///|
+fn rig_participant(
+  parent : UInt32,
+  width_scale : UInt32,
+  height_scale : UInt32,
+) -> @rive.RivObject {
+  rig_obj(1066, [
+    (5, @rive.Uint(parent)),
+    (655, @rive.Uint(width_scale)),
+    (656, @rive.Uint(height_scale)),
+  ])
+}
+
+///|
+fn rig_ik(
+  bone : UInt32,
+  target : UInt32,
+  parent_bone_count : UInt32,
+  strength? : Double,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = [(5, @rive.Uint(bone))]
+  if strength is Some(s) {
+    fields.push((172, @rive.Float32(s)))
+  }
+  fields.push((173, @rive.Uint(target)))
+  fields.push((175, @rive.Uint(parent_bone_count)))
+  rig_obj(81, fields)
+}
+
+///|
+fn rig_tendon(skin : UInt32, bone : UInt32, tx : Double) -> @rive.RivObject {
+  rig_obj(44, [
+    (5, @rive.Uint(skin)),
+    (95, @rive.Uint(bone)),
+    (100, @rive.Float32(tx)),
+  ])
+}
+
+///|
+fn rig_keyframe(
+  frame : UInt32,
+  interpolation : UInt32,
+  value : Double,
+) -> @rive.RivObject {
+  rig_obj(30, [
+    (67, @rive.Uint(frame)),
+    (68, @rive.Uint(interpolation)),
+    (70, @rive.Float32(value)),
+  ])
+}
+
+///|
+fn rig_run(
+  parent : UInt32,
+  text : String,
+  style : UInt32,
+  name? : String,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = [
+    (5, @rive.Uint(parent)),
+    (268, @rive.Text(text)),
+    (272, @rive.Uint(style)),
+  ]
+  if name is Some(n) {
+    fields.push((4, @rive.Text(n)))
+  }
+  rig_obj(135, fields)
+}
+
+///|
+fn rig_text_style(
+  parent : UInt32,
+  size : Double,
+  font? : UInt32,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = [
+    (5, @rive.Uint(parent)),
+    (274, @rive.Float32(size)),
+  ]
+  if font is Some(id) {
+    fields.push((279, @rive.Uint(id)))
+  }
+  rig_obj(137, fields)
+}
+
+///|
+fn rig_semantic(
+  parent : UInt32,
+  role : UInt32,
+  label : String,
+  flags? : UInt32,
+) -> @rive.RivObject {
+  let fields : Array[(Int32, @rive.RivValue)] = [
+    (5, @rive.Uint(parent)),
+    (982, @rive.Uint(role)),
+    (983, @rive.Text(label)),
+  ]
+  if flags is Some(f) {
+    fields.push((988, @rive.Uint(f)))
+  }
+  rig_obj(668, fields)
+}
+
+///|
 fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
@@ -65,38 +324,38 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   // 3: Bone under RootBone (bogus 13/14 ignored, length=30, rot=-pi/2, opacity=0.5)
   // 4: RootBone under Bone (x90=7, y91=-4, length=10) -> uses own 90/91, not parent length
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_board(200, 200),
     rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(10)),
-      (14, @rive.Float32(20)),
-      (16, @rive.Float32(2)),
-      (17, @rive.Float32(1)),
-      (18, @rive.Float32(0.5)),
+      (5, Uint(0U)),
+      (13, Float32(10)),
+      (14, Float32(20)),
+      (16, Float32(2)),
+      (17, Float32(1)),
+      (18, Float32(0.5)),
     ]),
     rig_obj(41, [
-      (5, @rive.Uint(1U)),
-      (13, @rive.Float32(999)),
-      (14, @rive.Float32(-999)),
-      (90, @rive.Float32(5)),
-      (91, @rive.Float32(3)),
-      (89, @rive.Float32(40)),
-      (15, @rive.Float32(half_pi)),
-      (18, @rive.Float32(0.8)),
+      (5, Uint(1U)),
+      (13, Float32(999)),
+      (14, Float32(-999)),
+      (90, Float32(5)),
+      (91, Float32(3)),
+      (89, Float32(40)),
+      (15, Float32(half_pi)),
+      (18, Float32(0.8)),
     ]),
     rig_obj(40, [
-      (5, @rive.Uint(2U)),
-      (13, @rive.Float32(777)),
-      (14, @rive.Float32(-777)),
-      (89, @rive.Float32(30)),
-      (15, @rive.Float32(-half_pi)),
-      (18, @rive.Float32(0.5)),
+      (5, Uint(2U)),
+      (13, Float32(777)),
+      (14, Float32(-777)),
+      (89, Float32(30)),
+      (15, Float32(-half_pi)),
+      (18, Float32(0.5)),
     ]),
     rig_obj(41, [
-      (5, @rive.Uint(3U)),
-      (90, @rive.Float32(7)),
-      (91, @rive.Float32(-4)),
-      (89, @rive.Float32(10)),
+      (5, Uint(3U)),
+      (90, Float32(7)),
+      (91, Float32(-4)),
+      (89, Float32(10)),
     ]),
   ])
 
@@ -136,15 +395,15 @@ test "matrix invert_or_identity and Rive xx/yx/xy/yy property mapping" {
   let s = @math.sin(angle)
   // Store rotation+scale+translation using Rive's Skin key order: 104=xx, 105=yx, 106=xy, 107=yy.
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+    rig_board(100, 100),
     rig_obj(43, [
-      (5, @rive.Uint(0U)),
-      (104, @rive.Float32(c * 2.0)),
-      (105, @rive.Float32(-s * 3.0)),
-      (106, @rive.Float32(s * 2.0)),
-      (107, @rive.Float32(c * 3.0)),
-      (108, @rive.Float32(15.0)),
-      (109, @rive.Float32(-25.0)),
+      (5, Uint(0U)),
+      (104, Float32(c * 2.0)),
+      (105, Float32(-s * 3.0)),
+      (106, Float32(s * 2.0)),
+      (107, Float32(c * 3.0)),
+      (108, Float32(15.0)),
+      (109, Float32(-25.0)),
     ]),
   ])
   let m = f.matrix_props(1, 104, 105, 106, 107, 108, 109)
@@ -187,79 +446,51 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   // 14: StraightVertex (0, 0) + 15: 4-way Weight with lane 3 = 130 (>= 128, sets uint32 sign bit)
   // 16: CubicDetachedVertex (0, 0, in=(-10,0), out=(10,0)) + 17: CubicWeight with distinct in/out bone weights
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
-    rig_obj(41, [(5, @rive.Uint(0U)), (90, @rive.Float32(0))]),
-    rig_obj(41, [(5, @rive.Uint(0U)), (90, @rive.Float32(10))]),
-    rig_obj(41, [(5, @rive.Uint(0U)), (90, @rive.Float32(20))]),
-    rig_obj(41, [(5, @rive.Uint(0U)), (90, @rive.Float32(30))]),
-    rig_obj(3, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(40)),
-    ]),
+    rig_board(200, 200),
+    rig_obj(41, [(5, Uint(0U)), (90, Float32(0))]),
+    rig_obj(41, [(5, Uint(0U)), (90, Float32(10))]),
+    rig_obj(41, [(5, Uint(0U)), (90, Float32(20))]),
+    rig_obj(41, [(5, Uint(0U)), (90, Float32(30))]),
+    rig_shape(0U, 50, 40),
     rig_obj(16, [
-      (5, @rive.Uint(5U)),
-      (32, @rive.Flag(true)),
-      (13, @rive.Float32(88)),
-      (14, @rive.Float32(-77)),
+      (5, Uint(5U)),
+      (32, Flag(true)),
+      (13, Float32(88)),
+      (14, Float32(-77)),
     ]),
-    rig_obj(43, [(5, @rive.Uint(6U))]),
-    rig_obj(44, [
-      (5, @rive.Uint(7U)),
-      (95, @rive.Uint(1U)),
-      (100, @rive.Float32(0)),
-    ]),
-    rig_obj(44, [
-      (5, @rive.Uint(7U)),
-      (95, @rive.Uint(2U)),
-      (100, @rive.Float32(10)),
-    ]),
-    rig_obj(44, [
-      (5, @rive.Uint(7U)),
-      (95, @rive.Uint(3U)),
-      (100, @rive.Float32(20)),
-    ]),
-    rig_obj(44, [
-      (5, @rive.Uint(7U)),
-      (95, @rive.Uint(4U)),
-      (100, @rive.Float32(30)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(6U)),
-      (24, @rive.Float32(10)),
-      (25, @rive.Float32(0)),
-    ]),
-    rig_obj(45, [(5, @rive.Uint(12U))]),
-    rig_obj(5, [
-      (5, @rive.Uint(6U)),
-      (24, @rive.Float32(0)),
-      (25, @rive.Float32(0)),
-    ]),
+    rig_obj(43, [(5, Uint(6U))]),
+    rig_tendon(7U, 1U, 0),
+    rig_tendon(7U, 2U, 10),
+    rig_tendon(7U, 3U, 20),
+    rig_tendon(7U, 4U, 30),
+    rig_vertex(6U, 10, 0),
+    rig_obj(45, [(5, Uint(12U))]),
+    rig_vertex(6U, 0, 0),
     rig_obj(45, [
-      (5, @rive.Uint(14U)),
-      (102, @rive.Uint(pack4(25U, 45U, 55U, 130U))),
-      (103, @rive.Uint(pack4(1U, 2U, 3U, 4U))),
+      (5, Uint(14U)),
+      (102, Uint(pack4(25U, 45U, 55U, 130U))),
+      (103, Uint(pack4(1U, 2U, 3U, 4U))),
     ]),
     rig_obj(6, [
-      (5, @rive.Uint(6U)),
-      (24, @rive.Float32(0)),
-      (25, @rive.Float32(0)),
-      (84, @rive.Float32(@math.PI)),
-      (85, @rive.Float32(10)),
-      (86, @rive.Float32(0)),
-      (87, @rive.Float32(10)),
+      (5, Uint(6U)),
+      (24, Float32(0)),
+      (25, Float32(0)),
+      (84, Float32(@math.PI)),
+      (85, Float32(10)),
+      (86, Float32(0)),
+      (87, Float32(10)),
     ]),
     rig_obj(46, [
-      (5, @rive.Uint(16U)),
-      (102, @rive.Uint(pack4(255U, 0U, 0U, 0U))),
-      (103, @rive.Uint(pack4(1U, 0U, 0U, 0U))),
-      (110, @rive.Uint(pack4(255U, 0U, 0U, 0U))),
-      (111, @rive.Uint(pack4(2U, 0U, 0U, 0U))),
-      (112, @rive.Uint(pack4(255U, 0U, 0U, 0U))),
-      (113, @rive.Uint(pack4(4U, 0U, 0U, 0U))),
+      (5, Uint(16U)),
+      (102, Uint(pack4(255U, 0U, 0U, 0U))),
+      (103, Uint(pack4(1U, 0U, 0U, 0U))),
+      (110, Uint(pack4(255U, 0U, 0U, 0U))),
+      (111, Uint(pack4(2U, 0U, 0U, 0U))),
+      (112, Uint(pack4(255U, 0U, 0U, 0U))),
+      (113, Uint(pack4(4U, 0U, 0U, 0U))),
     ]),
-    rig_obj(20, [(5, @rive.Uint(5U))]),
-    rig_obj(18, [(5, @rive.Uint(18U)), (37, @rive.Color(0xFF112233U))]),
+    rig_obj(20, [(5, Uint(5U))]),
+    rig_obj(18, [(5, Uint(18U)), (37, Color(0xFF112233U))]),
   ])
 
   // Move the four bones by dx = +10, +20, +30, +40 (and dy = +5, +10, +15, +20).
@@ -307,42 +538,30 @@ test "bad bone/tendon/weight references, unweighted vertices and non-bone parent
   // 8: StraightVertex (5, 6) + 9: Weight referencing out-of-range slot 88 (and zero-weight slot 255)
   // 10: CubicDetachedVertex (20, 30) + 11: mismatched Weight (kind 45, not CubicWeight 46) -> treated as unweighted
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-    rig_obj(40, [(5, @rive.Uint(0U)), (89, @rive.Float32(40))]),
-    rig_obj(3, [(5, @rive.Uint(0U))]),
-    rig_obj(16, [(5, @rive.Uint(2U)), (32, @rive.Flag(true))]),
-    rig_obj(43, [
-      (5, @rive.Uint(3U)),
-      (108, @rive.Float32(100)),
-      (109, @rive.Float32(50)),
-    ]),
-    rig_obj(44, [(5, @rive.Uint(4U)), (95, @rive.Uint(999U))]),
-    rig_obj(44, [(5, @rive.Uint(4U)), (95, @rive.Uint(2U))]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(12)),
-      (25, @rive.Float32(34)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(5)),
-      (25, @rive.Float32(6)),
-    ]),
+    rig_board(100, 100),
+    rig_obj(40, [(5, Uint(0U)), (89, Float32(40))]),
+    rig_obj(3, [(5, Uint(0U))]),
+    rig_obj(16, [(5, Uint(2U)), (32, Flag(true))]),
+    rig_obj(43, [(5, Uint(3U)), (108, Float32(100)), (109, Float32(50))]),
+    rig_obj(44, [(5, Uint(4U)), (95, Uint(999U))]),
+    rig_obj(44, [(5, Uint(4U)), (95, Uint(2U))]),
+    rig_vertex(3U, 12, 34),
+    rig_vertex(3U, 5, 6),
     rig_obj(45, [
-      (5, @rive.Uint(8U)),
-      (102, @rive.Uint(pack4(255U, 0U, 0U, 0U))),
-      (103, @rive.Uint(pack4(88U, 255U, 0U, 0U))),
+      (5, Uint(8U)),
+      (102, Uint(pack4(255U, 0U, 0U, 0U))),
+      (103, Uint(pack4(88U, 255U, 0U, 0U))),
     ]),
     rig_obj(6, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(20)),
-      (25, @rive.Float32(30)),
-      (84, @rive.Float32(0)),
-      (85, @rive.Float32(5)),
-      (86, @rive.Float32(0)),
-      (87, @rive.Float32(5)),
+      (5, Uint(3U)),
+      (24, Float32(20)),
+      (25, Float32(30)),
+      (84, Float32(0)),
+      (85, Float32(5)),
+      (86, Float32(0)),
+      (87, Float32(5)),
     ]),
-    rig_obj(45, [(5, @rive.Uint(10U))]),
+    rig_obj(45, [(5, Uint(10U))]),
   ])
 
   let (orphan_m, _) = f.world_with(1, identity(), {})
@@ -366,17 +585,17 @@ test "bad bone/tendon/weight references, unweighted vertices and non-bone parent
 test "board_from emits no warnings for bones/skin and keeps IKConstraint and Mesh warnings" {
   let supported = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
-      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
-      rig_obj(3, [(5, @rive.Uint(0U))]),
-      rig_obj(16, [(5, @rive.Uint(3U)), (32, @rive.Flag(true))]),
-      rig_obj(43, [(5, @rive.Uint(4U))]),
-      rig_obj(44, [(5, @rive.Uint(5U)), (95, @rive.Uint(1U))]),
-      rig_obj(5, [(5, @rive.Uint(4U))]),
-      rig_obj(45, [(5, @rive.Uint(7U))]),
-      rig_obj(6, [(5, @rive.Uint(4U))]),
-      rig_obj(46, [(5, @rive.Uint(9U))]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(30))]),
+      rig_obj(40, [(5, Uint(1U)), (89, Float32(20))]),
+      rig_obj(3, [(5, Uint(0U))]),
+      rig_obj(16, [(5, Uint(3U)), (32, Flag(true))]),
+      rig_obj(43, [(5, Uint(4U))]),
+      rig_obj(44, [(5, Uint(5U)), (95, Uint(1U))]),
+      rig_obj(5, [(5, Uint(4U))]),
+      rig_obj(45, [(5, Uint(7U))]),
+      rig_obj(6, [(5, Uint(4U))]),
+      rig_obj(46, [(5, Uint(9U))]),
     ],
     [],
   )
@@ -384,11 +603,11 @@ test "board_from emits no warnings for bones/skin and keeps IKConstraint and Mes
 
   let with_unsupported = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
-      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
-      rig_obj(81, [(5, @rive.Uint(2U))]),
-      rig_obj(109, [(5, @rive.Uint(0U))]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(30))]),
+      rig_obj(40, [(5, Uint(1U)), (89, Float32(20))]),
+      rig_obj(81, [(5, Uint(2U))]),
+      rig_obj(109, [(5, Uint(0U))]),
     ],
     [],
   )
@@ -410,29 +629,17 @@ test "1-bone IK (parentBoneCount=0) aims root and non-root bones, blends shortes
   // 5: IKConstraint on bone 3 (parentBoneCount=0, target=4, strength=1)
   let half_pi = @math.PI / 2.0
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_board(200, 200),
     rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(10)),
-      (14, @rive.Float32(20)),
-      (15, @rive.Float32(half_pi)),
+      (5, Uint(0U)),
+      (13, Float32(10)),
+      (14, Float32(20)),
+      (15, Float32(half_pi)),
     ]),
-    rig_obj(41, [(5, @rive.Uint(1U)), (89, @rive.Float32(40))]),
-    rig_obj(40, [
-      (5, @rive.Uint(2U)),
-      (89, @rive.Float32(30)),
-      (15, @rive.Float32(2.9)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(10)),
-      (14, @rive.Float32(90)),
-    ]),
-    rig_obj(81, [
-      (5, @rive.Uint(3U)),
-      (173, @rive.Uint(4U)),
-      (175, @rive.Uint(0U)),
-    ]),
+    rig_obj(41, [(5, Uint(1U)), (89, Float32(40))]),
+    rig_obj(40, [(5, Uint(2U)), (89, Float32(30)), (15, Float32(2.9))]),
+    rig_node(0U, 10, 90),
+    rig_ik(3U, 4U, 0U),
   ])
 
   let ov1 = f.solve_constraints()
@@ -480,41 +687,21 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   // 4: IKConstraint on bone 2 (parentBoneCount=1, target=3)
   // 5: Shape + 6: PointsPath + 7: Skin + 8: Tendon(bone 2, bind at (30,0)) + 9: Vertex(70,0) + 10: Weight(255/1)
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
-    rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
-    rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(40))]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(0)),
-    ]),
-    rig_obj(81, [
-      (5, @rive.Uint(2U)),
-      (173, @rive.Uint(3U)),
-      (175, @rive.Uint(1U)),
-    ]),
-    rig_obj(3, [(5, @rive.Uint(0U))]),
-    rig_obj(16, [(5, @rive.Uint(5U)), (32, @rive.Flag(false))]),
-    rig_obj(43, [(5, @rive.Uint(6U))]),
-    rig_obj(44, [
-      (5, @rive.Uint(7U)),
-      (95, @rive.Uint(2U)),
-      (100, @rive.Float32(30)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(6U)),
-      (24, @rive.Float32(70)),
-      (25, @rive.Float32(0)),
-    ]),
-    rig_obj(45, [(5, @rive.Uint(9U))]),
-    rig_obj(5, [
-      (5, @rive.Uint(6U)),
-      (24, @rive.Float32(30)),
-      (25, @rive.Float32(0)),
-    ]),
-    rig_obj(45, [(5, @rive.Uint(11U))]),
-    rig_obj(20, [(5, @rive.Uint(5U))]),
-    rig_obj(18, [(5, @rive.Uint(13U)), (37, @rive.Color(0xFF224466U))]),
+    rig_board(200, 200),
+    rig_obj(41, [(5, Uint(0U)), (89, Float32(30))]),
+    rig_obj(40, [(5, Uint(1U)), (89, Float32(40))]),
+    rig_node(0U, 50, 0),
+    rig_ik(2U, 3U, 1U),
+    rig_obj(3, [(5, Uint(0U))]),
+    rig_obj(16, [(5, Uint(5U)), (32, Flag(false))]),
+    rig_obj(43, [(5, Uint(6U))]),
+    rig_tendon(7U, 2U, 30),
+    rig_vertex(6U, 70, 0),
+    rig_obj(45, [(5, Uint(9U))]),
+    rig_vertex(6U, 30, 0),
+    rig_obj(45, [(5, Uint(11U))]),
+    rig_obj(20, [(5, Uint(5U))]),
+    rig_obj(18, [(5, Uint(13U)), (37, Color(0xFF224466U))]),
   ])
 
   // Normal direction (invertDirection=false): elbow at (18, +24), tip at (50, 0).
@@ -603,35 +790,19 @@ test "chained independent IKs resolve in dependency order regardless of object o
   //    put node 5 at local (50, -30) -> after IK A (rot +pi/2), world is (30, 50) -> bone B aims +X!
   // 6: Target A at (0, 50)
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_board(200, 200),
     rig_obj(41, [
-      (5, @rive.Uint(0U)),
-      (90, @rive.Float32(0)),
-      (91, @rive.Float32(50)),
-      (89, @rive.Float32(20)),
-      (15, @rive.Float32(1.0)),
+      (5, Uint(0U)),
+      (90, Float32(0)),
+      (91, Float32(50)),
+      (89, Float32(20)),
+      (15, Float32(1.0)),
     ]),
-    rig_obj(81, [
-      (5, @rive.Uint(1U)),
-      (173, @rive.Uint(5U)),
-      (175, @rive.Uint(0U)),
-    ]),
-    rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(50))]),
-    rig_obj(81, [
-      (5, @rive.Uint(3U)),
-      (173, @rive.Uint(6U)),
-      (175, @rive.Uint(0U)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(3U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(-30)),
-    ]),
-    rig_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(0)),
-      (14, @rive.Float32(50)),
-    ]),
+    rig_ik(1U, 5U, 0U),
+    rig_obj(41, [(5, Uint(0U)), (89, Float32(50))]),
+    rig_ik(3U, 6U, 0U),
+    rig_node(3U, 50, -30),
+    rig_node(0U, 0, 50),
   ])
 
   let ov = f.solve_constraints()
@@ -647,15 +818,11 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   // 1) Valid 2-bone IK -> zero warnings.
   let valid = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
-      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
-      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(40))]),
-      rig_obj(81, [
-        (5, @rive.Uint(2U)),
-        (173, @rive.Uint(3U)),
-        (175, @rive.Uint(1U)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(30))]),
+      rig_obj(40, [(5, Uint(1U)), (89, Float32(20))]),
+      rig_obj(2, [(5, Uint(0U)), (13, Float32(40))]),
+      rig_ik(2U, 3U, 1U),
     ],
     [],
   )
@@ -665,20 +832,12 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   // 2) 3-bone chain (parentBoneCount=2 with 3 bones) -> now supported and reaches target.
   let long_chain = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
-      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
-      rig_obj(40, [(5, @rive.Uint(2U)), (89, @rive.Float32(20))]),
-      rig_obj(2, [
-        (5, @rive.Uint(0U)),
-        (13, @rive.Float32(30)),
-        (14, @rive.Float32(25)),
-      ]),
-      rig_obj(81, [
-        (5, @rive.Uint(3U)),
-        (173, @rive.Uint(4U)),
-        (175, @rive.Uint(2U)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(20))]),
+      rig_obj(40, [(5, Uint(1U)), (89, Float32(20))]),
+      rig_obj(40, [(5, Uint(2U)), (89, Float32(20))]),
+      rig_node(0U, 30, 25),
+      rig_ik(3U, 4U, 2U),
     ],
     [],
   )
@@ -693,31 +852,13 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   // 3) Stacked IKs sharing a bone -> both run in order; zero-strength second IK preserves first.
   let stacked = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
-      rig_obj(40, [(5, @rive.Uint(1U)), (89, @rive.Float32(20))]),
-      rig_obj(2, [
-        (5, @rive.Uint(0U)),
-        (13, @rive.Float32(25)),
-        (14, @rive.Float32(15)),
-      ]),
-      rig_obj(2, [
-        (5, @rive.Uint(0U)),
-        (13, @rive.Float32(0)),
-        (14, @rive.Float32(40)),
-      ]),
-      rig_obj(81, [
-        (5, @rive.Uint(2U)),
-        (172, @rive.Float32(1.0)),
-        (173, @rive.Uint(3U)),
-        (175, @rive.Uint(1U)),
-      ]),
-      rig_obj(81, [
-        (5, @rive.Uint(2U)),
-        (172, @rive.Float32(0.0)),
-        (173, @rive.Uint(4U)),
-        (175, @rive.Uint(1U)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(20))]),
+      rig_obj(40, [(5, Uint(1U)), (89, Float32(20))]),
+      rig_node(0U, 25, 15),
+      rig_node(0U, 0, 40),
+      rig_ik(2U, 3U, 1U, strength=1.0),
+      rig_ik(2U, 4U, 1U, strength=0.0),
     ],
     [],
   )
@@ -731,14 +872,10 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   // 4) Cyclic target (target parented under constrained bone) -> warns and skipped without recursion.
   let cyclic = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
-      rig_obj(2, [(5, @rive.Uint(1U)), (13, @rive.Float32(10))]),
-      rig_obj(81, [
-        (5, @rive.Uint(1U)),
-        (173, @rive.Uint(2U)),
-        (175, @rive.Uint(0U)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(30))]),
+      rig_obj(2, [(5, Uint(1U)), (13, Float32(10))]),
+      rig_ik(1U, 2U, 0U),
     ],
     [],
   )
@@ -749,19 +886,11 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   //    Unsupported FollowPathConstraint (165) still warns honestly.
   let mixed = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(30))]),
-      rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(40))]),
-      rig_obj(81, [
-        (5, @rive.Uint(1U)),
-        (173, @rive.Uint(2U)),
-        (175, @rive.Uint(0U)),
-      ]),
-      rig_obj(89, [
-        (5, @rive.Uint(1U)),
-        (190, @rive.Flag(true)),
-        (183, @rive.Float32(0.5)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(30))]),
+      rig_obj(2, [(5, Uint(0U)), (13, Float32(40))]),
+      rig_ik(1U, 2U, 0U),
+      rig_obj(89, [(5, Uint(1U)), (190, Flag(true)), (183, Float32(0.5))]),
     ],
     [],
   )
@@ -773,10 +902,10 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   // Both constraints lack a path target. The list constraint also has a non-list parent.
   let with_follow = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(2, [(5, @rive.Uint(0U))]),
-      rig_obj(165, [(5, @rive.Uint(1U))]),
-      rig_obj(625, [(5, @rive.Uint(1U))]),
+      rig_board(100, 100),
+      rig_obj(2, [(5, Uint(0U))]),
+      rig_obj(165, [(5, Uint(1U))]),
+      rig_obj(625, [(5, Uint(1U))]),
     ],
     [],
   )
@@ -786,21 +915,13 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   // 6) Mutual inter-IK cycle (IK A targets under B, IK B targets under A) -> warns and skips both.
   let mutual = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
-      rig_obj(41, [(5, @rive.Uint(0U)), (89, @rive.Float32(20))]),
-      rig_obj(2, [(5, @rive.Uint(2U)), (13, @rive.Float32(10))]),
-      rig_obj(2, [(5, @rive.Uint(1U)), (13, @rive.Float32(10))]),
-      rig_obj(81, [
-        (5, @rive.Uint(1U)),
-        (173, @rive.Uint(3U)),
-        (175, @rive.Uint(0U)),
-      ]),
-      rig_obj(81, [
-        (5, @rive.Uint(2U)),
-        (173, @rive.Uint(4U)),
-        (175, @rive.Uint(0U)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(20))]),
+      rig_obj(41, [(5, Uint(0U)), (89, Float32(20))]),
+      rig_obj(2, [(5, Uint(2U)), (13, Float32(10))]),
+      rig_obj(2, [(5, Uint(1U)), (13, Float32(10))]),
+      rig_ik(1U, 3U, 0U),
+      rig_ik(2U, 4U, 0U),
     ],
     [],
   )
@@ -809,30 +930,22 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
 
   // 7) Deep cross-skeleton target cascade (> MAX_IK_CASCADE_DEPTH) stays iterative, warns and caps safely.
   let deep_objs : Array[@rive.RivObject] = [
-    rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-    rig_obj(2, [(5, @rive.Uint(0U)), (13, @rive.Float32(50))]),
+    rig_board(100, 100),
+    rig_obj(2, [(5, Uint(0U)), (13, Float32(50))]),
   ]
   let mut prev_target : UInt32 = 1U
   for i in 0..<70 {
     let bone_id = deep_objs.length().reinterpret_as_uint()
     deep_objs.push(
       rig_obj(41, [
-        (5, @rive.Uint(0U)),
-        (90, @rive.Float32(i.to_double())),
-        (89, @rive.Float32(10)),
+        (5, Uint(0U)),
+        (90, Float32(i.to_double())),
+        (89, Float32(10)),
       ]),
     )
-    deep_objs.push(
-      rig_obj(81, [
-        (5, @rive.Uint(bone_id)),
-        (173, @rive.Uint(prev_target)),
-        (175, @rive.Uint(0U)),
-      ]),
-    )
+    deep_objs.push(rig_ik(bone_id, prev_target, 0U))
     let next_target = deep_objs.length().reinterpret_as_uint()
-    deep_objs.push(
-      rig_obj(2, [(5, @rive.Uint(bone_id)), (13, @rive.Float32(10))]),
-    )
+    deep_objs.push(rig_obj(2, [(5, Uint(bone_id)), (13, Float32(10))]))
     prev_target = next_target
   }
   let deep = board_from(deep_objs, [])
@@ -846,15 +959,7 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
 test "display_artboard collects bone endpoints with artboard origin, hidden opacity and empty skip" {
   // Plain artboard with no bones keeps bone_ids empty and outputs zero bone lines.
   let plain = board_from(
-    [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(3, [(5, @rive.Uint(0U))]),
-      rig_obj(7, [
-        (5, @rive.Uint(1U)),
-        (20, @rive.Float32(20)),
-        (21, @rive.Float32(20)),
-      ]),
-    ],
+    [rig_board(100, 100), rig_obj(3, [(5, Uint(0U))]), rig_rect(1U, 20, 20)],
     [],
   )
   assert_true(plain.frame.bone_ids.is_empty())
@@ -878,22 +983,18 @@ test "display_artboard collects bone endpoints with artboard origin, hidden opac
   let with_origin = board_from(
     [
       rig_obj(1, [
-        (7, @rive.Float32(200)),
-        (8, @rive.Float32(100)),
-        (11, @rive.Float32(0.5)),
-        (12, @rive.Float32(0.25)),
+        (7, Float32(200)),
+        (8, Float32(100)),
+        (11, Float32(0.5)),
+        (12, Float32(0.25)),
       ]),
       rig_obj(41, [
-        (5, @rive.Uint(0U)),
-        (90, @rive.Float32(10)),
-        (91, @rive.Float32(-5)),
-        (89, @rive.Float32(40)),
+        (5, Uint(0U)),
+        (90, Float32(10)),
+        (91, Float32(-5)),
+        (89, Float32(40)),
       ]),
-      rig_obj(40, [
-        (5, @rive.Uint(1U)),
-        (89, @rive.Float32(20)),
-        (18, @rive.Float32(0.0)),
-      ]),
+      rig_obj(40, [(5, Uint(1U)), (89, Float32(20)), (18, Float32(0.0))]),
     ],
     [],
   )

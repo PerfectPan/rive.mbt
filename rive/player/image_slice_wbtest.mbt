@@ -35,19 +35,19 @@ fn slice_parts(
 ) -> Array[@rive.RivObject] {
   let below = @rive.Uint(slicer.reinterpret_as_uint())
   let parts : Array[@rive.RivObject] = [
-    rig_obj(493, [(5, @rive.Uint(host.reinterpret_as_uint()))]),
+    rig_obj(493, [(5, Uint(host.reinterpret_as_uint()))]),
   ]
   let (first, second) = offsets
   for
     (kind, offset) in [(495, first), (495, second), (494, first), (494, second)] {
-    parts.push(rig_obj(kind, [(5, below), (675, @rive.Float32(offset))]))
+    parts.push(rig_obj(kind, [(5, below), (675, Float32(offset))]))
   }
   for (patch, style) in modes {
     parts.push(
       rig_obj(491, [
         (5, below),
-        (672, @rive.Uint(patch.reinterpret_as_uint())),
-        (673, @rive.Uint(style)),
+        (672, Uint(patch.reinterpret_as_uint())),
+        (673, Uint(style)),
       ]),
     )
   }
@@ -56,7 +56,7 @@ fn slice_parts(
 
 ///|
 fn slice_image(props : Array[(Int32, @rive.RivValue)]) -> @rive.RivObject {
-  rig_obj(100, [(5, @rive.Uint(0U)), (206, @rive.Uint(0U)), ..props])
+  rig_obj(100, [(5, Uint(0U)), (206, Uint(0U)), ..props])
 }
 
 ///|
@@ -68,12 +68,12 @@ fn slice_frame(
 ) -> Frame {
   rig_frame(
     [
-      rig_obj(1, [(7, @rive.Float32(400)), (8, @rive.Float32(400))]),
+      rig_board(400, 400),
       slice_image([
-        (13, @rive.Float32(190)),
-        (14, @rive.Float32(100)),
-        (16, @rive.Float32(scale_x)),
-        (17, @rive.Float32(scale_y)),
+        (13, Float32(190)),
+        (14, Float32(100)),
+        (16, Float32(scale_x)),
+        (17, Float32(scale_y)),
       ]),
       ..slice_parts(1, 2, modes),
     ],
@@ -111,11 +111,7 @@ fn assert_slice_stops(
 ///|
 /// The 100x100 image asset of files built with `rig_obj`.
 fn slice_asset() -> @rive.RivObject {
-  rig_obj(105, [
-    (203, @rive.Text("square")),
-    (207, @rive.Float32(100)),
-    (208, @rive.Float32(100)),
-  ])
+  rig_obj(105, [(203, Text("square")), (207, Float32(100)), (208, Float32(100))])
 }
 
 ///|
@@ -127,15 +123,12 @@ fn slice_listener_file(
   minor~ : Int32 = 5,
 ) -> Bytes {
   let machine : Array[@rive.RivObject] = [
-    rig_obj(53, [(55, @rive.Text("SM"))]),
-    rig_obj(59, [(138, @rive.Text("hit"))]),
+    rig_obj(53, [(55, Text("SM"))]),
+    rig_obj(59, [(138, Text("hit"))]),
     rig_obj(57, []),
     rig_obj(63, []),
-    rig_obj(114, [
-      (224, @rive.Uint(target.reinterpret_as_uint())),
-      (225, @rive.Uint(2U)),
-    ]),
-    rig_obj(117, [(227, @rive.Uint(0U)), (228, @rive.Uint(1U))]),
+    rig_obj(114, [(224, Uint(target.reinterpret_as_uint())), (225, Uint(2U))]),
+    rig_obj(117, [(227, Uint(0U)), (228, Uint(1U))]),
     slice_asset(),
   ]
   invalid_encode(components + machine, minor~)
@@ -147,12 +140,12 @@ test "stops keep fixed patches at their image size and give the rest to stretch"
   // 7: the hidden center.
   let f = rig_frame(
     [
-      rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+      rig_board(200, 200),
       slice_image([
-        (13, @rive.Float32(100)),
-        (14, @rive.Float32(100)),
-        (16, @rive.Float32(2)),
-        (17, @rive.Float32(3)),
+        (13, Float32(100)),
+        (14, Float32(100)),
+        (16, Float32(2)),
+        (17, Float32(3)),
       ]),
       ..slice_parts(1, 2, [(4, 2U)]),
     ],
@@ -265,16 +258,12 @@ test "axis offsets follow the pose, in pixels or normalized, and clamp into the 
 test "slice parts keep their warnings under a parent that cannot host them" {
   let m = load(
     invalid_encode([
-      rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-      rig_obj(2, [(5, @rive.Uint(0U))]),
-      rig_obj(493, [(5, @rive.Uint(1U))]),
-      rig_obj(495, [(5, @rive.Uint(0U))]),
+      rig_board(200, 100),
+      rig_obj(2, [(5, Uint(0U))]),
+      rig_obj(493, [(5, Uint(1U))]),
+      rig_obj(495, [(5, Uint(0U))]),
       slice_image([]),
-      rig_obj(491, [
-        (5, @rive.Uint(4U)),
-        (672, @rive.Uint(0U)),
-        (673, @rive.Uint(2U)),
-      ]),
+      rig_obj(491, [(5, Uint(4U)), (672, Uint(0U)), (673, Uint(2U))]),
       slice_asset(),
     ]),
   )
@@ -284,11 +273,11 @@ test "slice parts keep their warnings under a parent that cannot host them" {
   for host in [92, 451, 452] {
     let nested = load(
         invalid_encode([
-          rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-          rig_obj(host, [(5, @rive.Uint(0U)), (197, @rive.Uint(1U))]),
-          rig_obj(493, [(5, @rive.Uint(1U))]),
-          rig_obj(494, [(5, @rive.Uint(2U))]),
-          rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
+          rig_board(200, 100),
+          rig_obj(host, [(5, Uint(0U)), (197, Uint(1U))]),
+          rig_obj(493, [(5, Uint(1U))]),
+          rig_obj(494, [(5, Uint(2U))]),
+          rig_board(100, 100),
         ]),
       ).info.boards[0].warnings
     assert_eq(nested.contains("NSlicer"), host != 92)
@@ -299,14 +288,14 @@ test "slice parts keep their warnings under a parent that cannot host them" {
 ///|
 test "too many axes keep the NSlicer warning and the Image keeps its rectangle" {
   let axes = fn(count : Int32, kind : Int32) {
-    Array::makei(count, fn(_) { rig_obj(kind, [(5, @rive.Uint(2U))]) })
+    Array::makei(count, fn(_) { rig_obj(kind, [(5, Uint(2U))]) })
   }
   let board_with = fn(parts : Array[@rive.RivObject]) {
     rig_frame(
       [
-        rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+        rig_board(200, 200),
         slice_image([]),
-        rig_obj(493, [(5, @rive.Uint(1U))]),
+        rig_obj(493, [(5, Uint(1U))]),
         ..parts,
       ],
     )
@@ -331,7 +320,7 @@ test "too many axes keep the NSlicer warning and the Image keeps its rectangle" 
 ///|
 test "the slices of one artboard share one vertex budget" {
   // Scaled 64, a 128x128 image repeats its center in 127 rows of one-pixel tiles.
-  let board = rig_obj(1, [(7, @rive.Float32(2000)), (8, @rive.Float32(200))])
+  let board = rig_board(2000, 200)
   let big = [(16, @rive.Float32(64)), (17, @rive.Float32(64))]
   let one = rig_frame(
     [
@@ -347,7 +336,7 @@ test "the slices of one artboard share one vertex budget" {
       board,
       slice_image(big),
       ..slice_parts(1, 2, [(4, 1U)], offsets=(32.0, 96.0)),
-      slice_image([(13, @rive.Float32(300)), ..big]),
+      slice_image([(13, Float32(300)), ..big]),
       ..slice_parts(8, 9, [(4, 1U)], offsets=(32.0, 96.0)),
     ],
   )
@@ -365,28 +354,18 @@ test "the last of a Mesh and an NSlicer under one Image is the one drawn" {
     let below = @rive.Uint(mesh.reinterpret_as_uint())
     let corners = [(-40.0, -40.0), (40.0, -40.0), (40.0, 40.0)]
     [
-      rig_obj(109, [(5, @rive.Uint(1U)), (223, @rive.Blob(b"\x00\x01\x02"))]),
+      rig_obj(109, [(5, Uint(1U)), (223, Blob(b"\x00\x01\x02"))]),
       ..corners.map(fn(corner) {
         let (x, y) = corner
-        rig_obj(108, [
-          (5, below),
-          (24, @rive.Float32(x)),
-          (25, @rive.Float32(y)),
-        ])
+        rig_obj(108, [(5, below), (24, Float32(x)), (25, Float32(y))])
       }),
     ]
   }
   let plan = fn(parts : Array[@rive.RivObject]) {
-    let f = rig_frame(
-      [
-        rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
-        slice_image([]),
-        ..parts,
-      ],
-    )
+    let f = rig_frame([rig_board(200, 200), slice_image([]), ..parts])
     slice_media(f, Set([])).meshes.get(1)
   }
-  let slicer = rig_obj(493, [(5, @rive.Uint(1U))])
+  let slicer = rig_obj(493, [(5, Uint(1U))])
   assert_true(plan([slicer] + vertex_mesh(3)) is Some(Vertices(_)))
   assert_true(plan(vertex_mesh(2) + [slicer]) is Some(Slice(_)))
 }
@@ -396,25 +375,16 @@ test "a participating Image slices by its fitted scale and keeps its own origin"
   let participating = fn(fit : Int32, origin : Double) {
     rig_frame(
       [
-        rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-        rig_obj(409, [
-          (5, @rive.Uint(0U)),
-          (7, @rive.Float32(200)),
-          (8, @rive.Float32(100)),
-          (494, @rive.Uint(2U)),
-        ]),
-        rig_obj(420, [(5, @rive.Uint(1U))]),
+        rig_board(200, 100),
+        rig_item(0U, width=200, height=100, style=2U),
+        rig_obj(420, [(5, Uint(1U))]),
         slice_image([
-          (5, @rive.Uint(1U)),
-          (974, @rive.Uint(fit.reinterpret_as_uint())),
-          (380, @rive.Float32(origin)),
+          (5, Uint(1U)),
+          (974, Uint(fit.reinterpret_as_uint())),
+          (380, Float32(origin)),
         ]),
         ..slice_parts(3, 4, [(4, 2U)]),
-        rig_obj(1066, [
-          (5, @rive.Uint(3U)),
-          (655, @rive.Uint(1U)),
-          (656, @rive.Uint(1U)),
-        ]),
+        rig_participant(3U, 1U, 1U),
       ],
     )
   }
@@ -450,18 +420,14 @@ test "a participating Image slices by its fitted scale and keeps its own origin"
 test "a sliced Image is a pointer target around its holes from 7.5 on" {
   // The image spans 0..100 with a hidden center. In the second board a Node holds it.
   let direct = [
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-    slice_image([(13, @rive.Float32(50)), (14, @rive.Float32(50))]),
+    rig_board(200, 100),
+    slice_image([(13, Float32(50)), (14, Float32(50))]),
     ..slice_parts(1, 2, [(4, 2U)]),
   ]
   let grouped = [
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-    rig_obj(2, [(5, @rive.Uint(0U))]),
-    slice_image([
-      (5, @rive.Uint(1U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(50)),
-    ]),
+    rig_board(200, 100),
+    rig_obj(2, [(5, Uint(0U))]),
+    slice_image([(5, Uint(1U)), (13, Float32(50)), (14, Float32(50))]),
     ..slice_parts(2, 3, [(4, 2U)]),
   ]
   for components in [direct, grouped] {
@@ -492,14 +458,10 @@ test "semantic bounds cover the patches a sliced Image draws" {
   let nodes = load(
       invalid_encode(
         [
-          rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(100))]),
-          slice_image([(13, @rive.Float32(50)), (14, @rive.Float32(50))]),
+          rig_board(200, 100),
+          slice_image([(13, Float32(50)), (14, Float32(50))]),
           ..slice_parts(1, 2, [(2, 2U), (5, 2U), (8, 2U)]),
-          rig_obj(668, [
-            (5, @rive.Uint(1U)),
-            (982, @rive.Uint(8U)),
-            (983, @rive.Text("Square")),
-          ]),
+          rig_semantic(1U, 8U, "Square"),
           slice_asset(),
         ],
       ),
@@ -517,27 +479,19 @@ test "players sharing a file keep their own slice pose and read it without side 
   let movie = load(
     invalid_encode(
       [
-        rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+        rig_board(200, 200),
         slice_image([]),
         ..slice_parts(1, 2, []),
         rig_obj(31, [
-          (55, @rive.Text("Move")),
-          (56, @rive.Uint(60U)),
-          (57, @rive.Uint(60U)),
-          (59, @rive.Uint(1U)),
+          (55, Text("Move")),
+          (56, Uint(60U)),
+          (57, Uint(60U)),
+          (59, Uint(1U)),
         ]),
-        rig_obj(25, [(51, @rive.Uint(3U))]),
-        rig_obj(26, [(53, @rive.Uint(675U))]),
-        rig_obj(30, [
-          (67, @rive.Uint(0U)),
-          (68, @rive.Uint(1U)),
-          (70, @rive.Float32(25)),
-        ]),
-        rig_obj(30, [
-          (67, @rive.Uint(60U)),
-          (68, @rive.Uint(1U)),
-          (70, @rive.Float32(75)),
-        ]),
+        rig_obj(25, [(51, Uint(3U))]),
+        rig_obj(26, [(53, Uint(675U))]),
+        rig_keyframe(0U, 1U, 25),
+        rig_keyframe(60U, 1U, 75),
         slice_asset(),
       ],
     ),

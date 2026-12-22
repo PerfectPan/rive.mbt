@@ -1,16 +1,4 @@
 ///|
-fn grid_obj(
-  kind : Int32,
-  pairs : Array[(Int32, @rive.RivValue)],
-) -> @rive.RivObject {
-  let props : Map[Int32, @rive.RivValue] = Map([])
-  for p in pairs {
-    props[p.0] = p.1
-  }
-  { kind, props, }
-}
-
-///|
 fn grid_frame(objects : Array[@rive.RivObject]) -> Frame {
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
@@ -35,11 +23,11 @@ fn grid_near(a : Double, b : Double) -> Unit raise {
 ///|
 test "read_signed_grid_line decodes ZigZag wire Uint and preserves bound Float32" {
   let f = grid_frame([
-    grid_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-    grid_obj(1068, [
-      (5, @rive.Uint(0U)),
-      (1047, @rive.Uint(1U)), // ZigZag -1
-      (1048, @rive.Uint(4U)), // ZigZag +2
+    rig_board(200.0, 100.0),
+    rig_obj(1068, [
+      (5, Uint(0U)),
+      (1047, Uint(1U)), // ZigZag -1
+      (1048, Uint(4U)), // ZigZag +2
     ]),
   ])
   inspect(read_signed_grid_line(f, 1, 1047), content="-1")
@@ -54,75 +42,39 @@ test "read_signed_grid_line decodes ZigZag wire Uint and preserves bound Float32
 ///|
 test "grid handles gap, absolute child and display:none" {
   let f = grid_frame([
-    grid_obj(1, [(7, @rive.Float32(220.0)), (8, @rive.Float32(110.0))]),
-    grid_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(220.0)),
-      (8, @rive.Float32(110.0)),
-      (494, @rive.Uint(2U)),
+    rig_board(220.0, 110.0),
+    rig_item(0U, width=220.0, height=110.0, style=2U),
+    rig_obj(420, [
+      (5, Uint(1U)),
+      (1059, Uint(1U)),
+      (498, Float32(20.0)),
+      (625, Uint(1U)),
+      (499, Float32(10.0)),
+      (626, Uint(1U)),
     ]),
-    grid_obj(420, [
-      (5, @rive.Uint(1U)),
-      (1059, @rive.Uint(1U)),
-      (498, @rive.Float32(20.0)),
-      (625, @rive.Uint(1U)),
-      (499, @rive.Float32(10.0)),
-      (626, @rive.Uint(1U)),
+    rig_grid_track(1U, 3U, 1.0),
+    rig_grid_track(1U, 3U, 1.0),
+    rig_grid_track(1U, 3U, 1.0, collection=1U),
+    rig_grid_track(1U, 3U, 1.0, collection=1U),
+    rig_item(1U, style=8U),
+    rig_layout_style(7U, width_scale=1U, height_scale=1U),
+    rig_item(1U, style=10U),
+    rig_obj(420, [
+      (5, Uint(9U)),
+      (596, Uint(1U)),
+      (655, Uint(1U)),
+      (656, Uint(1U)),
     ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(1.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(1.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(1.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(1.0)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(8U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(7U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(10U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(9U)),
-      (596, @rive.Uint(1U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(12U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(11U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(409, [
-      (5, @rive.Uint(1U)),
-      (7, @rive.Float32(30.0)),
-      (8, @rive.Float32(20.0)),
-      (494, @rive.Uint(14U)),
-    ]),
-    grid_obj(420, [
-      (5, @rive.Uint(13U)),
-      (597, @rive.Uint(2U)),
-      (516, @rive.Float32(5.0)),
-      (621, @rive.Uint(1U)),
-      (518, @rive.Float32(7.0)),
-      (623, @rive.Uint(1U)),
+    rig_item(1U, style=12U),
+    rig_layout_style(11U, width_scale=1U, height_scale=1U),
+    rig_item(1U, width=30.0, height=20.0, style=14U),
+    rig_obj(420, [
+      (5, Uint(13U)),
+      (597, Uint(2U)),
+      (516, Float32(5.0)),
+      (621, Uint(1U)),
+      (518, Float32(7.0)),
+      (623, Uint(1U)),
     ]),
   ])
 
@@ -155,29 +107,16 @@ test "grid handles gap, absolute child and display:none" {
 ///|
 test "extreme untrusted grid placement stays bounded and emits LayoutGrid warning" {
   let objects = [
-    grid_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-    grid_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(100.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    grid_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(100.0)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(5U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(4U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(1068, [
-      (5, @rive.Uint(4U)),
-      (1047, @rive.Uint(2000000U)), // ZigZag +1000000
-      (1049, @rive.Uint(99999U)),
+    rig_board(200.0, 100.0),
+    rig_item(0U, width=200.0, height=100.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_grid_track(1U, 1U, 100.0),
+    rig_item(1U, style=5U),
+    rig_layout_style(4U, width_scale=1U, height_scale=1U),
+    rig_obj(1068, [
+      (5, Uint(4U)),
+      (1047, Uint(2000000U)), // ZigZag +1000000
+      (1049, Uint(99999U)),
     ]),
   ]
   let warnings : Set[String] = Set([])
@@ -200,65 +139,25 @@ test "grid placement cursor, negative implicit columns and RTL mirroring" {
   // Item 2: explicit col=2 (explicit col 1, x=35+60=95), auto row -> (95, 0, 60, 40)
   // Item 3: auto -> cursor is at (col=1, row=0) which is occupied, wraps to next row (0, 40, 35, 25)
   let f = grid_frame([
-    grid_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-    grid_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(100.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    grid_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(60.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(60.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(2U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(35.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(40.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(3U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(25.0)),
-    ]),
+    rig_board(200.0, 100.0),
+    rig_item(0U, width=200.0, height=100.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_grid_track(1U, 1U, 60.0),
+    rig_grid_track(1U, 1U, 60.0),
+    rig_grid_track(1U, 1U, 35.0, collection=2U),
+    rig_grid_track(1U, 1U, 40.0, collection=1U),
+    rig_grid_track(1U, 1U, 25.0, collection=3U),
     // 8: Item 1 at col=-3 (ZigZag 5)
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(9U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(8U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(1068, [(5, @rive.Uint(8U)), (1047, @rive.Uint(5U))]),
+    rig_item(1U, style=9U),
+    rig_layout_style(8U, width_scale=1U, height_scale=1U),
+    rig_obj(1068, [(5, Uint(8U)), (1047, Uint(5U))]),
     // 11: Item 2 at col=2 (ZigZag 4)
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(12U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(11U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(1068, [(5, @rive.Uint(11U)), (1047, @rive.Uint(4U))]),
+    rig_item(1U, style=12U),
+    rig_layout_style(11U, width_scale=1U, height_scale=1U),
+    rig_obj(1068, [(5, Uint(11U)), (1047, Uint(4U))]),
     // 14: Item 3 auto
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(15U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(14U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_item(1U, style=15U),
+    rig_layout_style(14U, width_scale=1U, height_scale=1U),
   ])
   let sol = f.solve_layout(200.0, 100.0, [], Map([]))
   guard sol.boxes.get(8) is Some((x1, y1, w1, h1)) else { fail("missing 8") }
@@ -291,40 +190,27 @@ test "grid placement cursor, negative implicit columns and RTL mirroring" {
 test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
   // 1. minmax-limit: [minmax(20, 180), minmax(40, 120)] in 200 -> [90, 110]
   let f_lim = grid_frame([
-    grid_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(80.0))]),
-    grid_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(80.0)),
-      (494, @rive.Uint(2U)),
+    rig_board(200.0, 80.0),
+    rig_item(0U, width=200.0, height=80.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_obj(1058, [
+      (5, Uint(1U)),
+      (1062, Uint(1U)),
+      (1063, Float32(20.0)),
+      (1064, Uint(2U)),
+      (1065, Float32(180.0)),
     ]),
-    grid_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(20.0)),
-      (1064, @rive.Uint(2U)),
-      (1065, @rive.Float32(180.0)),
+    rig_obj(1058, [
+      (5, Uint(1U)),
+      (1062, Uint(1U)),
+      (1063, Float32(40.0)),
+      (1064, Uint(2U)),
+      (1065, Float32(120.0)),
     ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(40.0)),
-      (1064, @rive.Uint(2U)),
-      (1065, @rive.Float32(120.0)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(6U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(5U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(8U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(7U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_item(1U, style=6U),
+    rig_layout_style(5U, width_scale=1U, height_scale=1U),
+    rig_item(1U, style=8U),
+    rig_layout_style(7U, width_scale=1U, height_scale=1U),
   ])
   let s_lim = f_lim.solve_layout(200.0, 80.0, [], Map([]))
   guard s_lim.boxes.get(5) is Some((_, _, w0, _)) else { fail("missing 5") }
@@ -335,36 +221,15 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
 
   // 2. tight fr < 1: [0.5fr, 0.25fr] in 200 -> [100, 50]
   let f_fr = grid_frame([
-    grid_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(80.0))]),
-    grid_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(80.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    grid_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(0.5)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(0.25)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(6U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(5U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(8U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(7U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_board(200.0, 80.0),
+    rig_item(0U, width=200.0, height=80.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_grid_track(1U, 3U, 0.5),
+    rig_grid_track(1U, 3U, 0.25),
+    rig_item(1U, style=6U),
+    rig_layout_style(5U, width_scale=1U, height_scale=1U),
+    rig_item(1U, style=8U),
+    rig_layout_style(7U, width_scale=1U, height_scale=1U),
   ])
   let s_fr = f_fr.solve_layout(200.0, 80.0, [], Map([]))
   guard s_fr.boxes.get(5) is Some((_, _, fw0, _)) else { fail("missing 5") }
@@ -375,42 +240,18 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
 
   // 3. span-auto: 120px item spanning 2 auto cols -> 60px each
   let f_span = grid_frame([
-    grid_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(160.0))]),
-    grid_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(160.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    grid_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    grid_obj(1058, [(5, @rive.Uint(1U)), (1062, @rive.Uint(0U))]),
-    grid_obj(1058, [(5, @rive.Uint(1U)), (1062, @rive.Uint(0U))]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(80.0)),
-    ]),
-    grid_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(80.0)),
-    ]),
-    grid_obj(409, [
-      (5, @rive.Uint(1U)),
-      (7, @rive.Float32(120.0)),
-      (8, @rive.Float32(80.0)),
-      (494, @rive.Uint(8U)),
-    ]),
-    grid_obj(420, [(5, @rive.Uint(7U))]),
-    grid_obj(1068, [(5, @rive.Uint(7U)), (1049, @rive.Uint(2U))]),
-    grid_obj(409, [(5, @rive.Uint(1U)), (494, @rive.Uint(11U))]),
-    grid_obj(420, [
-      (5, @rive.Uint(10U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_board(200.0, 160.0),
+    rig_item(0U, width=200.0, height=160.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_obj(1058, [(5, Uint(1U)), (1062, Uint(0U))]),
+    rig_obj(1058, [(5, Uint(1U)), (1062, Uint(0U))]),
+    rig_grid_track(1U, 1U, 80.0, collection=1U),
+    rig_grid_track(1U, 1U, 80.0, collection=1U),
+    rig_item(1U, width=120.0, height=80.0, style=8U),
+    rig_obj(420, [(5, Uint(7U))]),
+    rig_obj(1068, [(5, Uint(7U)), (1049, Uint(2U))]),
+    rig_item(1U, style=11U),
+    rig_layout_style(10U, width_scale=1U, height_scale=1U),
   ])
   let s_span = f_span.solve_layout(200.0, 160.0, [], Map([]))
   guard s_span.boxes.get(10) is Some((_, sy, sw, _)) else { fail("missing 10") }
@@ -420,21 +261,14 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
   // 4. Warning bounds: 0xFFFFFFFFU span and 257 tracks in one collection
   let w_u32 : Set[String] = Set([])
   validate_layout_warnings(
-    [grid_obj(1068, [(5, @rive.Uint(1U)), (1049, @rive.Uint(0xFFFF_FFFFU))])],
+    [rig_obj(1068, [(5, Uint(1U)), (1049, Uint(0xFFFF_FFFFU))])],
     w_u32,
   )
   inspect(w_u32.contains("LayoutGrid"), content="true")
 
   let many : Array[@rive.RivObject] = []
   for _ in 0..<257 {
-    many.push(
-      grid_obj(1058, [
-        (5, @rive.Uint(1U)),
-        (1061, @rive.Uint(0U)),
-        (1062, @rive.Uint(1U)),
-        (1063, @rive.Float32(10.0)),
-      ]),
-    )
+    many.push(rig_grid_track(1U, 1U, 10.0, collection=0U))
   }
   let w_many : Set[String] = Set([])
   validate_layout_warnings(many, w_many)

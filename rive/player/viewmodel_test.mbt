@@ -23,8 +23,6 @@ fn vm_emit_model(buf : Array[Byte], name : String) -> Unit {
 }
 
 ///|
-/// A view model property `name` of record `kind`: of the custom enum `enum_id`
-/// for an enum, and readable as a state machine input when `as_input` is set.
 fn vm_emit_prop(
   buf : Array[Byte],
   kind : UInt32,
@@ -46,8 +44,6 @@ fn vm_emit_prop(
 }
 
 ///|
-/// An instance `name` of view model `model`, nested under the instance
-/// `parent` when it has one.
 fn vm_emit_instance(
   buf : Array[Byte],
   name : String,
@@ -66,8 +62,6 @@ fn vm_emit_instance(
 }
 
 ///|
-/// The `value` of property `index` in an instance of record `kind`, nested
-/// under the instance `parent` when it has one.
 fn vm_emit_value(
   buf : Array[Byte],
   kind : UInt32,
@@ -98,9 +92,7 @@ fn vm_emit_value(
 }
 
 ///|
-/// A data bind of property `prop` to the view model `path`, through the
-/// converter `converter` when it has one. `flags` is written only when given:
-/// a bind that leaves it out is not the same as one set to 0.
+/// Why: a bind that leaves `flags` out is not the same on the wire as one set to 0.
 fn vm_emit_bind(
   buf : Array[Byte],
   prop : UInt32,

@@ -66,89 +66,33 @@ test "ClockwiseFill orients CW/CCW solids and holes, keeps strokes forward, hono
   // 17: Fill (40=2) + 18: SolidColor
   // 19: Stroke (47=4) + 20: SolidColor
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
-    rig_obj(3, [(5, @rive.Uint(0U))]),
+    rig_board(200, 200),
+    rig_obj(3, [(5, Uint(0U))]),
     rig_obj(7, [
-      (5, @rive.Uint(1U)),
-      (13, @rive.Float32(50)),
-      (14, @rive.Float32(50)),
-      (20, @rive.Float32(100)),
-      (21, @rive.Float32(100)),
+      (5, Uint(1U)),
+      (13, Float32(50)),
+      (14, Float32(50)),
+      (20, Float32(100)),
+      (21, Float32(100)),
     ]),
-    rig_obj(16, [
-      (5, @rive.Uint(1U)),
-      (32, @rive.Flag(true)),
-      (128, @rive.Uint(2U)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(10)),
-      (25, @rive.Float32(10)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(10)),
-      (25, @rive.Float32(40)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(40)),
-      (25, @rive.Float32(40)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(40)),
-      (25, @rive.Float32(10)),
-    ]),
-    rig_obj(16, [
-      (5, @rive.Uint(1U)),
-      (32, @rive.Flag(true)),
-      (770, @rive.Flag(true)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(8U)),
-      (24, @rive.Float32(60)),
-      (25, @rive.Float32(10)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(8U)),
-      (24, @rive.Float32(90)),
-      (25, @rive.Float32(10)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(8U)),
-      (24, @rive.Float32(90)),
-      (25, @rive.Float32(40)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(8U)),
-      (24, @rive.Float32(60)),
-      (25, @rive.Float32(40)),
-    ]),
-    rig_obj(16, [
-      (5, @rive.Uint(1U)),
-      (32, @rive.Flag(false)),
-      (770, @rive.Flag(true)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(13U)),
-      (24, @rive.Float32(10)),
-      (25, @rive.Float32(60)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(13U)),
-      (24, @rive.Float32(40)),
-      (25, @rive.Float32(60)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(13U)),
-      (24, @rive.Float32(40)),
-      (25, @rive.Float32(90)),
-    ]),
-    rig_obj(20, [(5, @rive.Uint(1U)), (40, @rive.Uint(2U))]),
-    rig_obj(18, [(5, @rive.Uint(17U)), (37, @rive.Color(0xFFFF0000U))]),
-    rig_obj(24, [(5, @rive.Uint(1U)), (47, @rive.Float32(4))]),
-    rig_obj(18, [(5, @rive.Uint(19U)), (37, @rive.Color(0xFF000000U))]),
+    rig_obj(16, [(5, Uint(1U)), (32, Flag(true)), (128, Uint(2U))]),
+    rig_vertex(3U, 10, 10),
+    rig_vertex(3U, 10, 40),
+    rig_vertex(3U, 40, 40),
+    rig_vertex(3U, 40, 10),
+    rig_obj(16, [(5, Uint(1U)), (32, Flag(true)), (770, Flag(true))]),
+    rig_vertex(8U, 60, 10),
+    rig_vertex(8U, 90, 10),
+    rig_vertex(8U, 90, 40),
+    rig_vertex(8U, 60, 40),
+    rig_obj(16, [(5, Uint(1U)), (32, Flag(false)), (770, Flag(true))]),
+    rig_vertex(13U, 10, 60),
+    rig_vertex(13U, 40, 60),
+    rig_vertex(13U, 40, 90),
+    rig_obj(20, [(5, Uint(1U)), (40, Uint(2U))]),
+    rig_obj(18, [(5, Uint(17U)), (37, Color(0xFFFF0000U))]),
+    rig_obj(24, [(5, Uint(1U)), (47, Float32(4))]),
+    rig_obj(18, [(5, Uint(19U)), (37, Color(0xFF000000U))]),
   ])
 
   let draw = f.draw_with(1, identity(), 1.0, [], true, {}, []).unwrap()
@@ -186,43 +130,27 @@ test "ClockwiseFill handles skinned mirrored bone winding and unknown fillRule >
   // 6..9: Vertices + 10..13: default Weights
   // 14: Fill(40=2) + 15: SolidColor
   let f = rig_frame([
-    rig_obj(1, [(7, @rive.Float32(200)), (8, @rive.Float32(200))]),
+    rig_board(200, 200),
     rig_obj(41, [
-      (5, @rive.Uint(0U)),
-      (90, @rive.Float32(100)),
-      (91, @rive.Float32(50)),
-      (16, @rive.Float32(-1.0)),
+      (5, Uint(0U)),
+      (90, Float32(100)),
+      (91, Float32(50)),
+      (16, Float32(-1.0)),
     ]),
-    rig_obj(3, [(5, @rive.Uint(0U))]),
-    rig_obj(16, [(5, @rive.Uint(2U)), (32, @rive.Flag(true))]),
-    rig_obj(43, [(5, @rive.Uint(3U))]),
-    rig_obj(44, [(5, @rive.Uint(4U)), (95, @rive.Uint(1U))]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(0)),
-      (25, @rive.Float32(0)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(40)),
-      (25, @rive.Float32(0)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(40)),
-      (25, @rive.Float32(40)),
-    ]),
-    rig_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(0)),
-      (25, @rive.Float32(40)),
-    ]),
-    rig_obj(45, [(5, @rive.Uint(6U))]),
-    rig_obj(45, [(5, @rive.Uint(7U))]),
-    rig_obj(45, [(5, @rive.Uint(8U))]),
-    rig_obj(45, [(5, @rive.Uint(9U))]),
-    rig_obj(20, [(5, @rive.Uint(2U)), (40, @rive.Uint(2U))]),
-    rig_obj(18, [(5, @rive.Uint(14U)), (37, @rive.Color(0xFF10B981U))]),
+    rig_obj(3, [(5, Uint(0U))]),
+    rig_obj(16, [(5, Uint(2U)), (32, Flag(true))]),
+    rig_obj(43, [(5, Uint(3U))]),
+    rig_obj(44, [(5, Uint(4U)), (95, Uint(1U))]),
+    rig_vertex(3U, 0, 0),
+    rig_vertex(3U, 40, 0),
+    rig_vertex(3U, 40, 40),
+    rig_vertex(3U, 0, 40),
+    rig_obj(45, [(5, Uint(6U))]),
+    rig_obj(45, [(5, Uint(7U))]),
+    rig_obj(45, [(5, Uint(8U))]),
+    rig_obj(45, [(5, Uint(9U))]),
+    rig_obj(20, [(5, Uint(2U)), (40, Uint(2U))]),
+    rig_obj(18, [(5, Uint(14U)), (37, Color(0xFF10B981U))]),
   ])
   let draw = f.draw_with(2, identity(), 1.0, [], true, {}, []).unwrap()
   // Bone scaleX=-1 mirrors the CW square to CCW (-1) in Draw.paths; ClockwiseFill flips it back to CW (+1).
@@ -232,14 +160,10 @@ test "ClockwiseFill handles skinned mirrored bone winding and unknown fillRule >
   // Unknown fillRule > 2 emits honest FillRule warning.
   let bad = board_from(
     [
-      rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-      rig_obj(3, [(5, @rive.Uint(0U))]),
-      rig_obj(20, [(5, @rive.Uint(1U)), (40, @rive.Uint(3U))]),
-      rig_obj(42, [
-        (5, @rive.Uint(1U)),
-        (92, @rive.Uint(1U)),
-        (93, @rive.Uint(4U)),
-      ]),
+      rig_board(100, 100),
+      rig_obj(3, [(5, Uint(0U))]),
+      rig_obj(20, [(5, Uint(1U)), (40, Uint(3U))]),
+      rig_obj(42, [(5, Uint(1U)), (92, Uint(1U)), (93, Uint(4U))]),
     ],
     [],
   )

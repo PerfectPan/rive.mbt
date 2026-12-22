@@ -23,51 +23,26 @@ test "fixed, constrained and hug shape participants solve boxes and transforms w
   // - Shape 5: 10x10 rect, fixed width 10 clamped by minW=50, fill height clamped by maxH=30 -> slot (60,0,50,30)
   // - Shape 8: 20x12 rect, hug/hug participant -> slot (110,0,20,12)
   let f = part_frame([
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(200.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(200.0)),
-      (494, @rive.Uint(11U)),
+    rig_board(200.0, 200.0),
+    rig_item(0U, width=200.0, height=200.0, style=11U),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(2U, 10.0, 10.0),
+    rig_obj(1066, [(5, Uint(2U)), (1066, Float32(60.0)), (1067, Float32(40.0))]),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(5U, 10.0, 10.0),
+    rig_obj(1066, [
+      (5, Uint(5U)),
+      (1066, Float32(10.0)),
+      (502, Float32(50.0)),
+      (627, Uint(1U)),
+      (656, Uint(1U)),
+      (501, Float32(30.0)),
+      (630, Uint(1U)),
     ]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(2U)),
-      (20, @rive.Float32(10.0)),
-      (21, @rive.Float32(10.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(2U)),
-      (1066, @rive.Float32(60.0)),
-      (1067, @rive.Float32(40.0)),
-    ]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(5U)),
-      (20, @rive.Float32(10.0)),
-      (21, @rive.Float32(10.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(5U)),
-      (1066, @rive.Float32(10.0)),
-      (502, @rive.Float32(50.0)),
-      (627, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-      (501, @rive.Float32(30.0)),
-      (630, @rive.Uint(1U)),
-    ]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(8U)),
-      (20, @rive.Float32(20.0)),
-      (21, @rive.Float32(12.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(8U)),
-      (655, @rive.Uint(2U)),
-      (656, @rive.Uint(2U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(1U))]),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(8U, 20.0, 12.0),
+    rig_participant(8U, 2U, 2U),
+    rig_obj(420, [(5, Uint(1U))]),
   ])
   let sol = f.solve_layout(200.0, 200.0, [], Map([]))
   // Participant parametric paths must NEVER be overwritten via path_sizes.
@@ -95,88 +70,42 @@ test "fixed, constrained and hug shape participants solve boxes and transforms w
 test "grid placement 1068, transparent groups, solo, opaque bone and display:none work with participants" {
   // 200x100 2-column grid (100px each, 100px row)
   let objects : Array[@rive.RivObject] = [
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(100.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(100.0)),
-    ]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(100.0)),
-    ]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(100.0)),
-    ]),
+    rig_board(200.0, 100.0),
+    rig_item(0U, width=200.0, height=100.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_grid_track(1U, 1U, 100.0),
+    rig_grid_track(1U, 1U, 100.0),
+    rig_grid_track(1U, 1U, 100.0, collection=1U),
     // 6: Group -> 7: Shape placed at col 2 via 1068 appearing BEFORE 1066
-    lay_obj(2, [(5, @rive.Uint(1U))]),
-    lay_obj(3, [(5, @rive.Uint(6U))]),
-    lay_obj(1068, [
-      (5, @rive.Uint(7U)),
-      (1047, @rive.Uint(4U)), // col 2 (ZigZag)
-      (1048, @rive.Uint(2U)), // row 1 (ZigZag)
+    rig_obj(2, [(5, Uint(1U))]),
+    rig_obj(3, [(5, Uint(6U))]),
+    rig_obj(1068, [
+      (5, Uint(7U)),
+      (1047, Uint(4U)), // col 2 (ZigZag)
+      (1048, Uint(2U)), // row 1 (ZigZag)
     ]),
-    lay_obj(7, [
-      (5, @rive.Uint(7U)),
-      (20, @rive.Float32(10.0)),
-      (21, @rive.Float32(10.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(7U)),
-      (655, @rive.Uint(1U)),
-      (1067, @rive.Float32(50.0)),
-    ]),
+    rig_rect(7U, 10.0, 10.0),
+    rig_obj(1066, [(5, Uint(7U)), (655, Uint(1U)), (1067, Float32(50.0))]),
     // 11: Solo (active=12) -> 12 active Shape (fill/fill), 15 inactive Shape (fill/fill)
-    lay_obj(147, [(5, @rive.Uint(1U)), (296, @rive.Uint(12U))]),
-    lay_obj(3, [(5, @rive.Uint(11U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(12U)),
-      (20, @rive.Float32(10.0)),
-      (21, @rive.Float32(10.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(12U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    lay_obj(3, [(5, @rive.Uint(11U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(15U)),
-      (20, @rive.Float32(10.0)),
-      (21, @rive.Float32(10.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(15U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_obj(147, [(5, Uint(1U)), (296, Uint(12U))]),
+    rig_obj(3, [(5, Uint(11U))]),
+    rig_rect(12U, 10.0, 10.0),
+    rig_participant(12U, 1U, 1U),
+    rig_obj(3, [(5, Uint(11U))]),
+    rig_rect(15U, 10.0, 10.0),
+    rig_participant(15U, 1U, 1U),
     // 18: display:none Shape -> hidden, out of flow
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(1066, [
-      (5, @rive.Uint(18U)),
-      (596, @rive.Uint(1U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_obj(1066, [
+      (5, Uint(18U)),
+      (596, Uint(1U)),
+      (655, Uint(1U)),
+      (656, Uint(1U)),
     ]),
     // 20: RootBone (opaque) -> 21 Shape participant stays out of layout
-    lay_obj(41, [(5, @rive.Uint(1U))]),
-    lay_obj(3, [(5, @rive.Uint(20U))]),
-    lay_obj(1066, [
-      (5, @rive.Uint(21U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_obj(41, [(5, Uint(1U))]),
+    rig_obj(3, [(5, Uint(20U))]),
+    rig_participant(21U, 1U, 1U),
   ]
   let f = part_frame(objects)
   let warnings : Set[String] = Set([])
@@ -199,43 +128,18 @@ test "custom PointsPath bounds, empty PointsPath guard and deep group recursion 
   // - Shape 2: custom PointsPath spanning [10, 20]..[50, 40] (40x20), fill/fill -> 100x100 (or 200x100 with empty sibling fixed 0)
   // - Shape 8: empty PointsPath (0 vertices), fixed 40x30 -> must stay finite at (160, 0)
   let f = part_frame([
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(100.0)),
-      (494, @rive.Uint(11U)),
-    ]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(16, [(5, @rive.Uint(2U)), (32, @rive.Uint(1U))]),
-    lay_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(10.0)),
-      (25, @rive.Float32(20.0)),
-    ]),
-    lay_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(50.0)),
-      (25, @rive.Float32(20.0)),
-    ]),
-    lay_obj(5, [
-      (5, @rive.Uint(3U)),
-      (24, @rive.Float32(50.0)),
-      (25, @rive.Float32(40.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(2U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(16, [(5, @rive.Uint(8U)), (32, @rive.Uint(1U))]),
-    lay_obj(1066, [
-      (5, @rive.Uint(8U)),
-      (1066, @rive.Float32(40.0)),
-      (1067, @rive.Float32(30.0)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(1U))]),
+    rig_board(200.0, 100.0),
+    rig_item(0U, width=200.0, height=100.0, style=11U),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_obj(16, [(5, Uint(2U)), (32, Uint(1U))]),
+    rig_vertex(3U, 10.0, 20.0),
+    rig_vertex(3U, 50.0, 20.0),
+    rig_vertex(3U, 50.0, 40.0),
+    rig_participant(2U, 1U, 1U),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_obj(16, [(5, Uint(8U)), (32, Uint(1U))]),
+    rig_obj(1066, [(5, Uint(8U)), (1066, Float32(40.0)), (1067, Float32(30.0))]),
+    rig_obj(420, [(5, Uint(1U))]),
   ])
   let sol = f.solve_layout(200.0, 100.0, [], Map([]))
   // Shape 2 fills remaining 160x100: intrinsic [10,20,40,20] -> sx=4, sy=5, bx=-40, by=-100
@@ -255,25 +159,15 @@ test "custom PointsPath bounds, empty PointsPath guard and deep group recursion 
 
   // Deep transparent Node chain (> MAX_PARTICIPANT_DESCEND_DEPTH) terminates safely.
   let deep : Array[@rive.RivObject] = [
-    lay_obj(1, [(7, @rive.Float32(100.0)), (8, @rive.Float32(100.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(100.0)),
-      (8, @rive.Float32(100.0)),
-    ]),
+    rig_board(100.0, 100.0),
+    rig_item(0U, width=100.0, height=100.0),
   ]
   for d in 0..<80 {
-    deep.push(lay_obj(2, [(5, @rive.Uint((d + 1).reinterpret_as_uint()))]))
+    deep.push(rig_obj(2, [(5, Uint((d + 1).reinterpret_as_uint()))]))
   }
   let leaf_parent = deep.length() - 1
-  deep.push(lay_obj(3, [(5, @rive.Uint(leaf_parent.reinterpret_as_uint()))]))
-  deep.push(
-    lay_obj(1066, [
-      (5, @rive.Uint((deep.length() - 1).reinterpret_as_uint())),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
-  )
+  deep.push(rig_obj(3, [(5, Uint(leaf_parent.reinterpret_as_uint()))]))
+  deep.push(rig_participant((deep.length() - 1).reinterpret_as_uint(), 1U, 1U))
   let deep_sol = part_frame(deep).solve_layout(100.0, 100.0, [], Map([]))
   inspect(deep_sol.boxes.contains(deep.length() - 2), content="false")
 }
@@ -304,36 +198,15 @@ test "text and image participants compose origin and fit transforms matching ups
   }
   let media : Media = { assets: [img_asset], meshes: Map([]), }
   let f = part_frame([
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(120.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(120.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(1U))]),
+    rig_board(200.0, 120.0),
+    rig_item(0U, width=200.0, height=120.0, style=2U),
+    rig_obj(420, [(5, Uint(1U))]),
     // 3: Text participant fixed 100x80 with origin (0.25, 0.75)
-    lay_obj(134, [
-      (5, @rive.Uint(1U)),
-      (366, @rive.Float32(0.25)),
-      (367, @rive.Float32(0.75)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(3U)),
-      (1066, @rive.Float32(100.0)),
-      (1067, @rive.Float32(80.0)),
-    ]),
+    rig_obj(134, [(5, Uint(1U)), (366, Float32(0.25)), (367, Float32(0.75))]),
+    rig_obj(1066, [(5, Uint(3U)), (1066, Float32(100.0)), (1067, Float32(80.0))]),
     // 5: Image participant fill/fill (100x120 remaining), fit=1 (contain), 400x200 PNG -> s=0.25
-    lay_obj(100, [
-      (5, @rive.Uint(1U)),
-      (206, @rive.Uint(0U)),
-      (974, @rive.Uint(1U)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(5U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
-    ]),
+    rig_obj(100, [(5, Uint(1U)), (206, Uint(0U)), (974, Uint(1U))]),
+    rig_participant(5U, 1U, 1U),
   ])
   let sol = f.solve_layout(200.0, 120.0, [], Map([]), media~)
   assert_eq(sol.boxes.get(3), Some((0.0, 0.0, 100.0, 80.0)))
@@ -353,21 +226,17 @@ test "text and image participants compose origin and fit transforms matching ups
 ///|
 test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings" {
   // Invalid host: 1066 on 409
-  let objs1 = [
-    lay_obj(1, []),
-    lay_obj(409, [(5, @rive.Uint(0U))]),
-    lay_obj(1066, [(5, @rive.Uint(1U))]),
-  ]
+  let objs1 = [rig_obj(1, []), rig_item(0U), rig_obj(1066, [(5, Uint(1U))])]
   let w1 : Set[String] = Set([])
   validate_participant_warnings(objs1, w1)
   inspect(w1.contains("LayoutParticipant"), content="true")
 
   // Duplicate 1066 on same Shape
   let objs2 = [
-    lay_obj(1, []),
-    lay_obj(3, [(5, @rive.Uint(0U))]),
-    lay_obj(1066, [(5, @rive.Uint(1U))]),
-    lay_obj(1066, [(5, @rive.Uint(1U))]),
+    rig_obj(1, []),
+    rig_obj(3, [(5, Uint(0U))]),
+    rig_obj(1066, [(5, Uint(1U))]),
+    rig_obj(1066, [(5, Uint(1U))]),
   ]
   let w2 : Set[String] = Set([])
   validate_participant_warnings(objs2, w2)
@@ -375,9 +244,9 @@ test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings"
 
   // Bad property value (scale type 9)
   let objs3 = [
-    lay_obj(1, []),
-    lay_obj(3, [(5, @rive.Uint(0U))]),
-    lay_obj(1066, [(5, @rive.Uint(1U)), (655, @rive.Uint(9U))]),
+    rig_obj(1, []),
+    rig_obj(3, [(5, Uint(0U))]),
+    rig_obj(1066, [(5, Uint(1U)), (655, Uint(9U))]),
   ]
   let w3 : Set[String] = Set([])
   validate_participant_warnings(objs3, w3)
@@ -385,9 +254,9 @@ test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings"
 
   // Misplaced 1068 on plain non-participating Shape
   let objs4 = [
-    lay_obj(1, []),
-    lay_obj(3, [(5, @rive.Uint(0U))]),
-    lay_obj(1068, [(5, @rive.Uint(1U)), (1047, @rive.Uint(2U))]),
+    rig_obj(1, []),
+    rig_obj(3, [(5, Uint(0U))]),
+    rig_obj(1068, [(5, Uint(1U)), (1047, Uint(2U))]),
   ]
   let w4 : Set[String] = Set([])
   validate_participant_warnings(objs4, w4)
@@ -400,39 +269,16 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
   //    filling/y-hug Shape participant 7 (flex-basis 0pt, 260x180 rect).
   //    Remaining 150 splits 75/75 => Sibling 125x40, Participant [125, 0, 75, 120].
   let flex_f = part_frame([
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(120.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(120.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(1U))]),
-    lay_obj(409, [
-      (5, @rive.Uint(1U)),
-      (7, @rive.Float32(60.0)),
-      (8, @rive.Float32(40.0)),
-      (494, @rive.Uint(4U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(3U)), (655, @rive.Uint(1U))]),
-    lay_obj(409, [
-      (5, @rive.Uint(3U)),
-      (7, @rive.Float32(50.0)),
-      (8, @rive.Float32(20.0)),
-      (494, @rive.Uint(6U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(5U))]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(7U)),
-      (20, @rive.Float32(260.0)),
-      (21, @rive.Float32(180.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(7U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(2U)),
-    ]),
+    rig_board(200.0, 120.0),
+    rig_item(0U, width=200.0, height=120.0, style=2U),
+    rig_obj(420, [(5, Uint(1U))]),
+    rig_item(1U, width=60.0, height=40.0, style=4U),
+    rig_obj(420, [(5, Uint(3U)), (655, Uint(1U))]),
+    rig_item(3U, width=50.0, height=20.0, style=6U),
+    rig_obj(420, [(5, Uint(5U))]),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(7U, 260.0, 180.0),
+    rig_participant(7U, 1U, 2U),
   ])
   let flex_sol = flex_f.solve_layout(200.0, 120.0, [], Map([]))
   assert_eq(flex_sol.boxes.get(3), Some((0.0, 0.0, 125.0, 40.0)))
@@ -440,91 +286,37 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
 
   // 2. Grid 200x120: cols [60pt, 1fr], rows [40pt, 80pt] with 260x180 hug participant in col 1 -> [60, 0, 260, 40].
   let grid_col_fr = part_frame([
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(120.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(120.0)),
-      (494, @rive.Uint(2U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(60.0)),
-    ]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(3U)),
-      (1063, @rive.Float32(1.0)),
-    ]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(40.0)),
-    ]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(80.0)),
-    ]),
-    lay_obj(409, [
-      (5, @rive.Uint(1U)),
-      (7, @rive.Float32(60.0)),
-      (8, @rive.Float32(40.0)),
-      (494, @rive.Uint(8U)),
-    ]),
-    lay_obj(420, [(5, @rive.Uint(7U))]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(9U)),
-      (20, @rive.Float32(260.0)),
-      (21, @rive.Float32(180.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(9U)),
-      (655, @rive.Uint(2U)),
-      (656, @rive.Uint(2U)),
-    ]),
+    rig_board(200.0, 120.0),
+    rig_item(0U, width=200.0, height=120.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_grid_track(1U, 1U, 60.0),
+    rig_grid_track(1U, 3U, 1.0),
+    rig_grid_track(1U, 1U, 40.0, collection=1U),
+    rig_grid_track(1U, 1U, 80.0, collection=1U),
+    rig_item(1U, width=60.0, height=40.0, style=8U),
+    rig_obj(420, [(5, Uint(7U))]),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(9U, 260.0, 180.0),
+    rig_participant(9U, 2U, 2U),
   ])
   let gsol = grid_col_fr.solve_layout(200.0, 120.0, [], Map([]))
   assert_eq(gsol.boxes.get(9), Some((60.0, 0.0, 260.0, 40.0)))
 
   // 3. Grid minmax(auto, 100px) clamps a hug participant's track to 100px.
   let grid_minmax = part_frame([
-    lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(120.0))]),
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (7, @rive.Float32(200.0)),
-      (8, @rive.Float32(120.0)),
-      (494, @rive.Uint(2U)),
+    rig_board(200.0, 120.0),
+    rig_item(0U, width=200.0, height=120.0, style=2U),
+    rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
+    rig_obj(1058, [
+      (5, Uint(1U)),
+      (1062, Uint(0U)),
+      (1064, Uint(2U)), // max_type=2 -> Points
+      (1065, Float32(100.0)),
     ]),
-    lay_obj(420, [(5, @rive.Uint(1U)), (1059, @rive.Uint(1U))]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1062, @rive.Uint(0U)),
-      (1064, @rive.Uint(2U)), // max_type=2 -> Points
-      (1065, @rive.Float32(100.0)),
-    ]),
-    lay_obj(1058, [
-      (5, @rive.Uint(1U)),
-      (1061, @rive.Uint(1U)),
-      (1062, @rive.Uint(1U)),
-      (1063, @rive.Float32(40.0)),
-    ]),
-    lay_obj(3, [(5, @rive.Uint(1U))]),
-    lay_obj(7, [
-      (5, @rive.Uint(5U)),
-      (20, @rive.Float32(260.0)),
-      (21, @rive.Float32(180.0)),
-    ]),
-    lay_obj(1066, [
-      (5, @rive.Uint(5U)),
-      (655, @rive.Uint(2U)),
-      (656, @rive.Uint(2U)),
-    ]),
+    rig_grid_track(1U, 1U, 40.0, collection=1U),
+    rig_obj(3, [(5, Uint(1U))]),
+    rig_rect(5U, 260.0, 180.0),
+    rig_participant(5U, 2U, 2U),
   ])
   let mmsol = grid_minmax.solve_layout(200.0, 120.0, [], Map([]))
   assert_eq(mmsol.boxes.get(5), Some((0.0, 0.0, 100.0, 40.0)))
@@ -533,16 +325,12 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
   //    LayoutParticipant (1066) still reject constraints with warnings.
   let c_board = board_from(
     [
-      lay_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(120.0))]),
-      lay_obj(2, [
-        (5, @rive.Uint(0U)),
-        (13, @rive.Float32(140.0)),
-        (14, @rive.Float32(30.0)),
-      ]),
-      lay_obj(134, [(5, @rive.Uint(0U))]),
-      lay_obj(87, [(5, @rive.Uint(2U)), (173, @rive.Uint(1U))]),
-      lay_obj(20, [(5, @rive.Uint(0U))]),
-      lay_obj(87, [(5, @rive.Uint(4U)), (173, @rive.Uint(1U))]),
+      rig_board(200.0, 120.0),
+      rig_node(0U, 140.0, 30.0),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(87, [(5, Uint(2U)), (173, Uint(1U))]),
+      rig_obj(20, [(5, Uint(0U))]),
+      rig_obj(87, [(5, Uint(4U)), (173, Uint(1U))]),
     ],
     [],
   )
@@ -559,49 +347,41 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
   // 5. Filling NestedArtboardLayout (452) inside a filling column container does
   //    not leak its default child artboard height (235) into the parent's basis.
   let col_f = part_frame([
-    lay_obj(1, [
-      (7, @rive.Float32(500.0)),
-      (8, @rive.Float32(500.0)),
-      (494, @rive.Uint(1U)),
-    ]),
-    lay_obj(420, [
-      (5, @rive.Uint(0U)),
-      (598, @rive.Uint(0U)),
-      (512, @rive.Float32(20.0)),
-      (617, @rive.Uint(1U)),
-      (513, @rive.Float32(20.0)),
-      (618, @rive.Uint(1U)),
-      (514, @rive.Float32(20.0)),
-      (619, @rive.Uint(1U)),
-      (515, @rive.Float32(20.0)),
-      (620, @rive.Uint(1U)),
+    rig_board(500.0, 500.0, layout=1U),
+    rig_obj(420, [
+      (5, Uint(0U)),
+      (598, Uint(0U)),
+      (512, Float32(20.0)),
+      (617, Uint(1U)),
+      (513, Float32(20.0)),
+      (618, Uint(1U)),
+      (514, Float32(20.0)),
+      (619, Uint(1U)),
+      (515, Float32(20.0)),
+      (620, Uint(1U)),
     ]),
     // 2: fill container (frac_h = 1) wrapping a fill/fill 452 with default 235x235
-    lay_obj(409, [(5, @rive.Uint(0U)), (494, @rive.Uint(3U))]),
-    lay_obj(420, [
-      (5, @rive.Uint(2U)),
-      (598, @rive.Uint(0U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
+    rig_item(0U, style=3U),
+    rig_obj(420, [
+      (5, Uint(2U)),
+      (598, Uint(0U)),
+      (655, Uint(1U)),
+      (656, Uint(1U)),
     ]),
-    lay_obj(452, [
-      (5, @rive.Uint(2U)),
-      (663, @rive.Float32(235.0)),
-      (664, @rive.Float32(235.0)),
-      (667, @rive.Uint(1U)),
-      (668, @rive.Uint(1U)),
+    rig_obj(452, [
+      (5, Uint(2U)),
+      (663, Float32(235.0)),
+      (664, Float32(235.0)),
+      (667, Uint(1U)),
+      (668, Uint(1U)),
     ]),
     // 5: fill container (frac_h = 3)
-    lay_obj(409, [
-      (5, @rive.Uint(0U)),
-      (707, @rive.Float32(3.0)),
-      (494, @rive.Uint(6U)),
-    ]),
-    lay_obj(420, [
-      (5, @rive.Uint(5U)),
-      (598, @rive.Uint(0U)),
-      (655, @rive.Uint(1U)),
-      (656, @rive.Uint(1U)),
+    rig_obj(409, [(5, Uint(0U)), (707, Float32(3.0)), (494, Uint(6U))]),
+    rig_obj(420, [
+      (5, Uint(5U)),
+      (598, Uint(0U)),
+      (655, Uint(1U)),
+      (656, Uint(1U)),
     ]),
   ])
   let col_sol = col_f.solve_layout(500.0, 500.0, [], Map([]))

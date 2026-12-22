@@ -1,17 +1,4 @@
 ///|
-fn txt_obj(
-  kind : Int32,
-  props : Array[(Int32, @rive.RivValue)],
-) -> @rive.RivObject {
-  let map : Map[Int32, @rive.RivValue] = Map([])
-  for entry in props {
-    let (k, v) = entry
-    map[k] = v
-  }
-  { kind, props: map, }
-}
-
-///|
 fn txt_frame(objects : Array[@rive.RivObject]) -> Frame {
   let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
     []
@@ -31,22 +18,22 @@ test "extract_font_assets tracks global FileAsset indices and ignores pre-Backbo
   let font2 = b"OTTOfontB"
   let stream : Array[@rive.RivObject] = [
     // ManifestAsset before Backboard must not shift FileAsset indices.
-    txt_obj(642, []),
-    txt_obj(106, [(212, @rive.Blob(b"manifest"))]),
-    txt_obj(23, []),
+    rig_obj(642, []),
+    rig_obj(106, [(212, Blob(b"manifest"))]),
+    rig_obj(23, []),
     // index 0: embedded FontAsset
-    txt_obj(141, [(203, @rive.Text("Inter")), (204, @rive.Uint(100U))]),
-    txt_obj(106, [(212, @rive.Blob(font0))]),
+    rig_obj(141, [(203, Text("Inter")), (204, Uint(100U))]),
+    rig_obj(106, [(212, Blob(font0))]),
     // index 1: ImageAsset (consumes slot 1 in global asset table)
-    txt_obj(105, [(203, @rive.Text("Hero")), (204, @rive.Uint(101U))]),
-    txt_obj(106, [(212, @rive.Blob(b"\x89PNG"))]),
+    rig_obj(105, [(203, Text("Hero")), (204, Uint(101U))]),
+    rig_obj(106, [(212, Blob(b"\x89PNG"))]),
     // index 2: embedded FontAsset
-    txt_obj(141, [(203, @rive.Text("NotoSans")), (204, @rive.Uint(102U))]),
-    txt_obj(106, [(212, @rive.Blob(font2))]),
+    rig_obj(141, [(203, Text("NotoSans")), (204, Uint(102U))]),
+    rig_obj(106, [(212, Blob(font2))]),
     // index 3: unembedded (CDN-only) FontAsset
-    txt_obj(141, [(203, @rive.Text("RemoteOnly")), (204, @rive.Uint(103U))]),
+    rig_obj(141, [(203, Text("RemoteOnly")), (204, Uint(103U))]),
     // Artboard stops asset scan
-    txt_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
+    rig_board(200.0, 100.0),
   ]
   let (list, by_index) = extract_font_assets(collect_assets(stream))
   inspect(list.length(), content="3")
@@ -113,7 +100,7 @@ test "modifier character counts keep surrogate pairs and separators whole" {
 
 ///|
 test "text trim keeps animated edges independent of the packed field" {
-  let f = txt_frame([txt_obj(1, []), txt_obj(134, [(1026, @rive.Uint(257U))])])
+  let f = txt_frame([rig_obj(1, []), rig_obj(134, [(1026, Uint(257U))])])
   assert_eq(f.text_trim(1), (1, 1))
   f.pose[(1, 1027)] = @rive.Uint(2U)
   assert_eq(f.text_trim(1), (2, 1))
@@ -135,92 +122,72 @@ test "text_draw_with resolves TextStylePaint, TextStyle(573), axes, paints, mask
   let slnt_tag : UInt32 = (0x73U << 24) | (0x6CU << 16) | (0x6EU << 8) | 0x74U
   let f = txt_frame([
     // 0: Artboard
-    txt_obj(1, [(7, @rive.Float32(400.0)), (8, @rive.Float32(300.0))]),
+    rig_board(400.0, 300.0),
     // 1: Clip source Shape + Rect
-    txt_obj(3, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(50.0)),
-      (14, @rive.Float32(50.0)),
-    ]),
-    txt_obj(7, [
-      (5, @rive.Uint(1U)),
-      (20, @rive.Float32(100.0)),
-      (21, @rive.Float32(60.0)),
-    ]),
+    rig_shape(0U, 50.0, 50.0),
+    rig_rect(1U, 100.0, 60.0),
     // 3: Text (134)
-    txt_obj(134, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(24.0)),
-      (14, @rive.Float32(40.0)),
-      (18, @rive.Float32(0.75)),
-      (281, @rive.Uint(2U)), // center
-      (284, @rive.Uint(2U)), // fixed
-      (285, @rive.Float32(220.0)),
-      (286, @rive.Float32(120.0)),
-      (287, @rive.Uint(2U)), // clipped
-      (366, @rive.Float32(0.5)),
-      (367, @rive.Float32(0.5)),
-      (371, @rive.Float32(10.0)),
-      (377, @rive.Uint(1U)), // baseline
-      (683, @rive.Uint(1U)), // noWrap
-      (685, @rive.Uint(1U)), // middle
+    rig_obj(134, [
+      (5, Uint(0U)),
+      (13, Float32(24.0)),
+      (14, Float32(40.0)),
+      (18, Float32(0.75)),
+      (281, Uint(2U)), // center
+      (284, Uint(2U)), // fixed
+      (285, Float32(220.0)),
+      (286, Float32(120.0)),
+      (287, Uint(2U)), // clipped
+      (366, Float32(0.5)),
+      (367, Float32(0.5)),
+      (371, Float32(10.0)),
+      (377, Uint(1U)), // baseline
+      (683, Uint(1U)), // noWrap
+      (685, Uint(1U)), // middle
     ]),
     // 4: TextStylePaint (137)
-    txt_obj(137, [
-      (5, @rive.Uint(3U)),
-      (274, @rive.Float32(28.0)),
-      (370, @rive.Float32(36.0)),
-      (390, @rive.Float32(1.5)),
-      (279, @rive.Uint(0U)),
+    rig_obj(137, [
+      (5, Uint(3U)),
+      (274, Float32(28.0)),
+      (370, Float32(36.0)),
+      (390, Float32(1.5)),
+      (279, Uint(0U)),
     ]),
     // 5: Fill + SolidColor for style 4
-    txt_obj(20, [(5, @rive.Uint(4U))]),
-    txt_obj(18, [(5, @rive.Uint(5U)), (37, @rive.Color(0xFF112233U))]),
+    rig_obj(20, [(5, Uint(4U))]),
+    rig_obj(18, [(5, Uint(5U)), (37, Color(0xFF112233U))]),
     // 7: Stroke + SolidColor for style 4
-    txt_obj(24, [(5, @rive.Uint(4U)), (47, @rive.Float32(2.5))]),
-    txt_obj(18, [(5, @rive.Uint(7U)), (37, @rive.Color(0xFFCC4400U))]),
+    rig_obj(24, [(5, Uint(4U)), (47, Float32(2.5))]),
+    rig_obj(18, [(5, Uint(7U)), (37, Color(0xFFCC4400U))]),
     // 9, 10: TextStyleAxis wght=700, slnt=-10
-    txt_obj(144, [
-      (5, @rive.Uint(4U)),
-      (289, @rive.Uint(wght_tag)),
-      (288, @rive.Float32(700.0)),
-    ]),
-    txt_obj(144, [
-      (5, @rive.Uint(4U)),
-      (289, @rive.Uint(slnt_tag)),
-      (288, @rive.Float32(-10.0)),
-    ]),
+    rig_obj(144, [(5, Uint(4U)), (289, Uint(wght_tag)), (288, Float32(700.0))]),
+    rig_obj(144, [(5, Uint(4U)), (289, Uint(slnt_tag)), (288, Float32(-10.0))]),
     // 11: TextStyle (573) base style with fill
-    txt_obj(573, [(5, @rive.Uint(3U)), (274, @rive.Float32(16.0))]),
-    txt_obj(20, [(5, @rive.Uint(11U))]),
-    txt_obj(18, [(5, @rive.Uint(12U)), (37, @rive.Color(0xFF00AAFFU))]),
+    rig_obj(573, [(5, Uint(3U)), (274, Float32(16.0))]),
+    rig_obj(20, [(5, Uint(11U))]),
+    rig_obj(18, [(5, Uint(12U)), (37, Color(0xFF00AAFFU))]),
     // 14: Run referencing style 4
-    txt_obj(135, [
-      (4, @rive.Text("Title")),
-      (5, @rive.Uint(3U)),
-      (272, @rive.Uint(4U)),
-      (268, @rive.Text("你好")),
+    rig_obj(135, [
+      (4, Text("Title")),
+      (5, Uint(3U)),
+      (272, Uint(4U)),
+      (268, Text("你好")),
     ]),
     // 15: Run referencing style 573 (id 11)
-    txt_obj(135, [
-      (4, @rive.Text("Sub")),
-      (5, @rive.Uint(3U)),
-      (272, @rive.Uint(11U)),
-      (268, @rive.Text(" Rive")),
+    rig_obj(135, [
+      (4, Text("Sub")),
+      (5, Uint(3U)),
+      (272, Uint(11U)),
+      (268, Text(" Rive")),
     ]),
     // 16: Run with out-of-bounds styleId falls back to first direct child style (4)
-    txt_obj(135, [
-      (4, @rive.Text("BadRef")),
-      (5, @rive.Uint(3U)),
-      (272, @rive.Uint(999U)),
-      (268, @rive.Text("!")),
+    rig_obj(135, [
+      (4, Text("BadRef")),
+      (5, Uint(3U)),
+      (272, Uint(999U)),
+      (268, Text("!")),
     ]),
     // 17: ClippingShape masking Text 3 with Shape 1
-    txt_obj(42, [
-      (5, @rive.Uint(3U)),
-      (92, @rive.Uint(1U)),
-      (94, @rive.Flag(true)),
-    ]),
+    rig_obj(42, [(5, Uint(3U)), (92, Uint(1U)), (94, Flag(true))]),
   ])
   guard f.text_draw_with(3, identity(), 0.8, [], true, {}) is Some(draw) else {
     fail("expected TextDraw")

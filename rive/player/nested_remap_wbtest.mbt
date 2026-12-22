@@ -2,11 +2,8 @@
 fn remap_host(
   animations : Array[(NestedAnimKind, Double)],
 ) -> (NestedInstance, Frame) raise {
-  let board = wb_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(200.0))])
-  let objects = [
-    board,
-    wb_obj(92, [(5, @rive.Uint(0U)), (197, @rive.Uint(1U))]),
-  ]
+  let board = wb_obj(1, [(7, Float32(200.0)), (8, Float32(200.0))])
+  let objects = [board, wb_obj(92, [(5, Uint(0U)), (197, Uint(1U))])]
   for (kind, mix) in animations {
     let (type_key, index, time) = match kind {
       StateMachine => (95, 0U, 0.0)
@@ -15,10 +12,10 @@ fn remap_host(
     }
     objects.push(
       wb_obj(type_key, [
-        (5, @rive.Uint(1U)),
-        (198, @rive.Uint(index)),
-        (200, @rive.Float32(mix)),
-        (202, @rive.Float32(time)),
+        (5, Uint(1U)),
+        (198, Uint(index)),
+        (200, Float32(mix)),
+        (202, Float32(time)),
       ]),
     )
   }
@@ -41,7 +38,7 @@ fn remap_host(
     }
   }
   let host = board_from(objects, [])
-  let child = board_from([board, wb_obj(2, [(5, @rive.Uint(0U))])], [
+  let child = board_from([board, wb_obj(2, [(5, Uint(0U))])], [
     clip(0, 100),
     clip(75, 75),
   ])

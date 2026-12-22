@@ -464,27 +464,23 @@ fn test_text_frame(
   text_props : Array[(Int32, @rive.RivValue)],
   style_props : Array[(Int32, @rive.RivValue)],
 ) -> Frame {
-  let text_fields : Array[(Int32, @rive.RivValue)] = [(5, @rive.Uint(0U))]
+  let text_fields : Array[(Int32, @rive.RivValue)] = [(5, Uint(0U))]
   for field in text_props {
     text_fields.push(field)
   }
   let style_fields : Array[(Int32, @rive.RivValue)] = [
-    (5, @rive.Uint(1U)),
-    (274, @rive.Float32(100.0)),
-    (279, @rive.Uint(0U)),
+    (5, Uint(1U)),
+    (274, Float32(100.0)),
+    (279, Uint(0U)),
   ]
   for field in style_props {
     style_fields.push(field)
   }
   txt_frame([
-    txt_obj(1, [(7, @rive.Float32(500.0)), (8, @rive.Float32(500.0))]),
-    txt_obj(134, text_fields),
-    txt_obj(137, style_fields),
-    txt_obj(135, [
-      (5, @rive.Uint(1U)),
-      (272, @rive.Uint(2U)),
-      (268, @rive.Text(text)),
-    ]),
+    rig_board(500.0, 500.0),
+    rig_obj(134, text_fields),
+    rig_obj(137, style_fields),
+    rig_obj(135, [(5, Uint(1U)), (272, Uint(2U)), (268, Text(text))]),
   ])
 }
 
@@ -909,18 +905,18 @@ test "text with an embedded font is measured from its glyphs and trimmed" {
       // An edge the file did not define reads as the x height.
       (9U, 170.0),
     ] {
-    let f = test_text_frame("Hx\ng", [(1026, @rive.Uint(packed))], [])
+    let f = test_text_frame("Hx\ng", [(1026, Uint(packed))], [])
     let (width, measured) = estimate_text_intrinsic(f, 1, media~)
     assert_eq(width, 100.0)
     assert_eq(measured, height)
   }
   // A last line of only a space still loses its descent to an alphabetic trim.
-  let spaces = test_text_frame("H \n ", [(1026, @rive.Uint(257U))], [])
+  let spaces = test_text_frame("H \n ", [(1026, Uint(257U))], [])
   let (width, measured) = estimate_text_intrinsic(spaces, 1, media~)
   assert_eq(width, 50.0)
   assert_eq(measured, 170.0)
   // An edge that is animated or bound replaces its byte of the packed value.
-  let f = test_text_frame("Hx\ng", [(1026, @rive.Uint(257U))], [])
+  let f = test_text_frame("Hx\ng", [(1026, Uint(257U))], [])
   f.pose[(1, 1027)] = @rive.Uint(2U)
   let (_, measured) = estimate_text_intrinsic(f, 1, media~)
   assert_eq(measured, 150.0)
@@ -1008,11 +1004,7 @@ test "a fixed box keeps its size and an unreadable font the constant estimate" {
   // A fixed box reports its authored size whatever the text.
   let fixed = test_text_frame(
     "Hi",
-    [
-      (284, @rive.Uint(2U)),
-      (285, @rive.Float32(240.0)),
-      (286, @rive.Float32(80.0)),
-    ],
+    [(284, Uint(2U)), (285, Float32(240.0)), (286, Float32(80.0))],
     [],
   )
   let media = test_font_media(whole)

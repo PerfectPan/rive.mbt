@@ -1,52 +1,32 @@
 ///|
 test "text paints follow style order and ignore unused glyph paint after edits" {
   let f = txt_frame([
-    txt_obj(1, [(7, @rive.Float32(300.0)), (8, @rive.Float32(200.0))]),
-    txt_obj(134, [
-      (5, @rive.Uint(0U)),
-      (18, @rive.Float32(0.5)),
-      (23, @rive.Uint(24U)),
+    rig_board(300.0, 200.0),
+    rig_obj(134, [(5, Uint(0U)), (18, Float32(0.5)), (23, Uint(24U))]),
+    rig_text_style(1U, 20.0),
+    rig_obj(1069, [(5, Uint(2U)), (1071, Float32(12.0))]),
+    rig_obj(20, [(5, Uint(3U))]),
+    rig_obj(18, [(5, Uint(4U)), (37, Color(0xFFFF0000U))]),
+    rig_obj(1069, [(5, Uint(2U)), (1071, Float32(8.0))]),
+    rig_obj(20, [(5, Uint(6U))]),
+    rig_obj(18, [(5, Uint(7U)), (37, Color(0xFF00FF00U)), (46, Float32(0.8))]),
+    rig_obj(24, [
+      (5, Uint(6U)),
+      (47, Float32(2.0)),
+      (747, Uint(14U)), // explicit screen override
     ]),
-    txt_obj(137, [(5, @rive.Uint(1U)), (274, @rive.Float32(20.0))]),
-    txt_obj(1069, [(5, @rive.Uint(2U)), (1071, @rive.Float32(12.0))]),
-    txt_obj(20, [(5, @rive.Uint(3U))]),
-    txt_obj(18, [(5, @rive.Uint(4U)), (37, @rive.Color(0xFFFF0000U))]),
-    txt_obj(1069, [(5, @rive.Uint(2U)), (1071, @rive.Float32(8.0))]),
-    txt_obj(20, [(5, @rive.Uint(6U))]),
-    txt_obj(18, [
-      (5, @rive.Uint(7U)),
-      (37, @rive.Color(0xFF00FF00U)),
-      (46, @rive.Float32(0.8)),
-    ]),
-    txt_obj(24, [
-      (5, @rive.Uint(6U)),
-      (47, @rive.Float32(2.0)),
-      (747, @rive.Uint(14U)), // explicit screen override
-    ]),
-    txt_obj(18, [(5, @rive.Uint(9U)), (37, @rive.Color(0xFFFF00FFU))]),
-    txt_obj(207, [(5, @rive.Uint(2U)), (1151, @rive.Float32(1.0))]),
-    txt_obj(20, [(5, @rive.Uint(11U))]),
-    txt_obj(18, [(5, @rive.Uint(12U)), (37, @rive.Color(0xFF0000FFU))]),
-    txt_obj(207, [
-      (5, @rive.Uint(2U)),
-      (1149, @rive.Uint(1U)),
-      (1150, @rive.Float32(2.0)),
-    ]),
-    txt_obj(20, [(5, @rive.Uint(14U))]),
-    txt_obj(18, [(5, @rive.Uint(15U)), (37, @rive.Color(0xFFFF0000U))]),
-    txt_obj(137, [(5, @rive.Uint(1U)), (274, @rive.Float32(16.0))]),
-    txt_obj(20, [(5, @rive.Uint(17U))]),
-    txt_obj(18, [(5, @rive.Uint(18U)), (37, @rive.Color(0xFF111111U))]),
-    txt_obj(135, [
-      (5, @rive.Uint(1U)),
-      (272, @rive.Uint(17U)),
-      (268, @rive.Text("Plain ")),
-    ]),
-    txt_obj(135, [
-      (5, @rive.Uint(1U)),
-      (272, @rive.Uint(2U)),
-      (268, @rive.Text("Adorned")),
-    ]),
+    rig_obj(18, [(5, Uint(9U)), (37, Color(0xFFFF00FFU))]),
+    rig_obj(207, [(5, Uint(2U)), (1151, Float32(1.0))]),
+    rig_obj(20, [(5, Uint(11U))]),
+    rig_obj(18, [(5, Uint(12U)), (37, Color(0xFF0000FFU))]),
+    rig_obj(207, [(5, Uint(2U)), (1149, Uint(1U)), (1150, Float32(2.0))]),
+    rig_obj(20, [(5, Uint(14U))]),
+    rig_obj(18, [(5, Uint(15U)), (37, Color(0xFFFF0000U))]),
+    rig_text_style(1U, 16.0),
+    rig_obj(20, [(5, Uint(17U))]),
+    rig_obj(18, [(5, Uint(18U)), (37, Color(0xFF111111U))]),
+    rig_obj(135, [(5, Uint(1U)), (272, Uint(17U)), (268, Text("Plain "))]),
+    rig_obj(135, [(5, Uint(1U)), (272, Uint(2U)), (268, Text("Adorned"))]),
   ])
 
   guard f.text_draw_with(1, identity(), 1.0, [], true, {}) is Some(draw) else {
@@ -107,19 +87,15 @@ test "text paints follow style order and ignore unused glyph paint after edits" 
 test "invalid style parents and unsupported effects keep distinct warnings" {
   let valid = board_from(
     [
-      txt_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-      txt_obj(134, [(5, @rive.Uint(0U))]),
-      txt_obj(137, [(5, @rive.Uint(1U)), (274, @rive.Float32(16.0))]),
-      txt_obj(1069, [(5, @rive.Uint(2U)), (1071, @rive.Float32(4.0))]),
-      txt_obj(20, [(5, @rive.Uint(3U))]),
-      txt_obj(18, [(5, @rive.Uint(4U)), (37, @rive.Color(0xFF00FF00U))]),
-      txt_obj(207, [
-        (5, @rive.Uint(2U)),
-        (1149, @rive.Uint(1U)),
-        (1150, @rive.Float32(2.0)),
-      ]),
-      txt_obj(20, [(5, @rive.Uint(6U))]),
-      txt_obj(18, [(5, @rive.Uint(7U)), (37, @rive.Color(0xFFFF0000U))]),
+      rig_board(200.0, 100.0),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_text_style(1U, 16.0),
+      rig_obj(1069, [(5, Uint(2U)), (1071, Float32(4.0))]),
+      rig_obj(20, [(5, Uint(3U))]),
+      rig_obj(18, [(5, Uint(4U)), (37, Color(0xFF00FF00U))]),
+      rig_obj(207, [(5, Uint(2U)), (1149, Uint(1U)), (1150, Float32(2.0))]),
+      rig_obj(20, [(5, Uint(6U))]),
+      rig_obj(18, [(5, Uint(7U)), (37, Color(0xFFFF0000U))]),
     ],
     [],
   )
@@ -127,18 +103,18 @@ test "invalid style parents and unsupported effects keep distinct warnings" {
 
   let invalid = board_from(
     [
-      txt_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(100.0))]),
-      txt_obj(134, [(5, @rive.Uint(0U))]),
-      txt_obj(573, [(5, @rive.Uint(1U))]),
-      txt_obj(1069, [(5, @rive.Uint(2U))]),
-      txt_obj(137, [(5, @rive.Uint(1U))]),
-      txt_obj(207, [(5, @rive.Uint(4U)), (1149, @rive.Uint(5U))]),
-      txt_obj(1069, [(5, @rive.Uint(4U))]),
-      txt_obj(24, [(5, @rive.Uint(6U)), (47, @rive.Float32(1.0))]),
-      txt_obj(506, [(5, @rive.Uint(7U))]),
-      txt_obj(507, [(5, @rive.Uint(8U)), (692, @rive.Float32(3.0))]),
-      txt_obj(20, [(5, @rive.Uint(6U))]),
-      txt_obj(47, [(5, @rive.Uint(10U)), (117, @rive.Uint(1U))]),
+      rig_board(200.0, 100.0),
+      rig_obj(134, [(5, Uint(0U))]),
+      rig_obj(573, [(5, Uint(1U))]),
+      rig_obj(1069, [(5, Uint(2U))]),
+      rig_obj(137, [(5, Uint(1U))]),
+      rig_obj(207, [(5, Uint(4U)), (1149, Uint(5U))]),
+      rig_obj(1069, [(5, Uint(4U))]),
+      rig_obj(24, [(5, Uint(6U)), (47, Float32(1.0))]),
+      rig_obj(506, [(5, Uint(7U))]),
+      rig_obj(507, [(5, Uint(8U)), (692, Float32(3.0))]),
+      rig_obj(20, [(5, Uint(6U))]),
+      rig_obj(47, [(5, Uint(10U)), (117, Uint(1U))]),
     ],
     [],
   )

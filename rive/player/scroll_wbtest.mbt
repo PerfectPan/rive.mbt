@@ -115,13 +115,13 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
   // 0: Artboard, 1: Viewport(409), 2: Content(409), 3: ScrollConstraint(521),
   // 4: Track(409), 5: Thumb(409), 6: ScrollBarConstraint(522 -> 3)
   let objects = [
-    make_obj(1, [(7, @rive.Float32(500.0)), (8, @rive.Float32(500.0))]),
-    make_obj(409, [(5, @rive.Uint(0U))]),
-    make_obj(409, [(5, @rive.Uint(1U))]),
-    make_obj(521, [(5, @rive.Uint(2U)), (726, @rive.Uint(0U))]),
-    make_obj(409, [(5, @rive.Uint(0U))]),
-    make_obj(409, [(5, @rive.Uint(4U))]),
-    make_obj(522, [(5, @rive.Uint(5U)), (725, @rive.Uint(3U))]),
+    make_obj(1, [(7, Float32(500.0)), (8, Float32(500.0))]),
+    make_obj(409, [(5, Uint(0U))]),
+    make_obj(409, [(5, Uint(1U))]),
+    make_obj(521, [(5, Uint(2U)), (726, Uint(0U))]),
+    make_obj(409, [(5, Uint(0U))]),
+    make_obj(409, [(5, Uint(4U))]),
+    make_obj(522, [(5, Uint(5U)), (725, Uint(3U))]),
   ]
   let children : Array[Array[Int32]] = [[1, 4], [2], [3], [], [5], [6], []]
   let phys_clamped : Array[ScrollPhysicsSpec] = [
@@ -157,7 +157,7 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
     objects[0],
     objects[1],
     objects[2],
-    make_obj(521, [(5, @rive.Uint(2U)), (850, @rive.Flag(true))]),
+    make_obj(521, [(5, Uint(2U)), (850, Flag(true))]),
     objects[4],
     objects[5],
     objects[6],
@@ -171,7 +171,7 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
 
   // Why: infinite scrolling requires a virtual window. Its dependent
   // scrollbar must stay inactive if the scroll constraint is rejected.
-  virt_objects[3] = make_obj(521, [(5, @rive.Uint(2U)), (851, @rive.Flag(true))])
+  virt_objects[3] = make_obj(521, [(5, Uint(2U)), (851, Flag(true))])
   let bad : Set[String] = Set([])
   let rejected = extract_scroll(virt_objects, children, phys_clamped, bad)
   assert_true(rejected.is_empty())

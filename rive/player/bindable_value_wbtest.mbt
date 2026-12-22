@@ -5,49 +5,26 @@
 /// 3 over that value as two binds read it, one `Once` and one live.
 fn bindable_value_store() -> VmStore {
   let objects : Array[@rive.RivObject] = [
-    { kind: 534, props: Map([(756, @rive.Float32(0.25))]), },
-    { kind: 534, props: Map([(756, @rive.Float32(0.25))]), },
+    { kind: 534, props: Map([(756, Float32(0.25))]), },
+    { kind: 534, props: Map([(756, Float32(0.25))]), },
+    { kind: 447, props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01"))]), },
+    { kind: 534, props: Map([(756, Float32(0.25))]), },
     {
       kind: 447,
-      props: Map([(586, @rive.Uint(756U)), (588, @rive.Blob(b"\x00\x01"))]),
+      props: Map([(586, Uint(756U)), (587, Uint(4U)), (588, Blob(b"\x00\x01"))]),
     },
-    { kind: 534, props: Map([(756, @rive.Float32(0.25))]), },
+    { kind: 534, props: Map([(756, Float32(0.25))]), },
     {
       kind: 447,
-      props: Map([
-        (586, @rive.Uint(756U)),
-        (587, @rive.Uint(4U)),
-        (588, @rive.Blob(b"\x00\x01")),
-      ]),
+      props: Map([(586, Uint(756U)), (587, Uint(4U)), (588, Blob(b"\x00\x01"))]),
     },
-    { kind: 534, props: Map([(756, @rive.Float32(0.25))]), },
-    {
-      kind: 447,
-      props: Map([
-        (586, @rive.Uint(756U)),
-        (587, @rive.Uint(4U)),
-        (588, @rive.Blob(b"\x00\x01")),
-      ]),
-    },
-    {
-      kind: 447,
-      props: Map([(586, @rive.Uint(756U)), (588, @rive.Blob(b"\x00\x01"))]),
-    },
-    { kind: 435, props: Map([(557, @rive.Text("Root"))]), },
-    { kind: 431, props: Map([(557, @rive.Text("n"))]), },
-    { kind: 431, props: Map([(557, @rive.Text("duration"))]), },
-    {
-      kind: 437,
-      props: Map([(4, @rive.Text("First")), (566, @rive.Uint(0U))]),
-    },
-    {
-      kind: 442,
-      props: Map([(554, @rive.Uint(0U)), (575, @rive.Float32(10.0))]),
-    },
-    {
-      kind: 442,
-      props: Map([(554, @rive.Uint(1U)), (575, @rive.Float32(0.5))]),
-    },
+    { kind: 447, props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01"))]), },
+    { kind: 435, props: Map([(557, Text("Root"))]), },
+    { kind: 431, props: Map([(557, Text("n"))]), },
+    { kind: 431, props: Map([(557, Text("duration"))]), },
+    { kind: 437, props: Map([(4, Text("First")), (566, Uint(0U))]), },
+    { kind: 442, props: Map([(554, Uint(0U)), (575, Float32(10.0))]), },
+    { kind: 442, props: Map([(554, Uint(1U)), (575, Float32(0.5))]), },
   ]
   VmStore::new(extract_vm_catalog(objects))
 }

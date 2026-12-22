@@ -1,33 +1,27 @@
 ///|
 fn clock_probe(quantize~ : Bool = false, mode~ : UInt32 = 0U) -> Player raise {
   let objects = [
-    rig_obj(1, [(7, @rive.Float32(100)), (8, @rive.Float32(100))]),
-    rig_obj(127, [(4, @rive.Text("n")), (5, @rive.Uint(0U))]),
-    rig_obj(613, [(4, @rive.Text("pulse")), (5, @rive.Uint(0U))]),
+    rig_board(100, 100),
+    rig_obj(127, [(4, Text("n")), (5, Uint(0U))]),
+    rig_obj(613, [(4, Text("pulse")), (5, Uint(0U))]),
     rig_obj(31, [
-      (55, @rive.Text("Drive")),
-      (56, @rive.Uint(60U)),
-      (57, @rive.Uint(120U)),
-      (59, @rive.Uint(mode)),
-      (376, @rive.Flag(quantize)),
+      (55, Text("Drive")),
+      (56, Uint(60U)),
+      (57, Uint(120U)),
+      (59, Uint(mode)),
+      (376, Flag(quantize)),
     ]),
-    rig_obj(25, [(51, @rive.Uint(1U))]),
-    rig_obj(26, [(53, @rive.Uint(243U))]),
+    rig_obj(25, [(51, Uint(1U))]),
+    rig_obj(26, [(53, Uint(243U))]),
   ]
   for (frame, value) in [(0U, 0.0), (30U, 100.0), (60U, -100.0)] {
-    objects.push(
-      rig_obj(30, [
-        (67, @rive.Uint(frame)),
-        (68, @rive.Uint(1U)),
-        (70, @rive.Float32(value)),
-      ]),
-    )
+    objects.push(rig_keyframe(frame, 1U, value))
   }
   objects.append([
-    rig_obj(25, [(51, @rive.Uint(2U))]),
-    rig_obj(26, [(53, @rive.Uint(869U))]),
-    rig_obj(171, [(67, @rive.Uint(2U))]),
-    rig_obj(171, [(67, @rive.Uint(60U))]),
+    rig_obj(25, [(51, Uint(2U))]),
+    rig_obj(26, [(53, Uint(869U))]),
+    rig_obj(171, [(67, Uint(2U))]),
+    rig_obj(171, [(67, Uint(60U))]),
   ])
   load(invalid_encode(objects)).play(clip=0)
 }

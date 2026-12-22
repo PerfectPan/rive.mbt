@@ -43,24 +43,20 @@ test "joystick axis validation rejects non-finite and Float32-overflow values wh
 ///|
 test "extract_joysticks diagnoses invalid handleSourceId and handle update survives zero size and singular parent" {
   let objects : Array[@rive.RivObject] = [
-    wb_obj(1, [(7, @rive.Float32(200.0)), (8, @rive.Float32(200.0))]),
-    wb_obj(2, [(5, @rive.Uint(0U)), (16, @rive.Float32(0.0))]), // singular parent
-    wb_obj(2, [
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(80.0)),
-      (14, @rive.Float32(60.0)),
-    ]), // handle node
-    wb_obj(18, [(5, @rive.Uint(0U))]), // SolidColor (invalid handle source)
+    wb_obj(1, [(7, Float32(200.0)), (8, Float32(200.0))]),
+    wb_obj(2, [(5, Uint(0U)), (16, Float32(0.0))]), // singular parent
+    wb_obj(2, [(5, Uint(0U)), (13, Float32(80.0)), (14, Float32(60.0))]), // handle node
+    wb_obj(18, [(5, Uint(0U))]), // SolidColor (invalid handle source)
     // Joystick 4: bad handleSourceId -> SolidColor 3
-    wb_obj(148, [(5, @rive.Uint(0U)), (313, @rive.Uint(3U))]),
+    wb_obj(148, [(5, Uint(0U)), (313, Uint(3U))]),
     // Joystick 5: singular parent 1, valid handleSource 2
-    wb_obj(148, [(5, @rive.Uint(1U)), (313, @rive.Uint(2U))]),
+    wb_obj(148, [(5, Uint(1U)), (313, Uint(2U))]),
     // Joystick 6: zero width/height, valid handleSource 2
     wb_obj(148, [
-      (5, @rive.Uint(0U)),
-      (305, @rive.Float32(0.0)),
-      (306, @rive.Float32(0.0)),
-      (313, @rive.Uint(2U)),
+      (5, Uint(0U)),
+      (305, Float32(0.0)),
+      (306, Float32(0.0)),
+      (313, Uint(2U)),
     ]),
   ]
   let warnings : Set[String] = Set([])
@@ -106,13 +102,9 @@ test "extract_joysticks diagnoses invalid handleSourceId and handle update survi
 ///|
 test "two players from one Movie keep joystick state isolated without mutating shared Board" {
   let objects : Array[@rive.RivObject] = [
-    wb_obj(1, [(7, @rive.Float32(500.0)), (8, @rive.Float32(500.0))]),
-    wb_obj(3, [
-      (4, @rive.Text("box")),
-      (5, @rive.Uint(0U)),
-      (13, @rive.Float32(10.0)),
-    ]),
-    wb_obj(148, [(5, @rive.Uint(0U)), (301, @rive.Uint(0U))]),
+    wb_obj(1, [(7, Float32(500.0)), (8, Float32(500.0))]),
+    wb_obj(3, [(4, Text("box")), (5, Uint(0U)), (13, Float32(10.0))]),
+    wb_obj(148, [(5, Uint(0U)), (301, Uint(0U))]),
   ]
   let clip : @rive.Clip = {
     artboard: 0,

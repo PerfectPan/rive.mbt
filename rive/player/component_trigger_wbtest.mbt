@@ -1,12 +1,12 @@
 ///|
 fn bound_trigger(flags : UInt32) -> Player raise {
   let file = invalid_encode([
-    rig_obj(435, [(557, @rive.Text("Item"))]),
-    rig_obj(502, [(557, @rive.Text("fire"))]),
-    rig_obj(437, [(4, @rive.Text("Default")), (566, @rive.Uint(0U))]),
-    rig_obj(501, [(554, @rive.Uint(0U))]),
+    rig_obj(435, [(557, Text("Item"))]),
+    rig_obj(502, [(557, Text("fire"))]),
+    rig_obj(437, [(4, Text("Default")), (566, Uint(0U))]),
+    rig_obj(501, [(554, Uint(0U))]),
     wb_model_board("Main", 0U),
-    rig_obj(613, [(4, @rive.Text("Trig")), (5, @rive.Uint(0U))]),
+    rig_obj(613, [(4, Text("Trig")), (5, Uint(0U))]),
     wb_model_binding(b"\x00\x00", flags, property=870U),
   ])
   load(file).play()
@@ -74,20 +74,20 @@ fn add_trigger_machine(
   gates : Array[Bool],
 ) -> Unit {
   objects.push(rig_obj(53, []))
-  objects.push(rig_obj(59, [(138, @rive.Text("Enabled"))]))
+  objects.push(rig_obj(59, [(138, Text("Enabled"))]))
   for gated in gates {
     objects.push(rig_obj(57, []))
     objects.push(rig_obj(63, []))
-    objects.push(rig_obj(65, [(151, @rive.Uint(1U))]))
-    objects.push(rig_obj(61, [(149, @rive.Uint(0U))]))
-    objects.push(rig_obj(65, [(151, @rive.Uint(2U))]))
+    objects.push(rig_obj(65, [(151, Uint(1U))]))
+    objects.push(rig_obj(61, [(149, Uint(0U))]))
+    objects.push(rig_obj(65, [(151, Uint(2U))]))
     if gated {
-      objects.push(rig_obj(71, [(155, @rive.Uint(0U))]))
+      objects.push(rig_obj(71, [(155, Uint(0U))]))
     }
-    objects.push(rig_obj(482, [(650, @rive.Uint(1U))]))
-    objects.push(rig_obj(667, [(977, @rive.Uint(2U)), (978, @rive.Uint(870U))]))
+    objects.push(rig_obj(482, [(650, Uint(1U))]))
+    objects.push(rig_obj(667, [(977, Uint(2U)), (978, Uint(870U))]))
     objects.push(rig_obj(505, []))
-    objects.push(rig_obj(61, [(149, @rive.Uint(1U))]))
+    objects.push(rig_obj(61, [(149, Uint(1U))]))
     objects.push(rig_obj(62, []))
     objects.push(rig_obj(64, []))
   }
@@ -97,15 +97,11 @@ fn add_trigger_machine(
 test "a wrapped count still fires and a blocked layer cannot reuse it later" {
   let objects = [
     rig_obj(1, []),
-    rig_obj(548, [(5, @rive.Uint(0U))]),
-    rig_obj(613, [
-      (5, @rive.Uint(1U)),
-      (4, @rive.Text("Press")),
-      (870, @rive.Uint(0xffffffffU)),
-    ]),
-    rig_obj(613, [(5, @rive.Uint(1U))]),
-    rig_obj(31, [(55, @rive.Text("Idle"))]),
-    rig_obj(31, [(55, @rive.Text("Pressed"))]),
+    rig_obj(548, [(5, Uint(0U))]),
+    rig_obj(613, [(5, Uint(1U)), (4, Text("Press")), (870, Uint(0xffffffffU))]),
+    rig_obj(613, [(5, Uint(1U))]),
+    rig_obj(31, [(55, Text("Idle"))]),
+    rig_obj(31, [(55, Text("Pressed"))]),
   ]
   add_trigger_machine(objects, [false, true])
   let p = load(invalid_encode(objects)).play(machine=0)
@@ -127,27 +123,21 @@ test "a wrapped count still fires and a blocked layer cannot reuse it later" {
 
 ///|
 test "only the addressed child enters the clip that reports an event" {
-  let objects = [rig_obj(1, [(4, @rive.Text("Host"))])]
+  let objects = [rig_obj(1, [(4, Text("Host"))])]
   for name in ["Left", "Right"] {
     let id = objects.length().reinterpret_as_uint()
-    objects.push(
-      rig_obj(92, [
-        (5, @rive.Uint(0U)),
-        (4, @rive.Text(name)),
-        (197, @rive.Uint(1U)),
-      ]),
-    )
-    objects.push(rig_obj(95, [(5, @rive.Uint(id)), (198, @rive.Uint(0U))]))
+    objects.push(rig_obj(92, [(5, Uint(0U)), (4, Text(name)), (197, Uint(1U))]))
+    objects.push(rig_obj(95, [(5, Uint(id)), (198, Uint(0U))]))
   }
   objects.append([
-    rig_obj(1, [(4, @rive.Text("Child"))]),
-    rig_obj(548, [(5, @rive.Uint(0U))]),
-    rig_obj(613, [(5, @rive.Uint(1U)), (4, @rive.Text("Ping"))]),
-    rig_obj(128, [(5, @rive.Uint(0U)), (4, @rive.Text("Bang"))]),
-    rig_obj(31, [(55, @rive.Text("Idle"))]),
-    rig_obj(31, [(55, @rive.Text("Pressed")), (57, @rive.Uint(60U))]),
-    rig_obj(25, [(51, @rive.Uint(3U))]),
-    rig_obj(26, [(53, @rive.Uint(395U))]),
+    rig_obj(1, [(4, Text("Child"))]),
+    rig_obj(548, [(5, Uint(0U))]),
+    rig_obj(613, [(5, Uint(1U)), (4, Text("Ping"))]),
+    rig_obj(128, [(5, Uint(0U)), (4, Text("Bang"))]),
+    rig_obj(31, [(55, Text("Idle"))]),
+    rig_obj(31, [(55, Text("Pressed")), (57, Uint(60U))]),
+    rig_obj(25, [(51, Uint(3U))]),
+    rig_obj(26, [(53, Uint(395U))]),
     rig_obj(171, []),
   ])
   add_trigger_machine(objects, [false])
