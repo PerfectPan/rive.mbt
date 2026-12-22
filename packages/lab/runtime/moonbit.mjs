@@ -34,6 +34,7 @@ function semanticTree(movie) {
       key: keys.get(n.key), parentKey: keys.get(n.parent_key) ?? null,
       label: n.label, role: n.role, x: n.x, y: n.y, width: n.width, height: n.height,
       stateFlags: n.state_flags, traitFlags: n.trait_flags, actions: n.actions,
+      value: n.value, hint: n.hint, headingLevel: n.heading_level,
     }));
   }
   update();

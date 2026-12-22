@@ -126,6 +126,7 @@ Returning `true` means the batch was accepted. Whether actions fire also depends
 | --- | --- |
 | `key`, `parent_key` | Keys are only valid within the current selection. The root node's parent key is an empty string. The same label can belong to different instances, so re-enumerate after switching artboards. |
 | `label`, `role` | Readable name and Rive role number. An unnamed interactive node can derive its name from descendant text or images. |
+| `value`, `hint`, `heading_level` | Authored semantic text of the node and its heading level. Each instance reads its own values, and keyed timelines update them. Text keeps its whitespace and Unicode exactly. It is never derived from `label` or read from text buffers. Missing properties report empty strings and `0`. |
 | `selected`, `expanded`, `state_flags`, `trait_flags` | Selected and expanded state plus state and trait bits. A focusable component holds focus when the first semantic node of the component satisfies `state_flags & 128 != 0`. |
 | `x`, `y`, `width`, `height` | Bounding rectangle in root artboard coordinates. An empty group can take bounds from its descendants. Nodes remain actionable when animation temporarily makes their size zero. |
 | `actions` | Currently available `tap`, `increase`, and `decrease`. Nodes with only pointer listeners do not automatically gain semantic actions. |

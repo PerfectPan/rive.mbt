@@ -325,6 +325,9 @@ pub struct SemanticNode {
   expanded : Bool
   state_flags : UInt32
   trait_flags : UInt32
+  value : String
+  hint : String
+  heading_level : UInt32
   x : Double
   y : Double
   width : Double

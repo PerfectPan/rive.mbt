@@ -67,6 +67,101 @@ test "semantic focus requires an exposed key and an eligible FocusData sibling" 
 }
 
 ///|
+test "semantic_nodes report authored value, hint and heading level and never derive them from labels" {
+  // An unnamed button owns a text node and a labelled button.
+  let movie = load(
+    invalid_rect_file(extra=[
+      rig_obj(2, [(5, @rive.Uint(1U))]),
+      rig_obj(668, [(5, @rive.Uint(5U)), (982, @rive.Uint(1U))]),
+      rig_obj(2, [(5, @rive.Uint(5U))]),
+      rig_obj(668, [
+        (5, @rive.Uint(7U)),
+        (982, @rive.Uint(7U)),
+        (983, @rive.Text("Dusk")),
+        (984, @rive.Text("75")),
+        (985, @rive.Text("Drag")),
+      ]),
+      rig_obj(2, [(5, @rive.Uint(5U))]),
+      rig_obj(668, [
+        (5, @rive.Uint(9U)),
+        (982, @rive.Uint(1U)),
+        (983, @rive.Text("Inner")),
+      ]),
+      rig_obj(668, [
+        (5, @rive.Uint(1U)),
+        (982, @rive.Uint(1U)),
+        (983, @rive.Text("Dawn")),
+        (984, @rive.Text("25%")),
+        (985, @rive.Text("Select dawn")),
+        (986, @rive.Uint(3U)),
+      ]),
+    ]),
+  )
+  let p = movie.play()
+  let by_label = fn(label : String) -> Array[SemanticNode] {
+    p.semantic_nodes().filter(n => n.label == label)
+  }
+  guard by_label("Dawn") is [dawn] else { fail("missing Dawn") }
+  assert_eq(
+    (dawn.value, dawn.hint, dawn.heading_level),
+    ("25%", "Select dawn", 3U),
+  )
+
+  // Only the label of the text child is borrowed.
+  guard by_label("Dusk") is [parent] else { fail("missing Dusk") }
+  assert_eq((parent.value, parent.hint, parent.heading_level), ("", "", 0U))
+  // The node carrying the borrowed label is the parent of the remaining child.
+  guard by_label("Inner") is [inner] else { fail("missing Inner") }
+  assert_eq(inner.parent_key, parent.key)
+
+  // Pose text keeps its whitespace, Unicode and newlines exactly.
+  p.frame.pose[(11, 984)] = @rive.Text("  花🌙  50 %  ")
+  p.frame.pose[(11, 985)] = @rive.Text("装饰\n音量  ")
+  guard by_label("Dawn") is [exact] else { fail("missing Dawn") }
+  assert_eq(
+    (exact.value, exact.hint),
+    ("  花🌙  50 %  ", "装饰\n音量  "),
+  )
+}
+
+///|
+test "keyed semantic text and heading level follow each player's timeline" {
+  let movie = load(
+    invalid_rect_file(extra=[
+      rig_obj(668, [
+        (5, @rive.Uint(1U)),
+        (982, @rive.Uint(1U)),
+        (983, @rive.Text("Dawn")),
+        (984, @rive.Text("25%")),
+      ]),
+      rig_obj(31, [(56, @rive.Uint(60U)), (57, @rive.Uint(60U))]),
+      rig_obj(25, [(51, @rive.Uint(5U))]),
+      rig_obj(26, [(53, @rive.Uint(984U))]),
+      rig_obj(142, [(67, @rive.Uint(0U)), (280, @rive.Text("50"))]),
+      rig_obj(142, [(67, @rive.Uint(30U)), (280, @rive.Text("75"))]),
+      rig_obj(26, [(53, @rive.Uint(985U))]),
+      rig_obj(142, [(67, @rive.Uint(0U)), (280, @rive.Text("Select dawn"))]),
+      rig_obj(142, [(67, @rive.Uint(30U)), (280, @rive.Text("Drag to adjust"))]),
+      rig_obj(26, [(53, @rive.Uint(986U))]),
+      rig_obj(450, [(67, @rive.Uint(0U)), (631, @rive.Uint(3U))]),
+      rig_obj(450, [(67, @rive.Uint(30U)), (631, @rive.Uint(2U))]),
+    ]),
+  )
+  let keyed = movie.play(clip=0)
+  let authored = movie.play_static()
+  let text = fn(p : Player) -> (String, String, UInt32) {
+    guard p.semantic_nodes() is [n] else { abort("expected one node") }
+    (n.value, n.hint, n.heading_level)
+  }
+  keyed.advance(1.0 / 60.0)
+  assert_eq(text(keyed), ("50", "Select dawn", 3U))
+  assert_eq(text(authored), ("25%", "", 0U))
+  keyed.advance(29.0 / 60.0)
+  assert_eq(text(keyed), ("75", "Drag to adjust", 2U))
+  assert_eq(text(authored), ("25%", "", 0U))
+}
+
+///|
 test "sort_semantic_children orders by top-to-bottom left-to-right and preserves tie order" {
   let mk = fn(
     key : String,
@@ -86,6 +181,9 @@ test "sort_semantic_children orders by top-to-bottom left-to-right and preserves
       label: key,
       state_flags: 0U,
       trait_flags: 0U,
+      value: "",
+      hint: "",
+      heading_level: 0U,
       bounds: {
         valid,
         min_x,
@@ -140,6 +238,9 @@ test "derive_labels_visit derives text over image, excludes textField, and keeps
       label,
       state_flags: 0U,
       trait_flags: 0U,
+      value: "",
+      hint: "",
+      heading_level: 0U,
       bounds: empty_semantic_bounds(),
       actions: [],
       children,
@@ -246,6 +347,9 @@ test "derive_labels_visit handles Unicode and overlong child text without splitt
       label,
       state_flags: 0U,
       trait_flags: 0U,
+      value: "",
+      hint: "",
+      heading_level: 0U,
       bounds: empty_semantic_bounds(),
       actions: [],
       children,

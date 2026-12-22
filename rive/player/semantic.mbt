@@ -24,6 +24,9 @@ pub struct SemanticNode {
   expanded : Bool
   state_flags : UInt32
   trait_flags : UInt32
+  value : String
+  hint : String
+  heading_level : UInt32
   x : Double
   y : Double
   width : Double
@@ -52,6 +55,9 @@ priv struct RawSemanticNode {
   label : String
   state_flags : UInt32
   trait_flags : UInt32
+  value : String
+  hint : String
+  heading_level : UInt32
   bounds : SemanticBounds
   actions : Array[String]
   children : Array[Int32]
@@ -365,6 +371,9 @@ fn collect_semantic_artboard(
       label: "",
       state_flags: 0U,
       trait_flags: 0U,
+      value: "",
+      hint: "",
+      heading_level: 0U,
       bounds: geom.boundary_bounds(),
       actions: [],
       children: [],
@@ -400,6 +409,12 @@ fn collect_semantic_artboard(
     }
     let mut role = frame.uint(sd_id, 982, 0U).reinterpret_as_int()
     let mut label = frame.str(sd_id, 983, "")
+    // Why: value and hint are only what the file, a binding or a timeline
+    // supplies. They are never derived from labels or read from text buffers,
+    // which may hold passwords, and keep their whitespace and Unicode intact.
+    let value = frame.str(sd_id, 984, "")
+    let hint = frame.str(sd_id, 985, "")
+    let heading_level = frame.uint(sd_id, 986, 0U)
     if role == 0 && label == "" {
       let inferred = infer_text_semantic_label(frame, owner_id)
       if inferred != "" {
@@ -433,6 +448,9 @@ fn collect_semantic_artboard(
       label,
       state_flags,
       trait_flags,
+      value,
+      hint,
+      heading_level,
       bounds,
       actions,
       children: [],
@@ -816,6 +834,9 @@ fn flatten_semantic_node(
     expanded: (sf & 1U) != 0U,
     state_flags: sf,
     trait_flags: node.trait_flags,
+    value: node.value,
+    hint: node.hint,
+    heading_level: node.heading_level,
     x: b.min_x,
     y: b.min_y,
     width: if b.valid {
