@@ -29,3 +29,6 @@ export function encode(records) {
 export const bytesOf = (board) => encode(board.records);
 
 export const packBytes = (boards) => encode([[23, {}], ...boards.flatMap((b) => b.records.slice(1))]);
+
+export const packRecords = (boards, assets = []) =>
+  encode([[23, {}], ...boards.flatMap((b) => b.records), ...assets]);

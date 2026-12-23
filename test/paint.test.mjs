@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { hit } from "../packages/host/canvas.mjs";
-import { encode } from "./riv-writer.mjs";
+import { packRecords } from "./riv-writer.mjs";
+import { RecordBoard } from "./record-board.mjs";
 import { compare, official } from "./reference.mjs";
 import { comparePixels } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
@@ -10,15 +11,7 @@ import { opened } from "./movie-scope.mjs";
 const BOOL_PROPS = new Set([94, 201, 691, 693]);
 const ID_PROPS = new Set([121]);
 
-class PaintBoard {
-  records = [];
-  constructor(name, width, height, props = {}) {
-    this.add(1, { 4: name, 7: width, 8: height, ...props });
-  }
-  add(kind, props = {}) {
-    this.records.push([kind, props]);
-    return this.records.length - 1;
-  }
+class PaintBoard extends RecordBoard {
   rect(parent, x, y, w, h, argb, stroke = 0, extra = {}) {
     const id = this.add(3, { 5: parent, 13: x, 14: y, ...extra });
     this.add(7, { 5: id, 20: w, 21: h });
@@ -29,37 +22,16 @@ class PaintBoard {
     return { id, paint };
   }
   clip(name, duration, tracks, loop = 0) {
-    this.add(31, { 55: name, 56: 60, 57: duration, 59: loop });
-    const grouped = new Map();
-    for (const [id, prop, keys] of tracks) {
-      if (!grouped.has(id)) grouped.set(id, []);
-      grouped.get(id).push([prop, keys]);
-    }
-    for (const [id, entries] of grouped) {
-      this.add(25, { 51: id });
-      for (const [prop, keys] of entries) {
-        this.add(26, { 53: prop });
-        for (const [frame, value, mode = 1] of keys) {
-          if (ID_PROPS.has(prop)) {
-            this.add(50, { 67: frame, 122: value >>> 0 });
-          } else if (BOOL_PROPS.has(prop)) {
-            this.add(84, { 67: frame, 181: value ? 1 : 0 });
-          } else {
-            this.add(30, { 67: frame, 68: mode, 70: value });
-          }
-        }
+    this.addClip(name, duration, tracks, loop, (prop, frame, value, mode) => {
+      if (ID_PROPS.has(prop)) {
+        this.add(50, { 67: frame, 122: value >>> 0 });
+      } else if (BOOL_PROPS.has(prop)) {
+        this.add(84, { 67: frame, 181: value ? 1 : 0 });
+      } else {
+        this.add(30, { 67: frame, 68: mode, 70: value });
       }
-    }
+    });
   }
-  bytes() {
-    return encode([[23, {}], ...this.records]);
-  }
-}
-
-function packAll(boards) {
-  const records = [[23, {}]];
-  for (const b of boards) records.push(...b.records);
-  return encode(records);
 }
 
 test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accurately", async () => {
@@ -128,7 +100,7 @@ test("group ClippingShape inherited across nodes, nested artboards, bones and re
     [clipComp, 94, [[0, 1], [45, 0], [60, 1]]],
   ], 0);
 
-  const bytes = packAll([root, child]);
+  const bytes = packRecords([root, child]);
   await comparePixels(bytes, { clip: 0, steps: [{}, { dt: 0.25 }, { dt: 0.25 }, { dt: 0.35 }] });
 
   // Verify no GroupClip warning and hit testing obeys the ancestor group clip mask.

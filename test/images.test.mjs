@@ -5,21 +5,14 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame, hit } from "../packages/host/canvas.mjs";
 import { ImageStore, inspectImageBytes } from "../packages/host/images.mjs";
 import { varuints } from "../tools/artboards/format.mjs";
-import { encode } from "./riv-writer.mjs";
+import { packRecords } from "./riv-writer.mjs";
+import { RecordBoard } from "./record-board.mjs";
 import { compare, official } from "./reference.mjs";
 import { mat, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
 import { pixelAt } from "./host-fixtures.mjs";
 
-class MediaBoard {
-  records = [];
-  constructor(name, width, height, props = {}) {
-    this.add(1, { 4: name, 7: width, 8: height, ...props });
-  }
-  add(kind, props = {}) {
-    this.records.push([kind, props]);
-    return this.records.length - 1;
-  }
+class MediaBoard extends RecordBoard {
   rect(parent, x, y, w, h, argb, extra = {}) {
     const id = this.add(3, { 5: parent, 13: x, 14: y, ...extra });
     this.add(7, { 5: id, 20: w, 21: h });
@@ -28,39 +21,24 @@ class MediaBoard {
     return id;
   }
   clip(name, duration, tracks, loop = 1) {
-    this.add(31, { 55: name, 56: 60, 57: duration, 59: loop });
-    const grouped = new Map();
-    for (const [id, prop, keys] of tracks) {
-      if (!grouped.has(id)) grouped.set(id, []);
-      grouped.get(id).push([prop, keys]);
-    }
-    for (const [id, entries] of grouped) {
-      this.add(25, { 51: id });
-      for (const [prop, keys] of entries) {
-        this.add(26, { 53: prop });
-        for (const [frame, value, mode = 1] of keys) {
-          this.add(30, { 67: frame, 68: mode, 70: value });
-        }
-      }
-    }
+    this.addClip(name, duration, tracks, loop, (prop, frame, value, mode) => {
+      this.add(30, { 67: frame, 68: mode, 70: value });
+    });
   }
 }
 
 function packRiv(boards, assets = []) {
-  const records = [[23, {}]];
-  for (const b of boards) records.push(...b.records);
+  const assetRecords = [];
   for (const a of assets) {
     const props = { 203: a.name ?? "", 204: a.assetId ?? 0 };
     if (a.kind === 105) {
       if (a.width != null) props[208] = a.width;
       if (a.height != null) props[207] = a.height;
     }
-    records.push([a.kind, props]);
-    if (a.bytes && a.bytes.length > 0) {
-      records.push([106, { 212: a.bytes }]);
-    }
+    assetRecords.push([a.kind, props]);
+    if (a.bytes && a.bytes.length > 0) assetRecords.push([106, { 212: a.bytes }]);
   }
-  return encode(records);
+  return packRecords(boards, assetRecords);
 }
 
 // Generate small 4-quadrant test images (red TL, green TR, blue BL, yellow BR).

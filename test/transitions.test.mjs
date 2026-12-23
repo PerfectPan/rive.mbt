@@ -3,39 +3,52 @@ import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { encode } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
+import { validPixels } from "./rig-helpers.mjs";
+
+const artboard = (name, width, height, props = {}) => [1, { 4: name, 7: width, 8: height, ...props }];
+const backdrop = (id, x, y, w, h, argb) => [
+  [3, { 5: 0, 13: x, 14: y }],
+  [7, { 5: id, 20: w, 21: h }],
+  [20, { 5: 0 }],
+  [18, { 5: id + 2, 37: argb }],
+];
+const boxShape = (id, name, x, y, size, argb) => [
+  [3, { 4: name, 5: 0, 13: x, 14: y }],
+  [7, { 5: id, 20: size, 21: size }],
+  [20, { 5: id }],
+  [18, { 5: id + 2, 37: argb }],
+];
+const xClip = (name, id, x) => [
+  [31, { 55: name, 56: 60, 57: 60, 59: 0 }],
+  [25, { 51: id }],
+  [26, { 53: 13 }],
+  [30, { 67: 0, 68: 0, 70: x }],
+];
+const machineEnd = [
+  [62, {}],
+  [63, {}],
+  [65, { 151: 0 }],
+  [64, {}],
+];
+const animKey = (frame, value, mode = 1, extra = {}) => [30, { 67: frame, 68: mode, ...extra, 70: value }];
+const keyTrack = (prop, ...keys) => [[26, { 53: prop }], ...keys];
 
 test("cubic and elastic transition curves with early-exit reversal match official pixels", async () => {
   for (const mode of ["cubic", "elastic"]) {
     const isElastic = mode === "elastic";
     const records = [
       [23, {}],
-      [1, { 4: "CurveBoard", 7: 260, 8: 100, 236: 0 }],
-      // Paint the artboard behind the moving square. A foreground rectangle
-      // would hide bad interpolation, and elastic overshoot can leave the board.
-      [3, { 5: 0, 13: 130, 14: 50 }],
-      [7, { 5: 1, 20: 260, 21: 100 }],
-      [20, { 5: 0 }],
-      [18, { 5: 3, 37: 0xff0f172a }],
-      // Slot 5..8: animated square ("box")
-      [3, { 4: "box", 5: 0, 13: 40, 14: 50 }],
-      [7, { 5: 5, 20: 36, 21: 36 }],
-      [20, { 5: 5 }],
-      [18, { 5: 7, 37: 0xff38bdf8 }],
-      // Slot 9: CubicEaseInterpolator (28) or ElasticInterpolator (174)
+      artboard("CurveBoard", 260, 100, { 236: 0 }),
+      // Paint the artboard behind the moving square so bad interpolation cannot hide.
+      ...backdrop(1, 130, 50, 260, 100, 0xff0f172a),
+      ...boxShape(5, "box", 40, 50, 36, 0xff38bdf8),
+      // Slot 9: CubicEaseInterpolator (28) or ElasticInterpolator (174).
       isElastic
         ? [174, { 5: 0, 405: 1, 406: 1.2, 407: 0.4 }]
         : [28, { 5: 0, 63: 0.25, 64: 0.9, 65: 0.2, 66: 1.0 }],
-      // Clip 0: Left (x=40)
-      [31, { 55: "Left", 56: 60, 57: 60, 59: 0 }],
-      [25, { 51: 5 }],
-      [26, { 53: 13 }],
-      [30, { 67: 0, 68: 0, 70: 40 }],
-      // Clip 1: Right (x=200)
-      [31, { 55: "Right", 56: 60, 57: 60, 59: 0 }],
-      [25, { 51: 5 }],
-      [26, { 53: 13 }],
-      [30, { 67: 0, 68: 0, 70: 200 }],
-      // SM 0: bool "go" drives 500ms interpolated transitions with enableEarlyExit (flags=32)
+      ...xClip("Left", 5, 40),
+      ...xClip("Right", 5, 200),
+      // SM 0: bool "go" drives 500ms transitions with enableEarlyExit (flags=32).
       [53, { 55: "SM" }],
       [59, { 138: "go", 141: 0 }],
       [57, {}],
@@ -45,10 +58,7 @@ test("cubic and elastic transition curves with early-exit reversal match officia
       [61, { 149: 1 }],
       [65, { 151: 0, 152: 32, 158: 500, 349: isElastic ? 3 : 2, 350: 9 }],
       [71, { 155: 0, 156: 1 }],
-      [62, {}],
-      [63, {}],
-      [65, { 151: 0 }],
-      [64, {}],
+      ...machineEnd,
     ];
     const bytes = encode(records);
     const m = new Movie(bytes);
@@ -65,74 +75,42 @@ test("cubic and elastic transition curves with early-exit reversal match officia
         { dt: 0.35 },
       ],
     });
-    for (const [i, r] of metrics.entries()) {
-      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ mode, i, ...r }));
-    }
+    validPixels(metrics, { mode });
   }
 });
 
 test("BlendState1DViewModel (528) and direct VM blend (77 source=2) match official pixels", async () => {
   const records = [
     [23, {}],
-    // ViewModel 0 ("Drive"): prop 0 number "pos", prop 1 number "mix"
+    // ViewModel 0 ("Drive"): prop 0 number "pos", prop 1 number "mix".
     [435, { 557: "Drive" }],
     [431, { 557: "pos" }],
     [431, { 557: "mix" }],
     [437, { 4: "Default", 566: 0 }],
     [442, { 554: 0, 575: 25 }],
     [442, { 554: 1, 575: 50 }],
-    // Artboard 0 (200x120, vm=0)
-    [1, { 4: "VmBlend", 7: 200, 8: 120, 236: 0, 583: 0 }],
-    [3, { 5: 0, 13: 100, 14: 60 }],
-    [7, { 5: 1, 20: 200, 21: 120 }],
-    [20, { 5: 0 }],
-    [18, { 5: 3, 37: 0xff0f172a }],
-    // Slot 5..8: boxA (driven by 1D VM blend on x)
-    [3, { 4: "boxA", 5: 0, 13: 30, 14: 35 }],
-    [7, { 5: 5, 20: 28, 21: 28 }],
-    [20, { 5: 5 }],
-    [18, { 5: 7, 37: 0xff22c55e }],
-    // Slot 9..12: boxB (driven by Direct VM blend on x)
-    [3, { 4: "boxB", 5: 0, 13: 30, 14: 85 }],
-    [7, { 5: 9, 20: 28, 21: 28 }],
-    [20, { 5: 9 }],
-    [18, { 5: 11, 37: 0xfff59e0b }],
-    // Clips 0..2
-    [31, { 55: "A0", 56: 60, 57: 60, 59: 0 }],
-    [25, { 51: 5 }],
-    [26, { 53: 13 }],
-    [30, { 67: 0, 68: 0, 70: 30 }],
-    [31, { 55: "A100", 56: 60, 57: 60, 59: 0 }],
-    [25, { 51: 5 }],
-    [26, { 53: 13 }],
-    [30, { 67: 0, 68: 0, 70: 170 }],
-    [31, { 55: "B100", 56: 60, 57: 60, 59: 0 }],
-    [25, { 51: 9 }],
-    [26, { 53: 13 }],
-    [30, { 67: 0, 68: 0, 70: 170 }],
-    // SM 0 with 2 layers: Layer 0 = BlendState1DViewModel (528), Layer 1 = BlendStateDirect (73) with source=2
+    artboard("VmBlend", 200, 120, { 236: 0, 583: 0 }),
+    ...backdrop(1, 100, 60, 200, 120, 0xff0f172a),
+    ...boxShape(5, "boxA", 30, 35, 28, 0xff22c55e),
+    ...boxShape(9, "boxB", 30, 85, 28, 0xfff59e0b),
+    ...xClip("A0", 5, 30),
+    ...xClip("A100", 5, 170),
+    ...xClip("B100", 9, 170),
+    // SM 0: Layer 0 BlendState1DViewModel (528), Layer 1 BlendStateDirect (73) source=2.
     [53, { 55: "SM" }],
-    // Layer 0
     [57, {}],
     [473, {}],
     [447, { 586: 636, 587: 0, 588: [0, 0] }],
     [528, {}],
     [75, { 165: 0, 166: 0 }],
     [75, { 165: 1, 166: 100 }],
-    [62, {}],
-    [63, {}],
-    [65, { 151: 0 }],
-    [64, {}],
-    // Layer 1
+    ...machineEnd,
     [57, {}],
     [73, {}],
     [473, {}],
     [447, { 586: 636, 587: 0, 588: [0, 1] }],
     [77, { 165: 2, 298: 2 }],
-    [62, {}],
-    [63, {}],
-    [65, { 151: 0 }],
-    [64, {}],
+    ...machineEnd,
   ];
 
   const bytes = encode(records);
@@ -149,32 +127,17 @@ test("BlendState1DViewModel (528) and direct VM blend (77 source=2) match offici
       { dt: 0.05, update(vm, movie) { vm.number("pos").value = 100; vm.number("mix").value = 100; movie.vmSetNumber("pos", 100); movie.vmSetNumber("mix", 100); } },
     ],
   });
-  for (const [i, r] of metrics.entries()) {
-    assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
-  }
+  validPixels(metrics);
 });
 
 test("chained instant transitions settle on the very first step and match official pixels", async () => {
   const records = [
     [23, {}],
-    [1, { 4: "ChainBoard", 7: 160, 8: 100, 236: 0 }],
-    [3, { 5: 0, 13: 80, 14: 50 }],
-    [7, { 5: 1, 20: 160, 21: 100 }],
-    [20, { 5: 0 }],
-    [18, { 5: 3, 37: 0xff0f172a }],
-    [3, { 4: "dot", 5: 0, 13: 30, 14: 50 }],
-    [7, { 5: 5, 20: 32, 21: 32 }],
-    [20, { 5: 5 }],
-    [18, { 5: 7, 37: 0xff22c55e }],
-    // Clip 0: x=30, Clip 1: x=130
-    [31, { 55: "Init", 56: 60, 57: 60, 59: 0 }],
-    [25, { 51: 5 }],
-    [26, { 53: 13 }],
-    [30, { 67: 0, 68: 0, 70: 30 }],
-    [31, { 55: "Target", 56: 60, 57: 60, 59: 0 }],
-    [25, { 51: 5 }],
-    [26, { 53: 13 }],
-    [30, { 67: 0, 68: 0, 70: 130 }],
+    artboard("ChainBoard", 160, 100, { 236: 0 }),
+    ...backdrop(1, 80, 50, 160, 100, 0xff0f172a),
+    ...boxShape(5, "dot", 30, 50, 32, 0xff22c55e),
+    ...xClip("Init", 5, 30),
+    ...xClip("Target", 5, 130),
     // SM 0: Entry -> State 0 (Clip 0) --(bool off==false, dur=0)--> State 1 (Clip 1)
     [53, { 55: "SM" }],
     [59, { 138: "off", 141: 0 }],
@@ -183,10 +146,7 @@ test("chained instant transitions settle on the very first step and match offici
     [65, { 151: 1 }],
     [71, { 155: 0, 156: 1 }],
     [61, { 149: 1 }],
-    [62, {}],
-    [63, {}],
-    [65, { 151: 0 }],
-    [64, {}],
+    ...machineEnd,
   ];
   const target = records.findIndex(([kind, props]) => kind === 61 && props[149] === 1);
   const chain = Array.from({ length: 32 }, (_, i) => [
@@ -203,9 +163,7 @@ test("chained instant transitions settle on the very first step and match offici
       machine: 0,
       steps: [0.173, 0.057, 0.231].map((dt) => ({ dt })),
     });
-    for (const [i, r] of metrics.entries()) {
-      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
-    }
+    validPixels(metrics);
   }
 });
 
@@ -216,32 +174,20 @@ test("transition 349=4 resolves ElasticInterpolator with visible overshoot, bad 
   function buildScene({ interpType, interpolatorId, withFileInterp = false }) {
     const records = [[23, {}]];
     if (withFileInterp) {
-      // Unrelated file-level elastic interpolator: bad #350 must NEVER hit this!
+      // Unrelated file-level elastic interpolator: bad #350 must never hit this.
       records.push([174, { 405: 1, 406: 2.0, 407: 0.3 }]);
     }
     records.push(
       [1, { 4: "Elastic349", 7: 320, 8: 100, 236: 0 }],
-      // Slot 1..2: Artboard background paint (behind all shapes)
+      // Artboard background paint behind the moving square.
       [20, { 5: 0 }],
       [18, { 5: 1, 37: 0xff0f172a }],
-      // Slot 3..6: Visible moving square ("box"), stays well inside [0, 320]
-      [3, { 4: "box", 5: 0, 13: 60, 14: 50 }],
-      [7, { 5: 3, 20: 36, 21: 36 }],
-      [20, { 5: 3 }],
-      [18, { 5: 5, 37: 0xff38bdf8 }],
-      // Slot 7: ElasticInterpolator (174, easeOut=1, amplitude=1.4, period=0.35 -> clear overshoot > 1.0)
+      ...boxShape(3, "box", 60, 50, 36, 0xff38bdf8),
+      // Slot 7: ElasticInterpolator (easeOut=1, amplitude=1.4, period=0.35).
       [174, { 5: 0, 405: 1, 406: 1.4, 407: 0.35 }],
-      // Clip 0: x=60
-      [31, { 55: "Start", 56: 60, 57: 60, 59: 0 }],
-      [25, { 51: 3 }],
-      [26, { 53: 13 }],
-      [30, { 67: 0, 68: 0, 70: 60 }],
-      // Clip 1: x=180
-      [31, { 55: "End", 56: 60, 57: 60, 59: 0 }],
-      [25, { 51: 3 }],
-      [26, { 53: 13 }],
-      [30, { 67: 0, 68: 0, 70: 180 }],
-      // SM 0: bool "go" drives 600ms transition using interpType & interpolatorId
+      ...xClip("Start", 3, 60),
+      ...xClip("End", 3, 180),
+      // SM 0: bool "go" drives 600ms transition using interpType & interpolatorId.
       [53, { 55: "SM" }],
       [59, { 138: "go", 141: 0 }],
       [57, {}],
@@ -249,10 +195,7 @@ test("transition 349=4 resolves ElasticInterpolator with visible overshoot, bad 
       [65, { 151: 1, 158: 600, 349: interpType, ...(interpolatorId !== undefined ? { 350: interpolatorId } : {}) }],
       [71, { 155: 0, 156: 0 }],
       [61, { 149: 1 }],
-      [62, {}],
-      [63, {}],
-      [65, { 151: 0 }],
-      [64, {}],
+      ...machineEnd,
     );
     return encode(records);
   }
@@ -287,9 +230,7 @@ test("transition 349=4 resolves ElasticInterpolator with visible overshoot, bad 
       { dt: 0.3 },
     ],
   });
-  for (const [i, r] of elasticMetrics.entries()) {
-    assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: "elastic-349=4", i, ...r }));
-  }
+  validPixels(elasticMetrics, { case: "elastic-349=4" });
 
   // 2. Bad #350 references (slot 0 artboard, slot 3 shape, slot 99 OOB) & omitted #350 with 349=4
   //    must fall back to linear mixing and NEVER hit an unrelated file-level interpolator!
@@ -325,41 +266,27 @@ test("keyframes distinguish omitted curves from missing or foreign references", 
   function buildKfScene({ interpType, interpolatorId }) {
     return encode([
       [23, {}],
-      // Unrelated file-level ElasticInterpolator (must NEVER be hit by artboard keyframe #69!)
+      // Unrelated file-level ElasticInterpolator must never be hit by keyframe #69.
       [174, { 405: 1, 406: 1.8, 407: 0.3 }],
-      // Artboard 0 (320x120)
       [1, { 4: "KfElastic4", 7: 320, 8: 120 }],
-      // Slot 1..2: Artboard background fill
+      // Artboard background fill.
       [20, { 5: 0 }],
       [18, { 5: 1, 37: 0xff0f172a }],
-      // Slot 3..6: "box" (design x=100, y=35)
-      [3, { 4: "box", 5: 0, 13: 100, 14: 35 }],
-      [7, { 5: 3, 20: 32, 21: 32 }],
-      [20, { 5: 3 }],
-      [18, { 5: 5, 37: 0xff38bdf8 }],
-      // Slot 7..10: sibling "peer" (design x=60, y=85) — must keep animating even when "box" drops
-      [3, { 4: "peer", 5: 0, 13: 60, 14: 85 }],
-      [7, { 5: 7, 20: 32, 21: 32 }],
-      [20, { 5: 7 }],
-      [18, { 5: 9, 37: 0xff22c55e }],
-      // Slot 11: Artboard ElasticInterpolator (easeOut=1, amplitude=1.4, period=0.35)
+      ...boxShape(3, "box", 100, 35, 32, 0xff38bdf8),
+      // Sibling peer keeps animating when box drops its damaged KeyedObject.
+      ...boxShape(7, "peer", 60, 85, 32, 0xff22c55e),
+      // Artboard ElasticInterpolator (easeOut=1, amplitude=1.4, period=0.35).
       [174, { 5: 0, 405: 1, 406: 1.4, 407: 0.35 }],
-      // Clip 0: Slide (60fps, 60 frames, oneShot)
       [31, { 55: "Slide", 56: 60, 57: 60, 59: 0 }],
-      // KeyedObject 0: "box" (slot 3) with tested (#68, #69)
       [25, { 51: 3 }],
-      [26, { 53: 14 }],
-      [30, { 67: 0, 68: 1, 70: 27 }],
-      [26, { 53: 13 }],
-      [30, { 67: 0, 68: interpType, ...(interpolatorId !== undefined ? { 69: interpolatorId } : {}), 70: 60 }],
-      [30, { 67: 60, 68: 1, 70: 180 }],
-      [26, { 53: 18 }],
-      [30, { 67: 0, 68: 1, 70: 0.75 }],
-      // KeyedObject 1: "peer" (slot 7) valid linear 60 -> 180
+      ...keyTrack(14, animKey(0, 27)),
+      ...keyTrack(13,
+        animKey(0, 60, interpType, interpolatorId !== undefined ? { 69: interpolatorId } : {}),
+        animKey(60, 180),
+      ),
+      ...keyTrack(18, animKey(0, 0.75)),
       [25, { 51: 7 }],
-      [26, { 53: 13 }],
-      [30, { 67: 0, 68: 1, 70: 60 }],
-      [30, { 67: 60, 68: 1, 70: 180 }],
+      ...keyTrack(13, animKey(0, 60), animKey(60, 180)),
     ]);
   }
 
@@ -369,9 +296,7 @@ test("keyframes distinguish omitted curves from missing or foreign references", 
   {
     const bytes = buildKfScene({ interpType: 4, interpolatorId: 11 });
     const metrics = await compare(bytes, { clip: 0, steps });
-    for (const [i, r] of metrics.entries()) {
-      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: "valid-68=4-#69=11", i, ...r }));
-    }
+    validPixels(metrics, { case: "valid-68=4-#69=11" });
   }
 
   // 2. #68=4, #68=2, #68=3 with omitted #69: official linear x = 72, 90, 114, 150
@@ -386,9 +311,7 @@ test("keyframes distinguish omitted curves from missing or foreign references", 
     }
     m.dispose();
     const metrics = await compare(bytes, { clip: 0, steps });
-    for (const [i, r] of metrics.entries()) {
-      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: `omitted-#69-type=${interpType}`, i, ...r }));
-    }
+    validPixels(metrics, { case: `omitted-#69-type=${interpType}` });
   }
 
   // 3. #68=4 with invalid #69 (0 = Artboard, 99 = OOB): drops only damaged KeyedObject,
@@ -407,8 +330,6 @@ test("keyframes distinguish omitted curves from missing or foreign references", 
     }
     m.dispose();
     const metrics = await compare(bytes, { clip: 0, steps });
-    for (const [i, r] of metrics.entries()) {
-      assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ case: `invalid-#69=${badId}`, i, ...r }));
-    }
+    validPixels(metrics, { case: `invalid-#69=${badId}` });
   }
 });

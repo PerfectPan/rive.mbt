@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
-import { encode } from "./riv-writer.mjs";
+import { packRecords } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
+import { validPixels } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
 
 class Builder {
@@ -25,12 +26,24 @@ class Builder {
     const color = this.add(18, { 5: fill, 37: argb });
     return { shape, color };
   }
-}
-
-function pack(boards) {
-  const all = [[23, {}]];
-  for (const b of boards) all.push(...b.records);
-  return encode(all);
+  colorClip(name, id, argb) {
+    this.raw(31, { 55: name, 56: 60, 57: 60, 59: 0 });
+    this.raw(25, { 51: id });
+    this.raw(26, { 53: 37 });
+    this.raw(37, { 67: 0, 68: 0, 88: argb });
+  }
+  xKeys(name, id, keys) {
+    this.raw(31, { 55: name, 56: 60, 57: 60, 59: 0 });
+    this.raw(25, { 51: id });
+    this.raw(26, { 53: 13 });
+    for (const [frame, value, mode = 0] of keys) this.raw(30, { 67: frame, 68: mode, 70: value });
+  }
+  machineEnd() {
+    this.raw(62, {});
+    this.raw(63, {});
+    this.raw(65, { 151: 0 });
+    this.raw(64, {});
+  }
 }
 
 test("button pointer enter/exit/down/up/click and OpenURL/Audio events match official pixels", async () => {
@@ -44,21 +57,10 @@ test("button pointer enter/exit/down/up/click and OpenURL/Audio events match off
   const evUrl = b.add(131, { 4: "OpenDocs", 5: 0, 248: "https://example.invalid/docs", 249: 0 });
   const evAudio = b.add(407, { 4: "ClickSfx", 5: 0, 408: 12 });
 
-  // Clip 0: Idle (blue button at x=100)
-  b.raw(31, { 55: "Idle", 56: 60, 57: 60, 59: 0 });
-  b.raw(25, { 51: btn.color });
-  b.raw(26, { 53: 37 });
-  b.raw(37, { 67: 0, 68: 0, 88: 0xff2563eb });
-  // Clip 1: Hover (cyan button)
-  b.raw(31, { 55: "Hover", 56: 60, 57: 60, 59: 0 });
-  b.raw(25, { 51: btn.color });
-  b.raw(26, { 53: 37 });
-  b.raw(37, { 67: 0, 68: 0, 88: 0xff06b6d4 });
-  // Clip 2: Active (emerald button shifted right)
-  b.raw(31, { 55: "Active", 56: 60, 57: 60, 59: 0 });
-  b.raw(25, { 51: btn.color });
-  b.raw(26, { 53: 37 });
-  b.raw(37, { 67: 0, 68: 0, 88: 0xff22c55e });
+  // Clips: Idle blue at x=100, Hover cyan, Active emerald shifted right.
+  b.colorClip("Idle", btn.color, 0xff2563eb);
+  b.colorClip("Hover", btn.color, 0xff06b6d4);
+  b.colorClip("Active", btn.color, 0xff22c55e);
   b.raw(25, { 51: btn.shape });
   b.raw(26, { 53: 13 });
   b.raw(30, { 67: 0, 68: 1, 70: 100 });
@@ -85,10 +87,7 @@ test("button pointer enter/exit/down/up/click and OpenURL/Audio events match off
   // State 2: Active (atStart fires OpenDocs)
   b.raw(61, { 149: 2 });
   b.raw(169, { 392: evUrl, 393: 0 });
-  b.raw(62, {});
-  b.raw(63, {});
-  b.raw(65, { 151: 0 });
-  b.raw(64, {});
+  b.machineEnd();
 
   // Listeners on btn.shape: enter -> hover=1, exit -> hover=0, click -> fire Pressed + trigger clicked
   b.raw(114, { 224: btn.shape, 225: 0 });
@@ -99,7 +98,7 @@ test("button pointer enter/exit/down/up/click and OpenURL/Audio events match off
   b.raw(168, { 389: evClick });
   b.raw(115, { 227: 1 });
 
-  const bytes = pack([b]);
+  const bytes = packRecords([b]);
   assert.ok(bg.shape >= 1);
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
@@ -140,9 +139,7 @@ test("button pointer enter/exit/down/up/click and OpenURL/Audio events match off
     machine: 0,
     steps: [{}, { dt: 0.1, input: [0, 1] }, { dt: 0.1, input: [1, 1] }, { dt: 0.25 }, { dt: 0.3 }],
   });
-  for (const [i, r] of results.entries()) {
-    assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
-  }
+  validPixels(results);
 });
 
 test("time-triggered NestedTrigger 122 drives child state machine and matches official pixels", async () => {
@@ -151,15 +148,8 @@ test("time-triggered NestedTrigger 122 drives child state machine and matches of
   child.rect(0, 80, 50, 160, 100, 0xff1e293b);
   const dot = child.rect(0, 30, 50, 32, 32, 0xff38bdf8);
   const childEv = child.add(128, { 4: "ChildMoved", 5: 0 });
-  child.raw(31, { 55: "Rest", 56: 60, 57: 60, 59: 0 });
-  child.raw(25, { 51: dot.shape });
-  child.raw(26, { 53: 13 });
-  child.raw(30, { 67: 0, 68: 0, 70: 30 });
-  child.raw(31, { 55: "Slide", 56: 60, 57: 60, 59: 0 });
-  child.raw(25, { 51: dot.shape });
-  child.raw(26, { 53: 13 });
-  child.raw(30, { 67: 0, 68: 1, 70: 30 });
-  child.raw(30, { 67: 30, 68: 1, 70: 130 });
+  child.xKeys("Rest", dot.shape, [[0, 30]]);
+  child.xKeys("Slide", dot.shape, [[0, 30, 1], [30, 130, 1]]);
   child.raw(53, { 55: "ChildSM" });
   child.raw(58, { 138: "Go" });
   child.raw(57, {});
@@ -168,10 +158,7 @@ test("time-triggered NestedTrigger 122 drives child state machine and matches of
   child.raw(68, { 155: 0 });
   child.raw(61, { 149: 1 });
   child.raw(169, { 392: childEv, 393: 0 });
-  child.raw(62, {});
-  child.raw(63, {});
-  child.raw(65, { 151: 0 });
-  child.raw(64, {});
+  child.machineEnd();
 
   // Parent board: nests Child ("Sub"), NestedTrigger 122 fired at frame 15 (0.25s),
   // plus event listener on Sub/ChildMoved setting parent bool input 0 = 1.
@@ -188,14 +175,11 @@ test("time-triggered NestedTrigger 122 drives child state machine and matches of
   host.raw(59, { 138: "ack", 141: 0 });
   host.raw(57, {});
   host.raw(61, { 149: 0 });
-  host.raw(62, {});
-  host.raw(63, {});
-  host.raw(65, { 151: 0 });
-  host.raw(64, {});
+  host.machineEnd();
   host.raw(114, { 224: sub, 225: 5, 399: childEv });
   host.raw(117, { 227: 0, 228: 1 });
 
-  const bytes = pack([host, child]);
+  const bytes = packRecords([host, child]);
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   m.select(0, -1, 0);
@@ -222,9 +206,7 @@ test("time-triggered NestedTrigger 122 drives child state machine and matches of
     machine: 0,
     steps: [{}, { dt: 0.2 }, { dt: 0.1 }, { dt: 0.25 }, { dt: 0.3 }],
   });
-  for (const [i, r] of results.entries()) {
-    assert.ok(r.mean < 0.12 && r.fraction < 0.003, JSON.stringify({ i, ...r }));
-  }
+  validPixels(results);
 });
 
 test("bad event references and invalid nested paths fail safely without crashing", () => {
@@ -235,14 +217,11 @@ test("bad event references and invalid nested paths fail safely without crashing
   b.raw(57, {});
   b.raw(61, { 149: 0 });
   b.raw(169, { 392: 999, 393: 0 }); // out-of-range eventId
-  b.raw(62, {});
-  b.raw(63, {});
-  b.raw(65, { 151: 0 });
-  b.raw(64, {});
+  b.machineEnd();
   b.raw(114, { 224: btn.shape, 225: 2 });
   b.raw(168, { 389: 999 }); // out-of-range eventId
 
-  const m = new Movie(pack([b]));
+  const m = new Movie(packRecords([b]));
   m.select(0, -1, 0);
   assert.equal(m.events().length, 0);
   m.pointerDown(50, 50);
@@ -263,13 +242,10 @@ test("a group mask blocks pointer listeners on the obscured part of a shape", ()
   b.raw(53, { 55: "Controls" });
   b.raw(57);
   b.raw(61, { 149: 0 });
-  b.raw(62);
-  b.raw(63);
-  b.raw(65, { 151: 0 });
-  b.raw(64);
+  b.machineEnd();
   b.raw(114, { 224: button.shape, 225: 2 });
   b.raw(168, { 389: event });
-  const m = new Movie(pack([b]));
+  const m = new Movie(packRecords([b]));
   m.select(0, -1, 0);
   m.pointerDown(150, 50);
   assert.deepEqual(m.takeEvents(), []);
@@ -301,7 +277,7 @@ test("capture observes a press from the artboard towards the target before norma
         b.raw(118, { 227: id, 229: id + 1 });
         b.raw(118, { 227: 3, 229: id + 1 });
       }
-      using m = opened(pack([b]));
+      using m = opened(packRecords([b]));
       m.select(0, -1, 0);
       m.picture(0);
       assert.equal(m.pointerDown(60, 60), true);

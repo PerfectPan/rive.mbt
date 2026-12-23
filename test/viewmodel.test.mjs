@@ -26,7 +26,6 @@ function boundCard(...fileObjects) {
     [20, { 5: 1 }],
     [18, { 5: 3, 37: 0xffef4444 }],
     [447, { 586: 37, 587: 0, 588: [0, 1] }],
-    // Clip 0 + simple SM 0
     [31, { 55: "Idle", 56: 60, 57: 60, 59: 0 }],
     [53, { 55: "SM" }],
     [57, {}],
@@ -187,13 +186,11 @@ test("Solo data binding resolves index/name/enum in both directions and relayout
     [447, { 586: 296, 587: 1, 588: [0, 1] }],
     [2, { 4: "alpha", 5: 7 }], // slot 8
     [2, { 4: "beta", 5: 7 }], // slot 9
-    // Artboard 1 ("A", 200x100)
     [1, { 4: "A", 7: 200, 8: 100 }],
     [420, { 5: 0, 655: 1, 656: 1 }],
     [409, { 4: "Pane", 5: 0, 7: 200, 8: 100, 494: 1 }],
     [20, { 5: 2 }],
     [18, { 5: 3, 37: 0xffff0000 }],
-    // Artboard 2 ("B", 200x100)
     [1, { 4: "B", 7: 200, 8: 100 }],
     [420, { 5: 0, 655: 1, 656: 1 }],
     [409, { 4: "Pane", 5: 0, 7: 200, 8: 100, 494: 1 }],
@@ -212,7 +209,6 @@ test("Solo data binding resolves index/name/enum in both directions and relayout
   assert.equal(m.vmGet("choice").enum_index, 0);
   assert.equal(m.vmGet("choice").enum_value, "alpha");
 
-  // Switch PageSolo 0 -> 1 -> 0
   m.vmSetNumber("index", 1);
   const p1 = m.picture(0.016);
   assert.equal(p1.draws.length, 1);

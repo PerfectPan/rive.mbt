@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { compare } from "./reference.mjs";
 
-export function validPixels(results) {
+export function validPixels(results, context = {}) {
   for (const [i, sample] of results.entries()) {
-    assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ i, ...sample }));
+    assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ ...context, i, ...sample }));
   }
 }
 
