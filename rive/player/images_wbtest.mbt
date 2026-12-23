@@ -15,17 +15,7 @@ fn img_write_varuint(buf : Array[Byte], value : UInt32) -> Unit {
 
 ///|
 fn img_write_f32(buf : Array[Byte], value : Double) -> Unit {
-  let bits = Float::from_double(value).reinterpret_as_uint()
-  buf.push((bits & 0xFFU).to_byte())
-  buf.push(((bits >> 8) & 0xFFU).to_byte())
-  buf.push(((bits >> 16) & 0xFFU).to_byte())
-  buf.push(((bits >> 24) & 0xFFU).to_byte())
-}
-
-///|
-fn img_write_prop_f32(buf : Array[Byte], prop : UInt32, value : Double) -> Unit {
-  img_write_varuint(buf, prop)
-  img_write_f32(buf, value)
+  img_write_u32(buf, Float::from_double(value).reinterpret_as_uint())
 }
 
 ///|
@@ -53,9 +43,42 @@ fn img_write_str(buf : Array[Byte], s : String) -> Unit {
 }
 
 ///|
-fn img_header() -> Array[Byte] {
+fn img_write_value(buf : Array[Byte], value : @rive.RivValue) -> Unit {
+  match value {
+    @rive.Uint(v) => img_write_varuint(buf, v)
+    @rive.Float32(v) => img_write_f32(buf, v)
+    @rive.Color(v) => img_write_u32(buf, v)
+    @rive.Flag(v) => buf.push(if v { b'\x01' } else { b'\x00' })
+    @rive.Text(s) => img_write_str(buf, s)
+    @rive.Blob(b) => img_write_bytes(buf, b)
+  }
+}
+
+///|
+fn img_write_record(
+  buf : Array[Byte],
+  kind : UInt32,
+  fields : Array[(Int32, @rive.RivValue)],
+) -> Unit {
+  img_write_varuint(buf, kind)
+  for field in fields {
+    img_write_varuint(buf, field.0.reinterpret_as_uint())
+    img_write_value(buf, field.1)
+  }
+  img_write_varuint(buf, 0U)
+}
+
+///|
+fn img_header(minor~ : Int32 = 0) -> Array[Byte] {
   let buf : Array[Byte] = [
-    b'R', b'I', b'V', b'E', b'\x07', b'\x00', b'\x00', b'\x00',
+    b'R',
+    b'I',
+    b'V',
+    b'E',
+    b'\x07',
+    minor.to_byte(),
+    b'\x00',
+    b'\x00',
   ]
   // Backboard (23)
   img_write_varuint(buf, 23U)
@@ -65,10 +88,7 @@ fn img_header() -> Array[Byte] {
 
 ///|
 fn img_add_artboard(buf : Array[Byte], w : Double, h : Double) -> Unit {
-  img_write_varuint(buf, 1U)
-  img_write_prop_f32(buf, 7U, w)
-  img_write_prop_f32(buf, 8U, h)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 1U, [(7, @rive.Float32(w)), (8, @rive.Float32(h))])
 }
 
 ///|
@@ -81,31 +101,21 @@ fn img_add_rect_shape(
   w : Double,
   h : Double,
 ) -> Unit {
-  img_write_varuint(buf, 3U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, parent)
-  img_write_prop_f32(buf, 13U, x)
-  img_write_prop_f32(buf, 14U, y)
-  img_write_varuint(buf, 0U)
-
-  img_write_varuint(buf, 7U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, shape_id)
-  img_write_prop_f32(buf, 20U, w)
-  img_write_prop_f32(buf, 21U, h)
-  img_write_varuint(buf, 0U)
-
-  img_write_varuint(buf, 20U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, shape_id)
-  img_write_varuint(buf, 0U)
-
-  img_write_varuint(buf, 18U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, shape_id + 2U)
-  img_write_varuint(buf, 37U)
-  img_write_u32(buf, 0xFF336699U)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 3U, [
+    (5, @rive.Uint(parent)),
+    (13, @rive.Float32(x)),
+    (14, @rive.Float32(y)),
+  ])
+  img_write_record(buf, 7U, [
+    (5, @rive.Uint(shape_id)),
+    (20, @rive.Float32(w)),
+    (21, @rive.Float32(h)),
+  ])
+  img_write_record(buf, 20U, [(5, @rive.Uint(shape_id))])
+  img_write_record(buf, 18U, [
+    (5, @rive.Uint(shape_id + 2U)),
+    (37, @rive.Color(0xFF336699U)),
+  ])
 }
 
 ///|
@@ -118,21 +128,17 @@ fn img_add_asset(
   h : Double,
   payload : Bytes,
 ) -> Unit {
-  img_write_varuint(buf, kind)
-  img_write_varuint(buf, 203U)
-  img_write_str(buf, name)
-  img_write_varuint(buf, 204U)
-  img_write_varuint(buf, asset_id)
+  let fields : Array[(Int32, @rive.RivValue)] = [
+    (203, @rive.Text(name)),
+    (204, @rive.Uint(asset_id)),
+  ]
   if kind == 105U {
-    img_write_prop_f32(buf, 207U, h)
-    img_write_prop_f32(buf, 208U, w)
+    fields.push((207, @rive.Float32(h)))
+    fields.push((208, @rive.Float32(w)))
   }
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, kind, fields)
   if !payload.is_empty() {
-    img_write_varuint(buf, 106U)
-    img_write_varuint(buf, 212U)
-    img_write_bytes(buf, payload)
-    img_write_varuint(buf, 0U)
+    img_write_record(buf, 106U, [(212, @rive.Blob(payload))])
   }
 }
 
@@ -140,29 +146,23 @@ fn img_add_asset(
 test "global file asset numbering counts non-images without shifting artboard component slots" {
   let buf = img_header()
   // ManifestAsset (642) + FileAssetContents must not take a slot or bleed into next asset.
-  img_write_varuint(buf, 642U)
-  img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 106U)
-  img_write_varuint(buf, 212U)
-  img_write_bytes(buf, b"\x01\x02\x03")
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 642U, [])
+  img_write_record(buf, 106U, [(212, @rive.Blob(b"\x01\x02\x03"))])
 
   // Artboard (slot 0)
   img_add_artboard(buf, 200.0, 100.0)
   // Shape 1: slots 1..4 (drawn last because of reverse draw order)
   img_add_rect_shape(buf, 0U, 1U, 20.0, 20.0, 10.0, 10.0)
   // Image: slot 5, referencing global file asset slot 2 (after Font 0 and Audio 1)
-  img_write_varuint(buf, 100U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 0U)
-  img_write_prop_f32(buf, 13U, 80.0)
-  img_write_prop_f32(buf, 14U, 50.0)
-  img_write_prop_f32(buf, 18U, 0.75)
-  img_write_varuint(buf, 206U)
-  img_write_varuint(buf, 2U)
-  img_write_prop_f32(buf, 380U, 0.25)
-  img_write_prop_f32(buf, 381U, 0.75)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 100U, [
+    (5, @rive.Uint(0U)),
+    (13, @rive.Float32(80.0)),
+    (14, @rive.Float32(50.0)),
+    (18, @rive.Float32(0.75)),
+    (206, @rive.Uint(2U)),
+    (380, @rive.Float32(0.25)),
+    (381, @rive.Float32(0.75)),
+  ])
   // Shape 2: slots 6..9 (drawn first)
   img_add_rect_shape(buf, 0U, 6U, 120.0, 20.0, 10.0, 10.0)
 
@@ -222,88 +222,72 @@ test "skinned mesh deforms vertices with bones while unweighted vertices hold bi
   let buf = img_header()
   img_add_artboard(buf, 200.0, 200.0)
   // 1: RootBone at (50, 50), rotated +pi/2
-  img_write_varuint(buf, 41U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 0U)
-  img_write_prop_f32(buf, 89U, 40.0)
-  img_write_prop_f32(buf, 90U, 50.0)
-  img_write_prop_f32(buf, 91U, 50.0)
-  img_write_prop_f32(buf, 15U, @math.PI / 2.0)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 41U, [
+    (5, @rive.Uint(0U)),
+    (89, @rive.Float32(40.0)),
+    (90, @rive.Float32(50.0)),
+    (91, @rive.Float32(50.0)),
+    (15, @rive.Float32(@math.PI / 2.0)),
+  ])
 
   // 2: Image at (99, 99) -> ignored when skinned!
-  img_write_varuint(buf, 100U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 0U)
-  img_write_prop_f32(buf, 13U, 99.0)
-  img_write_prop_f32(buf, 14U, 99.0)
-  img_write_varuint(buf, 206U)
-  img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 100U, [
+    (5, @rive.Uint(0U)),
+    (13, @rive.Float32(99.0)),
+    (14, @rive.Float32(99.0)),
+    (206, @rive.Uint(0U)),
+  ])
 
   // 3: Mesh under Image (2), 1 triangle [0, 1, 2]
-  img_write_varuint(buf, 109U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 2U)
-  img_write_varuint(buf, 223U)
-  img_write_bytes(buf, b"\x00\x01\x02")
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 109U, [
+    (5, @rive.Uint(2U)),
+    (223, @rive.Blob(b"\x00\x01\x02")),
+  ])
 
   // 4: Skin under Mesh (3), identity world transform
-  img_write_varuint(buf, 43U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 3U)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 43U, [(5, @rive.Uint(3U))])
 
   // 5: Tendon under Skin (4) bound to RootBone (1) at bind position (50, 50), rot 0
-  img_write_varuint(buf, 44U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 4U)
-  img_write_varuint(buf, 95U)
-  img_write_varuint(buf, 1U)
-  img_write_prop_f32(buf, 100U, 50.0)
-  img_write_prop_f32(buf, 101U, 50.0)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 44U, [
+    (5, @rive.Uint(4U)),
+    (95, @rive.Uint(1U)),
+    (100, @rive.Float32(50.0)),
+    (101, @rive.Float32(50.0)),
+  ])
 
   // 6: ContourMeshVertex (111) at (70, 50), u=1, v=0 (20px right of bone bind -> rotates to (50, 70))
-  img_write_varuint(buf, 111U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 3U)
-  img_write_prop_f32(buf, 24U, 70.0)
-  img_write_prop_f32(buf, 25U, 50.0)
-  img_write_prop_f32(buf, 215U, 1.0)
-  img_write_prop_f32(buf, 216U, 0.0)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 111U, [
+    (5, @rive.Uint(3U)),
+    (24, @rive.Float32(70.0)),
+    (25, @rive.Float32(50.0)),
+    (215, @rive.Float32(1.0)),
+    (216, @rive.Float32(0.0)),
+  ])
 
   // 7: Weight under vertex 6 (100% bone slot 1)
-  img_write_varuint(buf, 45U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 6U)
-  img_write_varuint(buf, 102U)
-  img_write_varuint(buf, 255U)
-  img_write_varuint(buf, 103U)
-  img_write_varuint(buf, 1U)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 45U, [
+    (5, @rive.Uint(6U)),
+    (102, @rive.Uint(255U)),
+    (103, @rive.Uint(1U)),
+  ])
 
   // 8: MeshVertex (108) unweighted at (10, 20) -> holds (10, 20)
-  img_write_varuint(buf, 108U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 3U)
-  img_write_prop_f32(buf, 24U, 10.0)
-  img_write_prop_f32(buf, 25U, 20.0)
-  img_write_prop_f32(buf, 215U, 0.0)
-  img_write_prop_f32(buf, 216U, 0.0)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 108U, [
+    (5, @rive.Uint(3U)),
+    (24, @rive.Float32(10.0)),
+    (25, @rive.Float32(20.0)),
+    (215, @rive.Float32(0.0)),
+    (216, @rive.Float32(0.0)),
+  ])
 
   // 9: MeshVertex (108) unweighted at (10, 80)
-  img_write_varuint(buf, 108U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 3U)
-  img_write_prop_f32(buf, 24U, 10.0)
-  img_write_prop_f32(buf, 25U, 80.0)
-  img_write_prop_f32(buf, 215U, 0.0)
-  img_write_prop_f32(buf, 216U, 1.0)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 108U, [
+    (5, @rive.Uint(3U)),
+    (24, @rive.Float32(10.0)),
+    (25, @rive.Float32(80.0)),
+    (215, @rive.Float32(0.0)),
+    (216, @rive.Float32(1.0)),
+  ])
 
   img_add_asset(buf, 105U, "tex.png", 1U, 100.0, 100.0, b"\x89PNG\r\n\x1A\n")
 
@@ -331,25 +315,15 @@ test "invalid image asset references and bad mesh index buffers warn safely" {
   let buf = img_header()
   img_add_artboard(buf, 100.0, 100.0)
   // 1: Image pointing to non-image asset slot 0 (FontAsset)
-  img_write_varuint(buf, 100U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 206U)
-  img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 100U, [(5, @rive.Uint(0U)), (206, @rive.Uint(0U))])
   // 2: Mesh with out-of-range vertex index (5 >= 3)
-  img_write_varuint(buf, 109U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 1U)
-  img_write_varuint(buf, 223U)
-  img_write_bytes(buf, b"\x00\x01\x05")
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 109U, [
+    (5, @rive.Uint(1U)),
+    (223, @rive.Blob(b"\x00\x01\x05")),
+  ])
   // 3..5: 3 vertices
   for _ in 0..<3 {
-    img_write_varuint(buf, 108U)
-    img_write_varuint(buf, 5U)
-    img_write_varuint(buf, 2U)
-    img_write_varuint(buf, 0U)
+    img_write_record(buf, 108U, [(5, @rive.Uint(2U))])
   }
   img_add_asset(buf, 141U, "font.otf", 1U, 0.0, 0.0, b"\x00\x01")
 
@@ -365,12 +339,7 @@ fn img_add_draw_rules(
   owner : UInt32,
   target : UInt32,
 ) -> Unit {
-  img_write_varuint(buf, 49U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, owner)
-  img_write_varuint(buf, 121U)
-  img_write_varuint(buf, target)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 49U, [(5, @rive.Uint(owner)), (121, @rive.Uint(target))])
 }
 
 ///|
@@ -380,12 +349,9 @@ fn img_add_draw_target(
   drawable : UInt32,
   placement : UInt32,
 ) -> Unit {
-  img_write_varuint(buf, 48U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, parent)
-  img_write_varuint(buf, 119U)
-  img_write_varuint(buf, drawable)
-  img_write_varuint(buf, 120U)
-  img_write_varuint(buf, placement)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 48U, [
+    (5, @rive.Uint(parent)),
+    (119, @rive.Uint(drawable)),
+    (120, @rive.Uint(placement)),
+  ])
 }

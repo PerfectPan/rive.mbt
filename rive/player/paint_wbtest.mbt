@@ -8,10 +8,7 @@ test "duplicate DrawRules on one owner uses the last rule and cyclic targets do 
   img_add_rect_shape(buf, 0U, 1U, 30.0, 50.0, 20.0, 20.0) // id 1 (back)
   img_add_rect_shape(buf, 0U, 5U, 50.0, 50.0, 20.0, 20.0) // id 5 (front)
   // 9: Node group
-  img_write_varuint(buf, 2U)
-  img_write_varuint(buf, 5U)
-  img_write_varuint(buf, 0U)
-  img_write_varuint(buf, 0U)
+  img_write_record(buf, 2U, [(5, @rive.Uint(0U))])
   img_add_rect_shape(buf, 9U, 10U, 40.0, 50.0, 20.0, 20.0) // id 10 (inner)
   // 14: first DrawRules on group (9), active target = 15
   img_add_draw_rules(buf, 9U, 15U)

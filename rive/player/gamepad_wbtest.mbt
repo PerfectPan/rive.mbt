@@ -1,17 +1,4 @@
 ///|
-fn gp_push_u32(buf : Array[Byte], v : UInt32) -> Unit {
-  buf.push((v & 0xFFU).to_byte())
-  buf.push(((v >> 8) & 0xFFU).to_byte())
-  buf.push(((v >> 16) & 0xFFU).to_byte())
-  buf.push(((v >> 24) & 0xFFU).to_byte())
-}
-
-///|
-fn gp_push_f32(buf : Array[Byte], v : Double) -> Unit {
-  gp_push_u32(buf, Float::from_double(v).reinterpret_as_uint())
-}
-
-///|
 fn gp_push_connected(
   buf : Array[Byte],
   device_id : Int32,
@@ -20,16 +7,16 @@ fn gp_push_connected(
   axes : Array[Double],
 ) -> Unit {
   buf.push(b'\x00')
-  gp_push_u32(buf, device_id.reinterpret_as_uint())
+  img_write_u32(buf, device_id.reinterpret_as_uint())
   buf.push(mapping.to_byte())
   buf.push(buttons.length().to_byte())
   buf.push(axes.length().to_byte())
   buf.push(b'\x00')
   for b in buttons {
-    gp_push_f32(buf, b)
+    img_write_f32(buf, b)
   }
   for a in axes {
-    gp_push_f32(buf, a)
+    img_write_f32(buf, a)
   }
 }
 
@@ -40,19 +27,19 @@ fn gp_push_update(
   changes : Array[(Int32, Int32, Double)],
 ) -> Unit {
   buf.push(b'\x01')
-  gp_push_u32(buf, device_id.reinterpret_as_uint())
+  img_write_u32(buf, device_id.reinterpret_as_uint())
   buf.push(changes.length().to_byte())
   for ch in changes {
     buf.push(ch.0.to_byte())
     buf.push(ch.1.to_byte())
-    gp_push_f32(buf, ch.2)
+    img_write_f32(buf, ch.2)
   }
 }
 
 ///|
 fn gp_push_disconnected(buf : Array[Byte], device_id : Int32) -> Unit {
   buf.push(b'\x02')
-  gp_push_u32(buf, device_id.reinterpret_as_uint())
+  img_write_u32(buf, device_id.reinterpret_as_uint())
 }
 
 ///|
@@ -61,18 +48,18 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
 
   // Version header only is valid.
   let ok_empty : Array[Byte] = []
-  gp_push_u32(ok_empty, GAMEPAD_BATCH_WIRE_VERSION)
+  img_write_u32(ok_empty, GAMEPAD_BATCH_WIRE_VERSION)
   assert_true(gp_parse(ok_empty, empty_map) is Some([]))
 
   // Wrong version and short buffer are rejected.
   let bad_ver : Array[Byte] = []
-  gp_push_u32(bad_ver, 1U)
+  img_write_u32(bad_ver, 1U)
   assert_true(gp_parse(bad_ver, empty_map) is None)
   assert_true(gp_parse([b'\x02', b'\x00'], empty_map) is None)
 
   // Valid connect -> update -> disconnect sequence parses cleanly.
   let good : Array[Byte] = []
-  gp_push_u32(good, GAMEPAD_BATCH_WIRE_VERSION)
+  img_write_u32(good, GAMEPAD_BATCH_WIRE_VERSION)
   gp_push_connected(good, 7, 0, [0.0, 1.0], [0.25, -0.5])
   gp_push_update(good, 7, [(0, 0, 1.0), (1, 1, 0.75)])
   gp_push_disconnected(good, 7)
@@ -88,32 +75,32 @@ test "gamepad v2 batch parser validates version, bounds, finite floats, and devi
 
   // Non-finite float32 (NaN) fails validation.
   let bad_nan : Array[Byte] = []
-  gp_push_u32(bad_nan, GAMEPAD_BATCH_WIRE_VERSION)
+  img_write_u32(bad_nan, GAMEPAD_BATCH_WIRE_VERSION)
   gp_push_connected(bad_nan, 1, 0, [], [])
   bad_nan.push(b'\x01')
-  gp_push_u32(bad_nan, 1U)
+  img_write_u32(bad_nan, 1U)
   bad_nan.push(b'\x01')
   bad_nan.push(b'\x01')
   bad_nan.push(b'\x00')
-  gp_push_u32(bad_nan, 0x7FC0_0000U) // quiet NaN
+  img_write_u32(bad_nan, 0x7FC0_0000U) // quiet NaN
   assert_true(gp_parse(bad_nan, empty_map) is None)
 
   // Out-of-range button index (>= 32) and axis index (>= 16) fail validation.
   let bad_idx : Array[Byte] = []
-  gp_push_u32(bad_idx, GAMEPAD_BATCH_WIRE_VERSION)
+  img_write_u32(bad_idx, GAMEPAD_BATCH_WIRE_VERSION)
   gp_push_connected(bad_idx, 1, 0, [], [])
   gp_push_update(bad_idx, 1, [(0, 32, 1.0)])
   assert_true(gp_parse(bad_idx, empty_map) is None)
 
   let bad_axis : Array[Byte] = []
-  gp_push_u32(bad_axis, GAMEPAD_BATCH_WIRE_VERSION)
+  img_write_u32(bad_axis, GAMEPAD_BATCH_WIRE_VERSION)
   gp_push_connected(bad_axis, 1, 0, [], [])
   gp_push_update(bad_axis, 1, [(1, 16, 0.5)])
   assert_true(gp_parse(bad_axis, empty_map) is None)
 
   // Exceeding GAMEPAD_MAX_DEVICES (64) fails validation.
   let too_many : Array[Byte] = []
-  gp_push_u32(too_many, GAMEPAD_BATCH_WIRE_VERSION)
+  img_write_u32(too_many, GAMEPAD_BATCH_WIRE_VERSION)
   for id in 0..<=GAMEPAD_MAX_DEVICES {
     gp_push_connected(too_many, id, 0, [], [])
   }

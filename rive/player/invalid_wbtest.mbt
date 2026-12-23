@@ -3,35 +3,17 @@ fn invalid_encode(
   objects : Array[@rive.RivObject],
   minor~ : Int32 = 0,
 ) -> Bytes {
-  let buf : Array[Byte] = [
-    b'R',
-    b'I',
-    b'V',
-    b'E',
-    b'\x07',
-    minor.to_byte(),
-    b'\x00',
-    b'\x00',
-  ]
-  img_write_varuint(buf, 23U)
-  img_write_varuint(buf, 0U)
+  let buf = img_header(minor~)
   for obj in objects {
-    img_write_varuint(buf, obj.kind.reinterpret_as_uint())
     let keys = obj.props.keys().to_array()
     keys.sort()
+    let fields : Array[(Int32, @rive.RivValue)] = []
     for key in keys {
-      img_write_varuint(buf, key.reinterpret_as_uint())
-      match obj.props.get(key) {
-        Some(@rive.Uint(v)) => img_write_varuint(buf, v)
-        Some(@rive.Float32(v)) => img_write_f32(buf, v)
-        Some(@rive.Color(v)) => img_write_u32(buf, v)
-        Some(@rive.Flag(v)) => buf.push(if v { b'\x01' } else { b'\x00' })
-        Some(@rive.Text(s)) => img_write_str(buf, s)
-        Some(@rive.Blob(b)) => img_write_bytes(buf, b)
-        None => ()
+      if obj.props.get(key) is Some(value) {
+        fields.push((key, value))
       }
     }
-    img_write_varuint(buf, 0U)
+    img_write_record(buf, obj.kind.reinterpret_as_uint(), fields)
   }
   Bytes::from_array(buf)
 }
