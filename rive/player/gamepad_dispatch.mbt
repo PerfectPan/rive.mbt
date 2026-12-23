@@ -82,91 +82,6 @@ fn gamepad_listener_constraints_met(
 }
 
 ///|
-fn fire_gamepad_listeners_on_machine(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
-  target_id : Int32,
-  source : InputSource,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-) -> Bool {
-  let ctx = ListenerContext::new(
-    board, frame, machine, values, nested, source_path, store, vm_context, queue,
-  )
-  let mut ran = false
-  // Mirrors GamepadListenerGroup::gamepadDispatch: every matching listener on
-  // the FocusData runs and never stops propagation to peers or ancestors.
-  for def in machine.listener_defs {
-    if def.target != target_id ||
-      def.phase != 0 ||
-      !gamepad_listener_constraints_met(def, source) {
-      continue
-    }
-    if ctx.run_actions(def.actions, None, input_source=source) {
-      ran = true
-    }
-  }
-  if ctx.apply_local() {
-    ran = true
-  }
-  ran
-}
-
-///|
-fn dispatch_gamepad_listeners_to_scope(
-  nested : Array[NestedInstance],
-  parent_path : String,
-  parent_ctx : Array[Int32],
-  scope_id : Int32,
-  target_id : Int32,
-  source : InputSource,
-  store : VmStore,
-  queue : EventQueue,
-  lists~ : Array[ComponentListState] = [],
-) -> (Bool, Bool) {
-  guard find_scope_instance(
-      nested,
-      parent_path,
-      parent_ctx,
-      scope_id,
-      store,
-      lists~,
-    )
-    is Some((inst, my_path, child_ctx)) else {
-    return (false, false)
-  }
-  let prev_scope = queue.focus.active_scope
-  queue.focus.active_scope = scope_id
-  let mut any_ran = false
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      if fire_gamepad_listeners_on_machine(
-          inst.board,
-          inst.frame,
-          sm.machine,
-          sm.values,
-          inst.nested,
-          my_path,
-          target_id,
-          source,
-          store,
-          child_ctx,
-          queue,
-        ) {
-        any_ran = true
-      }
-    }
-  }
-  queue.focus.active_scope = prev_scope
-  (true, any_ran)
-}
-
-///|
 fn Player::dispatch_gamepad_invocation(
   self : Player,
   source : InputSource,
@@ -176,47 +91,12 @@ fn Player::dispatch_gamepad_invocation(
   }
   let mut any_ran = self.focus.drop_focus_if_target_hidden()
   let ctx = self.vm_context()
+  let input : HostInput = Gamepad(source)
   let mut cur = self.focus.primary
-  // Bubble from primary focus up through all ancestors.
   while cur >= 0 {
     let node = self.focus.nodes[cur]
-    if node.is_structural() {
-      cur = node.parent
-      continue
-    }
-    if node.scope_id == 0 {
-      if self.machine is Some(m) {
-        let prev_scope = self.events.focus.active_scope
-        self.events.focus.active_scope = 0
-        if fire_gamepad_listeners_on_machine(
-            self.board,
-            self.frame,
-            m,
-            self.values,
-            self.nested,
-            "",
-            node.target_id,
-            source,
-            self.vm_store,
-            ctx,
-            self.events,
-          ) {
-          any_ran = true
-        }
-        self.events.focus.active_scope = prev_scope
-      }
-    } else {
-      let (_, ran) = dispatch_gamepad_listeners_to_scope(
-        self.nested,
-        "",
-        ctx,
-        node.scope_id,
-        node.target_id,
-        source,
-        self.vm_store,
-        self.events,
-        lists=self.lists,
-      )
+    if !node.is_structural() {
+      let (_, ran) = self.dispatch_node_input_with(node, 0, input, ctx)
       if ran {
         any_ran = true
       }
@@ -274,10 +154,7 @@ pub fn Player::submit_gamepads(self : Player, data : Bytes) -> Bool {
       }
     }
   }
-  if any_ran ||
-    !self.focus.pending.is_empty() ||
-    !self.focus.pending_reveals.is_empty() ||
-    !self.focus.queued_events.is_empty() {
+  if self.focus_tick_needed(any_ran, include_reveals=true) {
     self.tick(0.0)
   }
   true
