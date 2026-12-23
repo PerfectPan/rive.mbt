@@ -380,30 +380,12 @@ fn extract_text_style_global_vm(
 ) -> NestedVmSpec? {
   for child_id in children[handle_id] {
     let child = objects[child_id]
-    if child.kind != 437 {
-      continue
-    }
+    guard child.kind == 437 else { continue }
     let vm_id = int_field(child, 566, -1)
-    if vm_id < 0 {
-      continue
-    }
-    let props : Array[NestedVmPropSpec] = []
-    for sub_id in children[child_id] {
-      let sub = objects[sub_id]
-      let prop_key = nested_vm_prop_key(sub.kind)
-      if prop_key >= 0 {
-        let prop_id = int_field(sub, 554, -1)
-        if prop_id >= 0 {
-          props.push({
-            comp_id: sub_id,
-            prop_id,
-            kind: sub.kind,
-            write_back: false,
-          })
-        }
-      }
-    }
-    return Some({ vm_id, props, has_write_back: false, })
+    guard vm_id >= 0 else { continue }
+    return Some(
+      nested_vm_spec_from_child(objects, children, child_id, vm_id, None),
+    )
   }
   None
 }
@@ -481,16 +463,7 @@ fn alloc_global_style_local_vm(
   if inst_id < 0 {
     return None
   }
-  let rt : NestedVmRuntime = {
-    spec,
-    inst_id,
-    synced_vals: Array::make(spec.props.length(), None),
-    synced_seqs: Array::make(spec.props.length(), 0UL),
-    synced_steps: Array::make(spec.props.length(), 0UL),
-    wrote_parent: Array::make(spec.props.length(), false),
-  }
-  sync_nested_vm_from_parent(rt, host_frame, store)
-  Some(rt)
+  Some(nested_vm_runtime(spec, inst_id, host_frame, store))
 }
 
 ///|
@@ -1190,6 +1163,15 @@ fn TextStyles::run_key(
 }
 
 ///|
+fn resolve_text_styles_inst(inst : NestedInstance, store : VmStore) -> Bool {
+  let mut dropped = inst.text_styles.resolve(inst.frame, store)
+  if resolve_text_styles_tree(inst.nested, inst.lists, store) {
+    dropped = true
+  }
+  dropped
+}
+
+///|
 /// Phase 1 over every artboard instance below the root. Returns true when a
 /// view model instance was dropped anywhere.
 fn resolve_text_styles_tree(
@@ -1199,26 +1181,40 @@ fn resolve_text_styles_tree(
 ) -> Bool {
   let mut dropped = false
   for inst in nested {
-    if inst.text_styles.resolve(inst.frame, store) {
-      dropped = true
-    }
-    if resolve_text_styles_tree(inst.nested, inst.lists, store) {
+    if resolve_text_styles_inst(inst, store) {
       dropped = true
     }
   }
   for list_state in lists {
     for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        if row.inst.text_styles.resolve(row.inst.frame, store) {
-          dropped = true
-        }
-        if resolve_text_styles_tree(row.inst.nested, row.inst.lists, store) {
-          dropped = true
-        }
+      if row_opt is Some(row) && resolve_text_styles_inst(row.inst, store) {
+        dropped = true
       }
     }
   }
   dropped
+}
+
+///|
+fn evaluate_text_styles_inst(
+  inst : NestedInstance,
+  parent_ctx : Array[Int32],
+  store : VmStore,
+  queue : EventQueue?,
+  tick : Double?,
+  path : String,
+) -> Unit {
+  let child_ctx = inst.effective_vm_context(store, parent_ctx)
+  inst.text_styles.evaluate(inst.frame, child_ctx, store, queue, tick, path)
+  evaluate_text_styles_tree(
+    inst.nested,
+    inst.lists,
+    child_ctx,
+    store,
+    queue,
+    tick,
+    path,
+  )
 }
 
 ///|
@@ -1234,35 +1230,21 @@ fn evaluate_text_styles_tree(
   parent_path : String,
 ) -> Unit {
   for inst in nested {
-    let child_ctx = inst.effective_vm_context(store, parent_ctx)
-    let path = join_source_path(parent_path, nested_path_label(inst))
-    inst.text_styles.evaluate(inst.frame, child_ctx, store, queue, tick, path)
-    evaluate_text_styles_tree(
-      inst.nested,
-      inst.lists,
-      child_ctx,
+    evaluate_text_styles_inst(
+      inst,
+      parent_ctx,
       store,
       queue,
       tick,
-      path,
+      join_source_path(parent_path, nested_path_label(inst)),
     )
   }
   for list_state in lists {
     for row_opt in list_state.rows {
       if row_opt is Some(row) {
-        let row_ctx = row.inst.effective_vm_context(store, parent_ctx)
-        row.inst.text_styles.evaluate(
-          row.inst.frame,
-          row_ctx,
-          store,
-          queue,
-          tick,
-          parent_path,
-        )
-        evaluate_text_styles_tree(
-          row.inst.nested,
-          row.inst.lists,
-          row_ctx,
+        evaluate_text_styles_inst(
+          row.inst,
+          parent_ctx,
           store,
           queue,
           tick,
@@ -1274,26 +1256,25 @@ fn evaluate_text_styles_tree(
 }
 
 ///|
+fn inst_uses_text_styles(inst : NestedInstance) -> Bool {
+  !inst.text_styles.boards.is_empty() ||
+  tree_uses_text_styles(inst.nested, inst.lists)
+}
+
+///|
 /// Whether any artboard instance below the root owns global text styles.
 fn tree_uses_text_styles(
   nested : Array[NestedInstance],
   lists : Array[ComponentListState],
 ) -> Bool {
   for inst in nested {
-    if !inst.text_styles.boards.is_empty() {
-      return true
-    }
-    if tree_uses_text_styles(inst.nested, inst.lists) {
+    if inst_uses_text_styles(inst) {
       return true
     }
   }
   for list_state in lists {
     for row_opt in list_state.rows {
-      if row_opt is Some(row) &&
-        (
-          !row.inst.text_styles.boards.is_empty() ||
-          tree_uses_text_styles(row.inst.nested, row.inst.lists)
-        ) {
+      if row_opt is Some(row) && inst_uses_text_styles(row.inst) {
         return true
       }
     }
@@ -1373,12 +1354,9 @@ fn collect_text_run_hits(
   guard f.styled_runs.get(text_id) is Some(runs) else { return }
   let (local_world, _) = f.world_with(text_id, identity(), overrides)
   let draw_transform = content_transform.concat(local_world)
-  let det = draw_transform.a * draw_transform.d -
-    draw_transform.b * draw_transform.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
+  guard transform_point(draw_transform, world_pt) is Some(local_p) else {
     return
   }
-  let local_p = draw_transform.invert_or_identity().apply(world_pt)
   let (tw, th) = text_hit_box(f, text_id, layout)
   let left = -tw * f.num(text_id, 366, 0.0)
   let top = -th * f.num(text_id, 367, 0.0)

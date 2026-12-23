@@ -321,15 +321,11 @@ fn VmStore::list_insert(
   // never publishes a half-built instance, bumps change_seq or leaks slots.
   let limits : InstLimits = { strict: true, error: "", }
   let heights : Map[Int32, Int32] = Map([])
-  let new_inst = if instance_name != "" {
+  let new_inst = if instance_name != "" || !model.instances.is_empty() {
+    let tmpl = if instance_name != "" { tmpl_idx } else { 0 }
     let memo : Map[(Int32, Int32), Int32] = Map([])
     self.instantiate_template_inner(
-      vm_id, tmpl_idx, start_depth, memo, heights, limits,
-    )
-  } else if !model.instances.is_empty() {
-    let memo : Map[(Int32, Int32), Int32] = Map([])
-    self.instantiate_template_inner(
-      vm_id, 0, start_depth, memo, heights, limits,
+      vm_id, tmpl, start_depth, memo, heights, limits,
     )
   } else {
     self.instantiate_blank_inner(vm_id, start_depth, [], heights, limits)

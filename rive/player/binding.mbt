@@ -90,11 +90,7 @@ fn is_bindable_property_kind(kind : Int32) -> Bool {
 
 ///|
 fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec {
-  let color : UInt32 = match obj.props.get(638) {
-    Some(@rive.Color(c)) => c
-    Some(@rive.Uint(c)) => c
-    _ => 0xFF000000U
-  }
+  let color = color_argb(obj.props.get(638))
   let uint_val : UInt32 = match obj.kind {
     474 => int_field(obj, 637, 0).reinterpret_as_uint()
     567 => int_field(obj, 686, 0).reinterpret_as_uint()

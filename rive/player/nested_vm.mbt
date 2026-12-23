@@ -135,34 +135,19 @@ fn extract_nested_vms(
     let mut extra_standard = false
     for child_id in children[id] {
       let child = objects[child_id]
-      if child.kind != 437 {
-        continue
-      }
+      guard child.kind == 437 else { continue }
       let vm_id = int_field(child, 566, -1)
-      if vm_id < 0 {
-        continue
-      }
+      guard vm_id >= 0 else { continue }
       let is_global = global_vm_ids.contains(vm_id)
       let is_active = !is_global && active is None
-      let props : Array[NestedVmPropSpec] = []
-      let mut has_write_back = false
-      for sub_id in children[child_id] {
-        let sub = objects[sub_id]
-        let prop_key = nested_vm_prop_key(sub.kind)
-        if prop_key >= 0 {
-          let prop_id = int_field(sub, 554, -1)
-          if prop_id >= 0 {
-            let write_back = is_active &&
-              to_source_targets.contains((sub_id, prop_key))
-            if write_back {
-              has_write_back = true
-              writeback_targets.insert((sub_id, prop_key))
-            }
-            props.push({ comp_id: sub_id, prop_id, kind: sub.kind, write_back, })
-          }
-        }
+      let writeback : (Set[(Int32, Int32)], Set[(Int32, Int32)])? = if is_active {
+        Some((to_source_targets, writeback_targets))
+      } else {
+        None
       }
-      let spec : NestedVmSpec = { vm_id, props, has_write_back, }
+      let spec = nested_vm_spec_from_child(
+        objects, children, child_id, vm_id, writeback,
+      )
       if is_global {
         globals.push(spec)
       } else if active is None {
@@ -176,6 +161,35 @@ fn extract_nested_vms(
     }
   }
   (out, writeback_targets)
+}
+
+///|
+fn nested_vm_spec_from_child(
+  objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
+  child_id : Int32,
+  vm_id : Int32,
+  writeback : (Set[(Int32, Int32)], Set[(Int32, Int32)])?,
+) -> NestedVmSpec {
+  let props : Array[NestedVmPropSpec] = []
+  let mut has_write_back = false
+  for sub_id in children[child_id] {
+    let sub = objects[sub_id]
+    let prop_key = nested_vm_prop_key(sub.kind)
+    guard prop_key >= 0 else { continue }
+    let prop_id = int_field(sub, 554, -1)
+    guard prop_id >= 0 else { continue }
+    let write_back = match writeback {
+      Some((targets, written)) if targets.contains((sub_id, prop_key)) => {
+        has_write_back = true
+        written.insert((sub_id, prop_key))
+        true
+      }
+      _ => false
+    }
+    props.push({ comp_id: sub_id, prop_id, kind: sub.kind, write_back, })
+  }
+  { vm_id, props, has_write_back, }
 }
 
 ///|
@@ -207,18 +221,7 @@ fn read_parent_vm_prop_value(
     442 => @rive.Float32(parent_frame.num(prop.comp_id, 575, 0.0))
     433 => @rive.Text(parent_frame.str(prop.comp_id, 561, ""))
     449 => @rive.Flag(parent_frame.num(prop.comp_id, 593, 0.0) != 0.0)
-    426 => {
-      let raw = match parent_frame.pose.get((prop.comp_id, 555)) {
-        Some(v) => Some(v)
-        None => parent_frame.objects[prop.comp_id].props.get(555)
-      }
-      let argb : UInt32 = match raw {
-        Some(@rive.Color(c)) => c
-        Some(@rive.Uint(c)) => c
-        _ => 0xFF000000U
-      }
-      @rive.Color(argb)
-    }
+    426 => @rive.Color(color_argb(parent_frame.prop(prop.comp_id, 555)))
     432 => @rive.Uint(parent_frame.uint(prop.comp_id, 560, 0U))
     501 => @rive.Uint(parent_frame.uint(prop.comp_id, 687, 0U))
     566 => @rive.Uint(parent_frame.uint(prop.comp_id, 814, 0U))
@@ -405,32 +408,31 @@ fn clear_pose_for_seek(
       kept.push((key, v))
     }
   }
-  for idx, _ in bind_sync {
+  fn keep_binding(idx : Int32) -> Unit {
     if board.bindings.get(idx) is Some(bind) {
       keep_key((bind.target, bind.property))
     }
   }
-  for idx in applied_once {
-    if board.bindings.get(idx) is Some(bind) {
-      keep_key((bind.target, bind.property))
+  fn keep_runtime(rt : NestedVmRuntime) -> Unit {
+    for p in rt.spec.props {
+      let prop_key = nested_vm_prop_key(p.kind)
+      if prop_key >= 0 {
+        keep_key((p.comp_id, prop_key))
+      }
     }
+  }
+  for idx, _ in bind_sync {
+    keep_binding(idx)
+  }
+  for idx in applied_once {
+    keep_binding(idx)
   }
   for inst in nested {
     if inst.local_active_vm is Some(rt) {
-      for p in rt.spec.props {
-        let prop_key = nested_vm_prop_key(p.kind)
-        if prop_key >= 0 {
-          keep_key((p.comp_id, prop_key))
-        }
-      }
+      keep_runtime(rt)
     }
     for rt in inst.local_global_vms {
-      for p in rt.spec.props {
-        let prop_key = nested_vm_prop_key(p.kind)
-        if prop_key >= 0 {
-          keep_key((p.comp_id, prop_key))
-        }
-      }
+      keep_runtime(rt)
     }
   }
   // Why: the count of a component trigger belongs to the artboard instance,
@@ -442,6 +444,25 @@ fn clear_pose_for_seek(
   for item in kept {
     frame.pose[item.0] = item.1
   }
+}
+
+///|
+fn nested_vm_runtime(
+  spec : NestedVmSpec,
+  inst_id : Int32,
+  parent_frame : Frame,
+  store : VmStore,
+) -> NestedVmRuntime {
+  let rt : NestedVmRuntime = {
+    spec,
+    inst_id,
+    synced_vals: Array::make(spec.props.length(), None),
+    synced_seqs: Array::make(spec.props.length(), 0UL),
+    synced_steps: Array::make(spec.props.length(), 0UL),
+    wrote_parent: Array::make(spec.props.length(), false),
+  }
+  sync_nested_vm_from_parent(rt, parent_frame, store)
+  rt
 }
 
 ///|
@@ -458,16 +479,7 @@ fn alloc_nested_vm_runtime(
   if inst_id < 0 {
     return None
   }
-  let rt : NestedVmRuntime = {
-    spec,
-    inst_id,
-    synced_vals: Array::make(spec.props.length(), None),
-    synced_seqs: Array::make(spec.props.length(), 0UL),
-    synced_steps: Array::make(spec.props.length(), 0UL),
-    wrote_parent: Array::make(spec.props.length(), false),
-  }
-  sync_nested_vm_from_parent(rt, parent_frame, store)
-  Some(rt)
+  Some(nested_vm_runtime(spec, inst_id, parent_frame, store))
 }
 
 ///|

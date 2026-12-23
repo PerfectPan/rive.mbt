@@ -291,6 +291,15 @@ fn empty_vm_catalog() -> VmCatalog {
 }
 
 ///|
+fn color_argb(raw : @rive.RivValue?) -> UInt32 {
+  match raw {
+    Some(@rive.Color(c)) => c
+    Some(@rive.Uint(c)) => c
+    _ => 0xFF000000U
+  }
+}
+
+///|
 /// Decode a packed sequence of varuint32 IDs stored in a `Blob` property
 /// (`sourcePathIds=588`, `dataBindPathIds=582`, `viewModelPathIds=871/963`, `path=920`).
 /// Rejects truncated, overflowing, or over-deep blobs cleanly instead of
@@ -839,14 +848,10 @@ fn extract_vm_catalog(objects : Array[@rive.RivObject]) -> VmCatalog {
             449 => number(obj.props.get(593), 0.0) != 0.0
             _ => false
           }
-          let col_v : UInt32 = match kind {
-            426 =>
-              match obj.props.get(555) {
-                Some(@rive.Color(c)) => c
-                Some(@rive.Uint(c)) => c
-                _ => 0xFF000000U
-              }
-            _ => 0xFF000000U
+          let col_v = if kind == 426 {
+            color_argb(obj.props.get(555))
+          } else {
+            0xFF000000U
           }
           let u_v : UInt32 = match kind {
             432 => int_field(obj, 560, 0).reinterpret_as_uint()
