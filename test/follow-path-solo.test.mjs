@@ -5,8 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { bytesOf, packBytes } from "./riv-writer.mjs";
-import { compare } from "./reference.mjs";
-import { validPixels } from "./rig-helpers.mjs";
+import { comparePixels } from "./rig-helpers.mjs";
 
 function addIdClip(board, name, duration, tracks, loop = 1) {
   board.add(31, { 55: name, 56: 60, 57: duration, 59: loop });
@@ -82,12 +81,10 @@ test("FollowPathConstraint (165) matches official pixels across open/closed cubi
   ]);
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.14 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.24 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.14 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.24 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 });
@@ -135,20 +132,18 @@ test("Solo (147) freezes collapsed NestedArtboard clocks, gates constraints/bone
   host.add(117, { 227: 0, 228: 1 });
 
   const bytes = packBytes([host, spinner]);
-  validPixels(
-    await compare(bytes, {
-      board: 0,
-      machine: 0,
-      steps: [
-        { dt: 0 },
-        { dt: 0.2 }, // nestedA active, spinning
-        { dt: 0.25 }, // t=0.45: shapeB active, nestedA frozen! follower snaps to shapeB!
-        { dt: 0.2 }, // t=0.65: still shapeB, nestedA stays frozen
-        { dt: 0.15 }, // t=0.80: nestedA active again, resumes from frozen angle!
-        { dt: 0.15 },
-      ],
-    }),
-  );
+  await comparePixels(bytes, {
+    board: 0,
+    machine: 0,
+    steps: [
+      { dt: 0 },
+      { dt: 0.2 }, // nestedA active, spinning
+      { dt: 0.25 }, // t=0.45: shapeB active, nestedA frozen! follower snaps to shapeB!
+      { dt: 0.2 }, // t=0.65: still shapeB, nestedA stays frozen
+      { dt: 0.15 }, // t=0.80: nestedA active again, resumes from frozen angle!
+      { dt: 0.15 },
+    ],
+  });
 
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);

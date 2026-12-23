@@ -4,13 +4,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-import { compare } from "./reference.mjs";
-
-const validPixels = (results) => {
-  for (const [i, sample] of results.entries()) {
-    assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ i, ...sample }));
-  }
-};
+import { comparePixels } from "./rig-helpers.mjs";
 
 test("only the visible part of a trimmed stroke receives pointer hits", () => {
   const b = new Board("Trim", 200, 100);
@@ -52,8 +46,6 @@ test("trimmed cubic strokes preserve curvature through offset wrapping", async (
     assert.ok(
       m.picture(.2).draws.at(-1).paints[0].paths.some((p) => p.segments.some((s) => s.length === 6)),
     );
-    validPixels(
-      await compare(bytes, { clip: 0, steps: [{}, { dt: .15 }, { dt: .25 }, { dt: .27 }, { dt: .33 }] }),
-    );
+    await comparePixels(bytes, { clip: 0, steps: [{}, { dt: .15 }, { dt: .25 }, { dt: .27 }, { dt: .33 }] });
   }
 });

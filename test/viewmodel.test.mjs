@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { encode } from "./riv-writer.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function boundCard(...fileObjects) {
   return encode([
@@ -39,7 +40,7 @@ function boundCard(...fileObjects) {
 
 test("ViewModel data bindings affect rendered pixels and match official runtime", async () => {
   const bytes = boundCard([500, { 682: 2, 681: 2 }]);
-  const m = new Movie(bytes);
+  using m = opened(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   assert.equal(m.info.view_models.length, 1);
   assert.equal(m.info.view_models[0].name, "Card");
@@ -76,7 +77,6 @@ test("ViewModel data bindings affect rendered pixels and match official runtime"
   for (const sample of samples) {
     assert.ok(sample.mean < 0.12 && sample.fraction < 0.003, JSON.stringify(sample));
   }
-  m.dispose();
 });
 
 test("range-mapped positions match the official renderer across live input changes", async () => {
@@ -236,7 +236,7 @@ test("rebinding refreshes deeply nested bindings without restarting the active m
     [61, { 149: clip }], [65, { 151: to }], [482, { 650: 0 }], [503],
     [447, { 586: 688, 588: [0, 1] }], [479], [593],
   ];
-  const m = new Movie(encode([
+  using m = opened(encode([
     [23],
     [435, { 557: "Root" }], [443, { 557: "title" }], [502, { 557: "go" }], [443, { 557: "status" }],
     [437, { 4: "A", 566: 0 }], [433, { 554: 0, 561: "initial" }], [433, { 554: 2, 561: "first" }],
@@ -293,14 +293,13 @@ test("rebinding refreshes deeply nested bindings without restarting the active m
   m.vmTrigger("go");
   assert.equal(x(), 10);
   assert.deepEqual(m.takeEvents().map((e) => e.name), ["Ack"]);
-  m.dispose();
 });
 
 function listenerScene() {
   const listen = (property, event) => [
     [654, { 224: 0 }], [660, { 965: 11, 963: [0, property] }], [168, { 389: event }],
   ];
-  const movie = new Movie(encode([
+  const movie = opened(encode([
     [23], [435, { 557: "Root" }], [502, { 557: "go" }], [502, { 557: "reset" }],
     [431, { 557: "level" }], [437, { 566: 0 }],
     [501, { 554: 0 }], [501, { 554: 1 }], [442, { 554: 2 }],
@@ -314,41 +313,33 @@ function listenerScene() {
 }
 
 test("model listeners receive every fire in source order, including shared inputs", () => {
-  const m = listenerScene();
-  try {
-    for (const name of ["go", "reset", "go"]) m.vmTrigger(name);
-    m.picture(0);
-    const events = () => m.events().map(e => e.name);
-    assert.deepEqual(events(), ["A", "C", "B", "A", "C"]);
-    assert.equal(m.vmGet("go").trigger_count, 2);
-    m.picture(0.016);
-    assert.deepEqual(events(), []);
+  using m = listenerScene();
+  for (const name of ["go", "reset", "go"]) m.vmTrigger(name);
+  m.picture(0);
+  const events = () => m.events().map(e => e.name);
+  assert.deepEqual(events(), ["A", "C", "B", "A", "C"]);
+  assert.equal(m.vmGet("go").trigger_count, 2);
+  m.picture(0.016);
+  assert.deepEqual(events(), []);
 
-    m.vmSetNumber("level", 1);
-    m.vmSetNumber("level", 1);
-    m.vmTrigger("go");
-    m.vmTrigger("go");
-    m.vmSetNumber("level", 2);
-    m.picture(0.016);
-    assert.deepEqual(events(), ["D", "A", "C", "A", "C", "D"]);
-  } finally {
-    m.dispose();
-  }
+  m.vmSetNumber("level", 1);
+  m.vmSetNumber("level", 1);
+  m.vmTrigger("go");
+  m.vmTrigger("go");
+  m.vmSetNumber("level", 2);
+  m.picture(0.016);
+  assert.deepEqual(events(), ["D", "A", "C", "A", "C", "D"]);
 });
 
 test("a burst after rebinding cannot displace the first report of the next step", () => {
-  const m = listenerScene();
-  try {
-    m.vmTrigger("reset");
-    m.resetViewModel();
-    for (let i = 0; i < 5000; i++) m.vmTrigger(i % 2 ? "reset" : "go");
-    m.picture(0);
-    const events = () => m.events().map(e => e.name);
-    assert.deepEqual(events(), Array.from({ length: 256 }, (_, i) => ["A", "C", "B"][i % 3]));
-    m.vmTrigger("reset");
-    m.picture(0);
-    assert.deepEqual(events(), ["B"]);
-  } finally {
-    m.dispose();
-  }
+  using m = listenerScene();
+  m.vmTrigger("reset");
+  m.resetViewModel();
+  for (let i = 0; i < 5000; i++) m.vmTrigger(i % 2 ? "reset" : "go");
+  m.picture(0);
+  const events = () => m.events().map(e => e.name);
+  assert.deepEqual(events(), Array.from({ length: 256 }, (_, i) => ["A", "C", "B"][i % 3]));
+  m.vmTrigger("reset");
+  m.picture(0);
+  assert.deepEqual(events(), ["B"]);
 });

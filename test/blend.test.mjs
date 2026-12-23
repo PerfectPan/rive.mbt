@@ -3,14 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Movie, seekSeconds } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-import { compare } from "./reference.mjs";
+import { comparePixels } from "./rig-helpers.mjs";
 
 const radio = readFileSync(new URL("../examples/radio.riv", import.meta.url));
-const validPixels = (results) => {
-  for (const [i, sample] of results.entries()) {
-    assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ i, ...sample }));
-  }
-};
 
 test("tuner mixes neighboring poses, clamps endpoints and never advances on observation", () => {
   const m = new Movie(radio);
@@ -38,7 +33,7 @@ test("numeric input drives both geometry and the painted stroke in the real .riv
     {},
     ...[88, 93.3, 98, 104.2, 108, 105, 88, 77, 127].map((v) => ({ dt: .123, input: [0, v] })),
   ];
-  validPixels(await compare(radio, { machine: 0, steps }));
+  await comparePixels(radio, { machine: 0, steps });
 });
 
 function movingBox(speed, loop, quantized) {
@@ -64,12 +59,10 @@ test("work area, quantization, authored speed, reverse and bounce follow the ref
       m.picture(.018).frames[0],
       q ? Math.floor((rate < 0 ? 90 : 12) + 1.08 * rate) : ((rate < 0 ? 90 : 12) + 1.08 * rate),
     );
-    validPixels(
-      await compare(data, {
-        clip: 0,
-        steps: [{}, { dt: .018 }, { dt: .149 }, { dt: .613 }, { dt: .7 }, { dt: .4 }, { dt: 1.3 }],
-      }),
-    );
+    await comparePixels(data, {
+      clip: 0,
+      steps: [{}, { dt: .018 }, { dt: .149 }, { dt: .613 }, { dt: .7 }, { dt: .4 }, { dt: 1.3 }],
+    });
   }
 });
 
@@ -116,9 +109,7 @@ test("scrubbing respects each state's rate and reaches every quantized work-area
         assert.equal(m.picture(time, true).frames[0], frame);
       }
     }
-    validPixels(
-      await compare(b.bytes(), { machine: 0, steps: [{}, { dt: .16 }, { dt: .11 }, { dt: .2 }] }),
-    );
+    await comparePixels(b.bytes(), { machine: 0, steps: [{}, { dt: .16 }, { dt: .11 }, { dt: .2 }] });
   }
 });
 
@@ -142,18 +133,16 @@ test("BlendState1D with empty source (omitted 165) matches official pixels acros
   b.add(75, { 165: 1, 166: 100 }); // Up
 
   const bytes = b.bytes();
-  validPixels(
-    await compare(bytes, {
-      machine: 0,
-      steps: [
-        { dt: 0, input: [0, 0] },
-        { dt: 0.1, input: [0, 25] },
-        { dt: 0.1, input: [0, 50] },
-        { dt: 0.1, input: [0, 75] },
-        { dt: 0.1, input: [0, 100] },
-      ],
-    }),
-  );
+  await comparePixels(bytes, {
+    machine: 0,
+    steps: [
+      { dt: 0, input: [0, 0] },
+      { dt: 0.1, input: [0, 25] },
+      { dt: 0.1, input: [0, 50] },
+      { dt: 0.1, input: [0, 75] },
+      { dt: 0.1, input: [0, 100] },
+    ],
+  });
 
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].machines[0].inputs[0].range, [0, 100]);
@@ -183,7 +172,7 @@ test("BlendState1D with omitted driver (167) evaluates at 0 while explicit inval
   ok.add(76); // omitted 167 -> evaluates at 0.0
   ok.add(75, { 165: 0, 166: 0 });
   ok.add(75, { 166: 100 }); // empty source at 100
-  validPixels(await compare(ok.bytes(), { machine: 0, steps: [{}, { dt: 0.2 }] }));
+  await comparePixels(ok.bytes(), { machine: 0, steps: [{}, { dt: 0.2 }] });
 
   // Explicit invalid animationId=5 still rejected.
   const badClip = new Board("BadBlendClip", 60, 60);

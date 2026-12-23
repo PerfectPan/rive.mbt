@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
 
@@ -43,8 +42,8 @@ test("list length feeds converters and conditions while an unrelated binding sta
     [442, { 554: 1, 575: 9 }],
   ]);
 
-  const m = new Movie(validBytes);
-  try {
+  {
+    using m = opened(validBytes);
     assert.deepEqual(m.info.boards[0].warnings, []);
     assert.equal(m.info.boards[0].machines[0].unsupported, "");
     m.select(0, -1, 0);
@@ -62,8 +61,6 @@ test("list length feeds converters and conditions while an unrelated binding sta
     assert.deepEqual(m.picture(0).clips, [1]);
     assert.equal(m.componentProp("Count", 243), 2);
     assert.equal(m.componentProp("CountText", 246), "2");
-  } finally {
-    m.dispose();
   }
 
   // BindablePropertyList (590) with wrong target property (!= 835) stays rejected,

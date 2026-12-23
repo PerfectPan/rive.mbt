@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { compare } from "./reference.mjs";
 
 export function validPixels(results) {
   for (const [i, sample] of results.entries()) {
     assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ i, ...sample }));
   }
+}
+
+export async function comparePixels(bytes, options) {
+  validPixels(await compare(bytes, options));
 }
 
 // Pack up to 4 byte lanes into a uint32 matching Rive Weight/CubicWeight encoding.

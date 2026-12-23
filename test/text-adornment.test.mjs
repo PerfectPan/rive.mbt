@@ -11,16 +11,11 @@ import {
 import { Board } from "../tools/artboards/format.mjs";
 import { load } from "./upstream/snapshot.mjs";
 import { opened } from "./movie-scope.mjs";
+import { renderFrame } from "./host-fixtures.mjs";
 
 function render(movie, dt) {
-  const w = Math.round(movie.board.width);
-  const h = Math.round(movie.board.height);
-  const canvas = createCanvas(w, h);
-  const ctx = canvas.getContext("2d");
   const pic = dt === undefined ? movie.picture() : movie.picture(dt);
-  drawFrame(ctx, movie.board, pic);
-  const data = ctx.getImageData(0, 0, w, h).data;
-  return { pic, data, w, h };
+  return { pic, ...renderFrame(movie, pic) };
 }
 
 function pixelAt(img, x, y) {
@@ -146,7 +141,7 @@ test("each style paints its own text, background and lines in order", () => {
   b.add(135, { 5: t, 272: s2, 268: "AB" });
   b.add(135, { 5: t, 272: s1, 268: " gg HH\nMM" });
 
-  const m = new Movie(b.bytes());
+  using m = opened(b.bytes());
   assert.deepEqual(m.info.boards[0].warnings, []);
   m.select(0);
   const img = render(m);
@@ -160,8 +155,6 @@ test("each style paints its own text, background and lines in order", () => {
   assert.ok(countWhere(img, (r, g, b, a) => a > 200 && b > 200 && r < 40 && g < 40) > 80);
   assert.ok(countWhere(img, (r, g, b, a) => a > 200 && r > 200 && g < 40 && b < 40) > 80);
   assert.ok(countWhere(img, (r, g, b, a) => a > 200 && r < 30 && g > 110 && g < 160 && b > 220) > 300);
-
-  m.dispose();
 });
 
 test("paragraph spacing leaves a transparent gap between backgrounds", () => {
@@ -172,7 +165,7 @@ test("paragraph spacing leaves a transparent gap between backgrounds", () => {
   const bgg = bGap.add(1069, { 5: sg, 1071: 0 });
   bGap.paint(bgg, "00ff00");
   bGap.add(135, { 5: tg, 272: sg, 268: "Line One\nLine Two" });
-  const mg = new Movie(bGap.bytes());
+  using mg = opened(bGap.bytes());
   mg.select(0);
   const gapImg = render(mg);
   const rowHasGreen = [];
@@ -185,8 +178,6 @@ test("paragraph spacing leaves a transparent gap between backgrounds", () => {
   const lastOn = rowHasGreen.lastIndexOf(true);
   const gapRows = rowHasGreen.slice(firstOn, lastOn + 1).filter((v) => !v).length;
   assert.ok(gapRows >= 15, `Expected transparent paragraph gap >= 15px, got ${gapRows}`);
-
-  mg.dispose();
 });
 
 test("background-only and decoration-only styles draw without glyph paints, and zero thickness suppresses decoration", () => {
@@ -308,7 +299,7 @@ test("fixed box clipping clips backgrounds and decorations, and legacy payloads 
   b.paint(dec, "ff0000");
   b.add(135, { 5: t, 272: s, 268: "VERY LONG OVERFLOWING TEXT" });
 
-  const m = new Movie(b.bytes());
+  using m = opened(b.bytes());
   m.select(0);
   const img = render(m);
   const inside = countWhere(img, (_r, _g, _b, a) => a > 10, 30, 20, 100, 46);
@@ -326,8 +317,6 @@ test("fixed box clipping clips backgrounds and decorations, and legacy payloads 
   const legacyData = legacyCanvas.getContext("2d").getImageData(0, 0, img.w, img.h).data;
   const legacyInk = countWhere({ data: legacyData, w: img.w, h: img.h }, (_r, _g, _b, a) => a > 10);
   assert.ok(legacyInk > 100, "Legacy TextStyleDraw without adornment fields must render glyphs");
-
-  m.dispose();
 });
 
 test("invalid parents, invalid decoration types, negative corner radius and duplicate backgrounds", () => {
@@ -352,7 +341,7 @@ test("invalid parents, invalid decoration types, negative corner radius and dupl
   b.add(135, { 5: t, 272: baseStyle, 268: "Base " });
   b.add(135, { 5: t, 272: validStyle, 268: "Valid" });
 
-  const m = new Movie(b.bytes());
+  using m = opened(b.bytes());
   const w = m.info.boards[0].warnings;
   assert.ok(w.includes("TextStyleBackground"), `Invalid bg parent must warn: ${w}`);
   assert.ok(w.includes("TextStyleDecoration"), `Invalid dec parent/type must warn: ${w}`);
@@ -368,8 +357,6 @@ test("invalid parents, invalid decoration types, negative corner radius and dupl
   assert.equal(validDraw.background.paints[0].stops[0].argb, 0xff00aa00);
   const img = render(m);
   assert.ok(countWhere(img, (_r, _g, _b, a) => a > 10) > 100);
-
-  m.dispose();
 });
 
 test("trimming the top shifts glyphs, background and strike by the same distance", () => {

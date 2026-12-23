@@ -1,12 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { bytesOf } from "./riv-writer.mjs";
-import { compare } from "./reference.mjs";
-import { contourWindings, validPixels } from "./rig-helpers.mjs";
+import { comparePixels, contourWindings } from "./rig-helpers.mjs";
+import { opened } from "./movie-scope.mjs";
 
 const BOOL_PROPS = new Set([32, 94, 164, 770]);
 
@@ -91,14 +90,12 @@ test("ClockwiseFill handles CW/CCW paths, animated isHole, curves, open paths an
   b.add(117, { 227: 1, 228: 1 });
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      machine: 0,
-      steps: [{ dt: 0 }, { dt: 0.6 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    machine: 0,
+    steps: [{ dt: 0 }, { dt: 0.6 }],
+  });
 
-  const m = new Movie(bytes);
+  using m = opened(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   m.select(0, -1, 0);
   const ctx = createCanvas(320, 220).getContext("2d");
@@ -138,7 +135,6 @@ test("ClockwiseFill handles CW/CCW paths, animated isHole, curves, open paths an
   click(122, 72);
   click(200, 110);
   assert.deepEqual(m.picture().inputs, [1, 1]);
-  m.dispose();
 });
 
 test("unknown fillRule > 2 emits honest FillRule warning without crashing", () => {
@@ -147,9 +143,8 @@ test("unknown fillRule > 2 emits honest FillRule warning without crashing", () =
   b.add(7, { 5: s, 20: 40, 21: 40 });
   const fill = b.add(20, { 5: s, 40: 3 });
   b.add(18, { 5: fill, 37: 0xffef4444 });
-  const m = new Movie(bytesOf(b));
+  using m = opened(bytesOf(b));
   assert.ok(m.info.boards[0].warnings.includes("FillRule"));
   m.select();
   assert.equal(m.picture().draws.length, 1);
-  m.dispose();
 });

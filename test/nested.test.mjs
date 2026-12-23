@@ -5,12 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
-
-const validPixels = (results) => {
-  for (const [i, sample] of results.entries()) {
-    assert.ok(sample.mean < .12 && sample.fraction < .003, JSON.stringify({ i, ...sample }));
-  }
-};
+import { comparePixels } from "./rig-helpers.mjs";
 
 function addSimpleMachine(board, clipIndex = 0) {
   board.add(53, { 55: "SM" });
@@ -59,7 +54,7 @@ test("nested transforms, origin, clip, opacity, draw order and child masks match
   // Every nested draw must carry id === -1 so it cannot collide with parent hit targets.
   const nestedDraws = p0.draws.filter((d) => d.id === -1);
   assert.ok(nestedDraws.length >= 4);
-  validPixels(await compare(bytes, { board: 0, steps: [{}, { dt: .15 }, { dt: .22 }, { dt: .35 }] }));
+  await comparePixels(bytes, { board: 0, steps: [{}, { dt: .15 }, { dt: .22 }, { dt: .35 }] });
 });
 
 test("ComponentOrigin overrides child artboard anchor accurately", async () => {
@@ -75,7 +70,7 @@ test("ComponentOrigin overrides child artboard anchor accurately", async () => {
   const bytes = packBoards([parent, child]);
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
-  validPixels(await compare(bytes, { board: 0, steps: [{}] }));
+  await comparePixels(bytes, { board: 0, steps: [{}] });
 });
 
 test("quantized nested state machine matches official pixels across static, clip and machine hosts", async () => {
@@ -106,7 +101,7 @@ test("quantized nested state machine matches official pixels across static, clip
     const bytes = buildQuantScene(mode);
     const m = new Movie(bytes);
     assert.equal(m.info.boards[0].nested_playing, true);
-    validPixels(await compare(bytes, { ...cfg, steps }));
+    await comparePixels(bytes, { ...cfg, steps });
   }
 });
 
@@ -126,7 +121,7 @@ test("state machine host advances nested state machine once per step (double-adv
 
   const bytes = packBoards([parent, child]);
   // 86ms step catches any double-advance in reference.mjs or runtime immediately.
-  validPixels(await compare(bytes, { machine: 0, steps: [{}, { dt: .086 }, { dt: .086 }, { dt: .172 }] }));
+  await comparePixels(bytes, { machine: 0, steps: [{}, { dt: .086 }, { dt: .086 }, { dt: .172 }] });
 });
 
 test("NestedSimpleAnimation workArea/speed/pause and NestedRemapAnimation match official pixels", async () => {
@@ -155,12 +150,10 @@ test("NestedSimpleAnimation workArea/speed/pause and NestedRemapAnimation match 
   ], 1);
 
   const bytes = packBoards([parent, child]);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: .12 }, { dt: .2 }, { dt: .25 }, { dt: .22 }, { dt: .3 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: .12 }, { dt: .2 }, { dt: .25 }, { dt: .22 }, { dt: .3 }],
+  });
 });
 
 test("NestedBool and NestedNumber drive child state machine while child IDs stay isolated from parent hits", async () => {
@@ -217,12 +210,10 @@ test("NestedBool and NestedNumber drive child state machine while child IDs stay
   // Clicking the actual parent button hits parent slot 1.
   assert.equal(hit(ctx, pic, targets, 195, 70), button.id);
 
-  validPixels(
-    await compare(bytes, {
-      machine: 0,
-      steps: [{}, { dt: .2 }, { dt: .2 }, { dt: .25 }, { dt: .3 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    machine: 0,
+    steps: [{}, { dt: .2 }, { dt: .2 }, { dt: .25 }, { dt: .3 }],
+  });
 });
 
 test("deep 3-level nesting with forward artboard references matches official pixels", async () => {
@@ -244,7 +235,7 @@ test("deep 3-level nesting with forward artboard references matches official pix
   mid.clip("Shift", 60, [[nLeaf, 13, [[0, 15], [60, 80]]]], 1);
 
   const bytes = packBoards([root, leaf, mid]);
-  validPixels(await compare(bytes, { board: 0, steps: [{}, { dt: .15 }, { dt: .25 }, { dt: .35 }] }));
+  await comparePixels(bytes, { board: 0, steps: [{}, { dt: .15 }, { dt: .25 }, { dt: .35 }] });
 });
 
 test("nested cycles and invalid references preserve valid siblings and emit warnings", () => {
@@ -403,7 +394,7 @@ test("explicit out-of-range NestedArtboard 197 is isolated without hijacking boa
   child.rect(0, 20, 20, 24, 24, 0, "1976D2");
 
   const bytes = packBoards([host, child]);
-  validPixels(await compare(bytes, { steps: [{}] }));
+  await comparePixels(bytes, { steps: [{}] });
 
   const m = new Movie(bytes);
   assert.ok(m.info.boards[0].warnings.includes("NestedArtboardMissing"));

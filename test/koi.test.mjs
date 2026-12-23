@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Movie } from "../packages/host/runtime.mjs";
-import { compare } from "./reference.mjs";
-import { validPixels } from "./rig-helpers.mjs";
+import { comparePixels } from "./rig-helpers.mjs";
 
 const koiBytes = readFileSync(new URL("../examples/koi.riv", import.meta.url));
 
@@ -172,22 +171,18 @@ test("koi.riv exhibits genuine multi-bone skinning deformation and repeatable se
 
 test("koi.riv pond and child artboards match official pixels across non-keyframes and loop wraps", async () => {
   // KoiPond (9s machine loop, child clips 3s): sample initial, non-keyframes, child wrap (>3s) and main wrap (>9s).
-  validPixels(
-    await compare(koiBytes, {
-      board: 0,
-      machine: 0,
-      steps: [{ dt: 0 }, { dt: 0.37 }, { dt: 0.89 }, { dt: 1.94 }, { dt: 2.31 }, { dt: 3.79 }],
-    }),
-  );
+  await comparePixels(koiBytes, {
+    board: 0,
+    machine: 0,
+    steps: [{ dt: 0 }, { dt: 0.37 }, { dt: 0.89 }, { dt: 1.94 }, { dt: 2.31 }, { dt: 3.79 }],
+  });
 
   // Standalone child boards Koi and GoldKoi across non-keyframes and 3s loop boundary.
   for (const board of [1, 2]) {
-    validPixels(
-      await compare(koiBytes, {
-        board,
-        clip: 0,
-        steps: [{ dt: 0 }, { dt: 0.73 }, { dt: 1.49 }, { dt: 1.15 }],
-      }),
-    );
+    await comparePixels(koiBytes, {
+      board,
+      clip: 0,
+      steps: [{ dt: 0 }, { dt: 0.73 }, { dt: 1.49 }, { dt: 1.15 }],
+    });
   }
 });

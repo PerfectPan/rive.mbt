@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { bytesOf, packBytes } from "./riv-writer.mjs";
-import { compare } from "./reference.mjs";
-import { mat, mul, pack, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
+import { comparePixels, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 
 test("TranslationConstraint (87) matches official pixels across spaces, per-axis copy, offset, limits and strength", async () => {
   const b = new Board("TranslationConstraint", 320, 240);
@@ -74,12 +73,10 @@ test("TranslationConstraint (87) matches official pixels across spaces, per-axis
   ]);
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.18 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.2 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.18 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.2 }],
+  });
 
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
@@ -129,12 +126,10 @@ test("ScaleConstraint (88) matches official pixels across spaces, offset, per-ax
   ]);
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.2 }, { dt: 0.25 }, { dt: 0.3 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.2 }, { dt: 0.25 }, { dt: 0.3 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 });
@@ -180,12 +175,10 @@ test("RotationConstraint (89) matches official pixels with wrap-around limits, o
   ]);
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.28 }, { dt: 0.18 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.28 }, { dt: 0.18 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 });
@@ -227,12 +220,10 @@ test("TransformConstraint (83) and DistanceConstraint (82) match official pixels
   ]);
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.17 }, { dt: 0.25 }, { dt: 0.26 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.17 }, { dt: 0.25 }, { dt: 0.26 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 });
@@ -289,12 +280,10 @@ test("long-chain IK (3-bone and 4-bone) with invertDirection, sibling shapes and
     ]);
 
     const bytes = bytesOf(b);
-    validPixels(
-      await compare(bytes, {
-        clip: 0,
-        steps: [{}, { dt: 0.18 }, { dt: 0.27 }, { dt: 0.25 }],
-      }),
-    );
+    await comparePixels(bytes, {
+      clip: 0,
+      steps: [{}, { dt: 0.18 }, { dt: 0.27 }, { dt: 0.25 }],
+    });
     const m = new Movie(bytes);
     assert.deepEqual(m.info.boards[0].warnings, []);
   }
@@ -335,12 +324,10 @@ test("stacked constraints (IK+IK, IK over Rotation/Distance, multi-constraint or
   ]);
 
   const bytes = bytesOf(b);
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.16 }, { dt: 0.25 }, { dt: 0.24 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.16 }, { dt: 0.25 }, { dt: 0.24 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 });
@@ -390,18 +377,16 @@ test("constraints work on and inside NestedArtboard and with StateMachine 1D ble
   void blend;
 
   const bytes = packBytes([host, child]);
-  validPixels(
-    await compare(bytes, {
-      board: 0,
-      machine: 0,
-      steps: [
-        { dt: 0, input: [0, 0] },
-        { dt: 0.2, input: [0, 50] },
-        { dt: 0.25, input: [0, 100] },
-        { dt: 0.2, input: [0, 25] },
-      ],
-    }),
-  );
+  await comparePixels(bytes, {
+    board: 0,
+    machine: 0,
+    steps: [
+      { dt: 0, input: [0, 0] },
+      { dt: 0.2, input: [0, 50] },
+      { dt: 0.25, input: [0, 100] },
+      { dt: 0.2, input: [0, 25] },
+    ],
+  });
 
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
@@ -444,13 +429,11 @@ test("path-level constraints, constrained clipping masks and NestedArtboard targ
   ]);
 
   const bytes = packBytes([host, badge]);
-  validPixels(
-    await compare(bytes, {
-      board: 0,
-      clip: 0,
-      steps: [{}, { dt: 0.25 }, { dt: 0.25 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    board: 0,
+    clip: 0,
+    steps: [{}, { dt: 0.25 }, { dt: 0.25 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 });

@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function form(editor = false) {
   const host = new Board("Host", 100, 120, { 583: 1 });
@@ -43,7 +43,7 @@ function form(editor = false) {
   row.add(447, { 586: 634, 587: 1, 588: [0, 1] });
   row.add(487);
 
-  return new Movie(packBoards([host, row], [
+  return opened(packBoards([host, row], [
     [435, { 557: "Row" }], [443, { 557: "value" }], [448, { 557: "pressed" }],
     [437, { 4: "Default", 566: 0 }], [433, { 554: 0, 561: "original" }], [449, { 554: 1 }],
     [435, { 557: "Host" }], [434, { 557: "rows" }],
@@ -59,58 +59,50 @@ function fill(m, count) {
 }
 
 test("focus reveals a list row and the gamepad activates only that placement", () => {
-  const m = form();
-  try {
-    fill(m, 4);
-    for (const [i, y] of [0, 40, 40, 40].entries()) {
-      assert.ok(m.focusNext());
-      assert.deepEqual(m.focusBounds(), [0, y, 100, y + 80]);
-      const nodes = m.semanticNodes().filter(n => n.state_flags & 128);
-      assert.equal(nodes.length, 1);
-      assert.equal(nodes[0].y, y);
-      assert.equal(m.picture().layouts.filter(b => b.name === "Choice")[i].y, y);
-    }
-    assert.ok(m.focusPrevious());
-    assert.deepEqual(m.focusBounds(), [0, 0, 100, 80]);
-    // A v2 connection and a press of button zero on the same device.
-    const press = Uint8Array.of(
-      2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-      1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 128, 63,
-    );
-    assert.ok(m.submitGamepadsFromBuffer(press));
-    assert.deepEqual([0, 1, 2, 3].map(i => m.vmGet(`rows/${i}/pressed`).boolean),
-      [false, false, true, false]);
-  } finally {
-    m.dispose();
+  using m = form();
+  fill(m, 4);
+  for (const [i, y] of [0, 40, 40, 40].entries()) {
+    assert.ok(m.focusNext());
+    assert.deepEqual(m.focusBounds(), [0, y, 100, y + 80]);
+    const nodes = m.semanticNodes().filter(n => n.state_flags & 128);
+    assert.equal(nodes.length, 1);
+    assert.equal(nodes[0].y, y);
+    assert.equal(m.picture().layouts.filter(b => b.name === "Choice")[i].y, y);
   }
+  assert.ok(m.focusPrevious());
+  assert.deepEqual(m.focusBounds(), [0, 0, 100, 80]);
+  // A v2 connection and a press of button zero on the same device.
+  const press = Uint8Array.of(
+    2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 128, 63,
+  );
+  assert.ok(m.submitGamepadsFromBuffer(press));
+  assert.deepEqual([0, 1, 2, 3].map(i => m.vmGet(`rows/${i}/pressed`).boolean),
+    [false, false, true, false]);
 });
 
 for (const editor of [false, true]) {
   test(`a row's ${editor ? "editor" : "text listener"} follows a swap and loses focus on replacement`, () => {
-    const m = form(editor);
-    try {
-      fill(m, 2);
-      const values = () => [0, 1].map(i => m.vmGet(`rows/${i}/value`).text);
-      assert.deepEqual(values(), ["original", "original"]);
-      assert.ok(m.focusNext());
-      assert.ok(m.focusNext());
-      assert.equal(m.textInput("Hi🐬"), editor);
-      m.picture(0.016);
-      assert.deepEqual(values(), ["original", "Hi🐬"]);
-      assert.ok(m.vmListSwap("rows", 0, 1));
-      m.picture(0);
-      if (editor) assert.ok(m.keyInput(259));
-      else assert.equal(m.textInput("Hi"), false);
-      m.picture(0.016);
-      assert.deepEqual(values(), ["Hi", "original"]);
-      assert.ok(m.vmListRemove("rows", 0));
-      assert.ok(m.vmListInsert("rows", 0, "Row"));
-      m.picture(0);
-      assert.equal(m.hasFocus(), false);
-      assert.equal(m.textInput("unexpected"), false);
-      assert.deepEqual(values(), ["original", "original"]);
-    } finally {
-      m.dispose();
-    }
+    using m = form(editor);
+    fill(m, 2);
+    const values = () => [0, 1].map(i => m.vmGet(`rows/${i}/value`).text);
+    assert.deepEqual(values(), ["original", "original"]);
+    assert.ok(m.focusNext());
+    assert.ok(m.focusNext());
+    assert.equal(m.textInput("Hi🐬"), editor);
+    m.picture(0.016);
+    assert.deepEqual(values(), ["original", "Hi🐬"]);
+    assert.ok(m.vmListSwap("rows", 0, 1));
+    m.picture(0);
+    if (editor) assert.ok(m.keyInput(259));
+    else assert.equal(m.textInput("Hi"), false);
+    m.picture(0.016);
+    assert.deepEqual(values(), ["Hi", "original"]);
+    assert.ok(m.vmListRemove("rows", 0));
+    assert.ok(m.vmListInsert("rows", 0, "Row"));
+    m.picture(0);
+    assert.equal(m.hasFocus(), false);
+    assert.equal(m.textInput("unexpected"), false);
+    assert.deepEqual(values(), ["original", "original"]);
   });
 }

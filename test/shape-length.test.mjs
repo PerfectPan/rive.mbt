@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 const settings = [
   [435, { 557: "Settings" }],
@@ -94,7 +94,7 @@ function lengthBoard({
 }
 
 function player(bytes) {
-  const m = new Movie(bytes);
+  const m = opened(bytes);
   m.select(0, -1, 0);
   return m;
 }
@@ -104,40 +104,32 @@ const markerX = (m, follower) => m.picture().draws.find((d) => d.id === follower
 test("a bound number takes the length of a shape and follows its paths", () => {
   for (const flags of [1, 2, 3, 5, 7, 10, 14]) {
     const { bytes, follower } = lengthBoard({ flags });
-    const m = player(bytes);
-    try {
-      assert.deepEqual(m.board.warnings, []);
-      const length = () => m.vmGet("length").number;
-      assert.equal(length(), 200);
-      assert.equal(markerX(m, follower), 200);
-      // The width comes from the same model in the same frame as the length.
-      for (const [edge, expected] of [[100, 280], [33, 146], [0, 80], [145, 370]]) {
-        m.vmSetNumber("edge", edge);
-        m.picture(0);
-        assert.equal(length(), expected, `flags=${flags}`);
-        assert.equal(m.componentProp("target", 781), expected);
-        assert.equal(markerX(m, follower), expected);
-      }
-      m.vmSetNumber("length", 26);
+    using m = player(bytes);
+    assert.deepEqual(m.board.warnings, []);
+    const length = () => m.vmGet("length").number;
+    assert.equal(length(), 200);
+    assert.equal(markerX(m, follower), 200);
+    // The width comes from the same model in the same frame as the length.
+    for (const [edge, expected] of [[100, 280], [33, 146], [0, 80], [145, 370]]) {
+      m.vmSetNumber("edge", edge);
       m.picture(0);
-      assert.equal(length(), 26, "an unchanged path does not replay a write");
-      assert.equal(m.componentProp("target", 781), 370, "length is read-only");
-    } finally {
-      m.dispose();
+      assert.equal(length(), expected, `flags=${flags}`);
+      assert.equal(m.componentProp("target", 781), expected);
+      assert.equal(markerX(m, follower), expected);
     }
+    m.vmSetNumber("length", 26);
+    m.picture(0);
+    assert.equal(length(), 26, "an unchanged path does not replay a write");
+    assert.equal(m.componentProp("target", 781), 370, "length is read-only");
   }
 });
 
 test("a source-to-target binding cannot set a computed length", () => {
-  const m = player(lengthBoard({ flags: 0 }).bytes);
-  try {
-    m.vmSetNumber("length", 42);
-    m.picture(0);
-    assert.equal(m.vmGet("length").number, 42);
-    assert.equal(m.componentProp("target", 781), 200);
-  } finally {
-    m.dispose();
-  }
+  using m = player(lengthBoard({ flags: 0 }).bytes);
+  m.vmSetNumber("length", 42);
+  m.picture(0);
+  assert.equal(m.vmGet("length").number, 42);
+  assert.equal(m.componentProp("target", 781), 200);
 });
 
 test("length sums transformed paths before stroke or trim", () => {
@@ -162,13 +154,9 @@ test("length sums transformed paths before stroke or trim", () => {
     ["point", { paths: rectangle(0, 0, {}, false) }, 0],
   ];
   for (const [name, options, expected] of cases) {
-    const m = player(lengthBoard(options).bytes);
-    try {
-      const actual = m.vmGet("length").number;
-      assert.ok(Math.abs(actual - expected) < 0.002, `${name}: ${actual} vs ${expected}`);
-    } finally {
-      m.dispose();
-    }
+    using m = player(lengthBoard(options).bytes);
+    const actual = m.vmGet("length").number;
+    assert.ok(Math.abs(actual - expected) < 0.002, `${name}: ${actual} vs ${expected}`);
   }
 });
 
@@ -208,18 +196,14 @@ test("a width edit overrides just that axis of a layout-sized path", async () =>
 
 test("an animated path reports its length in the frame that plays it", () => {
   const { bytes, follower } = lengthBoard({ paths: rectangle(60, 40, {}, false), animated: true });
-  const m = player(bytes);
-  try {
-    assert.equal(m.vmGet("length").number, 200);
-    // The width runs from 60 to 100 over one second: at 0.1 it is 64, at
-    // 0.25 it is 70, at 0.5 it is 80, and then 100.
-    for (const [dt, expected] of [[0.1, 208], [0.15, 220], [0.25, 240], [0.5, 280]]) {
-      m.picture(dt);
-      assert.equal(m.vmGet("length").number, expected);
-      assert.equal(markerX(m, follower), expected);
-    }
-  } finally {
-    m.dispose();
+  using m = player(bytes);
+  assert.equal(m.vmGet("length").number, 200);
+  // The width runs from 60 to 100 over one second: at 0.1 it is 64, at
+  // 0.25 it is 70, at 0.5 it is 80, and then 100.
+  for (const [dt, expected] of [[0.1, 208], [0.15, 220], [0.25, 240], [0.5, 280]]) {
+    m.picture(dt);
+    assert.equal(m.vmGet("length").number, expected);
+    assert.equal(markerX(m, follower), expected);
   }
 });
 
@@ -231,28 +215,24 @@ test("a list path is a source of length", () => {
   b.add(447, { 586: 874, 588: [0, 0] });
   machine(b);
   const corner = [[435, { 557: "corner" }], [431, { 557: "x", 875: 1 }], [431, { 557: "y", 875: 2 }]];
-  const m = player(packBoards([b], [[435, { 557: "Settings" }], [434, { 557: "lis" }], [431, { 557: "length" }], ...corner]));
-  try {
-    const length = () => m.vmGet("length").number;
-    assert.equal(length(), 0);
-    const corners = [[10, 10], [190, 10], [10, 190]];
-    for (const [i, [x, y]] of corners.entries()) {
-      m.vmListInsert("lis", i, "corner");
-      m.vmSetNumber(`lis/${i}/x`, x);
-      m.vmSetNumber(`lis/${i}/y`, y);
-    }
-    function around(points) {
-      return points.reduce((sum, [x, y], i) => {
-        const [a, b] = points[(i + 1) % points.length];
-        return sum + Math.hypot(x - a, y - b);
-      }, 0);
-    }
-    m.picture(0);
-    assert.ok(Math.abs(length() - around(corners)) < 0.01, length());
-    m.vmSetNumber("lis/1/y", 130);
-    m.picture(0);
-    assert.ok(Math.abs(length() - around([[10, 10], [190, 130], [10, 190]])) < 0.01, length());
-  } finally {
-    m.dispose();
+  using m = player(packBoards([b], [[435, { 557: "Settings" }], [434, { 557: "lis" }], [431, { 557: "length" }], ...corner]));
+  const length = () => m.vmGet("length").number;
+  assert.equal(length(), 0);
+  const corners = [[10, 10], [190, 10], [10, 190]];
+  for (const [i, [x, y]] of corners.entries()) {
+    m.vmListInsert("lis", i, "corner");
+    m.vmSetNumber(`lis/${i}/x`, x);
+    m.vmSetNumber(`lis/${i}/y`, y);
   }
+  function around(points) {
+    return points.reduce((sum, [x, y], i) => {
+      const [a, b] = points[(i + 1) % points.length];
+      return sum + Math.hypot(x - a, y - b);
+    }, 0);
+  }
+  m.picture(0);
+  assert.ok(Math.abs(length() - around(corners)) < 0.01, length());
+  m.vmSetNumber("lis/1/y", 130);
+  m.picture(0);
+  assert.ok(Math.abs(length() - around([[10, 10], [190, 130], [10, 190]])) < 0.01, length());
 });

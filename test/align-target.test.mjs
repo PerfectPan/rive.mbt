@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function tracker(preserve, sx, angle) {
   const b = new Board("Tracker", 240, 200, { 11: 0.2, 12: 0.2 });
@@ -22,8 +22,8 @@ test("pointer alignment uses the parent inverse and applies the artboard origin 
   for (const preserve of [false, true]) {
     for (const [scale, angle] of [[2, 0], [-0.5, Math.PI / 2], [0, 0.5]]) {
       const [bytes, targetId] = tracker(preserve, scale, angle);
-      const m = new Movie(bytes);
-      try {
+      {
+        using m = opened(bytes);
         m.select(0, -1, 0);
         const local = () => [13, 14].map(id => m.componentProp("Handle", id));
         const world = () => m.picture().draws.find(d => d.id === targetId).transform;
@@ -40,8 +40,6 @@ test("pointer alignment uses the parent inverse and applies the artboard origin 
         const before = local();
         for (const n of [NaN, Infinity, -Infinity]) m.pointerMove(n, 100);
         assert.deepEqual(local(), before);
-      } finally {
-        m.dispose();
       }
       const steps = [[80, 100], [120, 130]].map(([x, y]) => ({
         dt: 0.016,

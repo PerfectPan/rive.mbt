@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 const value = (x) => [543, { 777: x }];
 const input = [545, {}];
@@ -69,7 +69,7 @@ function player(f, ...squares) {
     board.add(18, { 5: shape + 1, 37: 0xff000000 });
     shape += 4;
   }
-  const movie = new Movie(packBoards([board], [...f.records, ...model()]));
+  const movie = opened(packBoards([board], [...f.records, ...model()]));
   movie.select(0);
   return movie;
 }
@@ -101,47 +101,37 @@ test("formula tokens read from the file stream evaluate as the pinned runtime do
     ["input + value", [input, add, value(undefined)], [5, -11.25, 0.75]],
     ["value(-1) * input", [value(-1), multiply, input], [-4, 12.25, 0.25]],
   ];
-  const movie = boardOf(cases.map(([, tokens]) => tokens));
-  try {
-    for (const [i, at] of [4, -12.25, -0.25].entries()) {
-      if (i) movie.vmSetNumber("value", at);
-      const frame = movie.picture(0);
-      cases.forEach(([name, , expected], square) =>
-        assert.ok(matches(x(movie, square), expected[i]), `${name}(${at}) = ${x(movie, square)}, not ${expected[i]}`));
-      assert.deepEqual(movie.picture(), frame);
-    }
-    assert.deepEqual(movie.board.warnings, []);
-  } finally {
-    movie.dispose();
+  using movie = boardOf(cases.map(([, tokens]) => tokens));
+  for (const [i, at] of [4, -12.25, -0.25].entries()) {
+    if (i) movie.vmSetNumber("value", at);
+    const frame = movie.picture(0);
+    cases.forEach(([name, , expected], square) =>
+      assert.ok(matches(x(movie, square), expected[i]), `${name}(${at}) = ${x(movie, square)}, not ${expected[i]}`));
+    assert.deepEqual(movie.picture(), frame);
   }
+  assert.deepEqual(movie.board.warnings, []);
 });
 
 test("an incomplete or malformed formula passes its input through", () => {
   // An operation without its second value, nothing, two values with none, an
   // unmatched or an empty parenthesis.
   const passes = [[input, add], [], [input, input], [input, close], [open, close]];
-  const movie = boardOf(passes);
-  try {
+  {
+    using movie = boardOf(passes);
     assert.deepEqual([0, 1, 2, 3, 4].map((square) => x(movie, square)), [4, 4, 4, 4, 4]);
     movie.vmSetNumber("value", -2);
     assert.deepEqual([0, 1, 2, 3, 4].map((square) => x(movie, square)), [-2, -2, -2, -2, -2]);
     assert.deepEqual(movie.board.warnings, []);
-  } finally {
-    movie.dispose();
   }
   // A call or parenthesis that is never closed keeps what it grouped. A call
   // of two values that has only one left answers 0.
-  const kept = boardOf([
+  using kept = boardOf([
     [open, input, add, value(2)],
     [call(1), input, separator, value(2)],
     [call(6), input],
     [call(15), value(3)],
   ]);
-  try {
-    assert.deepEqual([0, 1, 2, 3].map((square) => x(kept, square)), [6, 4, 0, 0]);
-  } finally {
-    kept.dispose();
-  }
+  assert.deepEqual([0, 1, 2, 3].map((square) => x(kept, square)), [6, 4, 0, 0]);
 });
 
 test("formula values bound to view model properties follow them in each player and both directions", () => {
@@ -204,8 +194,8 @@ test("an operation and a range mapper read the value their own bind writes", () 
   const share = f.converter([519, { 716: 0, 718: 0, 719: 100 }]);
   f.records.push([447, { 586: 717, 588: [0, 1] }]);
   const both = group(f, operation, share);
-  const movie = player(f, { converter: operation }, { converter: share, x: 2 }, { converter: both, x: 3 });
-  try {
+  {
+    using movie = player(f, { converter: operation }, { converter: share, x: 2 }, { converter: both, x: 3 });
     const near = (actual, expected) => assert.ok(matches(actual, expected), `${actual} != ${expected}`);
     const read = () => {
       const [a, b, c] = xs(movie);
@@ -223,34 +213,24 @@ test("an operation and a range mapper read the value their own bind writes", () 
     near(xs(movie)[1], 1600);
     near(xs(movie)[2], 1700);
     assert.deepEqual(movie.board.warnings, []);
-  } finally {
-    movie.dispose();
   }
   // Written back to the source, the operation reads the same bound value.
   const g = file();
   const back = g.converter([500, { 682: 0 }]);
   g.records.push([447, { 586: 681, 588: [0, 1] }]);
-  const source = player(g, { converter: back, flags: 1, x: 5 });
-  try {
-    assert.equal(source.vmGet("value").number, 8);
-  } finally {
-    source.dispose();
-  }
+  using source = player(g, { converter: back, flags: 1, x: 5 });
+  assert.equal(source.vmGet("value").number, 8);
 });
 
 test("a group shares one budget and cuts a path that returns to it", () => {
   const run = (build) => {
     const f = file();
-    const movie = player(f, { converter: build(f) });
-    try {
-      const frame = movie.picture(0);
-      const result = x(movie);
-      assert.deepEqual(movie.picture(), frame);
-      assert.deepEqual(movie.board.warnings, []);
-      return result;
-    } finally {
-      movie.dispose();
-    }
+    using movie = player(f, { converter: build(f) });
+    const frame = movie.picture(0);
+    const result = x(movie);
+    assert.deepEqual(movie.picture(), frame);
+    assert.deepEqual(movie.board.warnings, []);
+    return result;
   };
   assert.equal(run((f) => group(f, plus1(f), plus1(f), plus1(f))), 7);
   // A group that lists itself adds once: by the time it meets itself it is
@@ -291,26 +271,18 @@ test("groups that fan out on every level stop at the shared budget", () => {
   const f = file();
   let top = plus1(f);
   for (let level = 0; level < 16; level++) top = group(f, top, top, top, top);
-  const movie = player(f, { converter: top });
-  try {
-    const first = x(movie);
-    assert.ok(first > 4 && first <= 4 + 128, String(first));
-    assert.equal(x(movie), first);
-    assert.deepEqual(movie.board.warnings, []);
-  } finally {
-    movie.dispose();
-  }
+  using movie = player(f, { converter: top });
+  const first = x(movie);
+  assert.ok(first > 4 && first <= 4 + 128, String(first));
+  assert.equal(x(movie), first);
+  assert.deepEqual(movie.board.warnings, []);
 });
 
 test("a group reports a missing or unsupported member and still runs the rest", () => {
   const warning = (build) => {
     const f = file();
-    const movie = player(f, { converter: build(f) });
-    try {
-      return [movie.board.warnings.includes("DataConverter"), x(movie)];
-    } finally {
-      movie.dispose();
-    }
+    using movie = player(f, { converter: build(f) });
+    return [movie.board.warnings.includes("DataConverter"), x(movie)];
   };
   const after = (...members) => (f) => group(f, plus1(f), ...members.map((m) => (typeof m === "function" ? m(f) : m)));
   // Supported converters around a formula, and a group that leads back to
@@ -336,14 +308,10 @@ test("results outside the float range and unknown steps leave a finite value", (
   const over = formula(f, [input, divide, value(0)]);
   const gap = formula(f, [call(5), value(-1), close]);
   const unknown = formula(f, [input, operation(77), input]);
-  const movie = player(f, { converter: over }, { converter: gap, x: 2 }, { converter: unknown, x: 3 });
-  try {
-    // What is not a number is not written: the authored x stays.
-    assert.deepEqual(xs(movie), [1, 2, 0]);
-    movie.vmSetNumber("value", 0);
-    assert.deepEqual(xs(movie), [1, 2, 0]);
-    assert.deepEqual(movie.board.warnings, []);
-  } finally {
-    movie.dispose();
-  }
+  using movie = player(f, { converter: over }, { converter: gap, x: 2 }, { converter: unknown, x: 3 });
+  // What is not a number is not written: the authored x stays.
+  assert.deepEqual(xs(movie), [1, 2, 0]);
+  movie.vmSetNumber("value", 0);
+  assert.deepEqual(xs(movie), [1, 2, 0]);
+  assert.deepEqual(movie.board.warnings, []);
 });

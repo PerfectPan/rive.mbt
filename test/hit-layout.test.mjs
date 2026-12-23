@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 test("NestedArtboardLayout and clipped LayoutComponent synchronize hit coordinates with rendered layout", () => {
   // Child board (index 1): 100x100 with a full-bleed layout box that sets bool input 0 on pointerDown.
@@ -46,7 +46,7 @@ test("NestedArtboardLayout and clipped LayoutComponent synchronize hit coordinat
   host.add(57);
   host.add(63);
 
-  const m = new Movie(packBoards([host, child]));
+  using m = opened(packBoards([host, child]));
   m.select(0, -1, 0);
   const pic = m.picture(0);
   const btnLayout = pic.layouts.find((l) => l.name === "Btn");
@@ -65,5 +65,4 @@ test("NestedArtboardLayout and clipped LayoutComponent synchronize hit coordinat
   // Clicking inside the laid-out NestedArtboardLayout (180, 80) hits the child layout button!
   assert.equal(m.pointerDown(180, 80), true);
   assert.equal(m.nestedInput("Btn", "pressed"), 1);
-  m.dispose();
 });

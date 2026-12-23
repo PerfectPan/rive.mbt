@@ -1,10 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { opened } from "./movie-scope.mjs";
 
 function openBoard(bytes, board = 0) {
-  const movie = new Movie(bytes);
+  const movie = opened(bytes);
   movie.select(board, -1, 0);
   movie.picture(0.016);
   movie.picture(0.016);
@@ -66,27 +66,21 @@ test("text listener routing: capture, bubble, nested focus path, and mismatched 
   }
 
   const bytes = packBoards([host, child], model);
-  const unselected = new Movie(bytes);
-  try {
+  {
+    using unselected = opened(bytes);
     assert.equal(unselected.textInput("nope"), false);
-  } finally {
-    unselected.dispose();
   }
 
-  const movie = openBoard(bytes, 0);
-  try {
-    assert.deepEqual(movie.board.warnings, []);
-    assert.equal(movie.focusNext(), true);
-    assert.equal(movie.textInput("hello"), false);
-    assert.equal(movie.vmGet("captured").text, "hello");
-    assert.equal(movie.vmGet("nestedText").text, "hello");
-    assert.equal(movie.vmGet("bubbled").text, "hello");
-    assert.equal(movie.vmGet("badKeyDown").boolean, false);
-    assert.equal(movie.keyInput(65), true);
-    assert.equal(movie.vmGet("fromKey").text, "untouched");
-  } finally {
-    movie.dispose();
-  }
+  using movie = openBoard(bytes, 0);
+  assert.deepEqual(movie.board.warnings, []);
+  assert.equal(movie.focusNext(), true);
+  assert.equal(movie.textInput("hello"), false);
+  assert.equal(movie.vmGet("captured").text, "hello");
+  assert.equal(movie.vmGet("nestedText").text, "hello");
+  assert.equal(movie.vmGet("bubbled").text, "hello");
+  assert.equal(movie.vmGet("badKeyDown").boolean, false);
+  assert.equal(movie.keyInput(65), true);
+  assert.equal(movie.vmGet("fromKey").text, "untouched");
 });
 
 test("a field's viewport cannot claim presses outside an ancestor mask", () => {
@@ -106,15 +100,11 @@ test("a field's viewport cannot claim presses outside an ancestor mask", () => {
   b.add(53, { 55: "SM" });
   b.add(57);
   b.add(63);
-  const m = openBoard(b.bytes());
-  try {
-    assert.deepEqual(m.board.warnings, []);
-    for (const [x, expected] of [[120, false], [20, true], [120, false]]) {
-      assert.equal(m.pointerDown(x, 20), expected);
-      m.pointerUp(x, 20);
-      assert.equal(m.hasFocus(), expected);
-    }
-  } finally {
-    m.dispose();
+  using m = openBoard(b.bytes());
+  assert.deepEqual(m.board.warnings, []);
+  for (const [x, expected] of [[120, false], [20, true], [120, false]]) {
+    assert.equal(m.pointerDown(x, 20), expected);
+    m.pointerUp(x, 20);
+    assert.equal(m.hasFocus(), expected);
   }
 });

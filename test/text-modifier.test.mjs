@@ -2,17 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../packages/host/runtime.mjs";
-import { drawFrame } from "../packages/host/canvas.mjs";
 import { coverage as coverageAt, glyphState, modifierParts, prepareTextModifiers } from "../packages/host/text-modifier.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-
-function pixels(movie, picture) {
-  const w = Math.round(movie.board.width);
-  const h = Math.round(movie.board.height);
-  const ctx = createCanvas(w, h).getContext("2d");
-  drawFrame(ctx, movie.board, picture);
-  return { data: ctx.getImageData(0, 0, w, h).data, w, h };
-}
+import { renderFrame as pixels } from "./host-fixtures.mjs";
 
 function unmodified(picture) {
   const copy = structuredClone(picture);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { Movie } from "../packages/host/runtime.mjs";
+import { opened } from "./movie-scope.mjs";
 import {
   EventLog,
   MAX_ARTBOARD_CHOICES,
@@ -96,7 +96,7 @@ test("clientToBoard handles scaling, horizontal/vertical letterbox and zero-size
 test("createPointerBridge drives signal and airship clicks exactly once and handles exit/cancel cleanly", () => {
   // Airship: boolean toggle input 0 must flip 0 -> 1 on a single click (never double-flip back to 0)
   {
-    const movie = new Movie(example("airship"));
+    using movie = opened(example("airship"));
     movie.select(0, -1, 0);
     movie.picture(0);
     assert.deepEqual(movie.picture().inputs, [0]);
@@ -129,12 +129,11 @@ test("createPointerBridge drives signal and airship clicks exactly once and hand
     // Move outside letterbox area triggers exit cleanly without throwing
     bridge.move({ clientX: -50, clientY: 300, isPrimary: true, pointerId: 1 });
     bridge.leave();
-    movie.dispose();
   }
 
   // Signal: trigger input fires once on click
   {
-    const movie = new Movie(example("signal"));
+    using movie = opened(example("signal"));
     movie.select(0, -1, 0);
     const startPic = movie.picture(0);
     const rect = { left: 0, top: 0, width: 960, height: 600 };
@@ -150,15 +149,15 @@ test("createPointerBridge drives signal and airship clicks exactly once and hand
     assert.equal(fired, 1);
     const afterPic = movie.picture(0.2);
     assert.notDeepEqual(afterPic.draws, startPic.draws);
-    movie.dispose();
   }
 });
 
 test("collectViewModelFields skips unsupported kinds, stays bounded on deep/cyclic trees and returns empty for koi.riv", () => {
-  const koi = new Movie(example("koi"));
-  koi.select(0, -1, 0);
-  assert.deepEqual(collectViewModelFields(koi), []);
-  koi.dispose();
+  {
+    using koi = opened(example("koi"));
+    koi.select(0, -1, 0);
+    assert.deepEqual(collectViewModelFields(koi), []);
+  }
 
   // Synthetic boundedness + enum + unsupported kind filtering check
   const calls = [];

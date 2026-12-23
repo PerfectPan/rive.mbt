@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { Board } from "../tools/artboards/format.mjs";
-import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
@@ -61,14 +60,12 @@ test("a rotated cubic uses the current slice stops for pixels and hit testing", 
   b.clip("Stretch", 60, [[node, 699, [[0, 185], [60, 105]]], [node + 1, 675, [[0, 20], [60, 55]]]], 2);
   target(b, curve.id);
   const bytes = b.bytes();
-  const m = new Movie(bytes);
-  try {
+  {
+    using m = opened(bytes);
     m.select(0, -1, 0);
     // A coarse approximation misses these points on the inside of the curve.
     assert.equal(hit(m, 63.372, 73.716), true);
     assert.equal(hit(m, 135.372, 181.716), true);
-  } finally {
-    m.dispose();
   }
   assertStrictPixels("curve", await compare(bytes, {
     clip: 0, steps: [0, 0.125, 0.375, 0.5, 0.125].map(dt => ({ dt })),

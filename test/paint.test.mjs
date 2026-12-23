@@ -1,11 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
-import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { encode } from "./riv-writer.mjs";
 import { compare, official } from "./reference.mjs";
-import { validPixels } from "./rig-helpers.mjs";
+import { comparePixels } from "./rig-helpers.mjs";
+import { opened } from "./movie-scope.mjs";
 
 const BOOL_PROPS = new Set([94, 201, 691, 693]);
 const ID_PROPS = new Set([121]);
@@ -84,12 +84,10 @@ test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accu
   ], 0);
 
   const bytes = b.bytes();
-  validPixels(
-    await compare(bytes, { clip: 0, steps: [{}, { dt: 0.4 }, { dt: 0.4 }] }),
-  );
+  await comparePixels(bytes, { clip: 0, steps: [{}, { dt: 0.4 }, { dt: 0.4 }] });
 
   // Hit testing reflects the reordered z-order at overlap point (80, 60).
-  const m = new Movie(bytes);
+  using m = opened(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   m.select(0, 0, -1);
   const ctx = createCanvas(160, 120).getContext("2d");
@@ -97,7 +95,6 @@ test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accu
   assert.equal(hit(ctx, m.picture(0, true), targets, 80, 60), red.id);
   assert.equal(hit(ctx, m.picture(0.4, true), targets, 80, 60), green.id);
   assert.equal(hit(ctx, m.picture(0.8, true), targets, 80, 60), red.id);
-  m.dispose();
 });
 
 test("group ClippingShape inherited across nodes, nested artboards, bones and reordered shapes matches official pixels and hit tests", async () => {
@@ -132,12 +129,10 @@ test("group ClippingShape inherited across nodes, nested artboards, bones and re
   ], 0);
 
   const bytes = packAll([root, child]);
-  validPixels(
-    await compare(bytes, { clip: 0, steps: [{}, { dt: 0.25 }, { dt: 0.25 }, { dt: 0.35 }] }),
-  );
+  await comparePixels(bytes, { clip: 0, steps: [{}, { dt: 0.25 }, { dt: 0.25 }, { dt: 0.35 }] });
 
   // Verify no GroupClip warning and hit testing obeys the ancestor group clip mask.
-  const m = new Movie(bytes);
+  using m = opened(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   m.select(0, 0, -1);
   const ctx = createCanvas(200, 140).getContext("2d");
@@ -147,7 +142,6 @@ test("group ClippingShape inherited across nodes, nested artboards, bones and re
   assert.equal(hit(ctx, p0, new Set([memberShape.id]), 15, 70), -1);
   // At t=0.8s (frame 48), clip is hidden (isVisible=0) so (15, 70) is now hittable!
   assert.equal(hit(ctx, m.picture(0.8, true), new Set([memberShape.id]), 15, 70), memberShape.id);
-  m.dispose();
 });
 
 test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking and dash-gap hit testing matches official pixels", async () => {
@@ -179,19 +173,16 @@ test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking 
   ], 1);
 
   const bytes = b.bytes();
-  validPixels(
-    await compare(bytes, { clip: 0, steps: [{}, { dt: 0.2 }, { dt: 0.3 }, { dt: 0.4 }] }),
-  );
+  await comparePixels(bytes, { clip: 0, steps: [{}, { dt: 0.2 }, { dt: 0.3 }, { dt: 0.4 }] });
 
   // Hit testing on box (top edge y=25, x from 30..190): dash [0..24] hits at x=42, gap [24..40] misses at x=62!
-  const m = new Movie(bytes);
+  using m = opened(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
   m.select(0, 0, -1);
   const ctx = createCanvas(220, 160).getContext("2d");
   const p0 = m.picture(0, true);
   assert.equal(hit(ctx, p0, new Set([box.id]), 42, 25), box.id);
   assert.equal(hit(ctx, p0, new Set([box.id]), 62, 25), -1);
-  m.dispose();
 });
 
 test("paint opacity rounds on both sides of a half byte after normalization", async () => {

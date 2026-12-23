@@ -2,8 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-import { compare } from "./reference.mjs";
-import { mat, mul, pack, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
+import { comparePixels, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 
 test("single-bone IK (parentBoneCount=0) matches official pixels on root and non-root bones with animated strength", async () => {
   const b = new Board("SingleBoneIK", 320, 220);
@@ -24,12 +23,10 @@ test("single-bone IK (parentBoneCount=0) matches official pixels on root and non
   ]);
 
   const bytes = b.bytes();
-  validPixels(
-    await compare(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.14 }, { dt: 0.21 }, { dt: 0.25 }, { dt: 0.28 }],
-    }),
-  );
+  await comparePixels(bytes, {
+    clip: 0,
+    steps: [{}, { dt: 0.14 }, { dt: 0.21 }, { dt: 0.25 }, { dt: 0.28 }],
+  });
   const m = new Movie(bytes);
   assert.deepEqual(m.info.boards[0].warnings, []);
 
@@ -92,12 +89,10 @@ test("two-bone IK with invertDirection, unreachable clamping, non-root chain and
     ]);
 
     const bytes = b.bytes();
-    validPixels(
-      await compare(bytes, {
-        clip: 0,
-        steps: [{}, { dt: 0.12 }, { dt: 0.18 }, { dt: 0.25 }, { dt: 0.28 }],
-      }),
-    );
+    await comparePixels(bytes, {
+      clip: 0,
+      steps: [{}, { dt: 0.12 }, { dt: 0.18 }, { dt: 0.25 }, { dt: 0.28 }],
+    });
     const m = new Movie(bytes);
     assert.deepEqual(m.info.boards[0].warnings, []);
   }

@@ -9,6 +9,7 @@ import { encode } from "./riv-writer.mjs";
 import { compare, official } from "./reference.mjs";
 import { mat, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
+import { pixelAt } from "./host-fixtures.mjs";
 
 class MediaBoard {
   records = [];
@@ -86,11 +87,6 @@ function makeSolidImage(color, format = "png", size = 16) {
   return { canvas: c, bytes: new Uint8Array(c.encodeSync(format)) };
 }
 
-function pixelAt(canvas, x, y) {
-  const d = canvas.getContext("2d").getImageData(x, y, 1, 1).data;
-  return [d[0], d[1], d[2], d[3]];
-}
-
 test("embedded PNG/JPEG/WebP, global asset slots, draw order, origin, opacity, clip and nesting match official pixels", async () => {
   await official();
   const png = makeQuadrantImage("png", 32);
@@ -126,7 +122,7 @@ test("embedded PNG/JPEG/WebP, global asset slots, draw order, origin, opacity, c
   validPixels(await compare(bytes, { clip: 0, steps: [{}, { dt: 0.5 }] }));
 
   // Verify actual drawn colors and hit testing on our renderer.
-  const movie = new Movie(bytes);
+  using movie = opened(bytes);
   await movie.ready();
   assert.deepEqual(movie.imageIssues(), []);
   assert.equal(movie.info.assets.length, 5);
@@ -150,7 +146,6 @@ test("embedded PNG/JPEG/WebP, global asset slots, draw order, origin, opacity, c
   const targets = new Set([jpgNode]);
   assert.equal(hit(canvas.getContext("2d"), pic, targets, 150, 50), jpgNode);
   assert.equal(hit(canvas.getContext("2d"), pic, targets, 165, 50), -1);
-  movie.dispose();
 });
 
 test("host external overrides, async redraw while paused, missing/corrupt/bomb defenses and instance isolation", async () => {
@@ -369,7 +364,7 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
     { kind: 105, name: "quad.png", assetId: 1, width: 64, height: 64, bytes: quad.bytes },
   ]);
 
-  const movie = new Movie(bytes);
+  using movie = opened(bytes);
   await movie.ready();
   assert.deepEqual(movie.info.boards[0].warnings, []);
   assert.deepEqual(movie.info.boards[1].warnings, []);
@@ -402,8 +397,6 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
   assert.ok(tr1[0] > 200 && tr1[1] < 40, `t=1 TR should now be red after +90deg bone rotation, got ${tr1}`);
   const nestedTr1 = pixelAt(c, 205, 55);
   assert.equal(nestedTr1[3], 0, `t=1 nested TR should be empty after vertex animation, got ${nestedTr1}`);
-
-  movie.dispose();
 });
 
 test("images and fonts share the same file asset order even after artboards", () => {
@@ -413,12 +406,11 @@ test("images and fonts share the same file asset order even after artboards", ()
     { kind: 105, name: "external", width: 1, height: 1 },
     { kind: 141, name: "embedded", assetId: 0xfedcba98, bytes: font },
   ]);
-  const m = new Movie(file);
+  using m = opened(file);
   assert.equal(m.info.assets[1].image, true);
   assert.equal(m.info.fonts[0].index, 2);
   assert.equal(m.info.fonts[0].asset_id, 0xfedcba98);
   assert.equal(m.info.assets[2].asset_id, m.info.fonts[0].asset_id);
   assert.deepEqual([...m.fontBytes(2)], [...font]);
   assert.equal(m.fontBytes(1).length, 0);
-  m.dispose();
 });

@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
-import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
+import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { opened } from "./movie-scope.mjs";
+import { pixelAt as pixel } from "./host-fixtures.mjs";
 
 function quad(board, host, { indices = [0, 1, 2, 0, 2, 3], shift = 0 } = {}) {
   const mesh = board.add(109, { 5: host, 223: indices });
   return [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]) =>
     board.add(108, { 5: mesh, 24: 100 * u + shift * v, 25: 100 * v, 215: u, 216: v })
   );
-}
-
-function pixel(ctx, x, y) {
-  return Array.from(ctx.getImageData(x, y, 1, 1).data);
 }
 
 test("a moving mesh samples and hits the same child after a seek", () => {
