@@ -65,6 +65,21 @@ fn listener_matches_semantic(
 }
 
 ///|
+fn machine_listens_semantic(
+  m : Machine,
+  owner_id : Int32,
+  action_code : Int32,
+) -> Bool {
+  for listener in m.listener_defs {
+    if listener.target == owner_id &&
+      listener_matches_semantic(listener, action_code) {
+      return true
+    }
+  }
+  false
+}
+
+///|
 /// Matches `StateMachineInstance` semantic listener registration: a listener
 /// targeting a component binds to its first `SemanticData` child only.
 fn is_first_semantic_data_of_owner(
@@ -95,21 +110,11 @@ fn collect_semantic_actions(
     return actions
   }
   for code in [0, 1, 2] {
-    let mut supported = false
     for m in machines {
-      for listener in m.listener_defs {
-        if listener.target == owner_id &&
-          listener_matches_semantic(listener, code) {
-          supported = true
-          break
-        }
-      }
-      if supported {
+      if machine_listens_semantic(m, owner_id, code) {
+        actions.push(semantic_action_name(code))
         break
       }
-    }
-    if supported {
-      actions.push(semantic_action_name(code))
     }
   }
   actions
@@ -146,80 +151,66 @@ fn find_semantic_list_row(
 }
 
 ///|
-/// Read-only pre-check that `host_path` resolves to an artboard owning a
+/// Read-only pre-check that `raw.host_path` resolves to an artboard owning a
 /// matching semantic listener, avoiding any VM context allocation on misses.
-fn can_dispatch_semantic(
-  frame : Frame,
-  machines : Array[(Machine, Array[Double])],
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
-  host_path : Array[SemanticPathSeg],
-  step : Int32,
-  owner_id : Int32,
-  sd_id : Int32,
+fn Player::can_dispatch_semantic(
+  self : Player,
+  raw : RawSemanticNode,
   action_code : Int32,
 ) -> Bool {
-  if step < host_path.length() {
-    match host_path[step] {
-      NestedHost(host_id) | SwappedHost(host_id, _) => {
-        guard nested_by_id.get(host_id) is Some(idx) else { return false }
-        let inst = nested[idx]
-        return can_dispatch_semantic(
-          inst.frame,
-          active_nested_machines(inst),
-          inst.nested,
-          inst.nested_by_id,
-          inst.lists,
-          inst.lists_by_id,
-          host_path,
-          step + 1,
-          owner_id,
-          sd_id,
-          action_code,
-        )
-      }
-      ListRow(host_id, row_key) => {
-        guard find_semantic_list_row(lists, lists_by_id, host_id, row_key)
-          is Some((_, _, row)) else {
-          return false
+  let mut cur_frame = self.frame
+  let mut cur_nested = self.nested
+  let mut cur_nested_by_id = self.nested_by_id
+  let mut cur_lists = self.lists
+  let mut cur_lists_by_id = self.lists_by_id
+  let mut active : NestedInstance? = None
+  for seg in raw.host_path {
+    let inst = match seg {
+      NestedHost(host_id) | SwappedHost(host_id, _) =>
+        match cur_nested_by_id.get(host_id) {
+          Some(i) => cur_nested[i]
+          None => return false
         }
-        let inst = row.inst
-        return can_dispatch_semantic(
-          inst.frame,
-          active_nested_machines(inst),
-          inst.nested,
-          inst.nested_by_id,
-          inst.lists,
-          inst.lists_by_id,
-          host_path,
-          step + 1,
-          owner_id,
-          sd_id,
-          action_code,
-        )
-      }
+      ListRow(host_id, row_key) =>
+        match
+          find_semantic_list_row(cur_lists, cur_lists_by_id, host_id, row_key) {
+          Some((_, _, row)) => row.inst
+          None => return false
+        }
     }
+    cur_frame = inst.frame
+    cur_nested = inst.nested
+    cur_nested_by_id = inst.nested_by_id
+    cur_lists = inst.lists
+    cur_lists_by_id = inst.lists_by_id
+    active = Some(inst)
   }
-  if !is_first_semantic_data_of_owner(frame, owner_id, sd_id) {
+  if !is_first_semantic_data_of_owner(cur_frame, raw.owner_id, raw.sd_id) {
     return false
   }
-  for entry in machines {
-    for listener in entry.0.listener_defs {
-      if listener.target == owner_id &&
-        listener_matches_semantic(listener, action_code) {
-        return true
+  match active {
+    Some(inst) => {
+      for anim in inst.animations {
+        if anim.runtime is Machine(sm) &&
+          machine_listens_semantic(sm.machine, raw.owner_id, action_code) {
+          return true
+        }
       }
+      false
     }
+    None =>
+      match self.machine {
+        Some(m) => machine_listens_semantic(m, raw.owner_id, action_code)
+        None => false
+      }
   }
-  false
 }
 
 ///|
-/// Walk down `host_path` to fire matching semantic listeners through the shared
-/// `execute_listener_action` / `apply_local_events` / `notify_event_listeners`
-/// pipeline, bubbling any emitted Rive events back up the nested chain.
+/// Walk down `host_path` to run matching semantic listeners. Listener actions
+/// append events to `local_pending` and `bubble_out`; `apply_local` drains local
+/// events through this machine's listeners before each parent machine's
+/// `dispatch` notifies on the bubble batch.
 fn dispatch_semantic_along_path(
   board : Board,
   frame : Frame,
@@ -251,19 +242,7 @@ fn dispatch_semantic_along_path(
           is Some((row_idx, list_state, row)) else {
           return bubble_out
         }
-        let list_label = if list_state.spec.name != "" {
-          list_state.spec.name
-        } else {
-          "list#" + hid.to_string()
-        }
-        (
-          hid,
-          row.inst,
-          join_source_path(
-            source_path,
-            list_label + "[" + row_idx.to_string() + "]",
-          ),
-        )
+        (hid, row.inst, list_row_source_path(source_path, list_state, row_idx))
       }
     }
     let child_ctx = inst.effective_vm_context(store, vm_context)
@@ -352,24 +331,12 @@ pub fn Player::semantic_action(
     return false
   }
   guard self.semantic_target(key) is Some(raw) else { return false }
+  if !self.can_dispatch_semantic(raw, action_code) {
+    return false
+  }
   let root_machines : Array[(Machine, Array[Double])] = match self.machine {
     Some(m) => [(m, self.values)]
     None => []
-  }
-  if !can_dispatch_semantic(
-      self.frame,
-      root_machines,
-      self.nested,
-      self.nested_by_id,
-      self.lists,
-      self.lists_by_id,
-      raw.host_path,
-      0,
-      raw.owner_id,
-      raw.sd_id,
-      action_code,
-    ) {
-    return false
   }
   let prev_scope = self.events.focus.active_scope
   self.events.focus.active_scope = 0

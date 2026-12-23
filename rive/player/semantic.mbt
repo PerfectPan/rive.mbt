@@ -161,11 +161,7 @@ fn normalize_semantic_label(input : String) -> String {
 
 ///|
 fn read_pose_or_prop_bool(f : Frame, id : Int32, key : Int32) -> Bool? {
-  let raw = match f.pose.get((id, key)) {
-    Some(v) => Some(v)
-    None => f.objects[id].props.get(key)
-  }
-  match raw {
+  match f.prop(id, key) {
     Some(@rive.Flag(b)) => Some(b)
     Some(@rive.Uint(u)) => Some(u != 0U)
     Some(@rive.Float32(v)) if v.is_finite() => Some(v != 0.0)
@@ -175,11 +171,7 @@ fn read_pose_or_prop_bool(f : Frame, id : Int32, key : Int32) -> Bool? {
 
 ///|
 fn read_pose_or_prop_uint(f : Frame, id : Int32, key : Int32) -> UInt32? {
-  let raw = match f.pose.get((id, key)) {
-    Some(v) => Some(v)
-    None => f.objects[id].props.get(key)
-  }
-  match raw {
+  match f.prop(id, key) {
     Some(@rive.Uint(u)) => Some(u)
     Some(@rive.Flag(b)) => Some(if b { 1U } else { 0U })
     Some(@rive.Float32(v)) if v.is_finite() && v >= 0.0 =>
@@ -406,7 +398,7 @@ fn collect_semantic_artboard(
   // Pass 1: create nodes for every SemanticData so parent lookups succeed even
   // when a parent's SemanticData appears at a higher slot than its children.
   let first_sd_by_owner : Map[Int32, Int32] = Map([])
-  let local_nodes : Array[(Int32, Int32)] = []
+  let local_nodes : Array[Int32] = []
   for sd_id in 1..<frame.objects.length() {
     if frame.objects[sd_id].kind != 668 {
       continue
@@ -477,13 +469,13 @@ fn collect_semantic_artboard(
     if !first_sd_by_owner.contains(owner_id) {
       first_sd_by_owner[owner_id] = idx
     }
-    local_nodes.push((idx, owner_id))
+    local_nodes.push(idx)
   }
 
   // Pass 2: link each SemanticData to the closest ancestor SemanticData strictly
   // above its owner; sibling SemanticData on one component share that parent.
-  for pair in local_nodes {
-    let (idx, owner_id) = pair
+  for idx in local_nodes {
+    let owner_id = arena[idx].owner_id
     let mut parent_idx = effective_parent
     if owner_id > 0 {
       let mut cur = int_field(frame.objects[owner_id], 5, 0)
