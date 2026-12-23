@@ -1,21 +1,4 @@
 ///|
-#callsite(autofill(loc))
-fn rig_near(
-  actual : Double,
-  expected : Double,
-  tol : Double,
-  loc~ : SourceLoc,
-) -> Unit raise {
-  guard actual.is_close(
-    expected,
-    relative_tolerance=0.0,
-    absolute_tolerance=tol,
-  ) else {
-    fail("expected \{expected} +/- \{tol}, got \{actual}", loc~)
-  }
-}
-
-///|
 fn rig_obj(
   kind : Int32,
   props : Array[(Int32, @rive.RivValue)],
@@ -375,7 +358,7 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   // RootBone world origin = Group(10 + 2*5, 20 + 1*3) = (20, 23).
   let (m_root, a_root) = f.world_with(2, identity(), {})
   rig_near_pair(m_root.x, m_root.y, 20.0, 23.0, 1.0e-6)
-  rig_near(a_root, 0.4, 1.0e-6)
+  assert_near(a_root, 0.4, 1.0e-6)
 
   // Child Bone starts at RootBone tip: local (40, 0) rotated +pi/2 => (0, 40) in Group => (20, 63).
   // Rotation cancels back to 0, while Group's scaleX=2 rotates through +pi/2 then -pi/2:
@@ -384,7 +367,7 @@ test "bone hierarchy inherits parent transforms, length anchoring, root keys and
   let (m_bone, a_bone) = f.world_with(3, identity(), {})
   rig_near_pair(m_bone.x, m_bone.y, 20.0, 63.0, 1.0e-6)
   rig_near_pair(m_bone.a, m_bone.d, 2.0, 1.0, 1.0e-6)
-  rig_near(a_bone, 0.2, 1.0e-6)
+  assert_near(a_bone, 0.2, 1.0e-6)
 
   // Nested RootBone under Bone uses its own 90/91=(7,-4), not Bone's length 30.
   let (m_nested_root, _) = f.world_with(4, identity(), {})
@@ -716,8 +699,8 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   rig_near_pair(bones[1].x, bones[1].y, 18.0, 24.0, 1.0e-5)
   rig_near_pair(bones[1].tip_x, bones[1].tip_y, 50.0, 0.0, 1.0e-5)
   let seg0 = draws[0].paths[0].segments[0]
-  rig_near(seg0[0], 50.0, 1.0e-5)
-  rig_near(seg0[1], 0.0, 1.0e-5)
+  assert_near(seg0[0], 50.0, 1.0e-5)
+  assert_near(seg0[1], 0.0, 1.0e-5)
 
   // Invert direction (174=true): elbow flips to (18, -24), tip still hits (50, 0).
   f.pose[(4, 174)] = @rive.Flag(true)
@@ -876,7 +859,7 @@ test "long-chain IK, stacked constraints, cycles, unsupported constraints and de
   assert_eq(mixed.info.warnings, [])
   let ov_mixed = mixed.frame.solve_constraints()
   let (w_mixed, _) = mixed.frame.world_with(1, identity(), ov_mixed)
-  rig_near(w_mixed.decompose().rotation, 0.5, 1.0e-5)
+  assert_near(w_mixed.decompose().rotation, 0.5, 1.0e-5)
 
   // Both constraints lack a path target. The list constraint also has a non-list parent.
   let with_follow = board_from(
@@ -1007,8 +990,8 @@ fn rig_near_pair(
   tol : Double,
   loc~ : SourceLoc,
 ) -> Unit raise {
-  rig_near(a, expected_a, tol, loc~)
-  rig_near(b, expected_b, tol, loc~)
+  assert_near(a, expected_a, tol, loc~)
+  assert_near(b, expected_b, tol, loc~)
 }
 
 ///|

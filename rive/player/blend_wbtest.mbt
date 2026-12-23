@@ -48,18 +48,18 @@ test "empty BlendAnimation1D source participates in weights without playing anot
   let p = movie.play(machine=0)
   // At input=0 (empty source): stays at authored x=20, never plays clip 0 at weight 1.
   let p0 = p.picture()
-  rig_near(p0.draws[0].transform.x, 20.0, 1.0e-5)
+  assert_near(p0.draws[0].transform.x, 20.0, 1.0e-5)
   assert_eq(p0.contributions.length(), 1)
   assert_eq(p0.contributions[0].clip, 0)
-  rig_near(p0.contributions[0].weight, 0.0, 1.0e-5)
+  assert_near(p0.contributions[0].weight, 0.0, 1.0e-5)
   // At input=50 (halfway between empty and clip 0): blends 50% -> x=70.
   p.input(0, 50.0)
   let p50 = p.picture()
-  rig_near(p50.draws[0].transform.x, 70.0, 1.0e-5)
-  rig_near(p50.contributions[0].weight, 0.5, 1.0e-5)
+  assert_near(p50.draws[0].transform.x, 70.0, 1.0e-5)
+  assert_near(p50.contributions[0].weight, 0.5, 1.0e-5)
   // At input=100: full clip 0 -> x=120.
   p.input(0, 100.0)
-  rig_near(p.picture().draws[0].transform.x, 120.0, 1.0e-5)
+  assert_near(p.picture().draws[0].transform.x, 120.0, 1.0e-5)
 }
 
 ///|

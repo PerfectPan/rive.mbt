@@ -493,7 +493,6 @@ test "decode all schema value kinds and multi-artboard animations with interpola
   let clips = @rive.animations(file)
   assert_eq(clips.length(), 2)
 
-  // Clip 0 belongs to artboard 0
   let c0 = clips[0]
   assert_eq(c0.artboard, 0)
   assert_eq(c0.name, "移动Move")

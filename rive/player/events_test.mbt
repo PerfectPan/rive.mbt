@@ -210,7 +210,6 @@ test "general, open_url, audio events and animated custom properties report safe
   assert_eq(batch1[0].properties[0].name, "Score")
   assert_eq(batch1[0].properties[1].boolean, true)
   assert_eq(batch1[0].properties[2].text, "ok")
-  // take_events drained the queue.
   assert_eq(p.events().length(), 0)
 
   // Advance another 0.45s -> 1.0s: crosses Docs@0.75s and Sfx@1.0s in order.

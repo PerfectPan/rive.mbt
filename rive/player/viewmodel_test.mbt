@@ -215,12 +215,10 @@ test "viewmodel definitions, instance isolation, converters, and live component 
   p1.advance(0.016)
   assert_eq(p1.vm_get("ping").unwrap().trigger_count, 1U)
 
-  // Player 2 stays untouched!
   assert_eq(p2.picture().draws[0].transform.x, 50.0)
   assert_eq(p2.vm_get("label").unwrap().text, "hello")
   assert_eq(p2.vm_get("ping").unwrap().trigger_count, 0U)
 
-  // Blank reset clears values cleanly.
   p1.reset_view_model(blank=true)
   p1.advance(0.0)
   assert_eq(p1.picture().draws[0].transform.x, 0.0)

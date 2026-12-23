@@ -607,7 +607,6 @@ test "a run bound to the stateful style its Text's handle shows draws its own in
     p.vm_set_artboard("style", index)
     p.advance(0.0)
     assert_eq(sizes(p), want)
-    // Reading the frame again changes nothing.
     assert_eq(sizes(p), want)
   }
   // The instance each style left behind is reclaimed with its view model

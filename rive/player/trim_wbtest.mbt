@@ -172,7 +172,6 @@ test "trim wrap splits open contours and merges closed contours across multi-con
   // First output merges sq1 tail [30..40] and head [0..20] into one open contour of len 30
   assert_eq(seq_partial_wrap[0].closed, false)
   assert_near(measured_len(seq_partial_wrap[0]), 30.0, 1.0e-5)
-  // Second output is full closed sq2 of len 40
   assert_eq(seq_partial_wrap[1].closed, true)
   assert_near(measured_len(seq_partial_wrap[1]), 40.0, 1.0e-5)
 

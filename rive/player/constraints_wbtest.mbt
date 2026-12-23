@@ -138,7 +138,7 @@ test "RotationConstraint matches all upstream off-center limit wrap cases and sh
       got = got.abs()
       exp = exp.abs()
     }
-    rig_near(got, exp, 1.0e-4)
+    assert_near(got, exp, 1.0e-4)
   }
 
   // Shortest-arc strength blending crosses +/-pi instead of sweeping through 0.
@@ -150,7 +150,7 @@ test "RotationConstraint matches all upstream off-center limit wrap cases and sh
   ])
   let ov2 = f2.solve_constraints()
   let (w2, _) = f2.world_with(1, identity(), ov2)
-  rig_near(w2.decompose().rotation.abs(), @math.PI, 1.0e-4)
+  assert_near(w2.decompose().rotation.abs(), @math.PI, 1.0e-4)
 }
 
 ///|
@@ -185,7 +185,7 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
   // Owner FK world = (10,20,rot=0,sx=1,sy=1). Midpoint at strength=0.5:
   rig_near_pair(c4.x, c4.y, 20.0, 40.0, 1.0e-5)
   rig_near_pair(c4.rotation, c4.scale_x, half_pi * 0.5, 1.5, 1.0e-5)
-  rig_near(c4.scale_y, 0.75, 1.0e-5)
+  assert_near(c4.scale_y, 0.75, 1.0e-5)
 
   // DistanceConstraint modes 0 (Closer), 1 (Further), 2 (Exact) + coincident guard
   let fd = rig_frame([
@@ -205,19 +205,19 @@ test "TransformConstraint and DistanceConstraint (Closer/Further/Exact) match up
   // Closer with dist 80 > current 60 => no move
   fd.pose[(3, 177)] = @rive.Float32(80)
   let (wd1, _) = fd.world_with(2, identity(), fd.solve_constraints())
-  rig_near(wd1.x, 160.0, 1.0e-5)
+  assert_near(wd1.x, 160.0, 1.0e-5)
 
   // Further (mode 1) with dist 80 > current 60 => pushes to (180, 100)
   fd.pose[(3, 178)] = @rive.Uint(1U)
   let (wd2, _) = fd.world_with(2, identity(), fd.solve_constraints())
-  rig_near(wd2.x, 180.0, 1.0e-5)
+  assert_near(wd2.x, 180.0, 1.0e-5)
 
   // Exact (mode 2) with dist 30 and strength 0.5 => midpoint between 160 and 130 = 145
   fd.pose[(3, 178)] = @rive.Uint(2U)
   fd.pose[(3, 177)] = @rive.Float32(30)
   fd.pose[(3, 172)] = @rive.Float32(0.5)
   let (wd3, _) = fd.world_with(2, identity(), fd.solve_constraints())
-  rig_near(wd3.x, 145.0, 1.0e-5)
+  assert_near(wd3.x, 145.0, 1.0e-5)
 
   // Coincident target (< 0.001) stays finite without NaN
   fd.pose[(2, 13)] = @rive.Float32(100)
@@ -254,7 +254,7 @@ test "IK over RotationConstraint, IK over DistanceConstraint, sibling dependency
   let (w_root, _) = f.world_with(3, identity(), ov)
   let (w_tip, _) = f.world_with(5, identity(), ov)
   let (w_sib, _) = f.world_with(7, identity(), ov)
-  rig_near(pt(w_root.x, w_root.y).to(pt(100.0, 101.0)).length(), 1.0, 1.0e-4)
+  assert_near(pt(w_root.x, w_root.y).to(pt(100.0, 101.0)).length(), 1.0, 1.0e-4)
   let tip = w_tip.apply(pt(40.0, 0.0))
   rig_near_pair(tip.x, tip.y, 160.0, 130.0, 1.0e-3)
   // Sibling at local (50, 0) on RootBone coincides with Bone 1 origin (w_tip.x, w_tip.y).

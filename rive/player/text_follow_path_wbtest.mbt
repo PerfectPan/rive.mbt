@@ -71,9 +71,9 @@ test "directed samples use the solved path transform in text space" {
   let turn = rotation_scale(@math.PI / 2, 1, 1, 40, 25)
   let rotated = followed(f, id, text=turn)
   let (x, y, angle) = rotated.spans[0].samples[0]
-  rig_near(x, 62.0, 1.0e-6)
-  rig_near(y, 15.0, 1.0e-6)
-  rig_near(angle, -@math.PI / 2, 1.0e-6)
+  assert_near(x, 62.0, 1.0e-6)
+  assert_near(y, 15.0, 1.0e-6)
+  assert_near(angle, -@math.PI / 2, 1.0e-6)
 }
 
 ///|
@@ -96,15 +96,15 @@ test "a cubic arch is measured and sampled by arc length" {
     ]),
   ])
   let arch = followed(board.frame, id)
-  rig_near(arch.length, 123.26420991, 1.0e-6)
+  assert_near(arch.length, 123.26420991, 1.0e-6)
   let samples = arch.spans[0].samples
   assert_true(samples.length() >= 100 && samples.length() <= 256)
   let half = samples[samples.length() / 2]
-  rig_near(half.0, 40.0, 0.6)
-  rig_near(half.1, -45.0, 0.3)
-  rig_near(half.2, 0.0, 0.05)
-  rig_near(samples[0].2, @math.atan2(-60, 40), 1.0e-6)
-  rig_near(samples[samples.length() - 1].2, @math.atan2(60, 40), 1.0e-6)
+  assert_near(half.0, 40.0, 0.6)
+  assert_near(half.1, -45.0, 0.3)
+  assert_near(half.2, 0.0, 0.05)
+  assert_near(samples[0].2, @math.atan2(-60, 40), 1.0e-6)
+  assert_near(samples[samples.length() - 1].2, @math.atan2(60, 40), 1.0e-6)
   for i in 1..<samples.length() {
     assert_true(samples[i - 1].2 < samples[i].2)
   }
@@ -120,7 +120,7 @@ test "a closed path wraps only across its whole range" {
   assert_true(full.wrap)
   assert_eq(full.length, 320.0)
   assert_eq(full.spans[3].end_distance, 320.0)
-  rig_near(full.spans[3].samples[1].2, -@math.PI / 2, 1.0e-6)
+  assert_near(full.spans[3].samples[1].2, -@math.PI / 2, 1.0e-6)
   for
     (start, end, offset, low, high, wraps) in [
       (0.2, 0.8, 0.0, 0.2, 0.8, false),
@@ -189,7 +189,7 @@ test "dense contours are sampled without exceeding the budget" {
     // Every sample belongs to the triangular wave with period four.
     for span in spans {
       for (x, y, _) in span.samples {
-        rig_near(y, 40.0 - 20.0 * (x % 4.0 - 2.0).abs(), 1.0e-6)
+        assert_near(y, 40.0 - 20.0 * (x % 4.0 - 2.0).abs(), 1.0e-6)
       }
     }
     assert_eq(spans[spans.length() - 1].end_distance, length)

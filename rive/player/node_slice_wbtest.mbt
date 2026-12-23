@@ -14,7 +14,7 @@ test "sliced axes sort the current stops and preserve overhangs after reflection
       (90, -150),
       (108, -168),
     ] {
-    rig_near(axis.map(source.to_double()), expected.to_double(), 1.0e-8)
+    assert_near(axis.map(source.to_double()), expected.to_double(), 1.0e-8)
   }
   f.pose[(1, 675)] = @rive.Float32(20)
   let coincident = f.slice_axis([1, 2], 100, 160)

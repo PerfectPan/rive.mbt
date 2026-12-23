@@ -34,13 +34,13 @@ test "FollowPathConstraint positions and orients along open/closed/cubic paths w
   // distance=0.25, orient=true (default), strength=1 => world (70, 30), rot=0
   let (w0, _) = f.world_with(6, identity(), f.solve_constraints())
   rig_near_pair(w0.x, w0.y, 70.0, 30.0, 1.0e-4)
-  rig_near(w0.decompose().rotation, 0.0, 1.0e-4)
+  assert_near(w0.decompose().rotation, 0.0, 1.0e-4)
 
   // distance=0.75 => 50 units along vertical segment => world (120, 80), tan=(0, 1) => rot=pi/2
   f.pose[(7, 363)] = @rive.Float32(0.75)
   let (w1, _) = f.world_with(6, identity(), f.solve_constraints())
   rig_near_pair(w1.x, w1.y, 120.0, 80.0, 1.0e-4)
-  rig_near(w1.decompose().rotation, @math.PI / 2.0, 1.0e-4)
+  assert_near(w1.decompose().rotation, @math.PI / 2.0, 1.0e-4)
 
   // distance=1.0 on open path lands at endpoint (120, 130) (not wrapped to 0)
   f.pose[(7, 363)] = @rive.Float32(1.0)
@@ -53,7 +53,7 @@ test "FollowPathConstraint positions and orients along open/closed/cubic paths w
   f.pose[(7, 364)] = @rive.Flag(false) // orient=false preserves follower rotation 0.4
   let (w2, _) = f.world_with(6, identity(), f.solve_constraints())
   rig_near_pair(w2.x, w2.y, 130.0, 85.0, 1.0e-4)
-  rig_near(w2.decompose().rotation, 0.4, 1.0e-4)
+  assert_near(w2.decompose().rotation, 0.4, 1.0e-4)
 
   // strength=0.5 blends translation from (10, 5) to (130, 85) => (70, 45) without accumulation
   f.pose[(7, 172)] = @rive.Float32(0.5)
