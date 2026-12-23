@@ -14,7 +14,6 @@ function minimalRect({ shapeBlend, paintBlend, trimMode } = {}) {
 }
 
 test("JS Movie enforces Drawable 23 and TrimPath 117 rejections while warning on unknown ShapePaint 747", () => {
-  // Drawable 23 invalid enum (5, 127, 259, 0xffffffff) and TrimPath 117 invalid/omitted fail to load.
   for (const bad of [5, 127, 259, 0xffffffff]) {
     assert.throws(() => new Movie(minimalRect({ shapeBlend: bad })), /invalid blend mode/);
   }

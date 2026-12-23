@@ -121,7 +121,6 @@ test("createPointerBridge drives signal and airship clicks exactly once and hand
     assert.equal(changes, 1);
     assert.deepEqual(movie.picture().inputs, [1], "Single click must flip airship input exactly once");
 
-    // Cancel after down must not trigger click
     bridge.down({ clientX: 480, clientY: 300, button: 0, isPrimary: true, pointerId: 2 });
     bridge.cancel({ pointerId: 2 });
     assert.deepEqual(movie.picture().inputs, [1], "Cancelled pointer must not fire click");

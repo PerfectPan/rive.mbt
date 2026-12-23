@@ -38,7 +38,6 @@ export async function verify(load) {
     assert.equal(m.componentProp("bound_text_run", 268), "bound text");
     assert.equal(m.componentProp("", 364), false);
 
-    // Verify draw paint color is red (255, 255, 0, 0)
     const pic0 = m.picture();
     function renderedText(picture) {
       return picture.draws.flatMap((draw) => draw.text?.paragraphs ?? [])
@@ -102,13 +101,11 @@ export async function verify(load) {
     const p0 = m.picture(0);
     assert.equal(rectColor(p0), argb(255, 255, 0, 0));
 
-    // Update enum by index
     m.vmSetEnum("state", 1);
     const p1 = m.picture(0);
     assert.equal(rectColor(p1), argb(255, 0, 255, 0));
     assert.deepEqual(rectPos(p1), [150, 250]);
 
-    // Update enum by name + fire trigger
     m.vmSetEnum("state", "state-blue");
     m.vmTrigger("trigger-prop");
     assert.equal(m.vmGet("trigger-prop").trigger_count, 1);
@@ -118,7 +115,6 @@ export async function verify(load) {
     // Trigger counter must never reset on advance
     assert.equal(m.vmGet("trigger-prop").trigger_count, 1);
 
-    // Fire trigger again
     m.vmTrigger("trigger-prop");
     assert.equal(m.vmGet("trigger-prop").trigger_count, 2);
     const p3 = m.picture(0);

@@ -60,7 +60,6 @@ export function verifyListPath(load) {
       near(vertices(m.picture(0.016)), expected);
     }
 
-    // Create a square with 4 XY vertices.
     const corner = straight(100, 100), right = straight(100, 0), bottom = straight(0, 100);
     const square = [straight(0, 0), right, corner, bottom];
     for (let i = 0; i < 4; i++) add(i, "vertex-x-y", { x: square[i][0], y: square[i][1] });

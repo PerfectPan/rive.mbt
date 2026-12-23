@@ -9,7 +9,6 @@ function drawIds(pic) {
 }
 
 export async function verify(load) {
-  // 1-3. follow_path.riv, follow_path_with_0_opacity.riv, follow_path_path_0_opacity.riv
   for (const file of [
     "follow_path.riv",
     "follow_path_with_0_opacity.riv",
@@ -41,7 +40,6 @@ export async function verify(load) {
     validPixels(await compare(bytes, { machine: 0, steps }));
   }
 
-  // 5. follow_path_shapes.riv
   {
     const bytes = load("follow_path_shapes.riv");
     const m = new Movie(bytes);
@@ -98,7 +96,6 @@ export async function verify(load) {
     );
   }
 
-  // 8. nested_solo.riv
   {
     const bytes = load("nested_solo.riv");
     const m = new Movie(bytes);

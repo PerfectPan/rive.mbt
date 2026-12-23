@@ -50,7 +50,6 @@ export async function verify(load) {
     const pA0 = m.picture(0);
     const colorA = checkPage(pA0, "A initial (index=0)");
 
-    // Switch to B (index = 1)
     m.vmSetNumber("index", 1);
     const pB = m.picture(0.016);
     const colorB = checkPage(pB, "B after switch (index=1)");
@@ -64,7 +63,6 @@ export async function verify(load) {
     const pOobNeg = m.picture(0.016);
     assert.equal(checkPage(pOobNeg, "OOB negative (index=-3)"), colorB);
 
-    // Switch back to A (index = 0)
     m.vmSetNumber("index", 0);
     const pA1 = m.picture(0.016);
     assert.equal(checkPage(pA1, "A after switch back (index=0)"), colorA);

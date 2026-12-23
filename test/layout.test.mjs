@@ -9,7 +9,6 @@ import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
 
 test("flex row/column, reverse, RTL, gap, percent, fill, padding, margin, alignment, wrap, absolute, display:none, rounded clip match official pixels", async () => {
-  // 1. Flex row with padding, gap, fill weights, spaceBetween, absolute badge, display:none, rounded background + clip
   const b = new Board("FlexCore", 400, 260);
   b.paint(0, "1e293b");
   const rootStyle = b.add(420, {
@@ -23,7 +22,6 @@ test("flex row/column, reverse, RTL, gap, percent, fill, padding, margin, alignm
   });
   b.records[1][1][494] = rootStyle;
 
-  // Row 1: fill width, fixed height 90, row + gapH=12, rounded + clip
   const row1 = addLayoutBox(b, 0, "Row1", {
     height: 90,
     clip: true,
@@ -36,7 +34,6 @@ test("flex row/column, reverse, RTL, gap, percent, fill, padding, margin, alignm
       639: true, 640: 14, // rounded 14px
     },
   });
-  // Child 1a: fixed 80x70
   addLayoutBox(b, row1.id, "FixedA", {
     width: 80, height: 70, fill: "f97316",
     style: { 639: true, 640: 8 },
@@ -224,7 +221,6 @@ test("Text inside LayoutComponent adopts container box and dynamic text updates 
   });
   b.records[1][1][494] = rs;
 
-  // Hug box containing Text
   const hug = addLayoutBox(b, 0, "HugBadge", {
     fill: "1d4ed8",
     style: {
@@ -237,7 +233,6 @@ test("Text inside LayoutComponent adopts container box and dynamic text updates 
   b.paint(s1, "ffffff");
   b.add(135, { 4: "BadgeText", 5: t1, 272: s1, 268: "Hi" });
 
-  // Fixed sibling right next to HugBadge + fitFontSize text inside it
   const sibling = addLayoutBox(b, 0, "Sibling", {
     width: 120, height: 60, fill: "334155",
   });
@@ -265,7 +260,6 @@ test("Text inside LayoutComponent adopts container box and dynamic text updates 
   assert.ok(hug1.width > hug0.width + 60);
   assert.ok(sib1.x > sib0.x + 60);
 
-  // Render on Canvas to confirm visible pixels
   const canvas = createCanvas(360, 140);
   drawFrame(canvas.getContext("2d"), movie.board, p1);
   const { data } = canvas.getContext("2d").getImageData(0, 0, 360, 140);
