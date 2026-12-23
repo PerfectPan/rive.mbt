@@ -234,7 +234,7 @@ fn estimate_text_intrinsic(
     return (authored_w, authored_h)
   }
   guard measure_text(f, text_id, media, fonts) is Some(measured) else {
-    return estimate_text_legacy(f, text_id)
+    return estimate_text_legacy(f, text_id, sizing, authored_w, authored_h)
   }
   let break_width = measured_break_width(f, text_id, sizing, authored_w)
   if f.resizes_fitted_text(text_id) &&
@@ -421,11 +421,7 @@ fn MeasuredText::extent(
     let ascent = if index == 0 { line.real_ascent } else { line.ascent }
     height += ascent + line.descent
   }
-  let (trim_top, trim_bottom) = f.text_trim(text_id)
-  let (top_trim, bottom_trim) = measured_vertical_trim(
-    trim_top, trim_bottom, lines,
-  )
-  (advance, (height - top_trim - bottom_trim).max(0.0))
+  (advance, measured_trimmed_height(f, text_id, lines, height))
 }
 
 ///|
@@ -562,11 +558,7 @@ fn MeasuredText::intrinsic_size(
   if f.num(text_id, 377, 0.0).to_int() == 1 && lines.length() > 0 {
     height -= lines[0].real_ascent
   }
-  let (trim_top, trim_bottom) = f.text_trim(text_id)
-  let (top_trim, bottom_trim) = measured_vertical_trim(
-    trim_top, trim_bottom, lines,
-  )
-  let height = (height - top_trim - bottom_trim).max(0.0)
+  let height = measured_trimmed_height(f, text_id, lines, height)
   if sizing == 0 {
     (max_line_w, height)
   } else {
@@ -587,22 +579,17 @@ fn measure_text_run(
   media : Media,
   fonts : Map[Int32, SfntFont?],
 ) -> MeasuredRun {
-  let has_style = style_id >= 0
-  let size = (if has_style { f.num(style_id, 274, 12.0) } else { 12.0 }).clamp(
+  let size = style_num(f, style_id, 274, 12.0).clamp(
     min=0.5,
     max=MAX_MEASURED_FONT_SIZE,
   )
-  let raw_line_height = if has_style {
-    f.num(style_id, 370, -1.0)
-  } else {
-    -1.0
-  }
+  let raw_line_height = style_num(f, style_id, 370, -1.0)
   let line_height = if raw_line_height >= 0.0 {
     raw_line_height.clamp(min=0.0, max=1.0e6)
   } else {
     -1.0
   }
-  let raw_font = if has_style {
+  let raw_font = if style_id >= 0 {
     f.uint(style_id, 279, 0xFFFF_FFFFU)
   } else {
     0xFFFF_FFFFU
@@ -638,7 +625,7 @@ fn measure_text_run(
     natural_descent,
     ascent,
     descent,
-    letter_spacing: (if has_style { f.num(style_id, 390, 0.0) } else { 0.0 }).clamp(
+    letter_spacing: style_num(f, style_id, 390, 0.0).clamp(
       min=-1.0e6,
       max=1.0e6,
     ),
@@ -675,11 +662,9 @@ fn Frame::text_run_styles(f : Frame, id : Int32) -> Array[(Int32, Int32)] {
       continue
     }
     let requested = uint_field_int(f.uint(child, 272, 0xFFFF_FFFFU), -1)
-    let style = if f.objects.get(requested) is Some(sobj) &&
-      is_text_style_kind(sobj.kind) {
-      requested
-    } else {
-      first_style
+    let style = match f.objects.get(requested) {
+      Some(sobj) if is_text_style_kind(sobj.kind) => requested
+      _ => first_style
     }
     out.push((child, style))
   }
@@ -899,14 +884,9 @@ fn measured_vertical_trim(
   }
   if trim_bottom != 0 {
     // The last line that holds anything at all, a space included.
-    let mut last = -1
-    let mut i = lines.length() - 1
-    while i >= 0 {
-      if lines[i].has_chunk {
-        last = i
-        break
-      }
-      i -= 1
+    let mut last = lines.length() - 1
+    while last >= 0 && !lines[last].has_chunk {
+      last -= 1
     }
     if last >= 0 {
       let line = lines[last]
@@ -1013,13 +993,13 @@ fn measure_text_tokens(
 
 ///|
 /// The constant estimate for text without a readable embedded font.
-fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
-  let sizing = f.num(text_id, 284, 0.0).to_int()
-  let authored_w = f.num(text_id, 285, 0.0).max(0.0)
-  let authored_h = f.num(text_id, 286, 0.0).max(0.0)
-  if sizing == 2 && authored_w > 0.0 && authored_h > 0.0 {
-    return (authored_w, authored_h)
-  }
+fn estimate_text_legacy(
+  f : Frame,
+  text_id : Int32,
+  sizing : Int32,
+  authored_w : Double,
+  authored_h : Double,
+) -> (Double, Double) {
   let para_spacing = f.num(text_id, 371, 0.0).max(0.0)
   let mut max_line_w = 0.0
   let mut cur_line_w = 0.0
@@ -1049,14 +1029,10 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
         if content.is_empty() {
           continue
         }
-        let font_size = if sid >= 0 {
-          f.num(sid, 274, 12.0).max(1.0)
-        } else {
-          12.0
-        }
-        let raw_lh = if sid >= 0 { f.num(sid, 370, -1.0) } else { -1.0 }
+        let font_size = style_num(f, sid, 274, 12.0).max(1.0)
+        let raw_lh = style_num(f, sid, 370, -1.0)
         let line_h = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
-        let letter_spacing = if sid >= 0 { f.num(sid, 390, 0.0) } else { 0.0 }
+        let letter_spacing = style_num(f, sid, 390, 0.0)
         own.push((content, font_size, line_h, letter_spacing))
       }
       own
@@ -1073,7 +1049,7 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
     let mut i = 0
     while i < len {
       let ch = chars[i]
-      if ch == '\r' || ch == '\n' || ch == '\u{2028}' {
+      if is_text_line_break(ch) {
         if cur_line_w > max_line_w {
           max_line_w = cur_line_w
         }
@@ -1108,4 +1084,32 @@ fn estimate_text_legacy(f : Frame, text_id : Int32) -> (Double, Double) {
     return (authored_w, est_h)
   }
   (max_line_w.max(authored_w), total_h.max(authored_h))
+}
+
+///|
+fn style_num(
+  f : Frame,
+  style_id : Int32,
+  attr : Int32,
+  fallback : Double,
+) -> Double {
+  if style_id >= 0 {
+    f.num(style_id, attr, fallback)
+  } else {
+    fallback
+  }
+}
+
+///|
+fn measured_trimmed_height(
+  f : Frame,
+  text_id : Int32,
+  lines : Array[MeasuredLine],
+  height : Double,
+) -> Double {
+  let (trim_top, trim_bottom) = f.text_trim(text_id)
+  let (top_trim, bottom_trim) = measured_vertical_trim(
+    trim_top, trim_bottom, lines,
+  )
+  (height - top_trim - bottom_trim).max(0.0)
 }

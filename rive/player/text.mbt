@@ -397,7 +397,7 @@ fn split_runs_into_paragraphs(
     let mut i = 0
     while i < len {
       let ch = chars[i]
-      if ch == '\r' || ch == '\n' || ch == '\u{2028}' {
+      if is_text_line_break(ch) {
         flush_buf(buf, cur_segs, style_idx, run_id)
         cur_lines.push({ segments: cur_segs, })
         line_breaks.push(breaks)
@@ -564,23 +564,21 @@ fn Frame::text_draw_with(
   let authored_sizing = f.num(id, 284, 0.0).to_int()
   let authored_w = f.num(id, 285, 0.0)
   let authored_h = f.num(id, 286, 0.0)
-  let (w_boxed, h_boxed) = match layout_slot {
-    Some((_, _, w_scale, h_scale)) =>
-      (w_scale == 0 || w_scale == 1, h_scale == 0 || h_scale == 1)
-    None => (false, false)
-  }
-  let (effective_sizing, effective_w, effective_h) = match layout_slot {
-    Some((slot_w, slot_h, _, _)) => {
-      let s = if w_boxed && h_boxed {
+  let (w_boxed, h_boxed, effective_sizing, effective_w, effective_h) = match
+    layout_slot {
+    Some((slot_w, slot_h, w_scale, h_scale)) => {
+      let w_boxed = w_scale == 0 || w_scale == 1
+      let h_boxed = h_scale == 0 || h_scale == 1
+      let sizing = if w_boxed && h_boxed {
         2
       } else if w_boxed {
         1
       } else {
         authored_sizing
       }
-      (s, slot_w, slot_h)
+      (w_boxed, h_boxed, sizing, slot_w, slot_h)
     }
-    None => (authored_sizing, authored_w, authored_h)
+    None => (false, false, authored_sizing, authored_w, authored_h)
   }
   let (trim_top, trim_bottom) = f.text_trim(id)
   let text_draw : TextDraw = {
@@ -652,13 +650,9 @@ fn resolve_nested_frame(
         break
       }
     }
-    match found {
-      Some(inst) => {
-        cur_frame = inst.frame
-        cur_nested = inst.nested
-      }
-      None => return None
-    }
+    guard found is Some(inst) else { return None }
+    cur_frame = inst.frame
+    cur_nested = inst.nested
   }
   Some(cur_frame)
 }

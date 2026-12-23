@@ -4,17 +4,13 @@
 /// `src/text/text_input.cpp`:
 /// `TextInput -> parent -> content (409 with ScrollConstraint 521) -> viewport (409)`.
 fn Frame::text_input_field_viewport(f : Frame, id : Int32) -> Int32? {
-  if id <= 0 || id >= f.objects.length() {
-    return None
-  }
+  guard id > 0 && id < f.objects.length() else { return None }
   let parent = int_field(f.objects[id], 5, -1)
-  if parent <= 0 || parent >= f.objects.length() {
-    return None
-  }
+  guard parent > 0 && parent < f.objects.length() else { return None }
   let content = int_field(f.objects[parent], 5, -1)
-  if content <= 0 ||
-    content >= f.objects.length() ||
-    f.objects[content].kind != 409 {
+  guard content > 0 &&
+    content < f.objects.length() &&
+    f.objects[content].kind == 409 else {
     return None
   }
   let mut has_scroll = false
@@ -24,13 +20,11 @@ fn Frame::text_input_field_viewport(f : Frame, id : Int32) -> Int32? {
       break
     }
   }
-  if !has_scroll {
-    return None
-  }
+  guard has_scroll else { return None }
   let viewport = int_field(f.objects[content], 5, -1)
-  if viewport <= 0 ||
-    viewport >= f.objects.length() ||
-    f.objects[viewport].kind != 409 {
+  guard viewport > 0 &&
+    viewport < f.objects.length() &&
+    f.objects[viewport].kind == 409 else {
     return None
   }
   Some(viewport)
@@ -162,9 +156,10 @@ fn Frame::collect_child_paints(
     if k == 20 || k == 24 {
       if f.paint(child, owner_id, paths) is Some(p) {
         paints.push(
-          match to_display {
-            Some(m) => p.project_feather(m)
-            None => p
+          if to_display is Some(m) {
+            p.project_feather(m)
+          } else {
+            p
           },
         )
       }
@@ -442,9 +437,7 @@ fn Frame::text_input_world_to_local(
   let draw_transform = content_transform.concat(local_world)
   let det = draw_transform.a * draw_transform.d -
     draw_transform.b * draw_transform.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
-    return None
-  }
+  guard det.is_finite() && det.abs() >= 1.0e-12 else { return None }
   let local_p = draw_transform.invert_or_identity().apply(mapped_world)
   let (align_w, align_h) = f.text_input_align_box(id, layout)
   Some((local_p, align_w, align_h))
@@ -515,14 +508,13 @@ fn Frame::hit_text_input(
       if bw <= 0.0 || bh <= 0.0 {
         return None
       }
-      if local_p.x >= 0.0 &&
+      guard local_p.x >= 0.0 &&
         local_p.x <= bw &&
         local_p.y >= 0.0 &&
-        local_p.y <= bh {
-        Some((local_p, align_w, align_h))
-      } else {
-        None
+        local_p.y <= bh else {
+        return None
       }
+      Some((local_p, align_w, align_h))
     }
   }
 }

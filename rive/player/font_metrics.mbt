@@ -99,31 +99,21 @@ fn sfnt_pick_cmap(
   cmap_end : Int32,
 ) -> (Int32, Int32, Int32)? {
   // The version and the table count.
-  if !sfnt_range_ok(cmap_off, 4, cmap_end) {
-    return None
-  }
+  guard sfnt_range_ok(cmap_off, 4, cmap_end) else { return None }
   let mut chosen : (Int32, Int32, Int32)? = None
   let count = sfnt_u16(data, cmap_off + 2).min(64)
   for i in 0..<count {
     let rec = cmap_off + 4 + i * 8
-    if !sfnt_range_ok(rec, 8, cmap_end) {
-      break
-    }
+    guard sfnt_range_ok(rec, 8, cmap_end) else { break }
     let relative = sfnt_size(sfnt_u32(data, rec + 4), cmap_end - cmap_off)
-    if relative < 0 {
-      continue
-    }
+    guard relative >= 0 else { continue }
     let sub = cmap_off + relative
-    if !sfnt_range_ok(sub, 16, cmap_end) {
-      continue
-    }
+    guard sfnt_range_ok(sub, 16, cmap_end) else { continue }
     let fmt = sfnt_u16(data, sub)
     let (sub_end, per_entry) = if fmt == 12 {
       // A 4-byte length, then a group of 12 bytes each.
       let declared = sfnt_size(sfnt_u32(data, sub + 4), cmap_end - sub)
-      if declared < 0 {
-        continue
-      }
+      guard declared >= 0 else { continue }
       (sub + declared, sfnt_size(sfnt_u32(data, sub + 12), 1048576) * 12)
     } else if fmt == 4 {
       // A 2-byte length, then endCode, the pad, startCode, idDelta and
@@ -134,8 +124,8 @@ fn sfnt_pick_cmap(
     }
     // Why: the length a subtable declares is cut to the cmap table, so no
     // read follows it into whatever table lies after.
-    if !sfnt_range_ok(sub + 16, per_entry, sub_end) ||
-      !sfnt_range_ok(sub, sub_end - sub, cmap_end) {
+    guard sfnt_range_ok(sub + 16, per_entry, sub_end) &&
+      sfnt_range_ok(sub, sub_end - sub, cmap_end) else {
       continue
     }
     if fmt == 12 {
@@ -157,13 +147,11 @@ fn sfnt_kern_lookups(
   gpos_end : Int32,
 ) -> Array[Int32] {
   let lookups : Array[Int32] = []
-  if !sfnt_range_ok(gpos_off, 10, gpos_end) {
-    return lookups
-  }
+  guard sfnt_range_ok(gpos_off, 10, gpos_end) else { return lookups }
   let feature_list = gpos_off + sfnt_u16(data, gpos_off + 6)
   let lookup_list = gpos_off + sfnt_u16(data, gpos_off + 8)
-  if !sfnt_range_ok(feature_list, 2, gpos_end) ||
-    !sfnt_range_ok(lookup_list, 2, gpos_end) {
+  guard sfnt_range_ok(feature_list, 2, gpos_end) &&
+    sfnt_range_ok(lookup_list, 2, gpos_end) else {
     return lookups
   }
   let lookup_count = sfnt_u16(data, lookup_list)
@@ -171,22 +159,16 @@ fn sfnt_kern_lookups(
   let seen : Set[Int32] = Set([])
   for i in 0..<features {
     let rec = feature_list + 2 + i * 6
-    if !sfnt_range_ok(rec, 6, gpos_end) {
-      break
-    }
+    guard sfnt_range_ok(rec, 6, gpos_end) else { break }
     // 'kern'
     if sfnt_u32(data, rec) != 0x6B65726EU {
       continue
     }
     let table = feature_list + sfnt_u16(data, rec + 4)
-    if !sfnt_range_ok(table, 4, gpos_end) {
-      continue
-    }
+    guard sfnt_range_ok(table, 4, gpos_end) else { continue }
     let count = sfnt_u16(data, table + 2).min(64)
     for j in 0..<count {
-      if !sfnt_range_ok(table + 4 + j * 2, 2, gpos_end) {
-        break
-      }
+      guard sfnt_range_ok(table + 4 + j * 2, 2, gpos_end) else { break }
       let lookup = sfnt_u16(data, table + 4 + j * 2)
       if lookup < lookup_count && !seen.contains(lookup) {
         seen.insert(lookup)
@@ -204,7 +186,7 @@ fn sfnt_kern_lookups(
 /// Offset of a glyph's record inside glyf as `(start, end)`, or `(-1, -1)`
 /// when it is empty or its loca entry is unusable.
 fn SfntFont::glyph_span(self : SfntFont, glyph : Int32) -> (Int32, Int32) {
-  if self.loca_stride == 0 || glyph < 0 || glyph >= self.num_glyphs {
+  guard self.loca_stride != 0 && glyph >= 0 && glyph < self.num_glyphs else {
     return (-1, -1)
   }
   let entry = self.loca_off + glyph * self.loca_stride
@@ -218,28 +200,21 @@ fn SfntFont::glyph_span(self : SfntFont, glyph : Int32) -> (Int32, Int32) {
       sfnt_size(sfnt_u32(self.data, entry + 4), limit),
     )
   }
-  if start >= 0 && end > start && end <= limit {
-    (self.glyf_off + start, self.glyf_off + end)
-  } else {
-    (-1, -1)
-  }
+  guard start >= 0 && end > start && end <= limit else { return (-1, -1) }
+  (self.glyf_off + start, self.glyf_off + end)
 }
 
 ///|
 /// The glyph a code point maps to, or -1 when the font does not have it.
 fn SfntFont::char_glyph(self : SfntFont, cp : Int32) -> Int32 {
-  if cp < 0 || cp > 0x10FFFF {
-    return -1
-  }
+  guard cp >= 0 && cp <= 0x10FFFF else { return -1 }
   let data = self.data
   let sub = self.cmap_sub
   let end = self.cmap_end
   let mut found = 0
   if self.cmap_fmt == 12 {
     let groups = sfnt_size(sfnt_u32(data, sub + 12), (end - sub - 16) / 12)
-    if groups < 0 {
-      return -1
-    }
+    guard groups >= 0 else { return -1 }
     let ucp = cp.reinterpret_as_uint()
     let mut lo = 0
     let mut hi = groups - 1
@@ -292,11 +267,8 @@ fn SfntFont::char_glyph(self : SfntFont, cp : Int32) -> Int32 {
       }
     }
   }
-  if found > 0 && found < self.num_glyphs {
-    found
-  } else {
-    -1
-  }
+  guard found > 0 && found < self.num_glyphs else { return -1 }
+  found
 }
 
 ///|
@@ -345,16 +317,11 @@ fn SfntFont::glyph_advance(self : SfntFont, glyph : Int32) -> Double {
 /// or `None` when it is empty.
 fn SfntFont::header_ink(self : SfntFont, glyph : Int32) -> (Double, Double)? {
   let (start, end) = self.glyph_span(glyph)
-  if end - start < 10 {
-    return None
-  }
+  guard end - start >= 10 else { return None }
   let low = sfnt_i16(self.data, start + 4)
   let high = sfnt_i16(self.data, start + 8)
-  if high <= low {
-    None
-  } else {
-    Some((-high.to_double() / self.upem, -low.to_double() / self.upem))
-  }
+  guard high > low else { return None }
+  Some((-high.to_double() / self.upem, -low.to_double() / self.upem))
 }
 
 ///|
@@ -367,56 +334,41 @@ fn SfntFont::simple_glyph_y(
   let data = self.data
   let contours = sfnt_i16(data, start)
   // Ten bytes of header, then an end point per contour and the instruction length.
-  if contours <= 0 || !sfnt_range_ok(start + 10, contours * 2 + 2, end) {
+  guard contours > 0 && sfnt_range_ok(start + 10, contours * 2 + 2, end) else {
     return None
   }
   let count = sfnt_u16(data, start + 10 + (contours - 1) * 2) + 1
-  if count > SFNT_MAX_POINTS {
-    return None
-  }
+  guard count <= SFNT_MAX_POINTS else { return None }
   let instructions = start + 10 + contours * 2
-  if !sfnt_range_ok(instructions, 2, end) {
-    return None
-  }
+  guard sfnt_range_ok(instructions, 2, end) else { return None }
   let mut at = instructions + 2 + sfnt_u16(data, instructions)
   let flags : Array[Int32] = Array::makei(count, fn(_) { 0 })
   let mut i = 0
   while i < count {
-    if !sfnt_range_ok(at, 1, end) {
-      return None
-    }
+    guard sfnt_range_ok(at, 1, end) else { return None }
     let flag = data[at].to_int()
     at += 1
+    flags[i] = flag
+    i += 1
     if (flag & 8) != 0 {
-      if !sfnt_range_ok(at, 1, end) {
-        return None
-      }
-      let repeat = data[at].to_int() + 1
+      guard sfnt_range_ok(at, 1, end) else { return None }
+      let repeat = data[at].to_int()
       at += 1
-      if repeat > count - i {
-        return None
-      }
+      guard i + repeat <= count else { return None }
       for k in 0..<repeat {
         flags[i + k] = flag
       }
       i += repeat
-    } else {
-      flags[i] = flag
-      i += 1
     }
   }
   // x comes first and the y record starts wherever it ends.
   for i in 0..<count {
     let flag = flags[i]
     if (flag & 2) != 0 {
-      if !sfnt_range_ok(at, 1, end) {
-        return None
-      }
+      guard sfnt_range_ok(at, 1, end) else { return None }
       at += 1
     } else if (flag & 16) == 0 {
-      if !sfnt_range_ok(at, 2, end) {
-        return None
-      }
+      guard sfnt_range_ok(at, 2, end) else { return None }
       at += 2
     }
   }
@@ -426,31 +378,20 @@ fn SfntFont::simple_glyph_y(
   for i in 0..<count {
     let flag = flags[i]
     if (flag & 4) != 0 {
-      if !sfnt_range_ok(at, 1, end) {
-        return None
-      }
+      guard sfnt_range_ok(at, 1, end) else { return None }
       let delta = data[at].to_int()
       at += 1
       y += if (flag & 32) != 0 { delta } else { -delta }
     } else if (flag & 32) == 0 {
-      if !sfnt_range_ok(at, 2, end) {
-        return None
-      }
+      guard sfnt_range_ok(at, 2, end) else { return None }
       y += sfnt_i16(data, at)
       at += 2
     }
-    if y < low {
-      low = y
-    }
-    if y > high {
-      high = y
-    }
+    low = low.min(y)
+    high = high.max(y)
   }
-  if high <= low {
-    None
-  } else {
-    Some((low, high))
-  }
+  guard high > low else { return None }
+  Some((low, high))
 }
 
 ///|
@@ -477,14 +418,10 @@ fn SfntFont::glyph_box(
   // Why: every visit spends from the budget, a part that cannot be read too,
   // so nothing a composite nests can be visited without end.
   budget.val -= 1
-  if budget.val < 0 {
-    return None
-  }
+  guard budget.val >= 0 else { return None }
   let (start, end) = self.glyph_span(glyph)
   // A record holds at least the contour count and the box.
-  if start < 0 || end - start < 10 {
-    return None
-  }
+  guard start >= 0 && end - start >= 10 else { return None }
   let data = self.data
   if sfnt_i16(data, start) >= 0 {
     guard self.simple_glyph_y(start, end) is Some((low, high)) else {
@@ -509,22 +446,16 @@ fn SfntFont::glyph_box(
   let mut high = -1.0e300
   let mut right = -1.0e300
   while more {
-    if budget.val < 0 || !sfnt_range_ok(at, 4, end) {
-      return None
-    }
+    guard budget.val >= 0 && sfnt_range_ok(at, 4, end) else { return None }
     let flags = sfnt_u16(data, at)
     let part = sfnt_u16(data, at + 2)
     at += 4
     // Flag 0x2: the arguments are an x and a y offset. Without it they are
     // point numbers to match, which is not read.
-    if (flags & 2) == 0 {
-      return None
-    }
+    guard (flags & 2) != 0 else { return None }
     // Flag 0x1: two 16-bit offsets, else two signed 8-bit ones.
     let (dx, dy) = if (flags & 1) != 0 {
-      if !sfnt_range_ok(at, 4, end) {
-        return None
-      }
+      guard sfnt_range_ok(at, 4, end) else { return None }
       let pair = (
         sfnt_i16(data, at).to_double(),
         sfnt_i16(data, at + 2).to_double(),
@@ -532,9 +463,7 @@ fn SfntFont::glyph_box(
       at += 4
       pair
     } else {
-      if !sfnt_range_ok(at, 2, end) {
-        return None
-      }
+      guard sfnt_range_ok(at, 2, end) else { return None }
       let pair = (sfnt_signed_byte(data[at]), sfnt_signed_byte(data[at + 1]))
       at += 2
       pair
@@ -548,9 +477,7 @@ fn SfntFont::glyph_box(
     } else {
       0
     }
-    if !sfnt_range_ok(at, matrix_len, end) {
-      return None
-    }
+    guard sfnt_range_ok(at, matrix_len, end) else { return None }
     let unit = 16384.0
     let mut xscale = 1.0
     let mut scale01 = 0.0
@@ -606,13 +533,10 @@ fn SfntFont::glyph_box(
     }
     more = (flags & 0x20) != 0
   }
-  if left > right || low > high {
-    None
-  } else {
-    Some(
-      (left / self.upem, -high / self.upem, right / self.upem, -low / self.upem),
-    )
-  }
+  guard left <= right && low <= high else { return None }
+  Some(
+    (left / self.upem, -high / self.upem, right / self.upem, -low / self.upem),
+  )
 }
 
 ///|
@@ -625,10 +549,8 @@ fn SfntFont::glyph_ink(
   glyph : Int32,
   budget : Ref[Int32],
 ) -> (Double, Double)? {
-  if !self.variable {
-    if self.header_ink(glyph) is Some(header) {
-      return Some(header)
-    }
+  if !self.variable && self.header_ink(glyph) is Some(header) {
+    return Some(header)
   }
   match self.glyph_box(glyph, budget) {
     Some((_, top, _, bottom)) if top < bottom => Some((top, bottom))
@@ -710,33 +632,27 @@ fn sfnt_class_of(data : Bytes, cd : Int32, end : Int32, glyph : Int32) -> Int32 
     // start on.
     let first = sfnt_u16(data, cd + 2)
     let count = sfnt_u16(data, cd + 4)
-    if sfnt_range_ok(cd + 6, count * 2, end) &&
+    guard sfnt_range_ok(cd + 6, count * 2, end) &&
       glyph >= first &&
-      glyph < first + count {
-      return sfnt_u16(data, cd + 6 + (glyph - first) * 2)
+      glyph < first + count else {
+      return 0
     }
-    return 0
+    return sfnt_u16(data, cd + 6 + (glyph - first) * 2)
   }
   // Format 2: classRangeCount, then start, end and class per range.
   let count = sfnt_u16(data, cd + 2)
-  if fmt == 2 && sfnt_range_ok(cd + 4, count * 6, end) {
-    let rec = sfnt_range_record(data, cd + 4, count, glyph)
-    if rec >= 0 {
-      return sfnt_u16(data, rec + 4)
-    }
+  guard fmt == 2 && sfnt_range_ok(cd + 4, count * 6, end) else { return 0 }
+  let rec = sfnt_range_record(data, cd + 4, count, glyph)
+  if rec >= 0 {
+    sfnt_u16(data, rec + 4)
+  } else {
+    0
   }
-  0
 }
 
 ///|
 fn sfnt_record_bytes(format : Int32) -> Int32 {
-  let mut bytes = 0
-  for bit in 0..<8 {
-    if (format & (1 << bit)) != 0 {
-      bytes += 2
-    }
-  }
-  bytes
+  (format & 0xFF).popcnt() * 2
 }
 
 ///|
@@ -747,21 +663,10 @@ fn sfnt_x_advance(
   at : Int32,
   end : Int32,
 ) -> Int32 {
-  if (format & 4) == 0 {
-    return 0
-  }
-  let mut value = at
-  if (format & 1) != 0 {
-    value += 2
-  }
-  if (format & 2) != 0 {
-    value += 2
-  }
-  if sfnt_range_ok(value, 2, end) {
-    sfnt_i16(data, value)
-  } else {
-    0
-  }
+  guard (format & 4) != 0 else { return 0 }
+  let value = at + (format & 3).popcnt() * 2
+  guard sfnt_range_ok(value, 2, end) else { return 0 }
+  sfnt_i16(data, value)
 }
 
 ///|
@@ -772,61 +677,47 @@ fn SfntFont::kern_pair(self : SfntFont, left : Int32, right : Int32) -> Double {
   let data = self.data
   let base = self.gpos_off
   let end = self.gpos_end
-  if self.kern_lookups.is_empty() || !sfnt_range_ok(base, 10, end) {
+  guard !self.kern_lookups.is_empty() && sfnt_range_ok(base, 10, end) else {
     return 0.0
   }
   let lookup_list = base + sfnt_u16(data, base + 8)
-  if !sfnt_range_ok(lookup_list, 2, end) {
-    return 0.0
-  }
+  guard sfnt_range_ok(lookup_list, 2, end) else { return 0.0 }
   let lookup_count = sfnt_u16(data, lookup_list)
   let mut total = 0
   for lookup in self.kern_lookups {
-    if lookup >= lookup_count ||
-      !sfnt_range_ok(lookup_list + 2 + lookup * 2, 2, end) {
+    guard lookup < lookup_count &&
+      sfnt_range_ok(lookup_list + 2 + lookup * 2, 2, end) else {
       continue
     }
     let at = lookup_list + sfnt_u16(data, lookup_list + 2 + lookup * 2)
-    if !sfnt_range_ok(at, 6, end) {
-      continue
-    }
+    guard sfnt_range_ok(at, 6, end) else { continue }
     // A PairPos lookup positions a pair directly (type 2) or through an
     // Extension lookup (type 9) whose subtables point at the PairPos.
     let lookup_type = sfnt_u16(data, at)
-    if lookup_type != 2 && lookup_type != 9 {
-      continue
-    }
+    guard lookup_type == 2 || lookup_type == 9 else { continue }
     let subtables = sfnt_u16(data, at + 4).min(64)
     for i in 0..<subtables {
-      if !sfnt_range_ok(at + 6 + i * 2, 2, end) {
-        break
-      }
+      guard sfnt_range_ok(at + 6 + i * 2, 2, end) else { break }
       let mut sub = at + sfnt_u16(data, at + 6 + i * 2)
       if lookup_type == 9 {
         // Extension format 1 names the lookup type it stands for and where
         // that subtable is, relative to the extension.
-        if !sfnt_range_ok(sub, 8, end) ||
-          sfnt_u16(data, sub) != 1 ||
-          sfnt_u16(data, sub + 2) != 2 {
+        guard sfnt_range_ok(sub, 8, end) &&
+          sfnt_u16(data, sub) == 1 &&
+          sfnt_u16(data, sub + 2) == 2 else {
           continue
         }
         let to = sfnt_size(sfnt_u32(data, sub + 4), end - sub)
-        if to < 0 {
-          continue
-        }
+        guard to >= 0 else { continue }
         sub = sub + to
       }
       // Both PairPos formats open with the format, a coverage offset and the
       // two value formats. Only an xAdvance in the first record kerns.
-      if !sfnt_range_ok(sub, 10, end) {
-        continue
-      }
+      guard sfnt_range_ok(sub, 10, end) else { continue }
       // The subtable format is its own field: 1 lists pairs, 2 uses classes.
       let fmt = sfnt_u16(data, sub)
       let value1 = sfnt_u16(data, sub + 4)
-      if (fmt != 1 && fmt != 2) || (value1 & 4) == 0 {
-        continue
-      }
+      guard (fmt == 1 || fmt == 2) && (value1 & 4) != 0 else { continue }
       // Format 2 goes on with two class definition offsets and two counts.
       if fmt == 2 && !sfnt_range_ok(sub, 16, end) {
         continue
@@ -837,37 +728,36 @@ fn SfntFont::kern_pair(self : SfntFont, left : Int32, right : Int32) -> Double {
         end,
         left,
       )
-      if covered < 0 {
-        continue
-      }
+      guard covered >= 0 else { continue }
       let value2 = sfnt_u16(data, sub + 6)
       let stride = sfnt_record_bytes(value1) + sfnt_record_bytes(value2)
       let mut kerned = false
       if fmt == 1 {
         let sets = sfnt_u16(data, sub + 8)
-        if covered < sets && sfnt_range_ok(sub + 10 + covered * 2, 2, end) {
-          let set = sub + sfnt_u16(data, sub + 10 + covered * 2)
-          if sfnt_range_ok(set, 2, end) {
-            let pairs = sfnt_u16(data, set)
-            if sfnt_range_ok(set + 2, pairs * (2 + stride), end) &&
-              stride + 2 > 0 {
-              let mut lo = 0
-              let mut hi = pairs - 1
-              while lo <= hi {
-                let mid = lo + (hi - lo) / 2
-                let rec = set + 2 + mid * (2 + stride)
-                let second = sfnt_u16(data, rec)
-                if right < second {
-                  hi = mid - 1
-                } else if right > second {
-                  lo = mid + 1
-                } else {
-                  total += sfnt_x_advance(data, value1, rec + 2, end)
-                  kerned = true
-                  break
-                }
-              }
-            }
+        guard covered < sets && sfnt_range_ok(sub + 10 + covered * 2, 2, end) else {
+          continue
+        }
+        let set = sub + sfnt_u16(data, sub + 10 + covered * 2)
+        guard sfnt_range_ok(set, 2, end) else { continue }
+        let pairs = sfnt_u16(data, set)
+        guard sfnt_range_ok(set + 2, pairs * (2 + stride), end) &&
+          stride + 2 > 0 else {
+          continue
+        }
+        let mut lo = 0
+        let mut hi = pairs - 1
+        while lo <= hi {
+          let mid = lo + (hi - lo) / 2
+          let rec = set + 2 + mid * (2 + stride)
+          let second = sfnt_u16(data, rec)
+          if right < second {
+            hi = mid - 1
+          } else if right > second {
+            lo = mid + 1
+          } else {
+            total += sfnt_x_advance(data, value1, rec + 2, end)
+            kerned = true
+            break
           }
         }
       } else if fmt == 2 {
@@ -888,17 +778,14 @@ fn SfntFont::kern_pair(self : SfntFont, left : Int32, right : Int32) -> Double {
         )
         let count1 = sfnt_u16(data, sub + 12)
         let count2 = sfnt_u16(data, sub + 14)
-        if stride > 0 && class1 < count1 && class2 < count2 {
-          // Why: a row is used only when it fits before the table ends. The
-          // division goes first, so class1 * count2 stays below the bytes left
-          // and cannot overflow.
-          if class1 < (end - sub - 16) / stride / count2 {
-            let rec = sub + 16 + (class1 * count2 + class2) * stride
-            if sfnt_range_ok(rec, stride, end) {
-              total += sfnt_x_advance(data, value1, rec, end)
-            }
-          }
-        }
+        guard stride > 0 && class1 < count1 && class2 < count2 else { break }
+        // Why: a row is used only when it fits before the table ends. The
+        // division goes first, so class1 * count2 stays below the bytes left
+        // and cannot overflow.
+        guard class1 < (end - sub - 16) / stride / count2 else { break }
+        let rec = sub + 16 + (class1 * count2 + class2) * stride
+        guard sfnt_range_ok(rec, stride, end) else { break }
+        total += sfnt_x_advance(data, value1, rec, end)
       }
       // Why: a later subtable of the same lookup never adds to a pair an
       // earlier one already positioned.
@@ -915,17 +802,13 @@ fn SfntFont::kern_pair(self : SfntFont, left : Int32, right : Int32) -> Double {
 /// measurement needs is missing, truncated or inconsistent.
 fn parse_sfnt_font(data : Bytes) -> SfntFont? {
   let total = data.length()
-  if total < 28 {
-    return None
-  }
+  guard total >= 28 else { return None }
   let magic = sfnt_u32(data, 0)
-  if magic != 0x00010000U && magic != 0x74727565U && magic != 0x4F54544FU {
+  guard magic == 0x00010000U || magic == 0x74727565U || magic == 0x4F54544FU else {
     return None
   }
   let num_tables = sfnt_u16(data, 4)
-  if num_tables == 0 || num_tables * 16 > total - 12 {
-    return None
-  }
+  guard num_tables > 0 && num_tables * 16 <= total - 12 else { return None }
   let mut head : (Int32, Int32) = (-1, 0)
   let mut hhea : (Int32, Int32) = (-1, 0)
   let mut maxp : (Int32, Int32) = (-1, 0)
@@ -939,13 +822,9 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
   for i in 0..<num_tables {
     let rec = 12 + i * 16
     let off = sfnt_size(sfnt_u32(data, rec + 8), total)
-    if off < 0 {
-      continue
-    }
+    guard off >= 0 else { continue }
     let len = sfnt_size(sfnt_u32(data, rec + 12), total)
-    if len < 0 {
-      continue
-    }
+    guard len >= 0 else { continue }
     let span = (off, len.min(total - off))
     match sfnt_u32(data, rec) {
       0x68656164U => head = span
@@ -988,9 +867,7 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
   // hhea ascender and descender, which the upstream shaper reports.
   let ascent = sfnt_i16(data, hhea_off + 4).to_double() / upem
   let descent = (-sfnt_i16(data, hhea_off + 6).to_double() / upem).max(0.0)
-  if !(ascent > 0.0) {
-    return None
-  }
+  guard ascent > 0.0 else { return None }
   guard sfnt_pick_cmap(data, cmap_off, cmap_off + cmap_len)
     is Some((cmap_sub, cmap_end, cmap_fmt)) else {
     return None
@@ -1079,14 +956,12 @@ fn parse_sfnt_font(data : Bytes) -> SfntFont? {
 /// or 0 when the font lacks the glyph or it draws nothing.
 fn SfntFont::outline_top(self : SfntFont, cp : Int32) -> Double {
   let glyph = self.char_glyph(cp)
-  if glyph >= 0 {
-    let budget : Ref[Int32] = Ref(SFNT_MAX_OUTLINE_PARTS)
-    match self.glyph_ink(glyph, budget) {
-      Some((top, _)) => if top < 0.0 { return -top }
-      None => ()
-    }
+  guard glyph >= 0 else { return 0.0 }
+  let budget : Ref[Int32] = Ref(SFNT_MAX_OUTLINE_PARTS)
+  match self.glyph_ink(glyph, budget) {
+    Some((top, _)) if top < 0.0 => -top
+    _ => 0.0
   }
-  0.0
 }
 
 ///|
@@ -1097,16 +972,16 @@ fn lookup_sfnt_font(
   cache : Map[Int32, SfntFont?],
   font_asset_id : Int32,
 ) -> SfntFont? {
-  if font_asset_id < 0 {
-    return None
-  }
-  guard cache.get(font_asset_id) is Some(cached) else {
-    let parsed = match media.assets.get(font_asset_id) {
-      Some(asset) if asset.kind == 141 => parse_sfnt_font(asset.data)
-      _ => None
+  guard font_asset_id >= 0 else { return None }
+  match cache.get(font_asset_id) {
+    Some(cached) => cached
+    None => {
+      let parsed = match media.assets.get(font_asset_id) {
+        Some(asset) if asset.kind == 141 => parse_sfnt_font(asset.data)
+        _ => None
+      }
+      cache[font_asset_id] = parsed
+      parsed
     }
-    cache[font_asset_id] = parsed
-    return parsed
   }
-  cached
 }
