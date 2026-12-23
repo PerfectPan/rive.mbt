@@ -787,14 +787,17 @@ fn sync_component_lists_tree(
 }
 
 ///|
-priv enum ComponentListPass {
-  SettleLists
-  AdvanceLists
-  AdvanceThenSettleLists
+priv enum ChildPass {
+  SettleChildren
+  AdvanceChildren
+  SettleListsOnly
 }
 
 ///|
-fn run_component_lists(
+/// Visit visible direct children then visible list rows for one descent,
+/// notifying the parent on each nonempty bubble. Only direct child advances
+/// may receive a host sync snapshot; rows never inherit it.
+fn run_children(
   parent_board : Board,
   parent_frame : Frame,
   parent_machine : Machine?,
@@ -802,7 +805,7 @@ fn run_component_lists(
   parent_nested : Array[NestedInstance],
   lists : Array[ComponentListState],
   parent_path : String,
-  pass : ComponentListPass,
+  pass : ChildPass,
   collapsed : Array[Bool],
   store : VmStore,
   parent_ctx : Array[Int32],
@@ -810,8 +813,58 @@ fn run_component_lists(
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
   dt~ : Double = 0.0,
+  deferred? : HostSyncs,
 ) -> Bool {
   let mut mutated = false
+  let settle = parent_machine is Some(_)
+  if !(pass is SettleListsOnly) {
+    for child in parent_nested {
+      if is_collapsed(collapsed, child.spec.id) {
+        continue
+      }
+      let child_bubble = match pass {
+        SettleChildren =>
+          child.settle(parent_frame, parent_path, store, parent_ctx, queue)
+        _ =>
+          if deferred is Some(syncs) {
+            child.advance(
+              parent_frame,
+              parent_path,
+              dt,
+              settle,
+              store,
+              parent_ctx,
+              queue,
+              deferred=syncs,
+            )
+          } else {
+            child.advance(
+              parent_frame, parent_path, dt, settle, store, parent_ctx, queue,
+            )
+          }
+      }
+      if !child_bubble.is_empty() {
+        if parent_machine is Some(m) && queue is Some(q) {
+          let listener = ListenerContext::new(
+            parent_board,
+            parent_frame,
+            m,
+            parent_values,
+            parent_nested,
+            parent_path,
+            store,
+            parent_ctx,
+            q,
+            local_pending~,
+            bubble_out~,
+          )
+          if listener.dispatch(child_bubble, child.spec.id) {
+            mutated = true
+          }
+        }
+      }
+    }
+  }
   for list_state in lists {
     let host_id = list_state.spec.id
     if is_collapsed(collapsed, host_id) {
@@ -821,15 +874,11 @@ fn run_component_lists(
       guard row_opt is Some(row) else { continue }
       let row_path = list_row_source_path(parent_path, list_state, row_idx)
       let child_bubble = match pass {
-        SettleLists =>
+        SettleChildren | SettleListsOnly =>
           row.inst.settle(parent_frame, row_path, store, parent_ctx, queue)
-        AdvanceLists =>
+        _ =>
           row.inst.advance(
-            parent_frame, row_path, dt, false, store, parent_ctx, queue,
-          )
-        AdvanceThenSettleLists =>
-          row.inst.advance(
-            parent_frame, row_path, dt, true, store, parent_ctx, queue,
+            parent_frame, row_path, dt, settle, store, parent_ctx, queue,
           )
       }
       if !child_bubble.is_empty() {

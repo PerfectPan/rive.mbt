@@ -1079,42 +1079,12 @@ fn NestedInstance::settle(
     self.replay_from(parent_frame, first, store, child_ctx)
   }
   let own_collapsed = self.frame.compute_collapsed()
-  for child in self.nested {
-    if is_collapsed(own_collapsed, child.spec.id) {
-      continue
-    }
-    let child_bubble = child.settle(
-      self.frame,
-      my_path,
-      store,
-      child_ctx,
-      queue,
-    )
-    if !child_bubble.is_empty() {
-      if active_sm is Some(sm) && queue is Some(q) {
-        let listener = ListenerContext::new(
-          self.board,
-          self.frame,
-          sm.machine,
-          sm.values,
-          self.nested,
-          my_path,
-          store,
-          child_ctx,
-          q,
-          local_pending~,
-          bubble_out~,
-        )
-        ignore(listener.dispatch(child_bubble, child.spec.id))
-      }
-    }
-  }
   let (sm_opt, sm_vals) = match active_sm {
     Some(sm) => (Some(sm.machine), sm.values)
     None => (None, [])
   }
   ignore(
-    run_component_lists(
+    run_children(
       self.board,
       self.frame,
       sm_opt,
@@ -1122,7 +1092,7 @@ fn NestedInstance::settle(
       self.nested,
       self.lists,
       my_path,
-      SettleLists,
+      SettleChildren,
       own_collapsed,
       store,
       child_ctx,
@@ -1188,12 +1158,10 @@ fn NestedInstance::advance(
     if local_dt > 0.0 {
       advance_text_inputs_blink(self.text_inputs, local_dt)
     }
-    let mut has_machine = false
     let mut active_sm : NestedMachineState? = None
     for anim in self.animations {
       match anim.runtime {
         Machine(sm) => {
-          has_machine = true
           active_sm = Some(sm)
           sync_nested_inputs(parent_frame, anim.spec, sm)
           self.evaluate_machine(
@@ -1242,46 +1210,12 @@ fn NestedInstance::advance(
       axes_after_first = snapshot_joystick_axes(self.board, self.frame)
     }
     let own_collapsed = self.frame.compute_collapsed()
-    for child in self.nested {
-      if is_collapsed(own_collapsed, child.spec.id) {
-        continue
-      }
-      let child_bubble = child.advance(
-        self.frame,
-        my_path,
-        local_dt,
-        has_machine,
-        store,
-        child_ctx,
-        queue,
-        deferred=syncs,
-      )
-      if !child_bubble.is_empty() {
-        if active_sm is Some(sm) && queue is Some(q) {
-          let listener = ListenerContext::new(
-            self.board,
-            self.frame,
-            sm.machine,
-            sm.values,
-            self.nested,
-            my_path,
-            store,
-            child_ctx,
-            q,
-            local_pending~,
-            bubble_out~,
-          )
-          ignore(listener.dispatch(child_bubble, child.spec.id))
-        }
-      }
-    }
     let (sm_opt, sm_vals) = match active_sm {
       Some(sm) => (Some(sm.machine), sm.values)
       None => (None, [])
     }
-    let pass = if has_machine { AdvanceThenSettleLists } else { AdvanceLists }
     ignore(
-      run_component_lists(
+      run_children(
         self.board,
         self.frame,
         sm_opt,
@@ -1289,7 +1223,7 @@ fn NestedInstance::advance(
         self.nested,
         self.lists,
         my_path,
-        pass,
+        AdvanceChildren,
         own_collapsed,
         store,
         child_ctx,
@@ -1297,6 +1231,7 @@ fn NestedInstance::advance(
         local_pending,
         bubble_out,
         dt=local_dt,
+        deferred=syncs,
       ),
     )
   }

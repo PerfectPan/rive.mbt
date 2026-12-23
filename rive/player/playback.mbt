@@ -807,45 +807,9 @@ fn Player::evaluate(
       layout_anim=self.active_layout_anim(),
     )
     ignore(self.sync_lists())
-    let settle = self.machine is Some(_)
     let collapsed = self.frame.compute_collapsed()
     let seq_before_nested = self.vm_store.seq
-    for inst in self.nested {
-      if is_collapsed(collapsed, inst.spec.id) {
-        continue
-      }
-      let child_bubble = inst.advance(
-        self.frame,
-        "",
-        dt,
-        settle,
-        self.vm_store,
-        ctx,
-        emit_queue,
-      )
-      if !child_bubble.is_empty() {
-        if self.machine is Some(m) && emit_queue is Some(q) {
-          let listener = ListenerContext::new(
-            self.board,
-            self.frame,
-            m,
-            self.values,
-            self.nested,
-            "",
-            self.vm_store,
-            ctx,
-            q,
-            local_pending~,
-            bubble_out~,
-          )
-          if listener.dispatch(child_bubble, inst.spec.id) {
-            events_mutated = true
-          }
-        }
-      }
-    }
-    let pass = if settle { AdvanceThenSettleLists } else { AdvanceLists }
-    if run_component_lists(
+    if run_children(
         self.board,
         self.frame,
         self.machine,
@@ -853,7 +817,7 @@ fn Player::evaluate(
         self.nested,
         self.lists,
         "",
-        pass,
+        AdvanceChildren,
         collapsed,
         self.vm_store,
         ctx,
@@ -1923,7 +1887,7 @@ fn Player::settle_lists(
   bubble_out : Array[EventRecord],
 ) -> Unit {
   ignore(
-    run_component_lists(
+    run_children(
       self.board,
       self.frame,
       machine,
@@ -1931,7 +1895,7 @@ fn Player::settle_lists(
       self.nested,
       self.lists,
       "",
-      SettleLists,
+      SettleListsOnly,
       collapsed,
       self.vm_store,
       ctx,
