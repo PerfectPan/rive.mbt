@@ -67,10 +67,6 @@ export const stored = (id) =>
   : colors.has(id) ? "color"
   : "float";
 
-function encode(objects) {
-  return write(objects, stored);
-}
-
 export const rgb = (hex) => Number.parseInt(hex.length === 6 ? "ff" + hex : hex,16);
 
 export class Board {
@@ -152,7 +148,7 @@ export class Board {
       }
     }
   }
-  bytes() { return encode(this.records); }
+  bytes() { return write(this.records, stored); }
   save(name) {
     mkdirSync(new URL("../../examples/", import.meta.url), { recursive: true });
     writeFileSync(new URL("../../examples/"+name+".riv",import.meta.url),this.bytes());
@@ -164,5 +160,5 @@ export function packBoards(boards, assets = []) {
   for (const board of boards) {
     combined.push(...board.records.slice(1));
   }
-  return encode(combined);
+  return write(combined, stored);
 }

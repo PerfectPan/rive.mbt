@@ -173,11 +173,10 @@ function buildKoiBoard(name, palette, phaseShift = 0) {
       { 18: 0.28 },
     );
   }
-  b.oval(head, 12, -6.5, 3.1, 2.1, palette.nostril, { 18: 0.4 });
-  b.oval(head, 12, 6.5, 3.1, 2.1, palette.nostril, { 18: 0.4 });
+  for (const y of [-6.5, 6.5]) b.oval(head, 12, y, 3.1, 2.1, palette.nostril, { 18: 0.4 });
 
   for (const patch of palette.patches) {
-    skinnedPath(patch.paint, patch.segments, 0, patch.extra || {});
+    skinnedPath(patch.paint, patch.segments, 0, patch.extra);
   }
 
   const bodySegments = [
@@ -317,6 +316,8 @@ function buildKoiBoard(name, palette, phaseShift = 0) {
   return b;
 }
 
+const makePatch = (paint, segments, extra = {}) => ({ paint, segments, extra });
+
 const kohakuPalette = {
   body: [-140, -34, 90, 36, "FFFDF6", "FAF0DD", "E7D4B8"],
   bodyRim: "C5A98A",
@@ -335,63 +336,42 @@ const kohakuPalette = {
   pecTip: "30FFFFFF",
   ray: "F5D7B8",
   patches: [
-    {
-      paint: [-136, -24, -46, 22, "F04B27", "DC2E1F", "B9211B"],
-      segments: [
-        [-132, -8],
-        [-126, -22, -104, -29, -80, -30],
-        [-60, -30, -44, -20, -42, -4],
-        [-40, 12, -52, 24, -72, 22],
-        [-90, 20, -98, 6, -114, 6],
-        [-126, 6, -136, 2, -132, -8],
-      ],
-    },
-    {
-      paint: [-26, -34, 48, 28, "F76A2D", "DF3321", "B8221D"],
-      segments: [
-        [-28, -28],
-        [-8, -36, 20, -28, 36, -16],
-        [46, -8, 46, 8, 32, 16],
-        [18, 25, -4, 30, -20, 22],
-        [-34, 14, -22, 2, -26, -8],
-        [-30, -16, -38, -22, -28, -28],
-      ],
-    },
-    {
-      paint: [-56, -34, -22, -10, "FFB246", "F27529"],
-      segments: [
-        [-58, -30],
-        [-44, -36, -30, -34, -24, -26],
-        [-28, -16, -42, -16, -54, -22],
-        [-60, -25, -62, -28, -58, -30],
-      ],
-      extra: { 18: 0.85 },
-    },
-    {
-      paint: [54, -12, 92, 10, "F15328", "CE2B1E"],
-      segments: [
-        [54, -10],
-        [68, -14, 84, -10, 92, -3],
-        [90, 6, 76, 11, 62, 8],
-        [52, 5, 48, -4, 54, -10],
-      ],
-    },
-    {
-      paint: "232B3E",
-      segments: [
-        [-72, 16], [-62, 12, -52, 16, -54, 24],
-        [-56, 30, -68, 32, -74, 25], [-77, 21, -76, 18, -72, 16],
-      ],
-      extra: { 18: 0.88 },
-    },
-    {
-      paint: "232B3E",
-      segments: [
-        [20, -16], [28, -20, 38, -16, 36, -9],
-        [34, -3, 24, -3, 19, -9], [16, -12, 17, -14, 20, -16],
-      ],
-      extra: { 18: 0.86 },
-    },
+    makePatch([-136, -24, -46, 22, "F04B27", "DC2E1F", "B9211B"], [
+      [-132, -8],
+      [-126, -22, -104, -29, -80, -30],
+      [-60, -30, -44, -20, -42, -4],
+      [-40, 12, -52, 24, -72, 22],
+      [-90, 20, -98, 6, -114, 6],
+      [-126, 6, -136, 2, -132, -8],
+    ]),
+    makePatch([-26, -34, 48, 28, "F76A2D", "DF3321", "B8221D"], [
+      [-28, -28],
+      [-8, -36, 20, -28, 36, -16],
+      [46, -8, 46, 8, 32, 16],
+      [18, 25, -4, 30, -20, 22],
+      [-34, 14, -22, 2, -26, -8],
+      [-30, -16, -38, -22, -28, -28],
+    ]),
+    makePatch([-56, -34, -22, -10, "FFB246", "F27529"], [
+      [-58, -30],
+      [-44, -36, -30, -34, -24, -26],
+      [-28, -16, -42, -16, -54, -22],
+      [-60, -25, -62, -28, -58, -30],
+    ], { 18: 0.85 }),
+    makePatch([54, -12, 92, 10, "F15328", "CE2B1E"], [
+      [54, -10],
+      [68, -14, 84, -10, 92, -3],
+      [90, 6, 76, 11, 62, 8],
+      [52, 5, 48, -4, 54, -10],
+    ]),
+    makePatch("232B3E", [
+      [-72, 16], [-62, 12, -52, 16, -54, 24],
+      [-56, 30, -68, 32, -74, 25], [-77, 21, -76, 18, -72, 16],
+    ], { 18: 0.88 }),
+    makePatch("232B3E", [
+      [20, -16], [28, -20, 38, -16, 36, -9],
+      [34, -3, 24, -3, 19, -9], [16, -12, 17, -14, 20, -16],
+    ], { 18: 0.86 }),
   ],
 };
 
@@ -413,25 +393,17 @@ const yamabukiPalette = {
   pecTip: "2CFFFDF5",
   ray: "F5C878",
   patches: [
-    {
-      paint: [-126, -22, 40, 24, "FFAD3B", "F06A24", "D8491C"],
-      segments: [
-        [-126, -12],
-        [-96, -28, -48, -32, -8, -22],
-        [24, -14, 42, -6, 46, 2],
-        [30, 14, -4, 22, -40, 18],
-        [-74, 14, -110, 10, -126, -12],
-      ],
-      extra: { 18: 0.78 },
-    },
-    {
-      paint: [-88, -18, -34, 12, "FFDF80", "F79832"],
-      segments: [
-        [-88, -14], [-68, -22, -44, -18, -36, -6],
-        [-40, 8, -64, 12, -82, 4], [-92, -2, -94, -10, -88, -14],
-      ],
-      extra: { 18: 0.72 },
-    },
+    makePatch([-126, -22, 40, 24, "FFAD3B", "F06A24", "D8491C"], [
+      [-126, -12],
+      [-96, -28, -48, -32, -8, -22],
+      [24, -14, 42, -6, 46, 2],
+      [30, 14, -4, 22, -40, 18],
+      [-74, 14, -110, 10, -126, -12],
+    ], { 18: 0.78 }),
+    makePatch([-88, -18, -34, 12, "FFDF80", "F79832"], [
+      [-88, -14], [-68, -22, -44, -18, -36, -6],
+      [-40, 8, -64, 12, -82, 4], [-92, -2, -94, -10, -88, -14],
+    ], { 18: 0.72 }),
   ],
 };
 
@@ -494,8 +466,8 @@ function addLotusLeaf(x, y, radius, notchAngle, darkTone, lightTone, swayPhase =
 function addLotusFlower(x, y, scale, rot, phase = 0) {
   const flower = pond.group("LotusFlower", x, y, 0, { 15: rot, 16: scale, 17: scale });
   pondTracks.push([flower, 15, waveKeys(POND_DUR, rot, 0.04, 1, phase, 36)]);
-  pondTracks.push([flower, 16, waveKeys(POND_DUR, scale, scale * 0.025, 2, phase, 36)]);
-  pondTracks.push([flower, 17, waveKeys(POND_DUR, scale, scale * 0.025, 2, phase, 36)]);
+  const scaleKeys = waveKeys(POND_DUR, scale, scale * 0.025, 2, phase, 36);
+  pondTracks.push([flower, 16, scaleKeys], [flower, 17, scaleKeys]);
 
   pond.oval(flower, 0, 0, 14, 14, "FFD86B");
   pond.oval(flower, 0, 0, 22, 22, "76FFBE42");
@@ -503,24 +475,22 @@ function addLotusFlower(x, y, scale, rot, phase = 0) {
     const a = (TAU * i) / 8;
     pond.oval(flower, Math.cos(a) * 10, Math.sin(a) * 10, 3.6, 3.6, "FFF4B8");
   }
-  for (let i = 0; i < 6; i++) {
-    const a = (TAU * i) / 6 + 0.26;
-    const p = pond.group("InnerPetal", 0, 0, flower, { 15: a });
-    pond.path(p, [0, 0, 34, 0, "FFF7F5", "FFDCE2", "F5B8C8"], [
-      [4, 0],
-      [12, -10, 26, -10, 35, 0],
-      [26, 10, 12, 10, 4, 0],
-    ]);
+  function petals(name, count, phase, paint, segments) {
+    for (let i = 0; i < count; i++) {
+      const p = pond.group(name, 0, 0, flower, { 15: (TAU * i) / count + phase });
+      pond.path(p, paint, segments);
+    }
   }
-  for (let i = 0; i < 8; i++) {
-    const a = (TAU * i) / 8;
-    const p = pond.group("OuterPetal", 0, 0, flower, { 15: a });
-    pond.path(p, [4, 0, 48, 0, "FFFDFB", "FCE2E7", "EBADC0"], [
-      [6, 0],
-      [18, -14, 38, -13, 50, 0],
-      [38, 13, 18, 14, 6, 0],
-    ]);
-  }
+  petals("InnerPetal", 6, 0.26, [0, 0, 34, 0, "FFF7F5", "FFDCE2", "F5B8C8"], [
+    [4, 0],
+    [12, -10, 26, -10, 35, 0],
+    [26, 10, 12, 10, 4, 0],
+  ]);
+  petals("OuterPetal", 8, 0, [4, 0, 48, 0, "FFFDFB", "FCE2E7", "EBADC0"], [
+    [6, 0],
+    [18, -14, 38, -13, 50, 0],
+    [38, 13, 18, 14, 6, 0],
+  ]);
   pond.oval(flower, 5, 7, 82, 82, "36061A26");
   return flower;
 }
@@ -634,39 +604,20 @@ addRipple(534, 114, 74, 3, 0.45, "58B4E8EC");
 addRipple(418, 492, 78, 2, 0.72, "52A8E0E8");
 
 // NestedArtboard (92) instances with NestedSimpleAnimation (96); integer cycle ratios over 9s loop.
-const heroKoi = pond.add(92, {
-  4: "HeroKoi", 5: 0, 197: 1,
-  13: 454, 14: 304,
-  15: PI - 0.14,
-  16: 1.06, 17: 1.06,
-  18: 1,
-});
-pond.add(96, { 5: heroKoi, 198: 0, 199: 1.0, 201: 1 });
-addGlideTracks(heroKoi, 454, 304, PI - 0.14, {
+function addKoi(name, index, x, y, rot, scale, alpha, speed, glide) {
+  const koi = pond.add(92, {
+    4: name, 5: 0, 197: index, 13: x, 14: y, 15: rot, 16: scale, 17: scale, 18: alpha,
+  });
+  pond.add(96, { 5: koi, 198: 0, 199: speed, 201: 1 });
+  addGlideTracks(koi, x, y, rot, glide);
+}
+addKoi("HeroKoi", 1, 454, 304, PI - 0.14, 1.06, 1, 1.0, {
   latAmp: 15, fwdAmp: 5, yawAmp: 0.095, latCycles: 1, fwdCycles: 3, phase: 0.05,
 });
-
-const upperKohaku = pond.add(92, {
-  4: "CompanionKoi", 5: 0, 197: 1,
-  13: 552, 14: 112,
-  15: -0.20,
-  16: 0.62, 17: 0.62,
-  18: 0.95,
-});
-pond.add(96, { 5: upperKohaku, 198: 0, 199: 4 / 3, 201: 1 });
-addGlideTracks(upperKohaku, 552, 112, -0.20, {
+addKoi("CompanionKoi", 1, 552, 112, -0.20, 0.62, 0.95, 4 / 3, {
   latAmp: 12, fwdAmp: 4.5, yawAmp: 0.11, latCycles: 1, fwdCycles: 4, phase: 0.38,
 });
-
-const lowerGold = pond.add(92, {
-  4: "GoldCompanionKoi", 5: 0, 197: 2,
-  13: 416, 14: 492,
-  15: PI + 0.20,
-  16: 0.66, 17: 0.66,
-  18: 0.96,
-});
-pond.add(96, { 5: lowerGold, 198: 0, 199: 5 / 3, 201: 1 });
-addGlideTracks(lowerGold, 416, 492, PI + 0.20, {
+addKoi("GoldCompanionKoi", 2, 416, 492, PI + 0.20, 0.66, 0.96, 5 / 3, {
   latAmp: 13, fwdAmp: 4.5, yawAmp: 0.11, latCycles: 1, fwdCycles: 5, phase: 0.72,
 });
 
