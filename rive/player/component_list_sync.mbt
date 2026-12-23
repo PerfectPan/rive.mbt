@@ -163,10 +163,17 @@ fn collect_instance_focus_scopes(
 }
 
 ///|
-/// Evaluate pending VM listeners (`ListenerInputTypeViewModel`) on a departing
-/// row instance tree so descendants (such as a Badge watching its parent row's
-/// `leftEvent`) react to changes written during pointer exit before teardown.
-fn flush_teardown_vm_listeners(
+priv enum TeardownStage {
+  FlushVm
+  ExitPointers
+}
+
+///|
+/// Run one teardown stage over an instance and its descendants (nested
+/// children first, then realized list rows). Only VM flushing reports a
+/// child's fired flag to its parent; pointer exit notifies on every bubble.
+fn teardown_instance(
+  stage : TeardownStage,
   inst : NestedInstance,
   my_path : String,
   store : VmStore,
@@ -180,14 +187,7 @@ fn flush_teardown_vm_listeners(
   let child_ctx = inst.effective_vm_context(store, parent_ctx)
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
-  let mut any_fired = false
-  let mut primary_sm : NestedMachineState? = None
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      primary_sm = Some(sm)
-      break
-    }
-  }
+  let primary_sm = instance_machine_runtime(inst)
   let listener : ListenerContext? = match primary_sm {
     Some(sm) =>
       Some(
@@ -207,128 +207,11 @@ fn flush_teardown_vm_listeners(
       )
     None => None
   }
-  for child in inst.nested {
-    let child_path = join_source_path(my_path, nested_path_label(child))
-    let (cf, cb) = flush_teardown_vm_listeners(
-      child,
-      child_path,
-      store,
-      child_ctx,
-      queue,
-      depth + 1,
-    )
-    if cf {
-      any_fired = true
-    }
-    if !cb.is_empty() && listener is Some(ctx) && ctx.notify(cb, child.spec.id) {
-      any_fired = true
-    }
-  }
-  for list_state in inst.lists {
-    for r_idx, r_opt in list_state.rows {
-      guard r_opt is Some(sub_row) else { continue }
-      let sub_path = list_row_source_path(my_path, list_state, r_idx)
-      let (cf, cb) = flush_teardown_vm_listeners(
-        sub_row.inst,
-        sub_path,
-        store,
-        child_ctx,
-        queue,
-        depth + 1,
-      )
-      if cf {
-        any_fired = true
-      }
-      if !cb.is_empty() &&
-        listener is Some(ctx) &&
-        ctx.notify(cb, list_state.spec.id) {
-        any_fired = true
-      }
-    }
-  }
-  if primary_sm is Some(sm) && listener is Some(ctx) {
-    let prev_scope = queue.enter_focus(inst.focus_scope_id)
-    if check_vm_listeners(
-        inst.board,
-        inst.frame,
-        sm.machine,
-        sm.values,
-        inst.nested,
-        my_path,
-        store,
-        child_ctx,
-        sm.vm_listener_consumed,
-        queue,
-        local_pending,
-        bubble_out,
-        flush=true,
-      ) {
-      any_fired = true
-    }
-    if ctx.apply_local() {
-      any_fired = true
-    }
-    queue.restore_focus(prev_scope)
-  }
-  (any_fired, bubble_out)
-}
-
-///|
-/// Flush pointer exit listeners on a departing row instance tree (children
-/// first, then parent, matching `ArtboardComponentList::exitNotedPointers`)
-/// so hovered/pressed rows leaving a virtualized window or removed from a list
-/// run their exit listeners, settle triggered events, and clear pointer state.
-fn exit_instance_pointers_on_teardown(
-  inst : NestedInstance,
-  my_path : String,
-  store : VmStore,
-  parent_ctx : Array[Int32],
-  queue : EventQueue,
-  depth : Int32,
-) -> Array[EventRecord] {
-  if depth > MAX_NESTED_DEPTH + 1 {
-    return []
-  }
-  let child_ctx = inst.effective_vm_context(store, parent_ctx)
-  let local_pending : Array[EventRecord] = []
-  let bubble_out : Array[EventRecord] = []
-  let mut primary_sm : Machine? = None
-  let mut primary_vals : Array[Double] = []
-  let mut held : HeldEvents? = None
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      primary_sm = Some(sm.machine)
-      primary_vals = sm.values
-      held = Some(sm.held_events)
-      break
-    }
-  }
-
-  // Exit nested artboards and nested list rows first so their events reach
-  // this row's state machine before the row itself is torn down.
   let mut any_fired = false
-  let listener : ListenerContext? = match primary_sm {
-    Some(m) =>
-      Some(
-        ListenerContext::new(
-          inst.board,
-          inst.frame,
-          m,
-          primary_vals,
-          inst.nested,
-          my_path,
-          store,
-          child_ctx,
-          queue,
-          local_pending~,
-          bubble_out~,
-        ),
-      )
-    None => None
-  }
   for child in inst.nested {
     let child_path = join_source_path(my_path, nested_path_label(child))
-    let child_bubble = exit_instance_pointers_on_teardown(
+    let (fired, bubble) = teardown_instance(
+      stage,
       child,
       child_path,
       store,
@@ -336,9 +219,12 @@ fn exit_instance_pointers_on_teardown(
       queue,
       depth + 1,
     )
-    if !child_bubble.is_empty() &&
+    if stage is FlushVm && fired {
+      any_fired = true
+    }
+    if !bubble.is_empty() &&
       listener is Some(ctx) &&
-      ctx.notify(child_bubble, child.spec.id) {
+      ctx.notify(bubble, child.spec.id) {
       any_fired = true
     }
   }
@@ -346,7 +232,8 @@ fn exit_instance_pointers_on_teardown(
     for r_idx, r_opt in list_state.rows {
       guard r_opt is Some(sub_row) else { continue }
       let sub_path = list_row_source_path(my_path, list_state, r_idx)
-      let child_bubble = exit_instance_pointers_on_teardown(
+      let (fired, bubble) = teardown_instance(
+        stage,
         sub_row.inst,
         sub_path,
         store,
@@ -354,94 +241,145 @@ fn exit_instance_pointers_on_teardown(
         queue,
         depth + 1,
       )
-      if !child_bubble.is_empty() &&
+      if stage is FlushVm && fired {
+        any_fired = true
+      }
+      if !bubble.is_empty() &&
         listener is Some(ctx) &&
-        ctx.notify(child_bubble, list_state.spec.id) {
+        ctx.notify(bubble, list_state.spec.id) {
         any_fired = true
       }
     }
   }
-  let has_hover = !inst.pointer_state.hovered.is_empty()
-  let has_press = !inst.pointer_state.pressed.is_empty()
-  // Why: this machine is discarded here and gets no frame to read what its
-  // state fired last. Its own listeners run now, as `applyPendingReports` does.
-  if held is Some(events) {
-    release_held_events(store, events, local_pending, flush=true)
-  }
-  if (has_hover || has_press) && primary_sm is Some(m) {
-    let prev_scope = queue.enter_focus(inst.focus_scope_id)
-    for prev in inst.pointer_state.hovered {
-      if fire_pointer_listeners(
-          inst.board,
-          inst.frame,
-          m,
-          primary_vals,
-          inst.nested,
-          my_path,
-          prev,
-          1,
-          0,
-          store,
-          child_ctx,
-          inst.pointer_state.target_prev_pos.get(prev),
-          queue,
-          local_pending,
-          bubble_out,
-        ) {
-        any_fired = true
-      }
-    }
-    queue.restore_focus(prev_scope)
-  }
-  inst.pointer_state.clear()
-  if listener is Some(ctx) {
-    if ctx.apply_local() {
-      any_fired = true
-    }
-    // Deliver chained VM listeners (e.g. badge watching row's leftEvent)
-    // before the departing row stops advancing.
-    if any_fired {
-      let mut pass = 0
-      while pass < 4 {
-        let seq_before = store.seq
-        let mut child_mut = false
-        for child in inst.nested {
-          let child_path = join_source_path(my_path, nested_path_label(child))
-          let (vm_ran, vm_bubble) = flush_teardown_vm_listeners(
-            child,
-            child_path,
+  match stage {
+    FlushVm => {
+      if primary_sm is Some(sm) && listener is Some(ctx) {
+        let prev_scope = queue.enter_focus(inst.focus_scope_id)
+        if check_vm_listeners(
+            inst.board,
+            inst.frame,
+            sm.machine,
+            sm.values,
+            inst.nested,
+            my_path,
             store,
             child_ctx,
+            sm.vm_listener_consumed,
             queue,
-            depth + 1,
-          )
-          if vm_ran {
-            child_mut = true
-          }
-          if !vm_bubble.is_empty() && ctx.notify(vm_bubble, child.spec.id) {
-            child_mut = true
-          }
-          ignore(
-            child.settle(inst.frame, child_path, store, child_ctx, Some(queue)),
-          )
-        }
-        let (self_vm_ran, _) = flush_teardown_vm_listeners(
-          inst, my_path, store, parent_ctx, queue, depth,
-        )
-        if self_vm_ran {
-          child_mut = true
+            local_pending,
+            bubble_out,
+            flush=true,
+          ) {
+          any_fired = true
         }
         if ctx.apply_local() {
-          child_mut = true
+          any_fired = true
         }
-        if !child_mut && store.seq == seq_before {
-          break
-        }
-        pass += 1
+        queue.restore_focus(prev_scope)
       }
+      (any_fired, bubble_out)
+    }
+    ExitPointers => {
+      let has_hover = !inst.pointer_state.hovered.is_empty()
+      let has_press = !inst.pointer_state.pressed.is_empty()
+      // Why: this machine is discarded here and gets no frame to read what its
+      // state fired last. Its own listeners run now, as `applyPendingReports`
+      // does.
+      if primary_sm is Some(sm) {
+        release_held_events(store, sm.held_events, local_pending, flush=true)
+      }
+      if (has_hover || has_press) && primary_sm is Some(sm) {
+        let prev_scope = queue.enter_focus(inst.focus_scope_id)
+        for prev in inst.pointer_state.hovered {
+          if fire_pointer_listeners(
+              inst.board,
+              inst.frame,
+              sm.machine,
+              sm.values,
+              inst.nested,
+              my_path,
+              prev,
+              1,
+              0,
+              store,
+              child_ctx,
+              inst.pointer_state.target_prev_pos.get(prev),
+              queue,
+              local_pending,
+              bubble_out,
+            ) {
+            any_fired = true
+          }
+        }
+        queue.restore_focus(prev_scope)
+      }
+      inst.pointer_state.clear()
+      if listener is Some(ctx) {
+        if ctx.apply_local() {
+          any_fired = true
+        }
+        // Deliver chained VM listeners (e.g. badge watching row's leftEvent)
+        // before the departing row stops advancing.
+        if any_fired {
+          let mut pass = 0
+          while pass < 4 {
+            let seq_before = store.seq
+            let mut child_mut = false
+            for child in inst.nested {
+              let child_path = join_source_path(
+                my_path,
+                nested_path_label(child),
+              )
+              let (vm_ran, vm_bubble) = teardown_instance(
+                FlushVm,
+                child,
+                child_path,
+                store,
+                child_ctx,
+                queue,
+                depth + 1,
+              )
+              if vm_ran {
+                child_mut = true
+              }
+              if !vm_bubble.is_empty() && ctx.notify(vm_bubble, child.spec.id) {
+                child_mut = true
+              }
+              ignore(
+                child.settle(
+                  inst.frame,
+                  child_path,
+                  store,
+                  child_ctx,
+                  Some(queue),
+                ),
+              )
+            }
+            let (self_vm_ran, _) = teardown_instance(
+              FlushVm,
+              inst,
+              my_path,
+              store,
+              parent_ctx,
+              queue,
+              depth,
+            )
+            if self_vm_ran {
+              child_mut = true
+            }
+            if ctx.apply_local() {
+              child_mut = true
+            }
+            if !child_mut && store.seq == seq_before {
+              break
+            }
+            pass += 1
+          }
+        }
+      }
+      (any_fired, bubble_out)
     }
   }
-  bubble_out
 }
 
 ///|
@@ -849,7 +787,14 @@ fn sync_component_lists_tree(
 }
 
 ///|
-fn advance_component_lists(
+priv enum ComponentListPass {
+  SettleLists
+  AdvanceLists
+  AdvanceThenSettleLists
+}
+
+///|
+fn run_component_lists(
   parent_board : Board,
   parent_frame : Frame,
   parent_machine : Machine?,
@@ -857,14 +802,14 @@ fn advance_component_lists(
   parent_nested : Array[NestedInstance],
   lists : Array[ComponentListState],
   parent_path : String,
-  dt : Double,
-  settle : Bool,
+  pass : ComponentListPass,
   collapsed : Array[Bool],
   store : VmStore,
   parent_ctx : Array[Int32],
   queue : EventQueue?,
   local_pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
+  dt~ : Double = 0.0,
 ) -> Bool {
   let mut mutated = false
   for list_state in lists {
@@ -875,9 +820,18 @@ fn advance_component_lists(
     for row_idx, row_opt in list_state.rows {
       guard row_opt is Some(row) else { continue }
       let row_path = list_row_source_path(parent_path, list_state, row_idx)
-      let child_bubble = row.inst.advance(
-        parent_frame, row_path, dt, settle, store, parent_ctx, queue,
-      )
+      let child_bubble = match pass {
+        SettleLists =>
+          row.inst.settle(parent_frame, row_path, store, parent_ctx, queue)
+        AdvanceLists =>
+          row.inst.advance(
+            parent_frame, row_path, dt, false, store, parent_ctx, queue,
+          )
+        AdvanceThenSettleLists =>
+          row.inst.advance(
+            parent_frame, row_path, dt, true, store, parent_ctx, queue,
+          )
+      }
       if !child_bubble.is_empty() {
         if parent_machine is Some(m) && queue is Some(q) {
           let listener = ListenerContext::new(
@@ -901,55 +855,6 @@ fn advance_component_lists(
     }
   }
   mutated
-}
-
-///|
-fn settle_component_lists(
-  parent_board : Board,
-  parent_frame : Frame,
-  parent_machine : Machine?,
-  parent_values : Array[Double],
-  parent_nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
-  parent_path : String,
-  collapsed : Array[Bool],
-  store : VmStore,
-  parent_ctx : Array[Int32],
-  queue : EventQueue?,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-) -> Unit {
-  for list_state in lists {
-    let host_id = list_state.spec.id
-    if is_collapsed(collapsed, host_id) {
-      continue
-    }
-    for row_idx, row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      let row_path = list_row_source_path(parent_path, list_state, row_idx)
-      let child_bubble = row.inst.settle(
-        parent_frame, row_path, store, parent_ctx, queue,
-      )
-      if !child_bubble.is_empty() {
-        if parent_machine is Some(m) && queue is Some(q) {
-          let listener = ListenerContext::new(
-            parent_board,
-            parent_frame,
-            m,
-            parent_values,
-            parent_nested,
-            parent_path,
-            store,
-            parent_ctx,
-            q,
-            local_pending~,
-            bubble_out~,
-          )
-          ignore(listener.dispatch(child_bubble, host_id))
-        }
-      }
-    }
-  }
 }
 
 ///|
@@ -1007,7 +912,7 @@ fn teardown_instance_events(
   queue : EventQueue,
 ) -> Unit {
   ignore(
-    exit_instance_pointers_on_teardown(inst, path, store, parent_ctx, queue, 0),
+    teardown_instance(ExitPointers, inst, path, store, parent_ctx, queue, 0),
   )
   blur_instance_focus_on_teardown(inst, path, focus, store, parent_ctx, queue)
 }

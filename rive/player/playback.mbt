@@ -844,7 +844,8 @@ fn Player::evaluate(
         }
       }
     }
-    if advance_component_lists(
+    let pass = if settle { AdvanceThenSettleLists } else { AdvanceLists }
+    if run_component_lists(
         self.board,
         self.frame,
         self.machine,
@@ -852,14 +853,14 @@ fn Player::evaluate(
         self.nested,
         self.lists,
         "",
-        dt,
-        settle,
+        pass,
         collapsed,
         self.vm_store,
         ctx,
         emit_queue,
         local_pending,
         bubble_out,
+        dt~,
       ) {
       events_mutated = true
     }
@@ -1921,19 +1922,22 @@ fn Player::settle_lists(
   pending : Array[EventRecord],
   bubble_out : Array[EventRecord],
 ) -> Unit {
-  settle_component_lists(
-    self.board,
-    self.frame,
-    machine,
-    self.values,
-    self.nested,
-    self.lists,
-    "",
-    collapsed,
-    self.vm_store,
-    ctx,
-    queue,
-    pending,
-    bubble_out,
+  ignore(
+    run_component_lists(
+      self.board,
+      self.frame,
+      machine,
+      self.values,
+      self.nested,
+      self.lists,
+      "",
+      SettleLists,
+      collapsed,
+      self.vm_store,
+      ctx,
+      queue,
+      pending,
+      bubble_out,
+    ),
   )
 }

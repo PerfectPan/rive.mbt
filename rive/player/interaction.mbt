@@ -25,10 +25,10 @@ fn instance_machines(inst : NestedInstance) -> Array[Machine] {
 }
 
 ///|
-fn instance_machine_runtime(inst : NestedInstance) -> (Machine, Array[Double])? {
+fn instance_machine_runtime(inst : NestedInstance) -> NestedMachineState? {
   for anim in inst.animations {
     if anim.runtime is Machine(sm) {
-      return Some((sm.machine, sm.values))
+      return Some(sm)
     }
   }
   None
@@ -139,7 +139,7 @@ fn dispatch_pointer_instance(
   missing~ : Bool = false,
 ) -> (Bool, Bool, Array[EventRecord], Bool) {
   let (machine, values) = match instance_machine_runtime(inst) {
-    Some(pair) => (Some(pair.0), pair.1)
+    Some(sm) => (Some(sm.machine), sm.values)
     None => (None, [])
   }
   let child_ctx = inst.effective_vm_context(store, parent_ctx)

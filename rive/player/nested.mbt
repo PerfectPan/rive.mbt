@@ -1113,20 +1113,23 @@ fn NestedInstance::settle(
     Some(sm) => (Some(sm.machine), sm.values)
     None => (None, [])
   }
-  settle_component_lists(
-    self.board,
-    self.frame,
-    sm_opt,
-    sm_vals,
-    self.nested,
-    self.lists,
-    my_path,
-    own_collapsed,
-    store,
-    child_ctx,
-    queue,
-    local_pending,
-    bubble_out,
+  ignore(
+    run_component_lists(
+      self.board,
+      self.frame,
+      sm_opt,
+      sm_vals,
+      self.nested,
+      self.lists,
+      my_path,
+      SettleLists,
+      own_collapsed,
+      store,
+      child_ctx,
+      queue,
+      local_pending,
+      bubble_out,
+    ),
   )
   restore_focus_scope(queue, prev_scope)
   self.flush_writebacks(store, child_ctx)
@@ -1276,8 +1279,9 @@ fn NestedInstance::advance(
       Some(sm) => (Some(sm.machine), sm.values)
       None => (None, [])
     }
+    let pass = if has_machine { AdvanceThenSettleLists } else { AdvanceLists }
     ignore(
-      advance_component_lists(
+      run_component_lists(
         self.board,
         self.frame,
         sm_opt,
@@ -1285,14 +1289,14 @@ fn NestedInstance::advance(
         self.nested,
         self.lists,
         my_path,
-        local_dt,
-        has_machine,
+        pass,
         own_collapsed,
         store,
         child_ctx,
         queue,
         local_pending,
         bubble_out,
+        dt=local_dt,
       ),
     )
   }
