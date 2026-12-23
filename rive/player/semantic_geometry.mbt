@@ -15,80 +15,6 @@ fn empty_semantic_bounds() -> SemanticBounds {
 }
 
 ///|
-priv struct PointBounds {
-  mut has : Bool
-  mut min_x : Double
-  mut min_y : Double
-  mut max_x : Double
-  mut max_y : Double
-}
-
-///|
-fn PointBounds::new() -> PointBounds {
-  { has: false, min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0, }
-}
-
-///|
-fn PointBounds::add(b : PointBounds, x : Double, y : Double) -> Unit {
-  if !x.is_finite() || !y.is_finite() {
-    return
-  }
-  if b.has {
-    if x < b.min_x {
-      b.min_x = x
-    }
-    if y < b.min_y {
-      b.min_y = y
-    }
-    if x > b.max_x {
-      b.max_x = x
-    }
-    if y > b.max_y {
-      b.max_y = y
-    }
-  } else {
-    b.has = true
-    b.min_x = x
-    b.min_y = y
-    b.max_x = x
-    b.max_y = y
-  }
-}
-
-///|
-fn PointBounds::add_mapped(
-  b : PointBounds,
-  m : Matrix,
-  x : Double,
-  y : Double,
-) -> Unit {
-  let p = m.apply(pt(x, y))
-  b.add(p.x, p.y)
-}
-
-///|
-fn PointBounds::expand(b : PointBounds, o : SemanticBounds) -> Unit {
-  if o.valid {
-    b.add(o.min_x, o.min_y)
-    b.add(o.max_x, o.max_y)
-  }
-}
-
-///|
-fn PointBounds::done(b : PointBounds) -> SemanticBounds {
-  if !b.has {
-    return empty_semantic_bounds()
-  }
-  {
-    valid: b.max_x > b.min_x && b.max_y > b.min_y,
-    min_x: b.min_x,
-    min_y: b.min_y,
-    max_x: b.max_x,
-    max_y: b.max_y,
-  }
-}
-
-///|
 fn mapped_rect(
   m : Matrix,
   x0 : Double,
@@ -96,12 +22,45 @@ fn mapped_rect(
   x1 : Double,
   y1 : Double,
 ) -> SemanticBounds {
-  let b = PointBounds::new()
+  let b = LocalAabb::new()
   b.add_mapped(m, x0, y0)
   b.add_mapped(m, x1, y0)
   b.add_mapped(m, x1, y1)
   b.add_mapped(m, x0, y1)
-  b.done()
+  b.semantic_bounds()
+}
+
+///|
+fn LocalAabb::add_mapped(
+  self : LocalAabb,
+  m : Matrix,
+  x : Double,
+  y : Double,
+) -> Unit {
+  let p = m.apply(pt(x, y))
+  self.add(p.x, p.y)
+}
+
+///|
+fn LocalAabb::add_bounds(self : LocalAabb, o : SemanticBounds) -> Unit {
+  if o.valid {
+    self.add(o.min_x, o.min_y)
+    self.add(o.max_x, o.max_y)
+  }
+}
+
+///|
+fn LocalAabb::semantic_bounds(self : LocalAabb) -> SemanticBounds {
+  if !self.has {
+    return empty_semantic_bounds()
+  }
+  {
+    valid: self.max_x > self.min_x && self.max_y > self.min_y,
+    min_x: self.min_x,
+    min_y: self.min_y,
+    max_x: self.max_x,
+    max_y: self.max_y,
+  }
 }
 
 ///|
@@ -287,7 +246,7 @@ fn SemanticGeometry::measure(
     3 => {
       let (local_world, _) = f.world_with(id, identity(), self.overrides)
       let draw_m = self.content_transform.concat(local_world)
-      let acc = PointBounds::new()
+      let acc = LocalAabb::new()
       for
         c in f.outline(
           id,
@@ -307,7 +266,7 @@ fn SemanticGeometry::measure(
           }
         }
       }
-      acc.done()
+      acc.semantic_bounds()
     }
     134 => {
       let (tw, th) = self.text_size(id)
@@ -330,11 +289,11 @@ fn SemanticGeometry::measure(
                   scale?=self.layout.image_scales.get(id),
                 ) {
                 Some((mesh, draw_m)) => {
-                  let acc = PointBounds::new()
+                  let acc = LocalAabb::new()
                   for pos in mesh.positions {
                     acc.add_mapped(draw_m, pos[0], pos[1])
                   }
-                  acc.done()
+                  acc.semantic_bounds()
                 }
                 None => empty_semantic_bounds()
               }
@@ -395,7 +354,7 @@ fn SemanticGeometry::measure(
             self.content_transform,
             self.overrides,
           )
-          let acc = PointBounds::new()
+          let acc = LocalAabb::new()
           for row_idx, row_opt in list_state.rows {
             guard row_opt is Some(row) else { continue }
             if self.layout.list_row_hidden.contains((id, row_idx)) {
@@ -415,7 +374,7 @@ fn SemanticGeometry::measure(
             }
             let ox = inst.frame.num(0, 11, 0.0)
             let oy = inst.frame.num(0, 12, 0.0)
-            acc.expand(
+            acc.add_bounds(
               mapped_rect(
                 child_transform.concat({
                   ..identity(),
@@ -429,7 +388,7 @@ fn SemanticGeometry::measure(
               ),
             )
           }
-          acc.done()
+          acc.semantic_bounds()
         }
         None => empty_semantic_bounds()
       }
@@ -456,14 +415,14 @@ fn SemanticGeometry::below(
     return empty_semantic_bounds()
   }
   if !self.merged[id] {
-    let acc = PointBounds::new()
+    let acc = LocalAabb::new()
     for child in self.frame.children[id] {
       if !self.is_hidden(child) {
-        acc.expand(self.own(child))
-        acc.expand(self.below(child, depth + 1))
+        acc.add_bounds(self.own(child))
+        acc.add_bounds(self.below(child, depth + 1))
       }
     }
-    self.below_cache[id] = acc.done()
+    self.below_cache[id] = acc.semantic_bounds()
     self.merged[id] = true
   }
   self.below_cache[id]

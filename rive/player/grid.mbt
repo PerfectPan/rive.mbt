@@ -21,11 +21,7 @@ fn LayoutContext::measure_grid_item_min_content(
     return 0.0
   }
   let scale = if is_col { spec.w_scale } else { spec.h_scale }
-  let mar = if is_col {
-    spec.mar_l + spec.mar_r
-  } else {
-    spec.mar_t + spec.mar_b
-  }
+  let mar = spec.margin_sum(is_col)
   if scale != 1 {
     let (bw, bh) = self.resolve_child_base_size(
       spec,
@@ -176,11 +172,7 @@ fn LayoutContext::resolve_grid_axis_tracks(
             avail_h,
           )
         }
-        let mar = if is_col {
-          item.spec.mar_l + item.spec.mar_r
-        } else {
-          item.spec.mar_t + item.spec.mar_b
-        }
+        let mar = item.spec.margin_sum(is_col)
         match min_opt {
           Some(v) if v > 0.0 => mc.max(v + mar)
           _ => mc.min(limit[idx])

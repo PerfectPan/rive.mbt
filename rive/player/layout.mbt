@@ -749,6 +749,16 @@ fn filled_length(
 }
 
 ///|
+/// Total margin on the horizontal or vertical axis.
+fn ChildSpec::margin_sum(self : ChildSpec, horizontal : Bool) -> Double {
+  if horizontal {
+    self.mar_l + self.mar_r
+  } else {
+    self.mar_t + self.mar_b
+  }
+}
+
+///|
 fn ChildSpec::legacy_hug(self : ChildSpec) -> Bool {
   !self.is_nested_layout &&
   self.w_scale == 0 &&
@@ -1279,11 +1289,7 @@ fn LayoutContext::measure_flex_child_cross_at_main(
   let cross_units = if is_row { spec.h_units } else { spec.w_units }
   let cross_val = if is_row { spec.h_val } else { spec.w_val }
   let cross_parent = if is_row { inner_h } else { inner_w }
-  let cross_mar = if is_row {
-    spec.mar_t + spec.mar_b
-  } else {
-    spec.mar_l + spec.mar_r
-  }
+  let cross_mar = spec.margin_sum(!is_row)
   let horizontal = !is_row
   let cross_u = effective_axis_unit(
     cross_scale, cross_units, is_abs, is_legacy_hug,
@@ -1686,10 +1692,9 @@ fn LayoutContext::measure_container_hug(
       let (item_main, _, _) = resolve_flex_item_main_size(
         spec, cw, ch, is_row, avail_main,
       )
-      let outer_main = item_main +
-        (if is_row { spec.mar_l + spec.mar_r } else { spec.mar_t + spec.mar_b })
+      let outer_main = item_main + spec.margin_sum(is_row)
       let outer_cross = (if is_row { ch } else { cw }) +
-        (if is_row { spec.mar_t + spec.mar_b } else { spec.mar_l + spec.mar_r })
+        spec.margin_sum(!is_row)
       if count > 0 {
         unwrapped_main += main_gap
       }

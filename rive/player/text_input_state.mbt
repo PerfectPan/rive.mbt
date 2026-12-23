@@ -436,13 +436,7 @@ fn restore_text_inputs_pose(
 
 ///|
 fn text_input_style_metrics(f : Frame, id : Int32) -> TextInputStyleMetrics {
-  let mut style_id = -1
-  for child in f.children[id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      style_id = child
-      break
-    }
-  }
+  let style_id = first_text_style_child(f, id)
   if style_id < 0 {
     return { font_size: 12.0, line_height: 12.0 * 1.2, letter_spacing: 0.0, }
   }

@@ -172,17 +172,11 @@ fn ScrollState::is_active_in_frame(
   collapsed : Array[Bool],
 ) -> Bool {
   if is_collapsed(collapsed, self.spec.id) ||
-    is_collapsed(collapsed, self.spec.content) ||
-    sol.hidden.contains(self.spec.content) ||
-    f.is_hidden_in_chain(self.spec.content) {
+    node_hidden_in_artboard(f, sol, collapsed, self.spec.content) {
     return false
   }
   if self.spec.viewport > 0 &&
-    (
-      is_collapsed(collapsed, self.spec.viewport) ||
-      sol.hidden.contains(self.spec.viewport) ||
-      f.is_hidden_in_chain(self.spec.viewport)
-    ) {
+    node_hidden_in_artboard(f, sol, collapsed, self.spec.viewport) {
     return false
   }
   sol.boxes.contains(self.spec.content)
@@ -196,17 +190,11 @@ fn ScrollBarState::is_active_in_frame(
   collapsed : Array[Bool],
 ) -> Bool {
   if is_collapsed(collapsed, self.spec.id) ||
-    is_collapsed(collapsed, self.spec.thumb) ||
-    sol.hidden.contains(self.spec.thumb) ||
-    f.is_hidden_in_chain(self.spec.thumb) {
+    node_hidden_in_artboard(f, sol, collapsed, self.spec.thumb) {
     return false
   }
   if self.spec.track > 0 &&
-    (
-      is_collapsed(collapsed, self.spec.track) ||
-      sol.hidden.contains(self.spec.track) ||
-      f.is_hidden_in_chain(self.spec.track)
-    ) {
+    node_hidden_in_artboard(f, sol, collapsed, self.spec.track) {
     return false
   }
   sol.boxes.contains(self.spec.thumb) && sol.boxes.contains(self.spec.track)

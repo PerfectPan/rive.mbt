@@ -11,16 +11,7 @@ fn resolve_virtual_grid_axis(
   min_tracks : Int32,
 ) -> (Array[Double], Double) {
   let count = templates.length().max(contents.length()).max(min_tracks).max(1)
-  let auto_default : GridTrackDef = { min: Auto, max: Auto, }
-  let defs : Array[GridTrackDef] = Array::makei(count, fn(i) {
-    if i < templates.length() {
-      templates[i]
-    } else if !autos.is_empty() {
-      autos[grid_pos_mod(i - templates.length(), autos.length())]
-    } else {
-      auto_default
-    }
-  })
+  let defs = grid_track_defs(templates, autos, 0, count)
   let sizes : Array[Double] = Array::make(count, 0.0)
   let mut fixed_used = gap * (count - 1).to_double().max(0.0)
   let mut total_fr = 0.0
