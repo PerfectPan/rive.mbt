@@ -283,6 +283,14 @@ fn VirtualLayout::place_line(
 }
 
 ///|
+fn VirtualLayout::finish_line(self : VirtualLayout, line : Int32) -> Unit {
+  let edge = self.line_start_arr[line] + self.line_extent_arr[line]
+  self.trailing = if self.trailing < edge { edge } else { self.trailing }
+  self.trailing_max[line] = self.trailing
+  self.running = edge + self.gap
+}
+
+///|
 fn VirtualLayout::close_line(self : VirtualLayout) -> Unit {
   let line = self.line_count - 1
   let first = self.line_first_item_arr[line]
@@ -317,10 +325,7 @@ fn VirtualLayout::close_line(self : VirtualLayout) -> Unit {
   if !self.hugs_lines {
     self.place_line(line, self.flow_extent)
   }
-  let edge = self.line_start_arr[line] + line_ext
-  self.trailing = if self.trailing < edge { edge } else { self.trailing }
-  self.trailing_max[line] = self.trailing
-  self.running = self.line_start_arr[line] + line_ext + self.gap
+  self.finish_line(line)
   self.line_open = false
 }
 
@@ -360,10 +365,7 @@ fn VirtualLayout::place_grid_rows(self : VirtualLayout) -> Unit {
         0.0
       }
     }
-    let edge = start + extent
-    self.trailing = if self.trailing < edge { edge } else { self.trailing }
-    self.trailing_max[line] = self.trailing
-    self.running = start + extent + self.gap
+    self.finish_line(line)
   }
 }
 

@@ -211,11 +211,7 @@ fn read_grid_tracks(
 /// ViewModel bindings write plain Float32 into `pose` and must not be
 /// ZigZag-decoded again.
 fn read_signed_grid_line(f : Frame, id : Int32, key : Int32) -> Int32 {
-  let raw = match f.pose.get((id, key)) {
-    Some(v) => Some(v)
-    None => f.objects[id].props.get(key)
-  }
-  let v = match raw {
+  let v = match f.prop(id, key) {
     Some(@rive.Float32(d)) if d.is_finite() => d.to_int()
     Some(@rive.Uint(u)) => zigzag_decode_u32(u)
     _ => 0
