@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
-import { opened } from "../movie-scope.mjs";
-
-function scene(bytes, board, check) {
-  using m = opened(bytes);
-  m.select(board, -1, 0);
-  m.picture(0);
-  check(m);
-}
+import { scene } from "./scene.mjs";
 
 function click(movie, x, y) {
   movie.pointerDown(x, y);

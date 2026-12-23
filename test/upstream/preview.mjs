@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 import {
   EventLog,
   applyViewModelEdit,
@@ -251,8 +252,8 @@ export async function verify(load) {
 
   // Verify the same selection path as the preview, including a nested
   // property and recovery after the runtime rejects an invalid slot.
-  const images = new Movie(load("data_binding_images_test.riv"));
-  try {
+  {
+    using images = opened(load("data_binding_images_test.riv"));
     images.select(0, -1, 0);
     const fields = collectViewModelFields(images).filter(field => field.kind === "image");
     assert.deepEqual(fields.map(f => f.path).sort(), ["main_im", "sub_1/sub_1_im", "sub_2/sub_2_im"]);
@@ -268,15 +269,11 @@ export async function verify(load) {
     images.resetViewModel();
     images.picture(0);
     assert.deepEqual(selected(), ["8", "2", "5"]);
-  } finally {
-    images.dispose();
   }
 
-  const host = new Movie(load("stateful_component_image_test.riv"));
-  try {
+  {
+    using host = opened(load("stateful_component_image_test.riv"));
     host.select(0, -1, 0);
     assert.deepEqual(collectViewModelFields(host).map(f => [f.path, f.kind]), [["img", "image"]]);
-  } finally {
-    host.dispose();
   }
 }

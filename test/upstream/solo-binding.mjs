@@ -9,15 +9,10 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
+import { boardIndex } from "./scene.mjs";
 
 const approx = (a, b, eps = 1e-2) =>
   assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (±${eps})`);
-
-function boardIndex(movie, name) {
-  const idx = movie.info.boards.findIndex((b) => b.name === name);
-  assert.ok(idx >= 0, `artboard not found: ${name}`);
-  return idx;
-}
 
 function findLayout(pic, name) {
   return pic.layouts.filter((b) => b.name === name);

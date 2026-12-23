@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
 
 const ITEM_TRIGGER = "property of ItemVM/ItemTrigger";
@@ -41,8 +40,8 @@ export function verifyComponentWindow(load) {
 
 export async function verifyBoundTrigger(load) {
   const bytes = load("custom_property_trigger.riv");
-  const m = new Movie(bytes);
-  try {
+  {
+    using m = opened(bytes);
     m.select(0, -1, 0);
     const counts = () => [m.componentProp("Trig", 870), m.vmGet(ITEM_TRIGGER).trigger_count];
     m.picture(0);
@@ -77,8 +76,6 @@ export async function verifyBoundTrigger(load) {
     assert.deepEqual(counts(), [1, 1]);
     assert.deepEqual(m.events(), []);
     assert.deepEqual(m.board.warnings, []);
-  } finally {
-    m.dispose();
   }
 
   const steps = [{ dt: 0 }, { dt: 0.016 }, ...Array(6).fill({ dt: 0.16 })];

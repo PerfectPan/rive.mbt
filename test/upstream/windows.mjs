@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
+import { labels } from "./scene.mjs";
 
 function open(bytes, board = 0) {
-  const m = new Movie(bytes);
+  const m = opened(bytes);
   m.select(board, -1, m.info.boards[board].machines.length ? 0 : -1);
   m.picture(0);
   m.picture(0);
@@ -16,8 +17,6 @@ function step(m, frames) {
   for (let i = 0; i < frames; i++) m.picture(0.016);
 }
 
-const labels = m => m.picture().draws.filter(d => d.text).map(d =>
-  d.text.paragraphs.flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));
 const range = (start, count) => Array.from({ length: count }, (_, i) => String(start + i));
 const positions = (m, name, axis) => m.picture().layouts.filter(b => b.name === name).map(b => b[axis]);
 
@@ -26,45 +25,39 @@ export function verifyWindows(load) {
   for (const [dx, items, left] of [
     [-300, range(2, 6), -70], [160, ["18", "19", ...range(0, 4)], -50],
   ]) {
-    const m = open(bytes);
-    try {
+    {
+      using m = open(bytes);
       assert.ok(!m.board.warnings.includes("ScrollConstraint"));
       assert.ok(!m.board.warnings.includes("ArtboardComponentList"));
-      assert.deepEqual(labels(m), range(0, 5));
+      assert.deepEqual(labels(m.picture()), range(0, 5));
       assert.ok(m.scroll(150, 100, dx, 0));
       step(m, 70);
-      assert.deepEqual(labels(m), items);
+      assert.deepEqual(labels(m.picture()), items);
       assert.deepEqual(positions(m, "ItemLayout", "x"), items.map((_, i) => left + i * 110));
       assert.deepEqual(m.picture(), m.picture());
-    } finally {
-      m.dispose();
     }
   }
 
-  const grid = open(load("layout/layout_scroll_grid_virtualized.riv"));
-  try {
-    assert.deepEqual(labels(grid), range(0, 12));
+  {
+    using grid = open(load("layout/layout_scroll_grid_virtualized.riv"));
+    assert.deepEqual(labels(grid.picture()), range(0, 12));
     assert.ok(grid.scroll(150, 100, 0, -110));
     step(grid, 70);
-    assert.deepEqual(labels(grid), range(4, 16));
+    assert.deepEqual(labels(grid.picture()), range(4, 16));
     assert.deepEqual(positions(grid, "ItemLayout", "y"), [-10, 60, 130, 200].flatMap(y => Array(4).fill(y)));
-  } finally {
-    grid.dispose();
   }
 
-  const clipped = open(load("component_list_clipped_viewport.riv"));
-  try {
+  {
+    using clipped = open(load("component_list_clipped_viewport.riv"));
     const centers = () => clipped.picture().draws.filter(d => d.id === -1).map(d => d.transform.y);
     assert.deepEqual(centers(), [100, 160, 220, 280]);
     assert.ok(clipped.scroll(150, 130, 0, -50));
     step(clipped, 70);
     assert.deepEqual(centers(), [110, 170, 230, 290]);
-  } finally {
-    clipped.dispose();
   }
 
-  const hidden = open(load("virtualized_list_display_none.riv"));
-  try {
+  {
+    using hidden = open(load("virtualized_list_display_none.riv"));
     const centers = () => hidden.picture().draws.filter(d => d.id < 0).map(d => d.transform.y);
     assert.deepEqual(centers(), [20, 60, 100, 140, 180]);
     assert.ok(hidden.scroll(120, 90, 0, -100));
@@ -79,8 +72,6 @@ export function verifyWindows(load) {
     assert.deepEqual(centers(), expected);
     step(hidden, 9);
     assert.deepEqual(centers(), expected);
-  } finally {
-    hidden.dispose();
   }
 }
 
@@ -89,21 +80,19 @@ export function verifyInfiniteSnap(load) {
   // Why: every row has the same geometry. The labels distinguish a snap
   // across the end of the cycle from a clamp to the first or last item.
   for (const [dx, expected] of [[-2350, ["0", "1", "2", "3"]], [160, ["19", "0", "1", "2"]]]) {
-    const m = open(bytes, 1);
-    try {
+    {
+      using m = open(bytes, 1);
       assert.ok(m.scroll(185, 50, dx, 0));
       step(m, 70);
-      assert.deepEqual(labels(m), expected, `delta ${dx}`);
-    } finally {
-      m.dispose();
+      assert.deepEqual(labels(m.picture()), expected, `delta ${dx}`);
     }
   }
 }
 
 export function verifyWindowFocus(load) {
   const bytes = load("virtualized_focus_rows.riv");
-  const m = open(bytes);
-  try {
+  {
+    using m = open(bytes);
     const active = () => Array.from({ length: 20 }, (_, i) => i)
       .filter(i => m.vmGet(`items/${i}/focused`)?.boolean);
     assert.deepEqual(positions(m, "Target", "y"), [0, 50, 100, 150]);
@@ -125,11 +114,9 @@ export function verifyWindowFocus(load) {
     step(m, 60);
     assert.deepEqual(active(), [19]);
     assert.deepEqual(m.focusBounds(), [0, 150, 200, 200]);
-  } finally {
-    m.dispose();
   }
-  const grid = open(bytes, 5);
-  try {
+  {
+    using grid = open(bytes, 5);
     // The fourth column has no horizontal scroll path into the viewport.
     assert.equal(positions(grid, "Target", "x").length, 12);
     for (let i = 0; i < 6; i++) assert.ok(grid.focusNext());
@@ -139,15 +126,13 @@ export function verifyWindowFocus(load) {
     assert.ok(grid.focusPrevious());
     step(grid, 60);
     assert.deepEqual(grid.focusBounds(), [200, 150, 300, 200]);
-  } finally {
-    grid.dispose();
   }
 }
 
 export function verifyNestedWindows(load) {
   const bytes = load("virtualized_focus_rows.riv");
-  const m = open(bytes, 3);
-  try {
+  {
+    using m = open(bytes, 3);
     const viewports = () => positions(m, "Viewport", "y");
     assert.deepEqual(viewports(), [0, 0, 100]);
     assert.ok(m.scroll(80, 80, 0, -50));
@@ -161,14 +146,12 @@ export function verifyNestedWindows(load) {
     assert.ok(m.focusNext());
     step(m, 60);
     assert.equal(m.vmGet("groups/0/items/0/focused").boolean, true);
-  } finally {
-    m.dispose();
   }
 }
 
 export function verifyRapidFocus(load) {
-  const m = open(load("virtualized_focus_rows.riv"), 3);
-  try {
+  {
+    using m = open(load("virtualized_focus_rows.riv"), 3);
     for (let i = 0; i < 6; i++) assert.ok(m.focusNext());
     step(m, 60);
     assert.deepEqual(m.focusBounds(), [0, 50, 200, 100]);
@@ -181,8 +164,6 @@ export function verifyRapidFocus(load) {
     assert.ok(m.focusPrevious());
     step(m, 90);
     assert.equal(m.vmGet("groups/5/items/5/focused").boolean, true);
-  } finally {
-    m.dispose();
   }
 }
 
@@ -216,8 +197,8 @@ export function verifyRecycling(load) {
 }
 
 export function verifyPendingFocus(load) {
-  const m = open(load("virtualized_focus_rows.riv"));
-  try {
+  {
+    using m = open(load("virtualized_focus_rows.riv"));
     for (const action of ["cancel", "swap", "replace"]) {
       m.select(0, -1, 0);
       step(m, 4);
@@ -237,8 +218,6 @@ export function verifyPendingFocus(load) {
       assert.equal(m.vmGet("items/18/focused").boolean, action === "swap", action);
       assert.deepEqual(m.focusBounds(), action === "swap" ? [0, 100, 200, 150] : null);
     }
-  } finally {
-    m.dispose();
   }
 }
 
@@ -262,8 +241,8 @@ export async function verifyWindowPixels(load) {
 }
 
 export function verifyPooledFocus(load) {
-  const m = open(load("virtualized_focus_rows.riv"), 3);
-  try {
+  {
+    using m = open(load("virtualized_focus_rows.riv"), 3);
     // Why: the first items in a newly mounted group and in a reused group
     // settle at different offsets even when both focus the right model.
     const y = [];
@@ -278,7 +257,5 @@ export function verifyPooledFocus(load) {
     }
     assert.deepEqual(y.slice(6, 10), [100, 150, 150, 112]);
     assert.deepEqual(y.slice(16), [112, 112, 162, 150, 112]);
-  } finally {
-    m.dispose();
   }
 }

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
+import { withPair } from "./scene.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 
 export async function verifyAlignment(load) {
   const bytes = load("align_target.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     for (const board of [2, 1, 0]) {
       const path = board === 0 ? "child" : "";
       const [dx, dy] = board === 0 ? [126, 52.5] : [0, 0];
@@ -48,10 +47,7 @@ export async function verifyAlignment(load) {
       m.pointerMove(dx + 110, dy + 115);
       assert.deepEqual(pose(m), board === 2 ? [110, 115] : [126, 136]);
     }
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 
   const steps = [[100, 50], [100, 51], [150, 90]].map(([x, y]) => ({
     dt: 0.016,

@@ -2,26 +2,21 @@
 // data_binding_converters_test.cpp, data_binding_test.cpp, quiet_rows_test.cpp
 // and state_change_reuse_test.cpp. Check positions in board coordinates.
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { opened } from "../movie-scope.mjs";
+import { near, withPair } from "./scene.mjs";
 
 function open(load, name) {
-  const m = new Movie(load(name + ".riv"));
+  const m = opened(load(name + ".riv"));
   m.select(0, -1, 0);
   assert.deepEqual(m.board.warnings, []);
   return m;
 }
 
-const near = (actual, expected) =>
-  assert.ok(Math.abs(actual - expected) < 0.001, JSON.stringify({ actual, expected }));
-
 export function verifyInterpolatedValues(load) {
   const bytes = load("data_converter_interpolator_reset.riv");
-  const m = new Movie(bytes);
-  const peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     m.select(0, -1, 0);
     assert.deepEqual(m.board.warnings, []);
     const value = p => {
@@ -86,15 +81,12 @@ export function verifyInterpolatedValues(load) {
     assert.equal(value(peer.picture(0.1))[0], 500);
     assert.equal(value(peer.picture(0.016))[0], 500);
     assert.deepEqual(value(m.picture()), [125, 0x904c9f96]);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 export function verifyZeroDuration(load) {
-  const m = open(load, "interpolation_zero_duration");
-  try {
+  {
+    using m = open(load, "interpolation_zero_duration");
     const x = p => p.draws.find(d => d.id === 4).transform.x;
     assert.equal(x(m.picture(0.1)), 0);
     m.vmSetNumber("objectX", 200);
@@ -111,8 +103,6 @@ export function verifyZeroDuration(load) {
     m.vmSetNumber("objectX", 200);
     assert.equal(x(m.picture(0.016)), 400);
     for (let i = 1; i <= 15; i++) near(x(m.picture(0.1)), Math.max(200, 400 - i * 20));
-  } finally {
-    m.dispose();
   }
 }
 
@@ -165,8 +155,8 @@ export async function verifyInterpolatedPointer(load) {
 }
 
 export function verifyEasedRows(load) {
-  const m = open(load, "quiet_interpolator_rows");
-  try {
+  {
+    using m = open(load, "quiet_interpolator_rows");
     for (let i = 0; i < 90; i++) m.picture(1 / 60);
     const tint = d => d.paints[0].stops[0].argb;
     // The eased row's x, y through a group and tint, then the other row and
@@ -224,16 +214,12 @@ export function verifyEasedRows(load) {
     assert.ok(m.vmListSwap("items", 0, 1));
     assert.ok(m.vmListSwap("gates", 0, 1));
     assert.deepEqual(step(), [60, 120, blue, 30, 120, blue, green, grey]);
-  } finally {
-    m.dispose();
   }
 }
 
 export function verifyEasedKeyframes(load) {
   const bytes = load("state_return_reuse.riv");
-  const m = new Movie(bytes);
-  const peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     m.select(0, -1, 0);
     const mark = p => {
       const { x, y } = p.draws.find(d => d.id === 5).transform;
@@ -266,10 +252,7 @@ export function verifyEasedKeyframes(load) {
     assert.deepEqual(mark(peer.picture(1 / 60)), [40, 270]);
     near(mark(peer.picture(1 / 60))[0], 45.333332);
     assert.deepEqual(mark(m.picture()), [60, 250]);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 // Two rows start in opposite directions. Reordering keeps their clocks,

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 import { official } from "../reference.mjs";
 
 const next = ["focusNext"], previous = ["focusPrevious"], clear = ["clearFocus"];
@@ -81,7 +82,7 @@ export async function verifyEdits(load) {
 }
 
 function open(bytes, board = 0) {
-  const m = new Movie(bytes);
+  const m = opened(bytes);
   m.select(board, -1, 0);
   m.picture(0.016);
   m.picture(0.016);
@@ -160,16 +161,14 @@ export function verifyTextRouting(load) {
     m.dispose();
     peer.dispose();
   }
-  const event = open(load("text_input_event.riv"));
-  try {
+  {
+    using event = open(load("text_input_event.riv"));
     assert.ok(event.focusNext());
     for (const bad of [16, 2 ** 32, 2 ** 32 + 1]) assert.equal(event.keyInput(65, bad), false);
     assert.equal(event.vmGet("hasKeyed").boolean, false);
     assert.equal(event.textInput("b"), false);
     assert.equal(event.vmGet("hasTexted").boolean, true);
     assert.ok(event.keyInput(65));
-  } finally {
-    event.dispose();
   }
   const capture = load("capture_listeners.riv");
   const host = open(capture), field = open(capture, 1);
@@ -202,8 +201,8 @@ export function verifyTextRouting(load) {
 }
 
 export function verifyTextInteraction(load) {
-  const tray = open(load("text_input_tray.riv"));
-  try {
+  {
+    using tray = open(load("text_input_tray.riv"));
     assert.ok(tray.focusNext());
     assert.ok(tray.textInput("ABCD"));
     const field = tray.picture(0.016).layouts.find(l => l.name === "Input Field");
@@ -221,11 +220,9 @@ export function verifyTextInteraction(load) {
     assert.equal(chars.length, 65536);
     assert.equal(chars.at(-2), "🐬");
     assert.equal(chars.at(-1), "D");
-  } finally {
-    tray.dispose();
   }
-  const field = open(load("text_input.riv"), 1);
-  try {
+  {
+    using field = open(load("text_input.riv"), 1);
     assert.ok(lines(field.picture()).join(" ").includes("text input one very very long line"));
     send(field, ["click", 90, 22]);
     assert.ok(field.hasFocus());
@@ -233,15 +230,13 @@ export function verifyTextInteraction(load) {
     assert.ok(field.textInput("fresh"));
     assert.equal(field.componentProp("", 817), "fresh");
     assert.ok(lines(field.picture()).includes("fresh"));
-  } finally {
-    field.dispose();
   }
 }
 
 export function verifyFieldViewports(load) {
   const viewport = load("text_input_viewport.riv");
-  const host = open(viewport);
-  try {
+  {
+    using host = open(viewport);
     for (const [x, y, top] of [
       [318, 44, 20], [700, 50, null], [318, 44, 20], [318, 244, 220], [-10, -10, null],
     ]) {
@@ -250,13 +245,11 @@ export function verifyFieldViewports(load) {
       assert.equal(host.hasFocus(), top !== null, `host at ${x},${y}`);
       assert.equal(host.focusBounds()?.[1] ?? null, top);
     }
-  } finally {
-    host.dispose();
   }
 
   for (const [board, y] of [[1, 46], [2, 118]]) {
-    const m = open(viewport, board);
-    try {
+    {
+      using m = open(viewport, board);
       const caretX = () => {
         const caret = m.picture().draws.find(d => !d.text && !d.image && d.paths?.length &&
           d.paints.some(p => p.stops.some(s => s.argb === 0xff000000)));
@@ -274,23 +267,19 @@ export function verifyFieldViewports(load) {
       send(m, ["click", 305, 24]);
       assert.equal(m.hasFocus(), false);
       assert.equal(caretX(), undefined);
-    } finally {
-      m.dispose();
     }
   }
 
   const scroll = load("text_input_scroll.riv");
   for (const [board, name] of [[0, "Field Row"], [2, "Cell"]]) {
-    const m = open(scroll, board);
-    try {
+    {
+      using m = open(scroll, board);
       const row = () => m.picture().layouts.find(b => b.name === name);
       assert.equal(row().y, 0);
       send(m, ["click", 20, 20]);
       assert.ok(m.hasFocus());
       assert.ok(m.scroll(20, 20, 0, -50));
       assert.equal(row().y, -50);
-    } finally {
-      m.dispose();
     }
   }
 }

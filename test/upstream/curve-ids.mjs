@@ -3,10 +3,10 @@
 // unsupported records such as ScriptedInterpolator.
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { boardIndex } from "./scene.mjs";
 
 function boardByName(movie, name) {
-  const idx = movie.info.boards.findIndex((b) => b.name === name);
-  assert.ok(idx >= 0, `artboard not found: ${name}`);
+  const idx = boardIndex(movie, name);
   return [idx, movie.info.boards[idx]];
 }
 

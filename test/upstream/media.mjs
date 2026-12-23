@@ -2,22 +2,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { compare, official } from "../reference.mjs";
-
-function makeCanvas(w, h) {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  return c;
-}
-
-function validPixels(results, label) {
-  for (const [i, s] of results.entries()) {
-    assert.ok(
-      s.mean < 0.12 && s.fraction < 0.003,
-      `${label} frame ${i}: ${JSON.stringify(s)}`,
-    );
-  }
-}
+import { makeCanvas, validPixels } from "./pixels.mjs";
 
 function uniqueFilename(asset) {
   const dot = asset.name.lastIndexOf(".");

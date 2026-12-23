@@ -1,5 +1,5 @@
 // Ported upstream LayoutComponent runtime assertions from
-// rive-runtime/tests/unit_tests/runtime/layout_test.cpp (lines 18-138),
+// rive-runtime/tests/unit_tests/runtime/layout_test.cpp,
 // plus pixel verification against the pinned official renderer.
 
 import assert from "node:assert/strict";
@@ -34,60 +34,19 @@ function assertBoxPos(box, expectedX, expectedY, tol = 0.01) {
 }
 
 export async function verify(load) {
-  // 1. LayoutComponent FlexDirection row (layout_test.cpp:18-48)
-  {
-    const bytes = load("layout/layout_horizontal.riv");
+  for (const [file, boxes] of [
+    ["layout_horizontal", [["LayoutComponent1", 0, 0], ["LayoutComponent2", 100, 0], ["LayoutComponent3", 200, 0]]],
+    ["layout_vertical", [["LayoutComponent1", 0, 0], ["LayoutComponent2", 0, 100], ["LayoutComponent3", 0, 200]]],
+    ["layout_horizontal_gaps", [["LayoutComponent1", 0, 0], ["LayoutComponent2", 110, 0], ["LayoutComponent3", 220, 0]]],
+    ["layout_horizontal_wrap", [["LayoutComponent6", 0, 100]]],
+    ["layout_center", [["LayoutComponent1", 200, 200]]],
+  ]) {
+    const bytes = load(`layout/${file}.riv`);
     const movie = new Movie(bytes);
     movie.select(0);
     const pic = movie.picture(0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent1"), 0, 0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent2"), 100, 0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent3"), 200, 0);
-    assertPixels("layout_horizontal", await compare(bytes));
-  }
-
-  // 2. LayoutComponent FlexDirection column (layout_test.cpp:50-76)
-  {
-    const bytes = load("layout/layout_vertical.riv");
-    const movie = new Movie(bytes);
-    movie.select(0);
-    const pic = movie.picture(0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent1"), 0, 0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent2"), 0, 100);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent3"), 0, 200);
-    assertPixels("layout_vertical", await compare(bytes));
-  }
-
-  // 3. LayoutComponent FlexDirection row with gap (layout_test.cpp:78-104)
-  {
-    const bytes = load("layout/layout_horizontal_gaps.riv");
-    const movie = new Movie(bytes);
-    movie.select(0);
-    const pic = movie.picture(0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent1"), 0, 0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent2"), 110, 0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent3"), 220, 0);
-    assertPixels("layout_horizontal_gaps", await compare(bytes));
-  }
-
-  // 4. LayoutComponent FlexDirection row with wrap (layout_test.cpp:106-120)
-  {
-    const bytes = load("layout/layout_horizontal_wrap.riv");
-    const movie = new Movie(bytes);
-    movie.select(0);
-    const pic = movie.picture(0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent6"), 0, 100);
-    assertPixels("layout_horizontal_wrap", await compare(bytes));
-  }
-
-  // 5. LayoutComponent Center using alignItems and justifyContent (layout_test.cpp:122-138)
-  {
-    const bytes = load("layout/layout_center.riv");
-    const movie = new Movie(bytes);
-    movie.select(0);
-    const pic = movie.picture(0);
-    assertBoxPos(findLayoutBox(pic, "LayoutComponent1"), 200, 200);
-    assertPixels("layout_center", await compare(bytes));
+    for (const [name, x, y] of boxes) assertBoxPos(findLayoutBox(pic, name), x, y);
+    assertPixels(file, await compare(bytes));
   }
 
   // 6. Real multi-level nested layout grid (layoutstest_8-planets-grid.riv)
@@ -174,8 +133,8 @@ export function verifyGrid(load) {
     }
   }
 
-  const content = new Movie(load("layout/grid_min_content.riv"));
-  try {
+  {
+    using content = opened(load("layout/grid_min_content.riv"));
     const container = [0, 0, 400, 400];
     const rigid = [0, 0, 600, 40];
     for (const [name, expected] of [
@@ -190,8 +149,6 @@ export function verifyGrid(load) {
       assert.deepEqual(boxes(content), [container, ...expected], name);
       assert.ok(!content.board.warnings.includes("LayoutGrid"), name);
     }
-  } finally {
-    content.dispose();
   }
 
   using bound = opened(load("layout/grid_placement_bound.riv"));

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
 
 function scene(bytes, index, check) {
@@ -40,8 +39,8 @@ export function verifySizeOverrides(load) {
       const group = frame.layouts.find(b => b.id === (board === 0 ? 3 : 4));
       close(board === 0 ? group.height : group.width, count * (extent + spacing) - spacing, 0.01);
     };
-    const peer = new Movie(bytes);
-    try {
+    {
+      using peer = opened(bytes);
       peer.select(board, -1, 0);
       check(m.picture(0.1), 7, 110);
       check(advance(m, 20), 7, 142);
@@ -50,8 +49,6 @@ export function verifySizeOverrides(load) {
       check(advance(m, 2), 2, 161.2);
       check(peer.picture(0.1), 7, 110);
       assert.deepEqual(m.picture().layouts, m.picture().layouts);
-    } finally {
-      peer.dispose();
     }
     assert.ok(!m.board.warnings.includes("ArtboardComponentListOverride"));
     assert.ok(!m.board.warnings.includes("ArtboardComponentList"));

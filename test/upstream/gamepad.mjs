@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 import { official } from "../reference.mjs";
 
 function word(n) {
@@ -23,7 +23,7 @@ const axis = (index, value) => change(1, index, value);
 const batch = (...records) => Buffer.concat([word(2), ...records]);
 
 function machine(bytes) {
-  const m = new Movie(bytes);
+  const m = opened(bytes);
   m.select(0, -1, 0);
   m.picture(0.016);
   m.picture(0.016);
@@ -91,8 +91,8 @@ export async function verifyGamepads(load) {
     source.delete();
   }
 
-  const nav = machine(load("gamepad_inputs_test.riv"));
-  try {
+  {
+    using nav = machine(load("gamepad_inputs_test.riv"));
     assert.deepEqual(nav.focusBounds(), [0, 0, 500, 500]);
     assert.ok(nav.submitGamepadsFromBuffer(batch(connect(0), update(0, button(5, 1)))));
     assert.deepEqual(nav.focusBounds(), [0, 0, 500, 500]);
@@ -103,12 +103,10 @@ export async function verifyGamepads(load) {
       assert.deepEqual([x, right], [0, 500]);
       assert.ok(Math.abs(y - top * 500 / 3) < 0.01 && Math.abs(end - bottom * 500 / 3) < 0.01);
     }
-  } finally {
-    nav.dispose();
   }
 
-  const log = machine(load("gamepad_test.riv"));
-  try {
+  {
+    using log = machine(load("gamepad_test.riv"));
     assert.ok(log.board.warnings.includes("ScriptedDrawable"));
     assert.equal(log.vmGet("gamepadLog").text, "-no-log-");
     assert.equal(log.vmGet("isFocused").boolean, false);
@@ -123,8 +121,6 @@ export async function verifyGamepads(load) {
       assert.ok(log.submitGamepadsFromBuffer(batch(update(id, record))));
       assert.equal(log.vmGet("gamepadLog").text, expected);
     }
-  } finally {
-    log.dispose();
   }
 }
 

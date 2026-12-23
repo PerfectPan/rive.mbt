@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { drawFrame } from "../../packages/host/canvas.mjs";
-import { opened } from "../movie-scope.mjs";
+import { scene } from "./scene.mjs";
 
 const follower = { X: 13, Y: 14 };
 const paths = { Deep: "Card/Deep" };
@@ -19,18 +19,11 @@ function field(m, key) {
   return m.nestedInput(path, name);
 }
 
-function scene(bytes, check) {
-  using m = opened(bytes);
-  m.select(0, -1, 0);
-  m.picture(0);
-  check(m);
-}
-
 // Each step is an input and the fields it sets. A field keeps the value an
 // earlier step gave it, zero to begin with, until a step names it again. The
 // values are the official runtime's, which maps in single precision.
 function gesture(bytes, name, steps) {
-  scene(bytes, (m) => {
+  scene(bytes, 0, (m) => {
     const keys = [...new Set(steps.flatMap(([, , fields]) => Object.keys(fields)))];
     const expected = Object.fromEntries(keys.map((key) => [key, 0]));
     for (const [action, args, fields] of steps) {
@@ -48,7 +41,7 @@ function gesture(bytes, name, steps) {
 }
 
 export function verifyDrawing(load) {
-  scene(load("nested_mesh_pointers.riv"), m => {
+  scene(load("nested_mesh_pointers.riv"), 0, m => {
     const frame = m.picture();
     // The Web Canvas reference falls back to undeformed vectors. Sample
     // inside each region using the native nested_mesh_pointer_test geometry.
@@ -101,13 +94,13 @@ export function verifyPresses(load) {
   // The native tile steps put x = 150 exactly on the shared edge. The
   // other four land a few float ulps beyond the left shape's bounds.
   for (const x of [100, 150, 200, 250, 300]) {
-    scene(bytes, m => {
+    scene(bytes, 0, m => {
       m.pointerDown(x, 300);
       assert.equal(m.nestedInput("Tiled", "Right"), 1);
       assert.equal(m.nestedInput("Tiled", "Left"), Number(x === 150));
     });
   }
-  scene(bytes, (m) => {
+  scene(bytes, 0, (m) => {
     for (const [x, y] of [[110, 140], [300, 100], [450, 100], [410, 60]]) {
       assert.equal(m.pointerDown(x, y), false, `press at ${[x, y]}`);
       m.pointerUp(x, y);
@@ -223,7 +216,7 @@ export function verifyWheel(load) {
     ["scroll", [220, 450, -60, 0], { scroll: -115 }],
     ["tick", [], {}],
   ]);
-  scene(bytes, (m) => {
+  scene(bytes, 0, (m) => {
     // Past the mesh's edge nothing is drawn to start a gesture on.
     assert.equal(m.scroll(137.5, 380, -40, 0), false);
     assert.equal(field(m, "scroll"), 0);
@@ -250,11 +243,11 @@ export function verifyCapture(load) {
   const bytes = load("nested_mesh_pointers.riv");
   // Only a down listener can capture, so the same edit on a drag listener is
   // rejected: it reached the listener's phase.
-  scene(captureListener(bytes, "LeftDrag"), (m) => {
+  scene(captureListener(bytes, "LeftDrag"), 0, (m) => {
     assert.ok(m.info.boards[1].warnings.includes("Listener"));
   });
   const capture = captureListener(bytes, "LeftDown");
-  scene(capture, (m) => assert.deepEqual(m.info.boards[1].warnings, []));
+  scene(capture, 0, (m) => assert.deepEqual(m.info.boards[1].warnings, []));
   gesture(capture, "a capture listener off a nested mesh sees the pointer leave", [
     // In Sliced's hidden center, over Inner (40, 50), Left.
     ["pointerDown", [290, 100], { "Sliced.Left": 0 }],

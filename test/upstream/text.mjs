@@ -16,6 +16,7 @@ import { Movie } from "../../packages/host/runtime.mjs";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { prepareFonts } from "../../packages/host/text.mjs";
 import { compare, official } from "../reference.mjs";
+import { makeCanvas } from "./pixels.mjs";
 
 export async function verifyEmbeddedFonts(load) {
   // Why: a fallback face can still paint a legible word. Compare the same
@@ -40,13 +41,6 @@ export async function verifyFontFit(load) {
   for (const [i, frame] of frames.entries()) {
     assert.ok(frame.mean < 2 && frame.fraction < 0.06, "fit step " + i + " " + JSON.stringify(frame));
   }
-}
-
-function makeCanvas(width, height) {
-  const canvas = globalThis.document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  return canvas;
 }
 
 function renderPixels(movie, picture, fonts = null) {

@@ -47,42 +47,32 @@ function findDraw(pic, id) {
   return draw;
 }
 
+async function checkConstraint(load, file, targetName, rectName, check) {
+  const bytes = load(file);
+  const { components } = parseArtboard0(bytes);
+  const target = findByName(components, targetName);
+  const rect = findByName(components, rectName);
+  const targetW = authoredWorld(components, target.id);
+  const m = new Movie(bytes);
+  assert.deepEqual(m.info.boards[0].warnings, []);
+  m.select();
+  const draw = findDraw(m.picture(0, true), rect.id);
+  check({ targetW, draw });
+  validPixels(await compare(bytes, { steps: [{}] }));
+}
+
 export async function verify(load) {
   // 1. translation_constraint_test.cpp
-  {
-    const bytes = load("translation_constraint.riv");
-    const { components } = parseArtboard0(bytes);
-    const target = findByName(components, "target");
-    const rect = findByName(components, "rect");
-    const targetW = authoredWorld(components, target.id);
-
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, []);
-    m.select();
-    const pic = m.picture(0, true);
-    const draw = findDraw(pic, rect.id);
+  await checkConstraint(load, "translation_constraint.riv", "target", "rect", ({ targetW, draw }) => {
     near(draw.transform.x, targetW[4], 1e-4, "translation_constraint x");
     near(draw.transform.y, targetW[5], 1e-4, "translation_constraint y");
-    validPixels(await compare(bytes, { steps: [{}] }));
-  }
+  });
 
   // 2. rotation_constraint_test.cpp (world transform)
-  {
-    const bytes = load("rotation_constraint.riv");
-    const { components } = parseArtboard0(bytes);
-    const target = findByName(components, "target");
-    const rect = findByName(components, "rect");
-    const targetW = authoredWorld(components, target.id);
+  await checkConstraint(load, "rotation_constraint.riv", "target", "rect", ({ targetW, draw }) => {
     const targetRot = Math.atan2(targetW[1], targetW[0]);
-
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, []);
-    m.select();
-    const pic = m.picture(0, true);
-    const draw = findDraw(pic, rect.id);
     near(decomposeMat(draw.transform).rotation, targetRot, 1e-4, "rotation_constraint rot");
-    validPixels(await compare(bytes, { steps: [{}] }));
-  }
+  });
 
   // 3. rotation_constraint_test.cpp (rotation_constraint_wrap.riv — invisible nodes probed via marker shapes)
   {
@@ -114,47 +104,25 @@ export async function verify(load) {
   }
 
   // 4. scale_constraint_test.cpp
-  {
-    const bytes = load("scale_constraint.riv");
-    const { components } = parseArtboard0(bytes);
-    const target = findByName(components, "target");
-    const rect = findByName(components, "rect");
-    const targetW = authoredWorld(components, target.id);
+  await checkConstraint(load, "scale_constraint.riv", "target", "rect", ({ targetW, draw }) => {
     const tComp = decomposeMat({
       a: targetW[0], b: targetW[1], c: targetW[2], d: targetW[3], x: targetW[4], y: targetW[5],
     });
-
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, []);
-    m.select();
-    const pic = m.picture(0, true);
-    const rComp = decomposeMat(findDraw(pic, rect.id).transform);
+    const rComp = decomposeMat(draw.transform);
     near(rComp.scaleX, tComp.scaleX, 1e-4, "scale_constraint scaleX");
     near(rComp.scaleY, tComp.scaleY, 1e-4, "scale_constraint scaleY");
-    validPixels(await compare(bytes, { steps: [{}] }));
-  }
+  });
 
   // 5. transform_constraint_test.cpp
-  {
-    const bytes = load("transform_constraint.riv");
-    const { components } = parseArtboard0(bytes);
-    const target = findByName(components, "Target");
-    const rect = findByName(components, "Rectangle");
-    const targetW = authoredWorld(components, target.id);
-
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, []);
-    m.select();
-    const pic = m.picture(0, true);
-    const t = findDraw(pic, rect.id).transform;
+  await checkConstraint(load, "transform_constraint.riv", "Target", "Rectangle", ({ targetW, draw }) => {
+    const t = draw.transform;
     near(t.a, targetW[0], 1e-4, "transform_constraint a");
     near(t.b, targetW[1], 1e-4, "transform_constraint b");
     near(t.c, targetW[2], 1e-4, "transform_constraint c");
     near(t.d, targetW[3], 1e-4, "transform_constraint d");
     near(t.x, targetW[4], 1e-4, "transform_constraint x");
     near(t.y, targetW[5], 1e-4, "transform_constraint y");
-    validPixels(await compare(bytes, { steps: [{}] }));
-  }
+  });
 
   // 6. distance_constraint_test.cpp (default + B=(259.31, 137.87) => A≈(259.28088, 62.87000))
   {

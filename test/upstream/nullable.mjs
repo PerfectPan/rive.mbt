@@ -2,13 +2,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { compare, official } from "../reference.mjs";
-
-function makeCanvas(w, h) {
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  return c;
-}
+import { makeCanvas } from "./pixels.mjs";
 
 function assertFinitePicture(pic, nclips, label) {
   for (const c of pic.contributions) {

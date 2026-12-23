@@ -6,8 +6,8 @@ import {
   dropdownChoices,
   dropdownValue,
 } from "../../packages/host/preview-logic.mjs";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
+import { withPair } from "./scene.mjs";
 
 const BLACK = 0xff000000;
 const WHITE = 0xffffffff;
@@ -48,8 +48,7 @@ function cardSizes(movie) {
 // "Main" is the host.
 export function verifyHandleSwap(load) {
   const bytes = load("text_style_global_binding.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     for (const movie of [m, peer]) {
       movie.select(0);
       step(movie);
@@ -89,10 +88,7 @@ export function verifyHandleSwap(load) {
     m.resetViewModel();
     step(m);
     assert.deepEqual(segments(m, 1), styled);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 // text_style_global_sharing.riv: ten texts, one handle each. "ReadsHost"
@@ -100,8 +96,7 @@ export function verifyHandleSwap(load) {
 // host's `exposedSize`. The nested "Card" draws a static style and "ReadsHost".
 export function verifyHostData(load) {
   const bytes = load("text_style_global_sharing.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     for (const movie of [m, peer]) {
       movie.select(0);
       step(movie);
@@ -143,10 +138,7 @@ export function verifyHostData(load) {
     step(m);
     assert.deepEqual(sizes(m), initial);
     assert.deepEqual(cardSizes(m), [25, 30]);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 // text_style_global_bound_run.riv: runs A and B bind their styleId to

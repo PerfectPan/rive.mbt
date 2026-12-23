@@ -4,10 +4,7 @@ import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { hit } from "../../packages/host/canvas.mjs";
-
-function near(actual, expected) {
-  assert.ok(Math.abs(actual - expected) < 0.001, JSON.stringify({ actual, expected }));
-}
+import { near } from "./scene.mjs";
 
 export function verify(load) {
   // nested_artboard_opacity_test.cpp: a child's background inherits the host alpha.

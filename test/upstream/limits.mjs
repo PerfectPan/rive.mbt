@@ -5,13 +5,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { drawBones, drawFrame, hit } from "../../packages/host/canvas.mjs";
 import { official } from "../reference.mjs";
-
-function makeCanvas(width, height) {
-  const canvas = globalThis.document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  return canvas;
-}
+import { makeCanvas } from "./pixels.mjs";
 
 function assertPictureFinite(pic, label) {
   assert.ok(Array.isArray(pic.draws), `${label}: draws must be array`);

@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
-
-const labels = p => p.draws.filter(d => d.text).map(d => d.text.paragraphs
-  .flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));
+import { labels, withPair } from "./scene.mjs";
 
 function step(m, n = 1) {
   for (let i = 0; i < n; i++) m.picture(1 / 60);
@@ -13,8 +10,7 @@ function step(m, n = 1) {
 
 export function verifyGlobalSignal(load) {
   const bytes = load("virtualized_row_hover_exit.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     for (const movie of [m, peer]) {
       movie.select(0, -1, 0);
       step(movie, 10);
@@ -33,10 +29,7 @@ export function verifyGlobalSignal(load) {
     step(peer, 10);
     assert.equal(peer.vmGet("virtualItems/0/leftEvent").boolean, false);
     assert.deepEqual(peer.picture().clips, [0]);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 export function verifyGlobalDefaults(load) {
@@ -159,8 +152,8 @@ export async function verifyRelativeBinds(load) {
 }
 
 export function verifyLocalValues(load) {
-  const first = new Movie(load("component_stateful_vm_instance.riv"));
-  try {
+  {
+    using first = opened(load("component_stateful_vm_instance.riv"));
     first.select(0, -1, 0);
     first.picture(0.1);
     const heights = () => first.picture().draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xff01ff00)
@@ -171,8 +164,6 @@ export function verifyLocalValues(load) {
       step(first, 30);
       assert.deepEqual(heights(), [h, 10]);
     }
-  } finally {
-    first.dispose();
   }
   using second = opened(load("component_stateful_vm_instance_2.riv"));
   second.select(0, -1, 0);
@@ -187,9 +178,8 @@ export function verifyLocalValues(load) {
 
 export async function verifyKeyedTrigger(load) {
   const bytes = load("stateful_keyed_trigger.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
   const steps = [{ dt: 0 }, { dt: 0.1 }];
-  try {
+  withPair(bytes, (m, peer) => {
     m.select(0, -1, 0);
     peer.select(0, -1, 0);
     const color = (scene = m) => scene.picture().draws.find(d => d.id < 0).paints[0].stops[0].argb;
@@ -204,17 +194,13 @@ export async function verifyKeyedTrigger(load) {
     }
     assert.deepEqual(m.takeEvents(), []);
     assert.equal(m.vmGet("triggerProperty").trigger_count, 0);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
   assertStrictPixels("stateful trigger", await compare(bytes, { machine: 0, bind: true, steps }));
 }
 
 export function verifyNestedWriteback(load) {
   const bytes = load("bidirectional_stateful_property.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     for (const player of [m, peer]) {
       player.select(0, -1, 0);
       player.picture(0.1);
@@ -263,10 +249,7 @@ export function verifyNestedWriteback(load) {
     m.resetViewModel();
     check(12);
     assert.equal(m.vmGet("outerBool").boolean, false);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 // Why: the second press writes the same labels as the first. Clear them
@@ -299,8 +282,8 @@ export function verifyTransitionTriggers(load) {
   const initial = ["vm1-text", "vm2-text", "vm3-string", "vm3-str-2"];
   const exited = ["changed-from-main", "vm2-text", "updated-from-child-2", "changed-from-child-3"];
   const entered = ["changed-from-child", "child-text", "updated-from-child-2", "changed-from-child-3"];
-  const movie = new Movie(bytes);
-  try {
+  {
+    using movie = opened(bytes);
     movie.select(0, -1, 0);
     const check = (dt, counts, expected, events = []) => {
       const frame = movie.picture(dt);
@@ -321,8 +304,6 @@ export function verifyTransitionTriggers(load) {
     check(1, [1, 1, 1, 1], entered);
     check(0, [1, 1, 1, 1], entered);
     check(1, [1, 1, 1, 1], entered);
-  } finally {
-    movie.dispose();
   }
   // One long step takes every transition. Their reports still wait for the
   // next advance, which needs no time.

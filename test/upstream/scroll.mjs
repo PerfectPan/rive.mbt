@@ -1,13 +1,6 @@
 import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
-import { opened } from "../movie-scope.mjs";
-
-function scene(bytes, check) {
-  using m = opened(bytes);
-  m.select(0, -1, 0);
-  m.picture(0);
-  check(m);
-}
+import { scene } from "./scene.mjs";
 
 function box(m, name) {
   const found = m.picture().layouts.find(l => (typeof name === "number" ? l.id : l.name) === name);
@@ -22,7 +15,7 @@ function near(actual, expected) {
 export function verifyMovement(load) {
   for (const [file, axis] of [["vertical", "y"], ["horizontal", "x"]]) {
     const bytes = load(`layout/layout_scroll_${file}.riv`);
-    scene(bytes, m => {
+    scene(bytes, 0, m => {
       assert.deepEqual(m.board.warnings, []);
       const wheel = d => axis === "y" ? m.scroll(50, 250, 0, d) : m.scroll(250, 200, d, 0);
       assert.equal(wheel(50), false);
@@ -40,7 +33,7 @@ export function verifyMovement(load) {
       near(box(m, "Item 1")[axis], -110);
       near(box(m, "Item 2")[axis], 0);
       assert.deepEqual(m.picture().layouts, m.picture().layouts);
-      scene(bytes, peer => near(box(peer, "Item 1")[axis], 10));
+      scene(bytes, 0, peer => near(box(peer, "Item 1")[axis], 10));
       assert.ok(wheel(-1000));
       near(box(m, "Item 1")[axis], -600);
       near(box(m, "Item 10")[axis], 390);
@@ -58,12 +51,12 @@ export function verifyMovement(load) {
   }
 
   const nested = load("layout/scroll_nested.riv");
-  scene(nested, m => {
+  scene(nested, 0, m => {
     assert.ok(m.scroll(60, 271, -100, -9));
     near(box(m, "Row 1").y, 9);
     near(box(m, "Card 1").x, 26);
   });
-  scene(nested, m => {
+  scene(nested, 0, m => {
     assert.ok(m.scroll(60, 271, -100, 0));
     near(box(m, "Card 1").x, -74);
     near(box(m, "Row 1").y, 18);
@@ -86,7 +79,7 @@ export function verifyMovement(load) {
 }
 
 export function verifyHitTargets(load) {
-  scene(load("scroll_threshold.riv"), m => {
+  scene(load("scroll_threshold.riv"), 0, m => {
     function drag(from, to) {
       m.pointerDown(250, from);
       m.pointerMove(250, to);
@@ -103,14 +96,14 @@ export function verifyHitTargets(load) {
     assert.ok(m.scroll(250, 250, 0, 120));
     assert.equal(drag(30, 30), false);
   });
-  scene(load("scroll_test.riv"), m => {
+  scene(load("scroll_test.riv"), 0, m => {
     const item = (min, max) => m.picture().layouts.find(l => l.x > min && l.x < max).y;
     const before = [item(40, 60), item(260, 330)];
     assert.ok(m.scroll(280, 300, 0, -120));
     near(item(40, 60), before[0]);
     near(item(260, 330), before[1] - 120);
   });
-  scene(load("interactive_scrolling.riv"), m => {
+  scene(load("interactive_scrolling.riv"), 0, m => {
     assert.equal(m.vmGet("isInteractive").boolean, false);
     assert.equal(m.scroll(250, 250, 0, -100), false);
     m.pointerDown(250, 300);
@@ -128,7 +121,7 @@ export function verifyPhysics(load) {
   function settle(m) {
     for (let i = 0; i < 15; i++) m.picture(0.1);
   }
-  scene(load("layout/layout_scroll_drag_multiplier.riv"), m => {
+  scene(load("layout/layout_scroll_drag_multiplier.riv"), 0, m => {
     assert.ok(m.scroll(250, 250, 0, -100));
     near(box(m, "Layout 2").y, -170);
     m.picture(0.2);
@@ -142,7 +135,7 @@ export function verifyPhysics(load) {
     near(box(m, "Layout 2").y, -390);
   });
   const padded = load("layout/layout_scroll_snap_padding.riv");
-  scene(padded, m => {
+  scene(padded, 0, m => {
     assert.ok(m.scroll(250, 250, 0, -125));
     near(box(m, "Layout 2").y, -95);
     settle(m);
@@ -151,14 +144,14 @@ export function verifyPhysics(load) {
     settle(m);
     near(box(m, "Layout 2").y, -1210);
   });
-  scene(padded, m => {
+  scene(padded, 0, m => {
     assert.ok(m.scroll(250, 200, 0, -1100));
     m.picture(0.23);
     near(box(m, "Layout 2").y, -1020);
   });
 
   const velocity = load("layout/scroll_velocity.riv");
-  scene(velocity, m => {
+  scene(velocity, 0, m => {
     const thumb = box(m, 40);
     assert.deepEqual([thumb.x, thumb.y, thumb.width], [455, 5, 40]);
     near(thumb.height, 490 * 490 / 1680);
@@ -174,7 +167,7 @@ export function verifyPhysics(load) {
     m.picture(0.1);
     near(box(m, "Layout 2").y, dragged);
     near(m.vmGet("scrollVelocity").number, 0);
-    scene(velocity, peer => {
+    scene(velocity, 0, peer => {
       near(box(peer, 40).y, 5);
       assert.ok(peer.pointerDown(475, 300));
       peer.pointerUp(475, 300);
@@ -183,7 +176,7 @@ export function verifyPhysics(load) {
   });
   // Why: velocity depends on the time between pointer events. These stamps
   // use the pinned C++ runtime in deterministic mode, in seconds.
-  scene(velocity, m => {
+  scene(velocity, 0, m => {
     m.pointerDown(250, 250);
     m.picture(0.1);
     m.pointerMove(250, 150);
@@ -203,7 +196,7 @@ export function verifyPhysics(load) {
     near(m.vmGet("scrollVelocity").number, 0);
     m.pointerUp(250, 200);
   });
-  scene(load("layout/layout_scroll_vertical.riv"), m => {
+  scene(load("layout/layout_scroll_vertical.riv"), 0, m => {
     m.pointerDown(250, 260);
     m.picture(0.025);
     m.pointerMove(250, 465);

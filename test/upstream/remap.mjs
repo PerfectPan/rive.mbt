@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
+import { opened } from "../movie-scope.mjs";
 
 function open(load, name, machine = 0) {
-  const movie = new Movie(load("nested_remap_time_lag.riv"));
+  const movie = opened(load("nested_remap_time_lag.riv"));
   const board = movie.info.boards.findIndex(b => b.name === name);
   assert.ok(board >= 0, name);
   movie.select(board, -1, machine);
@@ -23,16 +23,14 @@ export function verifySameFrame(load) {
     ["remap_then_state_machine", [75, 75, 75, 75]],
     ["state_machine_then_remap", [25, 50, 75, 100]],
   ]) {
-    const m = open(load, name);
-    try {
+    {
+      using m = open(load, name);
       const positions = [0.25, 0.5, 0.75, 1].map(t => {
         m.vmSetNumber("t", t);
         m.picture(1 / 60);
         return dot(m);
       });
       assert.deepEqual(positions, expected, name);
-    } finally {
-      m.dispose();
     }
   }
 }
@@ -53,16 +51,14 @@ export function verifyHalfMix(load) {
       [0, 0, 40.625], [0, 1, 20.3125], [0, null, 60.15625], [0, null, 80.078125],
     ],
   ]) {
-    const m = open(load, "half_mix_remap");
-    try {
+    {
+      using m = open(load, "half_mix_remap");
       assert.equal(dot(m), 0);
       for (const [dt, t, expected] of steps) {
         if (t !== null) m.vmSetNumber("t", t);
         m.picture(dt);
         assert.equal(dot(m), expected);
       }
-    } finally {
-      m.dispose();
     }
   }
 }
@@ -72,8 +68,8 @@ export function verifyStaticHost(load) {
     ["bound_remap", [0, 0, 100, 100, 35]],
     ["half_mix_remap", [0, 0, 50, 75, 55]],
   ]) {
-    const m = open(load, name, -1);
-    try {
+    {
+      using m = open(load, name, -1);
       const positions = [dot(m)];
       for (const [dt, t] of [[0, 1], [0.01], [0, 0.35], [0]]) {
         if (t !== undefined) m.vmSetNumber("t", t);
@@ -81,8 +77,6 @@ export function verifyStaticHost(load) {
         positions.push(dot(m));
       }
       assert.deepEqual(positions, expected, name);
-    } finally {
-      m.dispose();
     }
   }
 }

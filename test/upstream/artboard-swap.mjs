@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
-
-const labels = picture => picture.draws.filter(d => d.text).map(d => d.text.paragraphs
-  .flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));
+import { labels, withPair } from "./scene.mjs";
 
 function step(m, count) {
   for (let i = 0; i < count; i++) m.picture(0.016);
@@ -121,8 +118,7 @@ export function verifyLifetime(load) {
     ["stateful_bindable_host.riv", "someArtboard", 1, [1, -1]],
   ]) {
     const bytes = load(file);
-    const m = new Movie(bytes), other = new Movie(bytes);
-    try {
+    withPair(bytes, (m, other) => {
       for (const movie of [m, other]) movie.select(0, -1, 0);
       const initial = m.picture(0), peer = other.picture();
       m.vmSetArtboard(key, -1);
@@ -138,9 +134,6 @@ export function verifyLifetime(load) {
         assert.equal(picture.draws.some(d => d.id < 0), index !== -1, file + " change " + i);
       }
       assert.deepEqual(other.picture(), peer, file);
-    } finally {
-      m.dispose();
-      other.dispose();
-    }
+    });
   }
 }

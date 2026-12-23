@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
+import { withPair } from "./scene.mjs";
 
 function checkRows(m, firstY, focused) {
   const rows = m.semanticNodes().filter(n => n.role === 11);
@@ -31,13 +31,12 @@ function step(m, frames) {
 
 export function verifyReveal(load) {
   const bytes = load("semantic/semantic_list_scroll_focus_fixed.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  function reset() {
-    m.select(0, -1, 0);
-    m.picture(0);
-    m.picture(0);
-  }
-  try {
+  withPair(bytes, (m, peer) => {
+    function reset() {
+      m.select(0, -1, 0);
+      m.picture(0);
+      m.picture(0);
+    }
     reset();
     peer.select(0, -1, 0);
     peer.picture(0);
@@ -107,10 +106,7 @@ export function verifyReveal(load) {
     assert.deepEqual(m.focusBounds(), [0, 0, 370, 247]);
     reset();
     checkRows(m, 0, null);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 }
 
 export function verifyFocusVisibility(load) {

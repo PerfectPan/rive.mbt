@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { loadLayoutExpect } from "./snapshot.mjs";
 import { opened } from "../movie-scope.mjs";
 
@@ -36,8 +35,8 @@ export function verifyParticipants(load) {
       assert.equal(item.y, -50);
     }
   }
-  const hug = new Movie(load("layout/hug_unbounded.riv"));
-  try {
+  {
+    using hug = opened(load("layout/hug_unbounded.riv"));
     for (const [name, width, height] of [
       ["LeafBounded", 200, 120], ["LeafUnbounded", 260, 180],
       ["ParticipantBounded", 200, 120], ["ParticipantUnbounded", 260, 180],
@@ -47,19 +46,15 @@ export function verifyParticipants(load) {
       const subject = hug.picture(0).layouts.find(b => b.name === "Subject");
       close(dimensions(subject), [60, 0, width, height], name);
     }
-  } finally {
-    hug.dispose();
   }
   // Why: a filling nested artboard supplies no intrinsic flex basis. Its
   // authored height must not displace the first focus target.
-  const focus = new Movie(load("focus_traversal_test.riv"));
-  try {
+  {
+    using focus = opened(load("focus_traversal_test.riv"));
     focus.select(0);
     const boxes = focus.picture(0).layouts;
     close(dimensions(boxes.find(b => b.id === 3)), [20, 20, 460, 115], "first focus area");
     close(dimensions(boxes.find(b => b.id === 10)), [20, 135, 460, 345], "second focus area");
-  } finally {
-    focus.dispose();
   }
   using grid = opened(load("layout_grid_stack.riv"));
   grid.select(grid.info.boards.findIndex(b => b.name === "GridWithLayoutParticipants"));

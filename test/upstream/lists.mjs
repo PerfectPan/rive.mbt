@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { opened } from "../movie-scope.mjs";
+import { withPair } from "./scene.mjs";
 
 const gray = 0xff747474, red = 0xffb20000, blue = 0xff2b00b2;
 
@@ -16,8 +16,7 @@ function listColor(frame) {
 
 export function verifyLists(load) {
   const bytes = load("transition_self_comparator_test.riv");
-  const m = new Movie(bytes), peer = new Movie(bytes);
-  try {
+  withPair(bytes, (m, peer) => {
     m.select(0, -1, 0);
     peer.select(0, -1, 0);
     assert.equal(listColor(m.picture(0.1)), gray);
@@ -54,13 +53,10 @@ export function verifyLists(load) {
     assert.equal(listColor(m.picture(0)), blue);
     peer.select(2, -1, 0);
     assert.deepEqual(peer.picture(0).clips, [2]);
-  } finally {
-    m.dispose();
-    peer.dispose();
-  }
+  });
 
-  const menu = new Movie(load("semantic/data_binding_lists.riv"));
-  try {
+  {
+    using menu = opened(load("semantic/data_binding_lists.riv"));
     menu.select(0, -1, 0);
     function rows(expected) {
       assert.equal(menu.vmListLength("menu"), expected.length);
@@ -86,8 +82,6 @@ export function verifyLists(load) {
     assert.equal(menu.vmGet("property of listItem/label").text, "Shared Hike");
     assert.ok(menu.vmListInsert("menu", 1, "listItem", "sw"));
     rows(["Scufflestar Galactica", "War of the Stars", "Star Saga", "Dino Planet"]);
-  } finally {
-    menu.dispose();
   }
 
   using forest = opened(load("recursive_lists.riv"));

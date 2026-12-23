@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { Movie } from "../../packages/host/runtime.mjs";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { opened } from "../movie-scope.mjs";
+import { withPair } from "./scene.mjs";
 
 function near(actual, expected) {
   assert.ok(Math.abs(actual - expected) < 0.001, `${actual} should be close to ${expected}`);
@@ -10,8 +10,7 @@ function near(actual, expected) {
 
 export function verifyAxes(load) {
   const bytes = load("joystick_flag_test.riv");
-  const m = new Movie(bytes), other = new Movie(bytes);
-  try {
+  withPair(bytes, (m, other) => {
     assert.equal(m.setJoystick(10, 1, 0), false);
     m.select(0);
     other.select(0);
@@ -46,13 +45,10 @@ export function verifyAxes(load) {
     }
     m.select(0);
     near(x(m), 350);
-  } finally {
-    m.dispose();
-    other.dispose();
-  }
+  });
 
-  const nested = new Movie(load("joystick_nested_remap.riv"));
-  try {
+  {
+    using nested = opened(load("joystick_nested_remap.riv"));
     nested.select(1);
     near(nested.componentProp("rect", 13, "child"), 250);
     for (const [value, expected] of [[1, 500], [-1, 0], [0.375, 343.75]]) {
@@ -63,8 +59,6 @@ export function verifyAxes(load) {
       nested.picture(0.5, true);
       near(nested.componentProp("rect", 13, "child"), expected);
     }
-  } finally {
-    nested.dispose();
   }
   using chain = opened(load("nested_remap_time_lag.riv"));
   chain.select(chain.info.boards.findIndex(b => b.name === "joystick_chain"), -1, 0);
@@ -77,8 +71,8 @@ export function verifyAxes(load) {
 
 export async function verifyBoundAxes(load) {
   const bytes = load("joystick_databound_keyframe_test.riv");
-  const m = new Movie(bytes);
-  try {
+  {
+    using m = opened(bytes);
     m.select(0, -1, 0);
     const check = (dt, x, y) => {
       const pos = m.picture(dt).draws.find(d => d.id === 2).transform;
@@ -102,8 +96,6 @@ export async function verifyBoundAxes(load) {
     check(0.016, 131.456024, 116);
     m.pointerMove(200, 250);
     check(0.2, 211.456024, 216);
-  } finally {
-    m.dispose();
   }
   const steps = [{ dt: 0.016 }];
   for (const x of [0, 100, 200, 300, 400]) {

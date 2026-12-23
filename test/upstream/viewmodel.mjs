@@ -15,18 +15,13 @@
 //   - nested_trigger_relay.riv (lines 346-374)
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { boardIndex } from "./scene.mjs";
 
 const approx = (a, b, eps = 1e-3) =>
   assert.ok(Math.abs(a - b) <= eps, `expected ${a} ≈ ${b} (±${eps})`);
 
 const argb = (a, r, g, b) =>
   (((a & 255) << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255)) >>> 0;
-
-function boardIndex(movie, name) {
-  const idx = movie.info.boards.findIndex((b) => b.name === name);
-  assert.ok(idx >= 0, `artboard not found: ${name}`);
-  return idx;
-}
 
 export async function verify(load) {
   const dbBytes = load("data_binding_test.riv");

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { compare } from "../reference.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { opened } from "../movie-scope.mjs";
+import { labels } from "./scene.mjs";
 
 function scene(bytes, check, board = 0) {
   using movie = opened(bytes);
@@ -9,8 +10,6 @@ function scene(bytes, check, board = 0) {
   check(movie, movie.picture(0));
 }
 
-const labels = frame => frame.draws.filter(d => d.text).map(d => d.text.paragraphs
-  .flatMap(p => p.lines).flatMap(l => l.segments).map(s => s.text).join(""));
 const buttons = frame => frame.layouts.filter(b => b.name === "Button");
 const content = frame => frame.layouts.find(b => b.name === "ScrollContent");
 
