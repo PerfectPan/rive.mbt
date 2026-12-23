@@ -197,9 +197,7 @@ fn find_reveal_chain(
 /// Find the closest `LayoutComponent (409)` or `Artboard (1)` ancestor at or
 /// above `start_id`, matching `FocusData::scrollIntoView`.
 fn find_closest_layout_ancestor(frame : Frame, start_id : Int32) -> Int32 {
-  if start_id < 0 || start_id >= frame.objects.length() {
-    return -1
-  }
+  guard start_id >= 0 && start_id < frame.objects.length() else { return -1 }
   let mut cur = start_id
   let mut hops = 0
   while cur >= 0 && cur < frame.objects.length() && hops < 128 {
@@ -222,9 +220,7 @@ fn find_closest_layout_ancestor(frame : Frame, start_id : Int32) -> Int32 {
 /// to the min/max corners). Why: unlike `mapped_rect`, a zero-area box stays
 /// valid, so an just-mounted row still reaches its enclosing scroll views.
 fn transform_reveal_bounds(m : Matrix, b : SemanticBounds) -> SemanticBounds {
-  if !b.valid {
-    return empty_semantic_bounds()
-  }
+  guard b.valid else { return empty_semantic_bounds() }
   let p0 = m.apply(pt(b.min_x, b.min_y))
   let p1 = m.apply(pt(b.max_x, b.min_y))
   let p2 = m.apply(pt(b.min_x, b.max_y))
@@ -233,10 +229,10 @@ fn transform_reveal_bounds(m : Matrix, b : SemanticBounds) -> SemanticBounds {
   let min_y = p0.y.min(p1.y).min(p2.y).min(p3.y)
   let max_x = p0.x.max(p1.x).max(p2.x).max(p3.x)
   let max_y = p0.y.max(p1.y).max(p2.y).max(p3.y)
-  if !min_x.is_finite() ||
-    !min_y.is_finite() ||
-    !max_x.is_finite() ||
-    !max_y.is_finite() {
+  guard min_x.is_finite() &&
+    min_y.is_finite() &&
+    max_x.is_finite() &&
+    max_y.is_finite() else {
     return empty_semantic_bounds()
   }
   { valid: true, min_x, min_y, max_x, max_y, }
@@ -402,7 +398,7 @@ fn Player::reveal_chain_for(
   self : Player,
   scope_id : Int32,
 ) -> Array[RevealBoardFrame]? {
-  if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
+  guard has_any_scrolls(self.scrolls, self.nested, lists=self.lists) else {
     return None
   }
   let chain : Array[RevealBoardFrame] = []
@@ -444,13 +440,9 @@ fn Player::scroll_focus_into_view(
   let inner_idx = chain.length() - 1
   let inner = chain[inner_idx]
   let layout_id = find_closest_layout_ancestor(inner.frame, target_id)
-  if layout_id < 0 {
-    return false
-  }
+  guard layout_id >= 0 else { return false }
   let mut elem_bounds = reveal_layout_bounds(inner, layout_id)
-  if !elem_bounds.valid {
-    return false
-  }
+  guard elem_bounds.valid else { return false }
   let mut moved_immediately = false
   for level_idx = inner_idx; level_idx >= 0; level_idx = level_idx - 1 {
     let level = chain[level_idx]
@@ -534,12 +526,10 @@ fn Player::scroll_focus_into_view(
 /// Drain newly focused targets queued by `FocusManager::notify_focus_change`
 /// and trigger `scroll_focus_into_view` for each, matching `FocusData::focused`.
 fn Player::process_focus_reveals(self : Player) -> Bool {
-  if self.focus.pending_reveals.is_empty() {
-    return false
-  }
+  guard !self.focus.pending_reveals.is_empty() else { return false }
   let batch = self.focus.pending_reveals.copy()
   self.focus.pending_reveals.clear()
-  if !has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
+  guard has_any_scrolls(self.scrolls, self.nested, lists=self.lists) else {
     return false
   }
   let mut moved = false
@@ -561,7 +551,9 @@ fn board_may_hold_focus(
   board_id : Int32,
   visited : Set[Int32],
 ) -> Bool {
-  if board_id < 0 || board_id >= boards.length() || visited.contains(board_id) {
+  guard board_id >= 0 &&
+    board_id < boards.length() &&
+    !visited.contains(board_id) else {
     return false
   }
   visited.insert(board_id)
@@ -584,7 +576,7 @@ fn board_may_hold_focus(
 /// visible and eligible for focus traversal (non-collapsed, not display:none,
 /// not hidden, positive render opacity).
 fn component_shown_in_level(level : RevealBoardFrame, comp_id : Int32) -> Bool {
-  if comp_id < 0 || comp_id >= level.frame.objects.length() {
+  guard comp_id >= 0 && comp_id < level.frame.objects.length() else {
     return false
   }
   if level.frame.num(0, 18, 1.0) <= 0.0 {
@@ -617,7 +609,6 @@ fn Player::reveal_virtual_focus_row(
   begin : Bool,
 ) -> Bool {
   guard self.reveal_chain_for(scope_id) is Some(chain) else { return false }
-  // Verify visibility all the way down the artboard host chain to `host_id`.
   for i in 0..<chain.length() {
     let lv = chain[i]
     let check_id = if i + 1 < chain.length() {
@@ -625,24 +616,20 @@ fn Player::reveal_virtual_focus_row(
     } else {
       host_id
     }
-    if !component_shown_in_level(lv, check_id) {
-      return false
-    }
+    guard component_shown_in_level(lv, check_id) else { return false }
   }
   let inner = chain[chain.length() - 1]
   guard inner.lists_by_id.get(host_id) is Some(lidx) else { return false }
   let ls = inner.lists[lidx]
-  if !ls.virtualized || row_idx < 0 || row_idx >= ls.items.length() {
+  guard ls.virtualized && row_idx >= 0 && row_idx < ls.items.length() else {
     return false
   }
   if row_idx < ls.rows.length() && ls.rows[row_idx] is Some(_) {
     return false
   }
-  if row_idx >= ls.item_boards.length() {
-    return false
-  }
+  guard row_idx < ls.item_boards.length() else { return false }
   let bid = ls.item_boards[row_idx]
-  if bid < 0 || !board_may_hold_focus(self.boards, bid, Set([])) {
+  guard bid >= 0 && board_may_hold_focus(self.boards, bid, Set([])) else {
     return false
   }
   guard find_list_virtual_scroll(inner.frame, inner.scrolls, host_id)

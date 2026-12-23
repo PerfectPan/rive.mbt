@@ -381,10 +381,8 @@ fn release_held_events(
   local_pending : Array[EventRecord],
   flush~ : Bool = false,
 ) -> Unit {
-  if held.events.is_empty() {
-    return
-  }
-  if !flush && (!store.ease_clock.live() || held.step == store.ease_clock.step) {
+  guard !held.events.is_empty() else { return }
+  guard flush || (store.ease_clock.live() && held.step != store.ease_clock.step) else {
     return
   }
   for rec in held.events {
@@ -402,12 +400,12 @@ fn fire_nested_trigger_component(
     for anim in inst.animations {
       if anim.runtime is Machine(sm) {
         for inp in anim.spec.inputs {
-          if inp.id == trigger_id && inp.kind == 122 {
-            if sm.machine.inputs.get(inp.input_id) is Some(info) &&
-              info.kind == "trigger" {
-              sm.values[inp.input_id] = 1.0
-              return true
-            }
+          if inp.id == trigger_id &&
+            inp.kind == 122 &&
+            sm.machine.inputs.get(inp.input_id) is Some(info) &&
+            info.kind == "trigger" {
+            sm.values[inp.input_id] = 1.0
+            return true
           }
         }
       }
@@ -439,17 +437,7 @@ fn apply_nested_input_action(
             }
             (117, 123, "boolean") => {
               let old = frame.num(inp.id, 238, 0.0)
-              let next = if action.value > 1.0 {
-                if old == 0.0 {
-                  1.0
-                } else {
-                  0.0
-                }
-              } else if action.value != 0.0 {
-                1.0
-              } else {
-                0.0
-              }
+              let next = boolean_input_value(action, old)
               frame.pose[(inp.id, 238)] = @rive.Flag(next != 0.0)
               sm.values[inp.input_id] = next
               return true
@@ -466,6 +454,21 @@ fn apply_nested_input_action(
     }
   }
   false
+}
+
+///|
+fn boolean_input_value(action : ListenerActionSpec, old : Double) -> Double {
+  if action.value > 1.0 {
+    if old == 0.0 {
+      1.0
+    } else {
+      0.0
+    }
+  } else if action.value != 0.0 {
+    1.0
+  } else {
+    0.0
+  }
 }
 
 ///|
@@ -559,11 +562,11 @@ fn execute_listener_action(
         None => false
       }
     672 => {
-      queue.focus.request_traversal(action.traversal_kind)
+      queue.focus.request_pending(Traverse(action.traversal_kind))
       true
     }
     1037 => {
-      queue.focus.request_clear_focus()
+      queue.focus.request_pending(ClearFocus)
       true
     }
     115 | 117 | 118 =>
@@ -579,18 +582,10 @@ fn execute_listener_action(
             true
           }
           (117, "boolean") => {
-            let old = values[action.input]
-            values[action.input] = if action.value > 1.0 {
-              if old == 0.0 {
-                1.0
-              } else {
-                0.0
-              }
-            } else if action.value != 0.0 {
-              1.0
-            } else {
-              0.0
-            }
+            values[action.input] = boolean_input_value(
+              action,
+              values[action.input],
+            )
             true
           }
           (118, "number") => {
@@ -1086,15 +1081,11 @@ fn Frame::hit_shape(
     collapsed,
     path_sizes?,
   )
-  if paths.is_empty() {
-    return false
-  }
+  guard !paths.is_empty() else { return false }
   let masks = f.ancestor_masks(
     id, content_transform, inherited_masks, overrides,
   )
-  if !point_in_masks(world_pt, masks) {
-    return false
-  }
+  guard point_in_masks(world_pt, masks) else { return false }
   guard transform_point(content_transform.concat(local_world), world_pt)
     is Some(local_p) else {
     return false
@@ -1286,11 +1277,7 @@ fn point_in_mesh(
   world_pt : Point,
   mesh : MeshDraw,
 ) -> Bool {
-  let det = to_content.a * to_content.d - to_content.b * to_content.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
-    return false
-  }
-  let lp = to_content.invert_or_identity().apply(world_pt)
+  guard transform_point(to_content, world_pt) is Some(lp) else { return false }
   let mut i = 0
   while i + 2 < mesh.triangles.length() {
     let p0 = mesh.positions[mesh.triangles[i]]
@@ -1327,9 +1314,7 @@ fn Frame::hit_image(
   let masks = f.ancestor_masks(
     id, content_transform, inherited_masks, overrides,
   )
-  if !point_in_masks(world_pt, masks) {
-    return false
-  }
+  guard point_in_masks(world_pt, masks) else { return false }
   match media.meshes.get(id) {
     Some(plan) =>
       match
@@ -1377,18 +1362,13 @@ fn listener_matches_pointer(
   button : Int32,
   phase~ : Int32 = 0,
 ) -> Bool {
-  if listener.phase != phase {
-    return false
-  }
+  guard listener.phase == phase else { return false }
   for tr in listener.triggers {
-    if tr.kind == event_type {
-      if pointer_type_has_button(event_type) {
-        if tr.button == button {
-          return true
-        }
-      } else {
-        return true
-      }
+    if tr.kind != event_type {
+      continue
+    }
+    if !pointer_type_has_button(event_type) || tr.button == button {
+      return true
     }
   }
   false

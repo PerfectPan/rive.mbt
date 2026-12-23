@@ -6,9 +6,7 @@ fn ScrollState::can_consume(
   dx : Double,
   dy : Double,
 ) -> Bool {
-  if !self.wheel_enabled(f) {
-    return false
-  }
+  guard self.wheel_enabled(f) else { return false }
   let mult = self.drag_multiplier(f)
   let sx = dx * mult
   let sy = dy * mult
@@ -305,11 +303,7 @@ fn ScrollHit::node_space(self : ScrollHit, node_id : Int32) -> Point? {
     let (cw, _) = self.frame.world_with(node_id, identity(), self.overrides)
     self.content_transform.concat(cw)
   }
-  let det = total.a * total.d - total.b * total.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
-    return None
-  }
-  Some(total.invert_or_identity().apply(self.world_pt))
+  transform_point(total, self.world_pt)
 }
 
 ///|
@@ -382,14 +376,13 @@ fn clear_scroll_gestures_except(
   }
   for list_state in lists {
     for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        clear_scroll_gestures_except(
-          row.inst.scrolls,
-          row.inst.nested,
-          -1,
-          lists=row.inst.lists,
-        )
-      }
+      guard row_opt is Some(row) else { continue }
+      clear_scroll_gestures_except(
+        row.inst.scrolls,
+        row.inst.nested,
+        -1,
+        lists=row.inst.lists,
+      )
     }
   }
 }
@@ -730,13 +723,12 @@ fn clear_pressed_tree(
   }
   for list_state in lists {
     for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        clear_pressed_tree(
-          row.inst.pointer_state,
-          row.inst.nested,
-          lists=row.inst.lists,
-        )
-      }
+      guard row_opt is Some(row) else { continue }
+      clear_pressed_tree(
+        row.inst.pointer_state,
+        row.inst.nested,
+        lists=row.inst.lists,
+      )
     }
   }
 }
@@ -995,9 +987,7 @@ fn handle_scroll_bar_pointer(
 ) -> (Bool, Bool, Bool) {
   let frame = hit.frame
   let layout = hit.layout
-  if bars.is_empty() {
-    return (false, false, false)
-  }
+  guard !bars.is_empty() else { return (false, false, false) }
   let mut handled = false
   let mut changed = false
   let mut suppress_click = false
@@ -1018,61 +1008,61 @@ fn handle_scroll_bar_pointer(
           }
           // Prefer thumb hit over track hit so dragging the thumb starts at
           // the current offset without jumping via hitTrack.
-          if hit.box_hit(bar.spec.thumb) {
-            if hit.node_space(bar.spec.track) is Some(local_p) {
-              bar.dragging_thumb = true
-              bar.last_x = local_p.x
-              bar.last_y = local_p.y
-              target.scrolling = false
-              target.idle_seconds = 0.0
-              target.dragging = false
-              target.drag_started = false
-              target.scrollbar_dragging = true
-              target.last_frame_x = target.offset_x
-              target.last_frame_y = target.offset_y
-              target.physics.reset(now)
-              target.physics.accumulate(0.0, 0.0, now)
-              target.sync_metrics_to_pose(frame, layout)
-              handled = true
-              break
-            }
-          } else if hit.box_hit(bar.spec.track) {
-            if hit.node_space(bar.spec.track) is Some(local_p) {
-              let (inner_w, inner_h, thumb_w, thumb_h, pad_l, pad_t) = bar.track_metrics(
-                frame, layout, target,
+          let thumb_hit = hit.box_hit(bar.spec.thumb)
+          guard thumb_hit || hit.box_hit(bar.spec.track) else { continue }
+          guard hit.node_space(bar.spec.track) is Some(local_p) else {
+            continue
+          }
+          if thumb_hit {
+            bar.dragging_thumb = true
+            bar.last_x = local_p.x
+            bar.last_y = local_p.y
+            target.scrolling = false
+            target.idle_seconds = 0.0
+            target.dragging = false
+            target.drag_started = false
+            target.scrollbar_dragging = true
+            target.last_frame_x = target.offset_x
+            target.last_frame_y = target.offset_y
+            target.physics.reset(now)
+            target.physics.accumulate(0.0, 0.0, now)
+            target.sync_metrics_to_pose(frame, layout)
+            handled = true
+            break
+          }
+          let (inner_w, inner_h, thumb_w, thumb_h, pad_l, pad_t) = bar.track_metrics(
+            frame, layout, target,
+          )
+          let (max_x, max_y) = target.max_offsets(frame, layout)
+          let prev_x = target.offset_x
+          let prev_y = target.offset_y
+          target.scrolling = false
+          target.idle_seconds = 0.0
+          target.physics.reset(now)
+          if bar.constrains_x(frame) {
+            let range_x = inner_w - thumb_w
+            if range_x > 0.0 && max_x < 0.0 {
+              target.offset_x = clamp_scroll_offset(
+                (local_p.x - pad_l) / range_x * max_x,
+                max_x,
               )
-              let (max_x, max_y) = target.max_offsets(frame, layout)
-              let prev_x = target.offset_x
-              let prev_y = target.offset_y
-              target.scrolling = false
-              target.idle_seconds = 0.0
-              target.physics.reset(now)
-              if bar.constrains_x(frame) {
-                let range_x = inner_w - thumb_w
-                if range_x > 0.0 && max_x < 0.0 {
-                  target.offset_x = clamp_scroll_offset(
-                    (local_p.x - pad_l) / range_x * max_x,
-                    max_x,
-                  )
-                }
-              }
-              if bar.constrains_y(frame) {
-                let range_y = inner_h - thumb_h
-                if range_y > 0.0 && max_y < 0.0 {
-                  target.offset_y = clamp_scroll_offset(
-                    (local_p.y - pad_t) / range_y * max_y,
-                    max_y,
-                  )
-                }
-              }
-              target.sync_metrics_to_pose(frame, layout)
-              handled = true
-              if target.offset_x != prev_x || target.offset_y != prev_y {
-                changed = true
-              }
-              break
             }
           }
+          if bar.constrains_y(frame) {
+            let range_y = inner_h - thumb_h
+            if range_y > 0.0 && max_y < 0.0 {
+              target.offset_y = clamp_scroll_offset(
+                (local_p.y - pad_t) / range_y * max_y,
+                max_y,
+              )
+            }
+          }
+          target.sync_metrics_to_pose(frame, layout)
+          handled = true
+          if target.offset_x != prev_x || target.offset_y != prev_y {
+            changed = true
+          }
+          break
         }
       }
     4 =>
@@ -1189,12 +1179,8 @@ fn handle_scroll_pointer(
     lists~,
     missing~,
   )
-  if bar_handled {
-    return (bar_changed, bar_suppressed)
-  }
-  if scrolls.is_empty() {
-    return (false, false)
-  }
+  guard !bar_handled else { return (bar_changed, bar_suppressed) }
+  guard !scrolls.is_empty() else { return (false, false) }
   let mut changed = false
   let mut suppress_click = false
   match action_kind {
@@ -1204,24 +1190,23 @@ fn handle_scroll_pointer(
         for s in scrolls {
           s.dragging = false
           s.drag_started = false
-          if missing ||
-            !s.is_active_in_frame(frame, layout, collapsed) ||
-            !s.interactive(frame) {
+          guard !missing &&
+            s.is_active_in_frame(frame, layout, collapsed) &&
+            s.interactive(frame) else {
             continue
           }
-          if !hit.box_hit(s.spec.viewport) {
+          guard hit.box_hit(s.spec.viewport) else { continue }
+          guard hit.node_space(s.spec.content) is Some(local_p) else {
             continue
           }
-          if hit.node_space(s.spec.content) is Some(local_p) {
-            s.scrolling = false
-            s.idle_seconds = 0.0
-            s.dragging = true
-            s.drag_started = false
-            s.last_x = local_p.x
-            s.last_y = local_p.y
-            s.prime_physics(frame, now)
-            s.sync_metrics_to_pose(frame, layout)
-          }
+          s.scrolling = false
+          s.idle_seconds = 0.0
+          s.dragging = true
+          s.drag_started = false
+          s.last_x = local_p.x
+          s.last_y = local_p.y
+          s.prime_physics(frame, now)
+          s.sync_metrics_to_pose(frame, layout)
         }
       }
     // pointerMove (4): apply drag deltas once threshold is exceeded.

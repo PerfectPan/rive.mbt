@@ -116,21 +116,12 @@ fn read_focus_flag_override(
   prop_key : Int32,
   fallback : Bool,
 ) -> Bool {
-  match f.pose.get((fd_id, prop_key)) {
-    Some(v) => number(Some(v), if fallback { 1.0 } else { 0.0 }) != 0.0
-    None =>
-      match f.objects[fd_id].props.get(prop_key) {
-        Some(v) => number(Some(v), if fallback { 1.0 } else { 0.0 }) != 0.0
-        None => fallback
-      }
-  }
+  f.num(fd_id, prop_key, if fallback { 1.0 } else { 0.0 }) != 0.0
 }
 
 ///|
 fn FocusNode::sync_flags(self : FocusNode, f : Frame) -> Unit {
-  if self.fd_id < 0 || self.fd_id >= f.objects.length() {
-    return
-  }
+  guard self.fd_id >= 0 && self.fd_id < f.objects.length() else { return }
   let raw_flags = f.num(self.fd_id, 1033, 7.0).to_int()
   self.can_focus = read_focus_flag_override(
     f,
@@ -271,9 +262,7 @@ fn build_focus_tree_visit(
   lists~ : Array[ComponentListState] = [],
   lists_by_id~ : Map[Int32, Int32] = Map([]),
 ) -> Unit {
-  if comp_id < 0 || comp_id >= frame.objects.length() {
-    return
-  }
+  guard comp_id >= 0 && comp_id < frame.objects.length() else { return }
   let kind = frame.objects[comp_id].kind
   if kind == 92 || kind == 451 || kind == 452 {
     if nested_by_id.get(comp_id) is Some(idx) {
@@ -579,7 +568,7 @@ fn FocusManager::clear_focus(
 
 ///|
 fn FocusManager::drop_focus_if_target_hidden(self : FocusManager) -> Bool {
-  if self.primary < 0 || self.node_eligible_for_focus(self.primary) {
+  guard self.primary >= 0 && !self.node_eligible_for_focus(self.primary) else {
     return false
   }
   let mut anc = self.nodes[self.primary].parent
@@ -617,13 +606,11 @@ fn FocusManager::apply_pending(
   req : PendingFocusKind,
 ) -> Bool {
   match req {
-    FocusTarget(nid) =>
-      if nid < 0 || nid >= self.nodes.length() {
-        true
-      } else {
-        self.set_focus(nid)
-        self.nodes[nid].has_focus
-      }
+    FocusTarget(nid) => {
+      guard nid >= 0 && nid < self.nodes.length() else { return true }
+      self.set_focus(nid)
+      self.nodes[nid].has_focus
+    }
     ClearFocus => {
       self.clear_focus()
       true
@@ -636,33 +623,23 @@ fn FocusManager::apply_pending(
 }
 
 ///|
-fn FocusManager::request_focus(self : FocusManager, node_id : Int32) -> Unit {
-  if node_id < 0 || node_id >= self.nodes.length() {
+fn FocusManager::request_pending(
+  self : FocusManager,
+  req : PendingFocusKind,
+) -> Unit {
+  if self.pending.is_empty() && self.apply_pending(req) {
     return
   }
+  self.enqueue_pending(req)
+}
+
+///|
+fn FocusManager::request_focus(self : FocusManager, node_id : Int32) -> Unit {
+  guard node_id >= 0 && node_id < self.nodes.length() else { return }
   if node_id == self.primary {
     self.focus_reaffirmed = true
   }
-  if self.pending.is_empty() && self.apply_pending(FocusTarget(node_id)) {
-    return
-  }
-  self.enqueue_pending(FocusTarget(node_id))
-}
-
-///|
-fn FocusManager::request_clear_focus(self : FocusManager) -> Unit {
-  if self.pending.is_empty() && self.apply_pending(ClearFocus) {
-    return
-  }
-  self.enqueue_pending(ClearFocus)
-}
-
-///|
-fn FocusManager::request_traversal(self : FocusManager, kind : Int32) -> Unit {
-  if self.pending.is_empty() && self.apply_pending(Traverse(kind)) {
-    return
-  }
-  self.enqueue_pending(Traverse(kind))
+  self.request_pending(FocusTarget(node_id))
 }
 
 ///|
@@ -894,7 +871,7 @@ fn sync_focus_artboard(
 
 ///|
 fn Player::sync_focus_state(self : Player) -> Unit {
-  if self.focus.nodes.is_empty() && self.text_inputs.is_empty() {
+  guard !self.focus.nodes.is_empty() || !self.text_inputs.is_empty() else {
     return
   }
   sync_focus_artboard(

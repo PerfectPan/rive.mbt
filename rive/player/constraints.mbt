@@ -110,6 +110,23 @@ fn parent_world_of(
 }
 
 ///|
+fn constraint_target_world(
+  f : Frame,
+  cid : Int32,
+  target : Int32,
+  worlds : Map[Int32, Matrix],
+) -> Matrix? {
+  let tb = world_of(f, target, worlds)
+  if f.num(cid, 179, 0.0) != 1.0 {
+    return Some(tb)
+  }
+  guard invert_matrix(parent_world_of(f, target, worlds)) is Some(inv) else {
+    return None
+  }
+  Some(inv.concat(tb))
+}
+
+///|
 fn apply_translation_constraint(
   f : Frame,
   cid : Int32,
@@ -122,7 +139,6 @@ fn apply_translation_constraint(
   let mut bx = trans_a.x
   let mut by = trans_a.y
   if target > 0 {
-    let source_local = f.num(cid, 179, 0.0) == 1.0
     let dest_local = f.num(cid, 180, 0.0) == 1.0
     let does_copy_x = f.num(cid, 189, 1.0) != 0.0
     let does_copy_y = f.num(cid, 192, 1.0) != 0.0
@@ -132,12 +148,8 @@ fn apply_translation_constraint(
     } else {
       pt(0.0, 0.0)
     }
-    let mut tb = world_of(f, target, worlds)
-    if source_local {
-      guard invert_matrix(parent_world_of(f, target, worlds)) is Some(inv) else {
-        return
-      }
-      tb = inv.concat(tb)
+    guard constraint_target_world(f, cid, target, worlds) is Some(tb) else {
+      return
     }
     bx = tb.x
     by = tb.y
@@ -200,17 +212,12 @@ fn apply_scale_constraint(
   let comp_a = world_a.decompose()
   let mut comp_b = comp_a
   if target > 0 {
-    let source_local = f.num(cid, 179, 0.0) == 1.0
     let dest_local = f.num(cid, 180, 0.0) == 1.0
     let does_copy_x = f.num(cid, 189, 1.0) != 0.0
     let does_copy_y = f.num(cid, 192, 1.0) != 0.0
     let use_offset = f.num(cid, 188, 0.0) != 0.0
-    let mut tb = world_of(f, target, worlds)
-    if source_local {
-      guard invert_matrix(parent_world_of(f, target, worlds)) is Some(inv) else {
-        return
-      }
-      tb = inv.concat(tb)
+    guard constraint_target_world(f, cid, target, worlds) is Some(tb) else {
+      return
     }
     let raw_b = tb.decompose()
     let sx = if !does_copy_x {
@@ -284,16 +291,11 @@ fn apply_rotation_constraint(
   let comp_a = world_a.decompose()
   let mut comp_b = comp_a
   if target > 0 {
-    let source_local = f.num(cid, 179, 0.0) == 1.0
     let dest_local = f.num(cid, 180, 0.0) == 1.0
     let does_copy = f.num(cid, 189, 1.0) != 0.0
     let use_offset = f.num(cid, 188, 0.0) != 0.0
-    let mut tb = world_of(f, target, worlds)
-    if source_local {
-      guard invert_matrix(parent_world_of(f, target, worlds)) is Some(inv) else {
-        return
-      }
-      tb = inv.concat(tb)
+    guard constraint_target_world(f, cid, target, worlds) is Some(tb) else {
+      return
     }
     let raw_b = tb.decompose()
     let rot = if !does_copy {
@@ -375,15 +377,13 @@ fn apply_transform_constraint(
     return
   }
   let world_a = world_of(f, owner, worlds)
-  let mut tb = world_of(f, target, worlds)
-  if f.num(cid, 179, 0.0) == 1.0 {
-    guard invert_matrix(parent_world_of(f, target, worlds)) is Some(inv) else {
-      return
-    }
-    tb = inv.concat(tb)
+  guard constraint_target_world(f, cid, target, worlds) is Some(world_b) else {
+    return
   }
-  if f.num(cid, 180, 0.0) == 1.0 {
-    tb = parent_world_of(f, owner, worlds).concat(tb)
+  let tb = if f.num(cid, 180, 0.0) == 1.0 {
+    parent_world_of(f, owner, worlds).concat(world_b)
+  } else {
+    world_b
   }
   let comp_a = world_a.decompose()
   let comp_b = tb.decompose()

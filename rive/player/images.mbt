@@ -290,11 +290,7 @@ fn Frame::int_prop(
   key : Int32,
   fallback : Int32,
 ) -> Int32 {
-  let value = match f.pose.get((id, key)) {
-    Some(v) => Some(v)
-    None => f.objects[id].props.get(key)
-  }
-  match value {
+  match f.prop(id, key) {
     Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
     _ => fallback
   }

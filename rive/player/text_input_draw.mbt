@@ -424,9 +424,7 @@ fn Frame::text_input_world_to_local(
     if vp_w > 0.0 && vp_h > 0.0 {
       let (vp_local, _) = f.world_with(vp_id, identity(), overrides)
       let vp_world = content_transform.concat(vp_local)
-      let vp_det = vp_world.a * vp_world.d - vp_world.b * vp_world.c
-      if vp_det.is_finite() && vp_det.abs() >= 1.0e-12 {
-        let vp_p = vp_world.invert_or_identity().apply(world_pt)
+      if transform_point(vp_world, world_pt) is Some(vp_p) {
         let clamped_x = vp_p.x.clamp(min=0.0, max=vp_w)
         let clamped_y = vp_p.y.clamp(min=0.0, max=vp_h)
         mapped_world = vp_world.apply(pt(clamped_x, clamped_y))
@@ -435,10 +433,9 @@ fn Frame::text_input_world_to_local(
   }
   let (local_world, _) = f.world_with(id, identity(), overrides)
   let draw_transform = content_transform.concat(local_world)
-  let det = draw_transform.a * draw_transform.d -
-    draw_transform.b * draw_transform.c
-  guard det.is_finite() && det.abs() >= 1.0e-12 else { return None }
-  let local_p = draw_transform.invert_or_identity().apply(mapped_world)
+  guard transform_point(draw_transform, mapped_world) is Some(local_p) else {
+    return None
+  }
   let (align_w, align_h) = f.text_input_align_box(id, layout)
   Some((local_p, align_w, align_h))
 }
@@ -459,17 +456,12 @@ fn Frame::hit_text_input(
   world_pt : Point,
 ) -> (Point, Double, Double)? {
   let viewport = f.text_input_field_viewport(id)
-  let mask_owner = match viewport {
-    Some(vp_id) => vp_id
-    None => id
-  }
+  let mask_owner = viewport.unwrap_or(id)
   let layout_masks = f.layout_masks(
     mask_owner, content_transform, effective_masks, overrides, layout,
   )
   let masks = f.ancestor_masks(id, content_transform, layout_masks, overrides)
-  if !point_in_masks(world_pt, masks) {
-    return None
-  }
+  guard point_in_masks(world_pt, masks) else { return None }
   match viewport {
     Some(vp_id) => {
       let (vp_w, vp_h) = f.text_input_viewport_box(vp_id, layout)
