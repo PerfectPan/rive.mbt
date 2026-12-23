@@ -500,7 +500,6 @@ fn find_list_row_board(
 }
 
 ///|
-/// Release all ViewModel handles held by component lists during `reset_view_model`.
 fn release_component_lists_view_models(
   lists : Array[ComponentListState],
   budget : Ref[Int32],

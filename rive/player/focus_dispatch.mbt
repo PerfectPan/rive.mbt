@@ -179,7 +179,6 @@ fn ListenerContext::deliver(
 }
 
 ///|
-/// Route one input into the nested scope holding `node`.
 fn Player::dispatch_input_to_scope(
   self : Player,
   node : FocusNode,

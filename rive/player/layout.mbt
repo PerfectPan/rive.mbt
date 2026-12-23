@@ -2172,7 +2172,6 @@ fn LayoutContext::solve_container_layout(
     )
   }
 
-  // Partition flow items into lines.
   let lines : Array[FlexLine] = []
   let can_wrap = style.flex_wrap == 1 || style.flex_wrap == 2
   if !flow_items.is_empty() {
@@ -2234,7 +2233,6 @@ fn LayoutContext::solve_container_layout(
     }
   }
 
-  // Compute total cross span of all lines for multi-line cross alignment.
   let mut total_lines_cross = cross_gap *
     (lines.length() - 1).to_double().max(0.0)
   for line in lines {

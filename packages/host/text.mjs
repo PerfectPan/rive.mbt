@@ -686,7 +686,6 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) 
     ? Math.max(0, textDraw.height)
     : Math.max(0, totalHeight - minY - topTrim - bottomTrim);
 
-  // Align lines horizontally within boxWidth.
   const alignWidth = autoWidth ? maxWidth : boxWidth;
   for (const line of allLines) {
     let justifyGap = 0;
@@ -1194,7 +1193,6 @@ export function drawText(ctx, shape, helpers, fontMap) {
         boxWidth,
         widthOf,
       );
-      // Re-align the ellipsized line
       const ellLine = renderLines[renderLines.length - 1];
       ellLine.startX = alignStartX(td.align, boxWidth, ellLine.width, ellLine.direction);
     }

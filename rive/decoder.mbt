@@ -254,7 +254,6 @@ fn decode_bounded(
     current_bit += 2
   }
 
-  // Read flat object stream until EOF.
   let objects : Array[RivObject] = []
   let mut total_props = 0
   while !reader.at_end() {

@@ -117,7 +117,6 @@ fn build_draw_order(
     rules_list.push(owned_pairs[i].1)
   }
 
-  // Collect valid DrawTargets belonging to active rules.
   let root_deps : Array[Int32] = []
   let valid_targets_of_rule : Map[Int32, Array[Int32]] = Map([])
   for rule_id in rules_list {

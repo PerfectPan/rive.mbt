@@ -67,7 +67,6 @@ pub struct TextModifiersDraw {
 }
 
 ///|
-/// The axes the variation modifiers of these groups change.
 fn TextModifiersDraw::varied_axes(self : TextModifiersDraw) -> Set[String] {
   let tags : Set[String] = Set([])
   for group in self.groups {

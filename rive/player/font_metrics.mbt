@@ -395,7 +395,6 @@ fn SfntFont::simple_glyph_y(
 }
 
 ///|
-/// A signed 8-bit component offset.
 fn sfnt_signed_byte(b : Byte) -> Double {
   let v = b.to_int()
   if v >= 128 {
