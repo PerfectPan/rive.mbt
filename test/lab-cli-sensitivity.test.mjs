@@ -21,6 +21,13 @@ function boardFile(dir, name, color, semantic) {
   return path;
 }
 
+function gateAsset(dir) {
+  const gate = gateBytes(0.75);
+  const path = join(dir, "gate.riv");
+  writeFileSync(path, gate);
+  return { path, gate, digest: createHash("sha256").update(gate).digest("hex") };
+}
+
 function twoConditionBoard() {
   const board = new Board("Thresholds", 160, 100);
   const dot = board.rect(0, 48, 40, 32, 20, 0, "FF0000");
@@ -122,11 +129,9 @@ test("diff --pixels localizes a known color change and leaves non-pixel cases un
 
   const witness = join(dir, "left.json");
   const peer = join(dir, "right.json");
-  const savedResult = invoke([
+  const savedReport = json([
     "diff", red, blue, "--pixels", "--depth", "0", "--save", witness, "--save-peer", peer,
-  ]);
-  assert.equal(savedResult.status, 1, savedResult.stderr || savedResult.stdout);
-  const savedReport = JSON.parse(savedResult.stdout);
+  ], 1);
   assert.equal(savedReport.pixels.changedPixels, 640);
   const leftTrace = JSON.parse(readFileSync(witness, "utf8"));
   const rightTrace = JSON.parse(readFileSync(peer, "utf8"));
@@ -186,20 +191,13 @@ test("mutate rejects malformed requests before reading assets or traces", t => {
 
 test("mutate reports no-sites, missed, detected, limited and inconclusive outcomes", t => {
   const dir = directory(t);
-  const gate = gateBytes(0.75);
-  const gateFile = join(dir, "gate.riv");
-  writeFileSync(gateFile, gate);
-  const digest = createHash("sha256").update(gate).digest("hex");
+  const { path: gateFile, gate, digest } = gateAsset(dir);
 
-  const noSitesResult = invoke(["mutate", "@gate", "--machine=-1"]);
-  assert.equal(noSitesResult.status, 2, noSitesResult.stderr || noSitesResult.stdout);
-  const noSites = JSON.parse(noSitesResult.stdout);
+  const noSites = json(["mutate", "@gate", "--machine=-1"], 2);
   assert.equal(noSites.status, "no-sites");
   assert.deepEqual(noSites.sites, []);
 
-  const missedResult = invoke(["mutate", gateFile]);
-  assert.equal(missedResult.status, 1, missedResult.stderr || missedResult.stdout);
-  const missed = JSON.parse(missedResult.stdout);
+  const missed = json(["mutate", gateFile], 1);
   assert.equal(missed.status, "missed");
   assert.ok(missed.sites.length > 0);
   for (const site of missed.sites) {
@@ -216,9 +214,7 @@ test("mutate reports no-sites, missed, detected, limited and inconclusive outcom
     { op: "advance", seconds: 0 },
   ] }) + "\n";
   writeFileSync(traceFile, traceText);
-  const detectedResult = invoke(["mutate", gateFile, traceFile, "--pixels"]);
-  assert.equal(detectedResult.status, 0, detectedResult.stderr || detectedResult.stdout);
-  const detected = JSON.parse(detectedResult.stdout);
+  const detected = json(["mutate", gateFile, traceFile, "--pixels"]);
   assert.equal(detected.status, "detected");
   assert.ok(detected.sites.length > 0);
   assert.ok(detected.sites.every(site => site.status === "detected"));
@@ -236,9 +232,7 @@ test("mutate reports no-sites, missed, detected, limited and inconclusive outcom
   writeFileSync(badTrace, JSON.stringify({
     version: 1, steps: [{ op: "act", target: { label: "Missing" } }],
   }));
-  const inconclusiveResult = invoke(["mutate", gateFile, badTrace]);
-  assert.equal(inconclusiveResult.status, 2, inconclusiveResult.stderr || inconclusiveResult.stdout);
-  const inconclusive = JSON.parse(inconclusiveResult.stdout);
+  const inconclusive = json(["mutate", gateFile, badTrace], 2);
   assert.equal(inconclusive.status, "inconclusive");
   assert.ok(Array.isArray(inconclusive.failures));
   assert.ok(inconclusive.failures.length > 0);
@@ -246,20 +240,15 @@ test("mutate reports no-sites, missed, detected, limited and inconclusive outcom
 
 test("mutate discovery saves only a new source-bound witness and keeps missed status", t => {
   const dir = directory(t);
-  const gate = gateBytes(0.75);
-  const gateFile = join(dir, "gate.riv");
-  writeFileSync(gateFile, gate);
-  const digest = createHash("sha256").update(gate).digest("hex");
+  const { path: gateFile, gate, digest } = gateAsset(dir);
   const inputFile = join(dir, "input.json");
   const inputText = JSON.stringify({ version: 1, steps: [] }) + "\n";
   writeFileSync(inputFile, inputText);
   const witness = join(dir, "witness.json");
 
-  const discoveredResult = invoke([
+  const discovered = json([
     "mutate", gateFile, inputFile, "--discover", "--depth", "2", "--budget", "64", "--save", witness,
-  ]);
-  assert.equal(discoveredResult.status, 1, discoveredResult.stderr || discoveredResult.stdout);
-  const discovered = JSON.parse(discoveredResult.stdout);
+  ], 1);
   assert.equal(discovered.status, "missed");
   assert.equal(discovered.saved, witness);
   assert.ok(existsSync(witness));

@@ -7,6 +7,8 @@ import { backend as engine } from "../tools/lab/backend.mjs";
 
 const openBackend = (bytes, trace = {}) => engine("moonbit", bytes, trace);
 const emptyTrace = { version: 1, steps: [] };
+const mutateEmpty = (bytes, { trace = emptyTrace, ...options } = {}) =>
+  mutate(bytes, [trace], { openBackend, ...options });
 const coarseGate = () => ({
   version: 1,
   steps: [
@@ -26,7 +28,9 @@ function thresholdBoard(name, machines) {
     board.add(61, {});
     board.add(65, { 151: 1, 158: 0 });
     for (const threshold of thresholds) {
-      board.add(70, { 155: 0, 156: 3, 157: threshold });
+      board.add(70, threshold === undefined
+        ? { 155: 0, 156: 3 }
+        : { 155: 0, 156: 3, 157: threshold });
     }
     board.add(61, {});
     board.add(62);
@@ -37,21 +41,7 @@ function thresholdBoard(name, machines) {
   return board;
 }
 
-function defaultCondition() {
-  const board = new Board("Default", 160, 100);
-  board.add(53, { 55: "Machine" });
-  board.add(56, { 138: "progress" });
-  board.add(57, { 138: "Layer" });
-  board.add(61, {});
-  board.add(65, { 151: 1, 158: 0 });
-  board.add(70, { 155: 0, 156: 3 });
-  board.add(61, {});
-  board.add(62);
-  board.add(63);
-  board.add(65, { 151: 0 });
-  board.add(64);
-  return board;
-}
+const defaultCondition = () => thresholdBoard("Default", [[undefined]]);
 
 test("gate coarse trace misses the upward ULP and discovery returns a usable witness", async () => {
   const bytes = gateBytes(0.75);
@@ -143,7 +133,7 @@ test("wrong digests, invalid expectations and a failed variant are not detection
 
 test("site limits cap site rows and count untested sites separately", async () => {
   const board = thresholdBoard("Clipped", [[0.25, 0.5, 0.75, 1, 1.25]]);
-  const clipped = await mutate(board.bytes(), [emptyTrace], { openBackend, limit: 2 });
+  const clipped = await mutateEmpty(board.bytes(), { limit: 2 });
   assert.equal(clipped.status, "inconclusive");
   assert.equal(clipped.sites.length, 2);
   assert.ok(clipped.sites.every(site => site.status === "missed"));
@@ -152,7 +142,7 @@ test("site limits cap site rows and count untested sites separately", async () =
   assert.equal(clipped.counts.untested, 3);
   assert.ok(clipped.limits.includes("limit"));
 
-  const failed = await mutate(board.bytes(), [emptyTrace], {
+  const failed = await mutateEmpty(board.bytes(), {
     openBackend: async () => { throw Error("baseline load failed"); }, limit: 2,
   });
   assert.equal(failed.status, "inconclusive");
@@ -160,18 +150,16 @@ test("site limits cap site rows and count untested sites separately", async () =
   assert.ok(failed.sites.every(site => site.status === "inconclusive"));
   assert.equal(failed.counts.untested, 3);
 
-  const single = await mutate(thresholdBoard("Pair", [[0.25, 0.5]]).bytes(),
-    [emptyTrace], { openBackend, limit: 1 });
+  const single = await mutateEmpty(thresholdBoard("Pair", [[0.25, 0.5]]).bytes(), { limit: 1 });
   assert.equal(single.status, "inconclusive");
   assert.equal(single.sites.length, 1);
   assert.equal(single.sites[0].status, "missed");
   assert.equal(single.counts.untested, 1);
   assert.ok(single.limits.includes("limit"));
 
-  const failedSingle = await mutate(thresholdBoard("Pair", [[0.25, 0.5]]).bytes(),
-    [emptyTrace], {
-      openBackend: async () => { throw Error("baseline load failed"); }, limit: 1,
-    });
+  const failedSingle = await mutateEmpty(thresholdBoard("Pair", [[0.25, 0.5]]).bytes(), {
+    openBackend: async () => { throw Error("baseline load failed"); }, limit: 1,
+  });
   assert.equal(failedSingle.status, "inconclusive");
   assert.equal(failedSingle.sites.length, 1);
   assert.equal(failedSingle.sites[0].status, "inconclusive");
@@ -182,9 +170,9 @@ test("site limits cap site rows and count untested sites separately", async () =
     thresholdBoard("First", [[0.25]]),
     thresholdBoard("Second", [[0.5], [0.75]]),
   ]);
-  const selected = await mutate(bytes, [{
-    version: 1, board: 1, machine: 1, steps: [],
-  }], { openBackend, limit: 4 });
+  const selected = await mutateEmpty(bytes, {
+    trace: { version: 1, board: 1, machine: 1, steps: [] }, limit: 4,
+  });
   assert.equal(selected.selection.board, 1);
   assert.equal(selected.selection.machine, 1);
   assert.equal(selected.sites.length, 1);
@@ -193,13 +181,11 @@ test("site limits cap site rows and count untested sites separately", async () =
 });
 
 test("no eligible condition is no-sites and implicit defaults are not edited", async () => {
-  const empty = await mutate(thresholdBoard("Empty", [[]]).bytes(),
-    [emptyTrace], { openBackend });
+  const empty = await mutateEmpty(thresholdBoard("Empty", [[]]).bytes());
   assert.equal(empty.status, "no-sites");
   assert.equal(empty.sites.length, 0);
 
-  const implicit = await mutate(defaultCondition().bytes(),
-    [emptyTrace], { openBackend });
+  const implicit = await mutateEmpty(defaultCondition().bytes());
   assert.equal(implicit.status, "no-sites");
   assert.equal(implicit.sites.length, 0);
   assert.equal(implicit.omitted.implicitDefault, 1);
@@ -207,22 +193,19 @@ test("no eligible condition is no-sites and implicit defaults are not edited", a
 
 test("threshold extremes and signed zero select one finite adjacent Float32", async () => {
   const maximum = 3.4028234663852886e38;
-  const extreme = await mutate(thresholdBoard("Extreme", [[maximum]]).bytes(),
-    [emptyTrace], { openBackend });
+  const extreme = await mutateEmpty(thresholdBoard("Extreme", [[maximum]]).bytes());
   assert.ok(extreme.sites.length === 1);
   assert.equal(extreme.sites[0].from, Math.fround(maximum));
   assert.equal(Number.isFinite(extreme.sites[0].to), true);
   assert.ok(extreme.sites[0].to < extreme.sites[0].from);
   assert.equal(extreme.sites[0].status, "missed");
 
-  const zero = await mutate(thresholdBoard("Zero", [[-0]]).bytes(),
-    [emptyTrace], { openBackend });
+  const zero = await mutateEmpty(thresholdBoard("Zero", [[-0]]).bytes());
   assert.equal(zero.sites[0].from, 0);
   assert.equal(zero.sites[0].to, 2 ** -149);
   assert.equal(zero.sites[0].status, "missed");
 
-  const negative = await mutate(thresholdBoard("Negative", [[-(2 ** -149)]]).bytes(),
-    [emptyTrace], { openBackend });
+  const negative = await mutateEmpty(thresholdBoard("Negative", [[-(2 ** -149)]]).bytes());
   assert.ok(Object.is(negative.sites[0].to, -0));
   assert.equal(negative.sites[0].status, "missed");
 });

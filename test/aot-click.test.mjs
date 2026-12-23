@@ -15,6 +15,9 @@ async function moduleFor(bytes, options) {
   return esm;
 }
 
+const rejectsBoard = (board, matcher, options) =>
+  assert.rejects(compile(board.bytes(), options), matcher);
+
 function addClickMachine(b, trackId, target, eventId, {
   type = 6, action = 168, ref = eventId, props = {}, input = false,
 } = {}) {
@@ -69,6 +72,18 @@ test("AOT click_event matches official outcomes across the group", async () => {
   const R = await official();
   const config = { board: 0, machine: 0, clip: -1, watch: [] };
   const zero = { op: "advance", seconds: 0 };
+  async function withRuntimes(run) {
+    const driver = await openOfficial(R, bytes, config);
+    const p = createPlayer();
+    const movie = new Movie(bytes);
+    movie.select(0, -1, 0);
+    try { await run(driver, p, movie); }
+    finally {
+      driver.dispose();
+      p.dispose();
+      movie.dispose();
+    }
+  }
   const gestures = [
     ["first child", [press(75, 75), release(75, 75)], ["ev"]],
     ["overlap", [press(150, 150), release(150, 150)], ["ev"]],
@@ -88,11 +103,7 @@ test("AOT click_event matches official outcomes across the group", async () => {
     ["pointer exit cancels", [press(75, 75), exit(75, 75), release(75, 75)], []],
   ];
   for (const [label, steps, expected] of gestures) {
-    const driver = await openOfficial(R, bytes, config);
-    const p = createPlayer();
-    const movie = new Movie(bytes);
-    movie.select(0, -1, 0);
-    try {
+    await withRuntimes(async (driver, p, movie) => {
       for (const step of steps) {
         if (step.op === "exit") {
           assert.equal(p.pointerExit(step.x, step.y), false, label);
@@ -109,39 +120,25 @@ test("AOT click_event matches official outcomes across the group", async () => {
       assert.deepEqual(p.current().events, expected, label);
       assert.deepEqual(movie.events().map(event => event.name), expected, label);
       assert.deepEqual(driver.read().events, expected, label);
-    } finally {
-      driver.dispose();
-      p.dispose();
-      movie.dispose();
-    }
+    });
   }
-  {
-    const driver = await openOfficial(R, bytes, config);
-    const p = createPlayer();
-    const movie = new Movie(bytes);
-    movie.select(0, -1, 0);
-    try {
-      for (const [button, expected] of [[0, ["ev"]], [1, []], [0, ["ev"]]]) {
-        driver.do(zero);
-        p.advance(0);
-        movie.picture(0);
-        const x = 75, y = 75;
-        assert.equal(p.pointerDown(x, y, button), false);
-        assert.equal(p.pointerUp(x, y, button), expected.length > 0);
-        assert.deepEqual(p.current().events, expected);
-        assert.equal(movie.pointerDown(x, y, button), false);
-        assert.equal(movie.pointerUp(x, y, button), expected.length > 0);
-        assert.deepEqual(movie.events().map(event => event.name), expected);
-        driver.do({ op: "pointerDown", x, y, button });
-        driver.do({ op: "pointerUp", x, y, button });
-        assert.deepEqual(driver.read().events, expected);
-      }
-    } finally {
-      driver.dispose();
-      p.dispose();
-      movie.dispose();
+  await withRuntimes(async (driver, p, movie) => {
+    for (const [button, expected] of [[0, ["ev"]], [1, []], [0, ["ev"]]]) {
+      driver.do(zero);
+      p.advance(0);
+      movie.picture(0);
+      const x = 75, y = 75;
+      assert.equal(p.pointerDown(x, y, button), false);
+      assert.equal(p.pointerUp(x, y, button), expected.length > 0);
+      assert.deepEqual(p.current().events, expected);
+      assert.equal(movie.pointerDown(x, y, button), false);
+      assert.equal(movie.pointerUp(x, y, button), expected.length > 0);
+      assert.deepEqual(movie.events().map(event => event.name), expected);
+      driver.do({ op: "pointerDown", x, y, button });
+      driver.do({ op: "pointerUp", x, y, button });
+      assert.deepEqual(driver.read().events, expected);
     }
-  }
+  });
 });
 
 test("AOT click_event matches official geometry and preserves the MoonBit stroke distinction", async () => {
@@ -284,60 +281,46 @@ test("AOT click compiles an independent name and a translated scaled group", asy
 
 test("AOT click rejects invalid references, unsupported actions and targets", async () => {
   const targetPattern = /listener.*(?:target|shape|fill)|single filled shape/i;
+  const eventBase = (name, width, height, eventName, setup) => {
+    const b = new Board(name, width, height);
+    const event = b.add(128, { 4: eventName, 5: 0 });
+    setup(b, event);
+    return b;
+  };
+  const eventBoard = (name, setup) => eventBase(name, 160, 100, "Hit", (b, event) => {
+    const box = b.rect(0, 20, 20, 60, 40, 4, "3366CC");
+    setup(b, event, box);
+  });
   for (const ref of [0, 999, "shape"]) {
-    const b = new Board("Bad reference", 160, 100);
-    const event = b.add(128, { 4: "Hit", 5: 0 });
-    const box = b.rect(0, 20, 20, 60, 40, 4, "3366CC");
-    addClickMachine(b, box.id, box.id, event, { ref: ref === "shape" ? box.id : ref });
-    await assert.rejects(compile(b.bytes(), { machine: 0 }), /invalid event reference/);
+    await rejectsBoard(eventBoard("Bad reference", (b, event, box) => {
+      addClickMachine(b, box.id, box.id, event, { ref: ref === "shape" ? box.id : ref });
+    }), /invalid event reference/, { machine: 0 });
   }
-  {
-    const b = new Board("Bad action", 160, 100);
-    const event = b.add(128, { 4: "Hit", 5: 0 });
-    const box = b.rect(0, 20, 20, 60, 40, 4, "3366CC");
+  await rejectsBoard(eventBoard("Bad action", (b, event, box) => {
     addClickMachine(b, box.id, box.id, event, {
       action: 117, props: { 227: 0, 228: 3 }, input: true,
     });
-    await assert.rejects(compile(b.bytes(), { machine: 0 }), /unsupported listener action/);
-  }
-  {
-    const b = new Board("Down event", 160, 100);
-    const event = b.add(128, { 4: "Hit", 5: 0 });
-    const box = b.rect(0, 20, 20, 60, 40, 4, "3366CC");
+  }), /unsupported listener action/, { machine: 0 });
+  await rejectsBoard(eventBoard("Down event", (b, event, box) => {
     addClickMachine(b, box.id, box.id, event, { type: 2 });
-    await assert.rejects(compile(b.bytes(), { machine: 0 }),
-      /unsupported (?:listener|pointer|event)|(?:primary|click).*(?:only|requires?)/i);
-  }
-  {
-    const b = new Board("Stroke only", 160, 100);
-    const event = b.add(128, { 4: "Hit", 5: 0 });
+  }), /unsupported (?:listener|pointer|event)|(?:primary|click).*(?:only|requires?)/i,
+  { machine: 0 });
+  await rejectsBoard(eventBase("Stroke only", 160, 100, "Hit", (b, event) => {
     const shape = b.add(3, { 5: 0, 13: 80, 14: 50 });
     b.add(7, { 5: shape, 20: 60, 21: 40 });
     b.paint(shape, "FFFFFF", 2);
     addClickMachine(b, shape, shape, event);
-    await assert.rejects(compile(b.bytes(), { machine: 0 }), targetPattern);
-  }
-  {
-    const b = new Board("Two fills", 160, 100);
-    const event = b.add(128, { 4: "Hit", 5: 0 });
-    const box = b.rect(0, 20, 20, 60, 40, 4, "3366CC");
+  }), targetPattern, { machine: 0 });
+  await rejectsBoard(eventBoard("Two fills", (b, event, box) => {
     b.paint(box.id, "FF0000");
     addClickMachine(b, box.id, box.id, event);
-    await assert.rejects(compile(b.bytes(), { machine: 0 }), targetPattern);
-  }
-  {
-    const b = new Board("Missing target", 160, 100);
-    const event = b.add(128, { 4: "Hit", 5: 0 });
-    const box = b.rect(0, 20, 20, 60, 40, 4, "3366CC");
+  }), targetPattern, { machine: 0 });
+  await rejectsBoard(eventBoard("Missing target", (b, event, box) => {
     addClickMachine(b, box.id, 999, event);
-    await assert.rejects(compile(b.bytes(), { machine: 0 }), targetPattern);
-  }
-  {
-    const b = new Board("Hit limit", 200, 200);
-    const event = b.add(128, { 4: "Huge", 5: 0 });
+  }), targetPattern, { machine: 0 });
+  await rejectsBoard(eventBase("Hit limit", 200, 200, "Huge", (b, event) => {
     const segments = Array.from({ length: 1100 }, (_, i) => [(i % 40) * 4, Math.floor(i / 40) * 4]);
     const shape = b.path(0, "FF0000", segments);
     addClickMachine(b, shape.id, shape.id, event);
-    await assert.rejects(compile(b.bytes(), { machine: 0 }), /hit geometry limit/);
-  }
+  }), /hit geometry limit/, { machine: 0 });
 });

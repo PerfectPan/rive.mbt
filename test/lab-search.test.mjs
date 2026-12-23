@@ -54,6 +54,32 @@ function buttons(...labels) {
   }));
 }
 
+function inputBackend(name, kind, options = {}) {
+  return fakeBackend({
+    inputs: [{ name, kind, initial: 0 }],
+    capabilities: ["advance", "input"],
+    ...options,
+  });
+}
+
+function onBackend(overrides = {}) {
+  return inputBackend("on", "boolean", {
+    create: () => ({ on: 0 }),
+    doStep(state, step) {
+      if (step.op === "input") state.on = step.value;
+      return null;
+    },
+    read: state => snapshot({ inputs: [state.on] }),
+    ...overrides,
+  });
+}
+
+async function replayCheck(backend, trace, check) {
+  const session = await replay(backend, trace);
+  try { check(session); }
+  finally { session.dispose(); }
+}
+
 const gateLow = () => gateBytes(0.75);
 const gateHigh = () => gateBytes(0.9);
 const skyTrace = () => ({
@@ -149,12 +175,9 @@ test("gate assets differ across both backends and bind independently replayable 
     }
     await assert.rejects(replay(left, result.peerTrace), /SHA-256/);
     await assert.rejects(replay(right, result.reduced.trace), /SHA-256/);
-    const repeated = await replay(left, result.reduced.trace);
-    try {
+    await replayCheck(left, result.reduced.trace, repeated => {
       assert.deepEqual(repeated.driver.read().events, ["Success"]);
-    } finally {
-      repeated.dispose();
-    }
+    });
   }
 });
 
@@ -242,18 +265,8 @@ test("initial differences, same files, incompatible inputs and replay failures s
   assert.equal(left.stats.active, 0);
   assert.equal(right.stats.active, 0);
 
-  const onLeft = fakeBackend({
-    inputs: [{ name: "on", kind: "boolean", initial: 0 }],
-    capabilities: ["advance", "input"],
-    create: () => ({ on: 0 }),
-    doStep(state, step) {
-      if (step.op === "input") state.on = step.value;
-      return null;
-    },
-    read: state => snapshot({ inputs: [state.on] }),
-  });
-  const onRight = fakeBackend({
-    inputs: [{ name: "on", kind: "boolean", initial: 0 }],
+  const onLeft = onBackend();
+  const onRight = inputBackend("on", "boolean", {
     capabilities: ["advance"],
     read: () => snapshot({ inputs: [0] }),
   });
@@ -279,9 +292,7 @@ test("initial differences, same files, incompatible inputs and replay failures s
   );
   assert.equal(broken.stats.active, 0);
 
-  const failing = fakeBackend({
-    inputs: [{ name: "flag", kind: "boolean", initial: 0 }],
-    capabilities: ["advance", "input"],
+  const failing = inputBackend("flag", "boolean", {
     read: () => snapshot({ inputs: [0], values: { done: false } }),
     doStep(state, step) {
       if (step.op === "input") throw Error("no input");
@@ -310,24 +321,18 @@ test("reach waits for settled non-event witnesses, honors prefix endpoints and k
     const result = await search(backend, skyTrace(), { goal, depth: 1, budget: 32 });
     assert.equal(result.status, "reached");
     assert.equal(result.trace.steps.at(-1).op, "advance");
-    const session = await replay(backend, result.trace);
-    try {
+    await replayCheck(backend, result.trace, session => {
       assert.equal(session.driver.read().values.mode, "Night");
       assert.equal(
         Boolean(locate(session.driver.read().nodes, { label: "Night" }).stateFlags & 2),
         true,
       );
-    } finally {
-      session.dispose();
-    }
+    });
     if (runtime === "moonbit") {
       const peer = await engine("official", skyBytes());
-      const replayed = await replay(peer, result.trace);
-      try {
+      await replayCheck(peer, result.trace, replayed => {
         assert.equal(replayed.driver.read().values.mode, "Night");
-      } finally {
-        replayed.dispose();
-      }
+      });
     }
     const prefix = [
       { op: "act", action: "tap", target: { role: 12, label: "Day" } },
@@ -353,9 +358,7 @@ test("reach waits for settled non-event witnesses, honors prefix endpoints and k
     }
   }
 
-  const pulse = fakeBackend({
-    inputs: [{ name: "fire", kind: "trigger", initial: 0 }],
-    capabilities: ["advance", "input"],
+  const pulse = inputBackend("fire", "trigger", {
     create: () => ({ events: [] }),
     doStep(state, step) {
       if (step.op === "input") state.events = ["pulse"];
@@ -370,16 +373,11 @@ test("reach waits for settled non-event witnesses, honors prefix endpoints and k
   });
   assert.equal(transient.status, "reached");
   assert.deepEqual(transient.trace.steps.map(step => step.op), ["input"]);
-  const pulseSession = await replay(pulse, transient.trace);
-  try {
+  await replayCheck(pulse, transient.trace, pulseSession => {
     assert.deepEqual(pulseSession.driver.read().events, ["pulse"]);
-  } finally {
-    pulseSession.dispose();
-  }
+  });
 
-  const deferred = fakeBackend({
-    inputs: [{ name: "on", kind: "boolean", initial: 0 }],
-    capabilities: ["advance", "input"],
+  const deferred = onBackend({
     create: () => ({ on: false, pending: false }),
     doStep(state, step) {
       if (step.op === "input") state.pending = step.value === 1;
@@ -420,20 +418,15 @@ test("search keeps hidden histories that share one visible snapshot", async () =
   });
   assert.equal(result.status, "reached");
   assert.deepEqual(result.trace.steps.map(step => step.op), ["act", "advance", "advance"]);
-  const session = await replay(hidden, result.trace);
-  try {
+  await replayCheck(hidden, result.trace, session => {
     assert.deepEqual(session.driver.read().events, ["secret"]);
-  } finally {
-    session.dispose();
-  }
+  });
 });
 
 test("goal and diff verification reject unstable replays at a different endpoint", async () => {
   const unstableTrigger = firstOnlyFrom => {
     let opens = 0;
-    return fakeBackend({
-      inputs: [{ name: "fire", kind: "trigger", initial: 0 }],
-      capabilities: ["advance", "input"],
+    return inputBackend("fire", "trigger", {
       create: () => ({ id: ++opens, triggers: 0, events: [] }),
       doStep(state, step) {
         if (step.op === "input") {
@@ -478,25 +471,14 @@ test("goal and diff verification reject unstable replays at a different endpoint
 });
 
 test("coverage counts only new action steps and separates echoes from raw changes", async () => {
-  const echo = fakeBackend({
-    inputs: [{ name: "on", kind: "boolean", initial: 0 }],
-    capabilities: ["advance", "input"],
-    create: () => ({ on: 0 }),
-    doStep(state, step) {
-      if (step.op === "input") state.on = step.value;
-      return null;
-    },
-    read: state => snapshot({ inputs: [state.on] }),
-  });
+  const echo = onBackend();
   const echoed = await search(echo, { version: 1, steps: [] }, { depth: 2, budget: 8 });
   assert.equal(echoed.status, "sampled");
   assert.equal(echoed.attempts, 2);
   assert.equal(echoed.coverage.writeEchoes, 2);
   assert.equal(echoed.coverage.rawChanges, 0);
 
-  const trigger = fakeBackend({
-    inputs: [{ name: "fire", kind: "trigger", initial: 0 }],
-    capabilities: ["advance", "input"],
+  const trigger = inputBackend("fire", "trigger", {
     create: () => ({ fired: false }),
     doStep(state, step) {
       if (step.op === "input") state.fired = true;
@@ -591,9 +573,7 @@ test("invalid options, large prefixes and aborts stay bounded and release instan
   await assert.rejects(search(gate, trace, { depth: 0, bounds: -1 }), /bounds/);
   await assert.rejects(search(gate, trace, { depth: 0, bounds: NaN }), /bounds/);
 
-  const long = fakeBackend({
-    inputs: [{ name: "on", kind: "boolean", initial: 0 }],
-    capabilities: ["advance", "input"],
+  const long = inputBackend("on", "boolean", {
     read: () => snapshot({ inputs: [0] }),
   });
   const longTrace = {
@@ -607,15 +587,11 @@ test("invalid options, large prefixes and aborts stay bounded and release instan
   assert.equal(long.stats.active, 0);
 
   const controller = new AbortController();
-  const aborted = fakeBackend({
-    inputs: [{ name: "on", kind: "boolean", initial: 0 }],
-    capabilities: ["advance", "input"],
-    create: () => ({ on: 0 }),
+  const aborted = onBackend({
     doStep(state, step) {
       if (step.op === "advance") controller.abort();
       return null;
     },
-    read: state => snapshot({ inputs: [state.on] }),
   });
   await assert.rejects(
     search(aborted, { version: 1, steps: [] }, {
@@ -634,10 +610,7 @@ test("AOT reach uses a settled witness", async () => {
   });
   assert.equal(result.status, "reached");
   assert.equal(result.trace.steps.at(-1).op, "advance");
-  const session = await replay(backend, result.trace);
-  try {
+  await replayCheck(backend, result.trace, session => {
     assert.equal(session.driver.read().values.mode, "Night");
-  } finally {
-    session.dispose();
-  }
+  });
 });

@@ -19,6 +19,27 @@ function shapeBoard(centerX, centerY, width, height, boardWidth = 500, boardHeig
   return board;
 }
 
+function saveBoard(dir, name, board) {
+  const path = join(dir, name);
+  writeFileSync(path, board.bytes());
+  return path;
+}
+
+function moonbitSelfDiff(file, { hitEdges = true, depth = "1", budget, against = "moonbit", extra = [] } = {}) {
+  return [
+    "diff", file, file, ...(hitEdges ? ["--hit-edges"] : []), "--depth", depth,
+    ...(budget ? ["--budget", budget] : []),
+    "--runtime", "moonbit", "--against", against, ...extra,
+  ];
+}
+
+function moonbitCoverage(file, { depth = "1", budget } = {}) {
+  return [
+    "coverage", file, "--hit-edges", "--depth", depth,
+    ...(budget ? ["--budget", budget] : []), "--runtime", "moonbit",
+  ];
+}
+
 test("--hit-edges is opt-in on search commands and rejects bad input", () => {
   const all = json(["--help"]);
   for (const command of ["diff", "reach", "coverage"]) {
@@ -126,13 +147,9 @@ test("hit edges finds the pinned click edge on the default budget and saves SHA-
   const dir = directory(t);
   const asset = clickAsset(dir);
   const witness = join(dir, "edge.json"), peer = join(dir, "edge-peer.json");
-  const result = invoke([
-    "diff", asset, asset, "--hit-edges", "--depth", "1",
-    "--runtime", "moonbit", "--against", "official",
-    "--save", witness, "--save-peer", peer,
-  ]);
-  assert.equal(result.status, 1, result.stderr || result.stdout);
-  const report = JSON.parse(result.stdout);
+  const report = json(moonbitSelfDiff(asset, {
+    against: "official", extra: ["--save", witness, "--save-peer", peer],
+  }), 1);
   assert.equal(report.status, "different");
   assert.equal(report.first.field, "events");
   assert.ok(report.first.left.includes("ev"));
@@ -163,8 +180,7 @@ test("hit edges finds the pinned click edge on the default budget and saves SHA-
   const rightReplay = json(["replay", asset, peer, "--runtime", "official"]);
   assert.equal(rightReplay.snapshot.events.includes("ev"), false);
 
-  const other = join(dir, "other.riv");
-  writeFileSync(other, shapeBoard(100, 100, 80, 40).bytes());
+  const other = saveBoard(dir, "other.riv", shapeBoard(100, 100, 80, 40));
   const mismatch = invoke(["replay", other, witness]);
   assert.equal(mismatch.status, 2, mismatch.stderr || mismatch.stdout);
   assert.match(mismatch.stderr, /SHA-256/);
@@ -173,26 +189,18 @@ test("hit edges finds the pinned click edge on the default budget and saves SHA-
 test("hit edges keeps no-flag, same-runtime and depth-zero controls unchanged", t => {
   const dir = directory(t);
   const asset = clickAsset(dir);
-  const plain = json([
-    "diff", asset, asset, "--depth", "1", "--runtime", "moonbit", "--against", "official",
-  ]);
+  const plain = json(moonbitSelfDiff(asset, { hitEdges: false, against: "official" }));
   assert.equal(plain.status, "no-difference");
   assert.equal(plain.attempts, 0);
   assert.equal(Object.hasOwn(plain, "edges"), false);
   assert.equal(Object.hasOwn(plain.attemptsByKind, "edge"), false);
 
-  const sameRuntime = json([
-    "diff", asset, asset, "--hit-edges", "--depth", "1",
-    "--runtime", "moonbit", "--against", "moonbit",
-  ]);
+  const sameRuntime = json(moonbitSelfDiff(asset));
   assert.equal(sameRuntime.status, "no-difference");
   assert.ok(sameRuntime.edges.attempts > 0);
   assert.equal(sameRuntime.edges.attempts, sameRuntime.attemptsByKind.edge);
 
-  const zero = json([
-    "diff", asset, asset, "--hit-edges", "--depth", "0",
-    "--runtime", "moonbit", "--against", "official",
-  ]);
+  const zero = json(moonbitSelfDiff(asset, { depth: "0", against: "official" }));
   assert.equal(zero.status, "no-difference");
   assert.equal(zero.attempts, 0);
   assert.equal(Object.hasOwn(zero, "edges"), false);
@@ -202,10 +210,7 @@ test("hit edges keeps no-flag, same-runtime and depth-zero controls unchanged", 
 test("coverage and reach report edge attempts with actual coordinates", t => {
   const dir = directory(t);
   const asset = clickAsset(dir);
-  const coverage = json([
-    "coverage", asset, "--hit-edges", "--depth", "1", "--budget", "8",
-    "--runtime", "moonbit",
-  ]);
+  const coverage = json(moonbitCoverage(asset, { budget: "8" }));
   assert.equal(coverage.status, "sampled");
   assert.ok(coverage.attemptsByKind.edge > 0);
   assert.equal(coverage.edges.attempts, coverage.attemptsByKind.edge);
@@ -234,9 +239,8 @@ test("edge hint limits report a deterministic cut instead of no-difference", t =
   for (let i = 0; i < 24; i++) {
     board.rect(0, 20 + (i % 6) * 80, 20 + Math.floor(i / 6) * 80, 50, 50, 0, "445566");
   }
-  const asset = join(dir, "many.riv");
-  writeFileSync(asset, board.bytes());
-  const args = ["coverage", asset, "--hit-edges", "--depth", "1", "--budget", "4", "--runtime", "moonbit"];
+  const asset = saveBoard(dir, "many.riv", board);
+  const args = moonbitCoverage(asset, { budget: "4" });
   const first = json(args);
   const second = json(args);
   assert.equal(first.status, "sampled");
@@ -246,12 +250,7 @@ test("edge hint limits report a deterministic cut instead of no-difference", t =
   assert.ok(first.limitedBy.includes("edges"));
   assert.deepEqual(first.edges, second.edges);
 
-  const diff = invoke([
-    "diff", asset, asset, "--hit-edges", "--depth", "1", "--budget", "4",
-    "--runtime", "moonbit", "--against", "moonbit",
-  ]);
-  assert.equal(diff.status, 2, diff.stderr || diff.stdout);
-  const report = JSON.parse(diff.stdout);
+  const report = json(moonbitSelfDiff(asset, { budget: "4" }), 2);
   assert.equal(report.status, "inconclusive");
   assert.ok(report.limitedBy.includes("edges"));
   assert.equal(report.edges.truncated, true);
@@ -265,12 +264,10 @@ test("requested hit edges report missing pointer capability on AOT radio", () =>
   assert.equal(plain.limitedBy.includes("capabilities"), false);
   assert.equal(Object.hasOwn(plain, "edges"), false);
 
-  const requested = invoke([
+  const report = json([
     "diff", "@radio", "@radio", "--hit-edges", "--depth", "1", "--budget", "32",
     "--runtime", "aot",
-  ]);
-  assert.equal(requested.status, 2, requested.stderr || requested.stdout);
-  const report = JSON.parse(requested.stdout);
+  ], 2);
   assert.equal(report.status, "inconclusive");
   assert.ok(report.limitedBy.includes("capabilities"));
   assert.equal(report.edges.attempts, 0);
@@ -289,11 +286,8 @@ test("fractional artboard dimensions are valid edge hint metadata", t => {
   board.add(63);
   board.add(114, { 224: shape.id, 225: 6 });
   board.add(168, { 389: event });
-  const asset = join(dir, "fraction.riv");
-  writeFileSync(asset, board.bytes());
-  const report = json([
-    "coverage", asset, "--hit-edges", "--depth", "1", "--runtime", "moonbit",
-  ]);
+  const asset = saveBoard(dir, "fraction.riv", board);
+  const report = json(moonbitCoverage(asset));
   assert.equal(report.status, "sampled");
   assert.equal(report.edges.truncated, false);
   assert.equal(report.edges.sources[0].width, 160.5);
@@ -301,10 +295,7 @@ test("fractional artboard dimensions are valid edge hint metadata", t => {
   assert.ok(report.edges.candidates > 0);
   assert.ok(report.attemptsByKind.edge > 0);
 
-  const diff = json([
-    "diff", asset, asset, "--hit-edges", "--depth", "1",
-    "--runtime", "moonbit", "--against", "moonbit",
-  ]);
+  const diff = json(moonbitSelfDiff(asset));
   assert.equal(diff.status, "no-difference");
   assert.equal(diff.edges.sources[0].width, 160.5);
   assert.equal(diff.edges.sources[0].height, 100.25);
@@ -317,24 +308,15 @@ test("requested hit edges with no outlines reports an edge limitation", t => {
   board.add(53, { 55: "SM" });
   board.add(57);
   board.add(63);
-  const asset = join(dir, "blank.riv");
-  writeFileSync(asset, board.bytes());
-  const result = invoke([
-    "diff", asset, asset, "--hit-edges", "--depth", "1",
-    "--runtime", "moonbit", "--against", "moonbit",
-  ]);
-  assert.equal(result.status, 2, result.stderr || result.stdout);
-  const report = JSON.parse(result.stdout);
+  const asset = saveBoard(dir, "blank.riv", board);
+  const report = json(moonbitSelfDiff(asset), 2);
   assert.equal(report.status, "inconclusive");
   assert.equal(report.attempts, 0);
   assert.equal(report.edges.candidates, 0);
   assert.ok(report.limitedBy.includes("edges"));
   assert.ok(report.coverage.uncovered.items.some(item => item.reason === "edges"));
 
-  const zero = json([
-    "diff", asset, asset, "--hit-edges", "--depth", "0",
-    "--runtime", "moonbit", "--against", "moonbit",
-  ]);
+  const zero = json(moonbitSelfDiff(asset, { depth: "0" }));
   assert.equal(zero.status, "no-difference");
   assert.equal(Object.hasOwn(zero, "edges"), false);
   assert.deepEqual(zero.limitedBy, []);
@@ -346,21 +328,15 @@ test("depth zero does no geometry work and adds no hint cuts for large pictures"
   for (let i = 0; i < 300; i++) {
     board.rect(0, 50 + (i % 20) * 80, 50 + Math.floor(i / 20) * 80, 40, 40, 0, "445566");
   }
-  const asset = join(dir, "large.riv");
-  writeFileSync(asset, board.bytes());
-  const coverage = json([
-    "coverage", asset, "--hit-edges", "--depth", "0", "--runtime", "moonbit",
-  ]);
+  const asset = saveBoard(dir, "large.riv", board);
+  const coverage = json(moonbitCoverage(asset, { depth: "0" }));
   assert.equal(coverage.status, "sampled");
   assert.equal(coverage.attempts, 0);
   assert.equal(Object.hasOwn(coverage, "edges"), false);
   assert.equal(Object.hasOwn(coverage.attemptsByKind, "edge"), false);
   assert.equal(coverage.limitedBy.includes("edges"), false);
 
-  const diff = json([
-    "diff", asset, asset, "--hit-edges", "--depth", "0",
-    "--runtime", "moonbit", "--against", "moonbit",
-  ]);
+  const diff = json(moonbitSelfDiff(asset, { depth: "0" }));
   assert.equal(diff.status, "no-difference");
   assert.equal(diff.attempts, 0);
   assert.equal(diff.limitedBy.includes("edges"), false);

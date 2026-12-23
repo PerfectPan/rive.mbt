@@ -27,6 +27,20 @@ async function moduleFor(bytes, options) {
   return esm;
 }
 
+const compileError = pattern => error => error instanceof CompileError && pattern.test(error.message);
+const timeSteps = (...times) => [{}, ...times.map(dt => ({ dt }))];
+const nestedTimes = [
+  .03, .12, .0045, .27, 0, .29, .46, .318, .425, .07, .093, 1.018, .01, .02, .14, 3.22,
+];
+const rejectsBoard = (board, matcher, options) =>
+  assert.rejects(compile(board.bytes(), options), matcher);
+const compileCli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
+function tempDir(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  return dir;
+}
+
 function equalFrame(p, ctx, picture, pixels, events) {
   const { clips, frames, rates, inputs, contributions } = picture;
   const before = p.current();
@@ -50,61 +64,59 @@ function translucentLayers() {
   return b;
 }
 
+function clipBoard(name, width, height, box, clipName, duration, tracks, loop, prepare = () => {}) {
+  const board = new Board(name, width, height);
+  const extra = prepare(board);
+  const shape = board.rect(0, ...box);
+  board.clip(clipName, duration, tracks(shape, extra), loop);
+  return board;
+}
+
 function linearFallbackBoard() {
-  const board = new Board("Fallback", 240, 90);
-  const box = board.rect(0, 10, 25, 40, 40, 6, "F4A261");
-  board.clip("Fallback", 80, [
+  return clipBoard("Fallback", 240, 90, [10, 25, 40, 40, 6, "F4A261"], "Fallback", 80, box => [
     [box.id, 13, [
       [0, 10, 2], [20, 70, 3, 0xffffffff], [40, 130, 4], [60, 170, 1, 0xffffffff], [80, 10],
     ]],
   ], 1);
-  return board;
 }
 
 function cubicEaseBoard() {
-  const board = new Board("Ease", 240, 120);
-  const curve = board.add(28, { 5: 0, 63: 0.42, 64: 0, 65: 0.58, 66: 1 });
-  const box = board.rect(0, 20, 20, 50, 40, 8, "E0663C");
-  board.clip("Ease", 60, [
-    [box.id, 13, [[0, 20, 1, curve], [15, 180, 1, curve], [30, 120, 0, curve], [45, 60, 1, curve], [60, 20]]],
-    [box.color, 37, [[0, rgb("FF0000"), 1, curve], [30, rgb("00FF00"), 1, curve], [60, rgb("0000FF")]]],
-  ], 2);
-  return board;
+  return clipBoard("Ease", 240, 120, [20, 20, 50, 40, 8, "E0663C"], "Ease", 60,
+    (box, curve) => [
+      [box.id, 13, [[0, 20, 1, curve], [15, 180, 1, curve], [30, 120, 0, curve], [45, 60, 1, curve], [60, 20]]],
+      [box.color, 37, [[0, rgb("FF0000"), 1, curve], [30, rgb("00FF00"), 1, curve], [60, rgb("0000FF")]]],
+    ], 2, b => b.add(28, { 5: 0, 63: 0.42, 64: 0, 65: 0.58, 66: 1 }));
 }
 
 function cubicValueBoard() {
-  const board = new Board("Value", 260, 100);
-  const curve = board.add(138, { 5: 0, 63: 0.25, 64: 0.1, 65: 0.25, 66: 1 });
-  const box = board.rect(0, 10, 25, 40, 40, 4, "3B82F6");
-  board.clip("Value", 60, [
-    [box.id, 13, [[0, 10, 2, curve], [60, 210]]],
-    [box.color, 37, [[0, rgb("112233"), 1, curve], [60, rgb("DDEEFF")]]],
-  ], 1);
-  return board;
+  return clipBoard("Value", 260, 100, [10, 25, 40, 40, 4, "3B82F6"], "Value", 60,
+    (box, curve) => [
+      [box.id, 13, [[0, 10, 2, curve], [60, 210]]],
+      [box.color, 37, [[0, rgb("112233"), 1, curve], [60, rgb("DDEEFF")]]],
+    ], 1, b => b.add(138, { 5: 0, 63: 0.25, 64: 0.1, 65: 0.25, 66: 1 }));
 }
 
 function elasticBoard() {
-  const board = new Board("Elastic", 300, 120);
-  const easeIn = board.add(174, { 5: 0, 405: 0, 406: 1.2, 407: 0.4 });
-  const easeOut = board.add(174, { 5: 0, 405: 1, 406: 0.8, 407: 0.3 });
-  const easeInOut = board.add(174, { 5: 0, 405: 2, 406: 1, 407: 0 });
-  const box = board.rect(0, 15, 30, 45, 45, 6, "22AA88");
-  board.clip("Elastic", 90, [
-    [box.id, 13, [[0, 15, 1, easeOut], [30, 230, 1, easeInOut], [60, 40, 0, easeIn], [90, 15]]],
-    [box.color, 37, [[0, rgb("FFFFFF"), 1, easeIn], [45, rgb("FF3322"), 1, easeOut], [90, rgb("FFFFFF")]]],
-  ], 0);
-  return board;
+  return clipBoard("Elastic", 300, 120, [15, 30, 45, 45, 6, "22AA88"], "Elastic", 90,
+    (box, [easeIn, easeOut, easeInOut]) => [
+      [box.id, 13, [[0, 15, 1, easeOut], [30, 230, 1, easeInOut], [60, 40, 0, easeIn], [90, 15]]],
+      [box.color, 37, [[0, rgb("FFFFFF"), 1, easeIn], [45, rgb("FF3322"), 1, easeOut], [90, rgb("FFFFFF")]]],
+    ], 0, b => [
+      b.add(174, { 5: 0, 405: 0, 406: 1.2, 407: 0.4 }),
+      b.add(174, { 5: 0, 405: 1, 406: 0.8, 407: 0.3 }),
+      b.add(174, { 5: 0, 405: 2, 406: 1, 407: 0 }),
+    ]);
 }
 
 function rootStyleBoard() {
-  const board = new Board("Root style", 173, 97);
-  const style = board.add(420, {
-    5: 0, 613: 1, 614: 1, 615: 1, 616: 1, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
-  });
-  const box = board.rect(0, 14, 20, 40, 36, 6, "4F8CFF");
-  board.records[1][1][494] = style;
-  board.clip("Move", 60, [[box.id, 13, [[0, 14], [60, 110]]]], 1);
-  return board;
+  return clipBoard("Root style", 173, 97, [14, 20, 40, 36, 6, "4F8CFF"], "Move", 60,
+    box => [[box.id, 13, [[0, 14], [60, 110]]]], 1, b => {
+      const style = b.add(420, {
+        5: 0, 613: 1, 614: 1, 615: 1, 616: 1, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
+      });
+      b.records[1][1][494] = style;
+      return style;
+    });
 }
 function boneChainBoard() {
   const b = new Board("BoneChain", 260, 200);
@@ -212,13 +224,11 @@ const cases = [
   ["click_event", () => load("click_event.riv"), { machine: 0 }, [
     {}, { click: [75, 75] }, { click: [150, 150] }, { click: [275, 275] }, { dt: .1 },
   ], []],
-  ["quantize_test", () => load("quantize_test.riv"), { clip: 0 }, [
-    {}, { dt: .1 }, { dt: .4 }, { dt: .5 },
-  ]],
+  ["quantize_test", () => load("quantize_test.riv"), { clip: 0 }, timeSteps(.1, .4, .5)],
   ["oneshotblend", () => load("oneshotblend.riv"), {}, [
     { dt: .5 }, { dt: 1 }, {}, { input: [0, 0], dt: .1 }, { input: [0, 50], dt: .3 }, { input: [0, 100], dt: .8 },
   ]],
-  ["orbit", () => example("orbit"), { clip: 0 }, [{}, { dt: .11 }, { dt: .5 }, { dt: 7.39 }, { dt: .01 }]],
+  ["orbit", () => example("orbit"), { clip: 0 }, timeSteps(.11, .5, 7.39, .01)],
   ["airship", () => example("airship"), { machine: 0 }, [
     {}, { dt: .23 }, { click: [464, 273], dt: .33 }, { dt: .44 }, { input: [0, 0], dt: .17 }, { dt: .54 },
   ]],
@@ -234,80 +244,47 @@ const cases = [
   // Why: cubic_value_test.riv starts at frame 5, so upstream frames 11 and 15
   // are reached after 6/60 and 10/60 seconds; elastic_easing_test.cpp samples
   // its clip at frames 7 and 14.
-  ["cubic_value_test", () => load("cubic_value_test.riv"), { clip: 0 }, [
-    {}, { dt: 6 / 60 }, { dt: 4 / 60 }, { dt: 6 / 60 }, { dt: 12 / 60 }, { dt: 12 / 60 },
-    { dt: 8 / 60 }, { dt: 10 / 60 }, { dt: 18 / 60 },
-  ]],
-  ["test_elastic", () => load("test_elastic.riv"), { clip: 0 }, [
-    {}, { dt: 7 / 60 }, { dt: 7 / 60 }, { dt: 6 / 60 }, { dt: 13 / 60 }, { dt: 25 / 60 },
-    { dt: 2 / 60 }, { dt: 30 / 60 }, { dt: 20 / 60 },
-  ]],
+  ["cubic_value_test", () => load("cubic_value_test.riv"), { clip: 0 },
+    timeSteps(6 / 60, 4 / 60, 6 / 60, 12 / 60, 12 / 60, 8 / 60, 10 / 60, 18 / 60)],
+  ["test_elastic", () => load("test_elastic.riv"), { clip: 0 },
+    timeSteps(7 / 60, 7 / 60, 6 / 60, 13 / 60, 25 / 60, 2 / 60, 30 / 60, 20 / 60)],
   ["translucent_layers", () => translucentLayers().bytes(), { static: true }, [{}]],
-  ["linear_fallback", () => linearFallbackBoard().bytes(), {}, [
-    {}, { dt: .17 }, { dt: .15 }, { dt: .22 }, { dt: .3 }, { dt: .35 }, { dt: .2 }, { dt: .5 },
-  ]],
-  ["cubic_ease", () => cubicEaseBoard().bytes(), {}, [
-    {}, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .125 }, { dt: .375 },
-    { dt: .25 }, { dt: .5 }, { dt: .2 },
-  ]],
-  ["cubic_value", () => cubicValueBoard().bytes(), {}, [
-    {}, { dt: .12 }, { dt: .2 }, { dt: .3 }, { dt: .18 }, { dt: .35 }, { dt: .4 }, { dt: .25 },
-    { dt: .2 }, { dt: .01 },
-  ]],
-  ["elastic", () => elasticBoard().bytes(), {}, [
-    {}, { dt: .05 }, { dt: .1 }, { dt: .15 }, { dt: .2 }, { dt: .25 }, { dt: .3 }, { dt: .45 },
-    { dt: .2 }, { dt: .6 },
-  ]],
-  ["root_style", () => rootStyleBoard().bytes(), {}, [
-    {}, { dt: .25 }, { dt: .25 }, { dt: .125 }, { dt: .5 }, { dt: .4 },
-  ]],
+  ["linear_fallback", () => linearFallbackBoard().bytes(), {},
+    timeSteps(.17, .15, .22, .3, .35, .2, .5)],
+  ["cubic_ease", () => cubicEaseBoard().bytes(), {},
+    timeSteps(.25, .25, .25, .25, .125, .375, .25, .5, .2)],
+  ["cubic_value", () => cubicValueBoard().bytes(), {},
+    timeSteps(.12, .2, .3, .18, .35, .4, .25, .2, .01)],
+  ["elastic", () => elasticBoard().bytes(), {},
+    timeSteps(.05, .1, .15, .2, .25, .3, .45, .2, .6)],
+  ["root_style", () => rootStyleBoard().bytes(), {},
+    timeSteps(.25, .25, .125, .5, .4)],
   ["nested_artboard_opacity", () => load("nested_artboard_opacity.riv"), {}, [{}]],
   ["library_export_test", () => load("library_export_test.riv"), {}, [{}]],
   ["nested_transform_precision", () => nestedFixture({ curved: true, rot: .2, loop: 2 }),
-    { static: true }, [
-    {}, { dt: .03 }, { dt: .12 }, { dt: .0045 }, { dt: .27 }, { dt: 0 }, { dt: .29 },
-    { dt: .46 }, { dt: .318 }, { dt: .425 }, { dt: .07 }, { dt: .093 }, { dt: 1.018 },
-    { dt: .01 }, { dt: .02 }, { dt: .14 }, { dt: 3.22 },
-  ]],
-  ["nested_clip_dynamic", () => nestedFixture({ mask: true }), { clip: 0 }, [
-    {}, { dt: .03 }, { dt: .12 }, { dt: .0045 }, { dt: .27 }, { dt: 0 }, { dt: .29 },
-    { dt: .46 }, { dt: .318 }, { dt: .425 }, { dt: .07 }, { dt: .093 }, { dt: 1.018 },
-    { dt: .01 }, { dt: .02 }, { dt: .14 }, { dt: 3.22 },
-  ]],
-  ["bone_chain", () => boneChainBoard().bytes(), { clip: 0 }, [
-    {}, { dt: .16 }, { dt: .24 }, { dt: .35 }, { dt: 1.2 }, { dt: .05 },
-  ]],
+    { static: true }, timeSteps(...nestedTimes)],
+  ["nested_clip_dynamic", () => nestedFixture({ mask: true }), { clip: 0 },
+    timeSteps(...nestedTimes)],
+  ["bone_chain", () => boneChainBoard().bytes(), { clip: 0 },
+    timeSteps(.16, .24, .35, 1.2, .05)],
   ["bone_chain_static", () => boneChainBoard().bytes(), { static: true }, [{}]],
-  ["koi_pond", () => example("koi"), { machine: 0 }, [
-    {}, { dt: .37 }, { dt: .52 }, { dt: 1.05 }, { dt: .37 }, { dt: 1.48 },
-    { dt: .16 }, { dt: 2.7 }, { dt: 6.3 },
-  ]],
-  ["koi_pond_clip", () => example("koi"), { clip: 0 }, [
-    {}, { dt: .37 }, { dt: .52 }, { dt: 1.05 }, { dt: .37 }, { dt: 1.48 }, { dt: 3.8 },
-  ]],
-  ["koi_pond_static", () => example("koi"), { static: true }, [
-    {}, { dt: .37 }, { dt: 2.8 }, { dt: 6.4 },
-  ]],
-  ["koi_red", () => example("koi"), { board: 1, clip: 0 }, [
-    {}, { dt: .73 }, { dt: 1.49 }, { dt: 1.15 }, { dt: 3.2 },
-  ]],
+  ["koi_pond", () => example("koi"), { machine: 0 },
+    timeSteps(.37, .52, 1.05, .37, 1.48, .16, 2.7, 6.3)],
+  ["koi_pond_clip", () => example("koi"), { clip: 0 },
+    timeSteps(.37, .52, 1.05, .37, 1.48, 3.8)],
+  ["koi_pond_static", () => example("koi"), { static: true }, timeSteps(.37, 2.8, 6.4)],
+  ["koi_red", () => example("koi"), { board: 1, clip: 0 }, timeSteps(.73, 1.49, 1.15, 3.2)],
   ["koi_red_static", () => example("koi"), { board: 1, static: true }, [{}]],
-  ["koi_gold", () => example("koi"), { board: 2, clip: 0 }, [
-    {}, { dt: .73 }, { dt: 1.49 }, { dt: 1.15 }, { dt: 3.2 },
-  ]],
+  ["koi_gold", () => example("koi"), { board: 2, clip: 0 }, timeSteps(.73, 1.49, 1.15, 3.2)],
   ["koi_gold_static", () => example("koi"), { board: 2, static: true }, [{}]],
-  ["settler", () => load("settler.riv"), { machine: 0 }, [
-    {}, { dt: .1 }, { dt: .15 }, { dt: .25 }, { dt: .5 }, { dt: .2 }, { dt: .5 },
-  ]],
-  ["settler_clip", () => load("settler.riv"), { clip: 0 }, [
-    {}, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .25 }, { dt: .15 }, { dt: .4 },
-  ]],
-  ["trim_path", () => load("trim_path.riv"), { board: 0, machine: 0 }, [
-    {}, { dt: 1 }, { dt: 4 }, { dt: 5 }, { dt: .25 }, { dt: .5 },
-  ]],
-  ["trim_path_board1", () => load("trim_path.riv"), { board: 1, clip: 0 }, [
-    {}, { dt: .5 }, { dt: .5 }, { dt: .2 },
-  ]],
+  ["settler", () => load("settler.riv"), { machine: 0 },
+    timeSteps(.1, .15, .25, .5, .2, .5)],
+  ["settler_clip", () => load("settler.riv"), { clip: 0 },
+    timeSteps(.25, .25, .25, .25, .15, .4)],
+  ["trim_path", () => load("trim_path.riv"), { board: 0, machine: 0 },
+    timeSteps(1, 4, 5, .25, .5)],
+  ["trim_path_board1", () => load("trim_path.riv"), { board: 1, clip: 0 },
+    timeSteps(.5, .5, .2)],
   ["trim_path_static", () => load("trim_path.riv"), { board: 1, static: true }, [{}]],
 ];
 
@@ -462,8 +439,27 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
     [signal, { clip: -1 }, /index/],
     [signal, { machne: 0 }, /unknown option/],
   ]) {
-    await assert.rejects(compile(bytes, options), e => e instanceof CompileError && pattern.test(e.message));
+    await assert.rejects(compile(bytes, options), compileError(pattern));
   }
+  const rectBoard = (name, setup = () => {}) => {
+    const b = new Board(name, 160, 100);
+    const shape = b.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+    setup(b, shape);
+    return b;
+  };
+  const styledBeforeShape = (name, props) => {
+    const b = new Board(name, 160, 100);
+    const style = b.add(420, props);
+    b.rect(0, 10, 10, 20, 20, 2, "88CCFF");
+    b.records[1][1][494] = style;
+    return b;
+  };
+  const ovalClip = (name, color, clips) => {
+    const b = new Board(name, 160, 100);
+    const shape = b.oval(0, 20, 15, 40, 30, color);
+    b.clip("Ease", 60, [[shape.id, 13, clips]]);
+    return b;
+  };
   const first = new Board("Valid", 160, 100);
   first.rect(0, 30, 30, 30, 30, 0, "EEEEEE");
   for (const kind of [529, 972, 1071, 163, 65535]) {
@@ -487,10 +483,8 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
   const trim = bent.trim(stroke, 0, 1);
   bent.clip("Trim", 60, [[trim, 115, [[0, 0], [60, 1]]]]);
   await assert.rejects(compile(bent.bytes()), /single straight open stroke/);
-  const easing = new Board("Unsupported easing", 160, 100);
-  const target = easing.oval(0, 20, 15, 40, 30, "FF55FF");
-  easing.clip("Ease", 60, [[target.id, 13, [[0, 20, 5], [60, 120]]]]);
-  await assert.rejects(compile(easing.bytes()), /unsupported interpolation/);
+  await assert.rejects(compile(ovalClip("Unsupported easing", "FF55FF", [[0, 20, 5], [60, 120]]).bytes()),
+    /unsupported interpolation/);
   const parent = new Board("Bad parent", 160, 100);
   const unattached = parent.add(28, { 5: 1, 63: 0.42, 64: 0, 65: 0.58, 66: 1 });
   const moving = parent.oval(0, 20, 15, 40, 30, "FF55FF");
@@ -506,63 +500,38 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
     bad.clip("Ease", 60, [[moving.id, 13, [[0, 20, 1, reference === "shape" ? moving.id : reference], [60, 120]]]]);
     await assert.rejects(compile(bad.bytes()), /invalid animation track/);
   }
-  const huge = new Board("Frame sentinel", 160, 100);
-  const still = huge.oval(0, 20, 15, 40, 30, "55AAFF");
-  huge.clip("Ease", 60, [[still.id, 13, [[0, 20], [0xffffffff, 120]]]]);
-  await assert.rejects(compile(huge.bytes()), /out-of-range property value/);
-  const clean = new Board("Clean", 160, 100);
-  clean.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  const overflow = new Board("Overflow target", 160, 100);
-  overflow.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  overflow.clip("Move", 60, [[0x7fffffff, 13, [[0, 10], [60, 80]]]]);
+  await assert.rejects(compile(ovalClip("Frame sentinel", "55AAFF", [[0, 20], [0xffffffff, 120]]).bytes()),
+    /out-of-range property value/);
+  const clean = rectBoard("Clean");
+  const overflow = rectBoard("Overflow target", b => b.clip("Move", 60, [[0x7fffffff, 13, [[0, 10], [60, 80]]]]));
   for (const board of [0, 1]) {
-    await assert.rejects(compile(packBoards([clean, overflow]), { board }),
-      e => e instanceof CompileError && /invalid animation target/.test(e.message));
+    await assert.rejects(compile(packBoards([clean, overflow]), { board }), compileError(/invalid animation target/));
   }
-  const late = new Board("Late style", 160, 100);
-  const lateBox = late.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  late.clip("Move", 60, [[lateBox.id, 13, [[0, 10], [60, 80]]]]);
-  const lateStyle = late.add(420, { 5: 0, 613: 1 });
-  late.records[1][1][494] = lateStyle;
+  const late = rectBoard("Late style", (b, box) => {
+    b.clip("Move", 60, [[box.id, 13, [[0, 10], [60, 80]]]]);
+    b.records[1][1][494] = b.add(420, { 5: 0, 613: 1 });
+  });
   for (const board of [0, 1]) {
     await assert.rejects(compile(packBoards([clean, late]), { board }), /misplaced layout style/);
   }
-  const orphanBoard = new Board("Orphan style", 160, 100);
-  orphanBoard.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  orphanBoard.add(420, { 5: 0, 613: 1 });
+  const orphanBoard = rectBoard("Orphan style", b => b.add(420, { 5: 0, 613: 1 }));
   await assert.rejects(compile(packBoards([clean, orphanBoard]), { board: 0 }), /unmatched layout style/);
-  const wrong = new Board("Wrong style", 160, 100);
-  const wrongShape = wrong.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  wrong.records[1][1][494] = wrongShape.id;
+  const wrong = rectBoard("Wrong style", (b, box) => { b.records[1][1][494] = box.id; });
   await assert.rejects(compile(wrong.bytes()), /invalid layout style reference/);
-  const padded = new Board("Padded root", 160, 100);
-  const paddedStyle = padded.add(420, { 5: 0, 512: 20 });
-  padded.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  padded.records[1][1][494] = paddedStyle;
+  const padded = styledBeforeShape("Padded root", { 5: 0, 512: 20 });
   await assert.rejects(compile(padded.bytes()), /unsupported property 512/);
-  const percent = new Board("Percent units", 160, 100);
-  const percentStyle = percent.add(420, { 5: 0, 613: 2 });
-  percent.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  percent.records[1][1][494] = percentStyle;
+  const percent = styledBeforeShape("Percent units", { 5: 0, 613: 2 });
   await assert.rejects(compile(percent.bytes()), /unsupported layout style units/);
-  const childStyle = new Board("Child style parent", 160, 100);
-  const childStyleNode = childStyle.add(420, { 5: 1, 613: 1 });
-  childStyle.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  childStyle.records[1][1][494] = childStyleNode;
+  const childStyle = styledBeforeShape("Child style parent", { 5: 1, 613: 1 });
   await assert.rejects(compile(childStyle.bytes()), /unsupported layout style parent/);
-  const styled = new Board("Styled", 160, 100);
-  const sharedStyle = styled.add(420, { 5: 0, 613: 1 });
-  styled.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  styled.records[1][1][494] = sharedStyle;
-  const reuse = new Board("Reuse", 160, 100);
-  reuse.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  reuse.records[1][1][494] = sharedStyle;
+  const styled = styledBeforeShape("Styled", { 5: 0, 613: 1 });
+  const sharedStyle = styled.records[1][1][494];
+  const reuse = rectBoard("Reuse", b => { b.records[1][1][494] = sharedStyle; });
   await assert.rejects(compile(packBoards([styled, reuse]), { board: 0 }), /invalid layout style reference/);
-  const afterMachine = new Board("Late after machine", 160, 100);
-  afterMachine.rect(0, 10, 10, 20, 20, 2, "88CCFF");
-  afterMachine.add(53, { 55: "SM" });
-  const machineStyle = afterMachine.add(420, { 5: 0, 613: 1 });
-  afterMachine.records[1][1][494] = machineStyle;
+  const afterMachine = rectBoard("Late after machine", b => {
+    b.add(53, { 55: "SM" });
+    b.records[1][1][494] = b.add(420, { 5: 0, 613: 1 });
+  });
   await assert.rejects(compile(packBoards([clean, afterMachine]), { board: 0 }), /misplaced layout style/);
   const complex = new Board("Limit", 10, 10);
   for (let i = 0; i < 20; i++) complex.add(52, { 125: 512 });
@@ -570,18 +539,16 @@ test("AOT rejects unsupported semantics, malformed records and ambiguous selecti
 });
 
 test("AOT treats names as data and the CLI writes a deterministic, standalone module only once", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "rive-aot-"));
-  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const dir = tempDir(t, "rive-aot-");
   const name = '";globalThis.riveNameRan=true;//</script>\n$' + "{throw Error()}";
   const board = new Board(name, 120, 60);
   board.rect(0, 60, 30, 100, 40, 5, "FE1939");
   const { info } = await moduleFor(board.bytes());
   assert.equal(info.name, name);
   assert.equal(globalThis.riveNameRan, undefined);
-  const cli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
   const input = fileURLToPath(new URL("../examples/signal.riv", import.meta.url));
   const output = join(dir, "player.mjs");
-  const args = [cli, input, "-o", output, "--machine", "0"];
+  const args = [compileCli, input, "-o", output, "--machine", "0"];
   execFileSync(process.execPath, args, { cwd: dir });
   const { code } = await compile(example("signal"), { machine: 0 });
   assert.equal(readFileSync(output, "utf8"), code);
@@ -623,19 +590,17 @@ test("AOT treats names as data and the CLI writes a deterministic, standalone mo
   assert.equal(readFileSync(output, "utf8"), code);
   const bad = join(dir, "bad.riv");
   writeFileSync(bad, "invalid");
-  const failure = spawnSync(process.execPath, [cli, bad, "-o", join(dir, "bad.mjs")], { cwd: dir });
+  const failure = spawnSync(process.execPath, [compileCli, bad, "-o", join(dir, "bad.mjs")], { cwd: dir });
   assert.equal(failure.status, 1);
   assert.deepEqual(readdirSync(dir).sort(), ["bad.riv", "player.mjs"]);
 });
 
 test("the standalone page embeds only the compiled asset module and treats names as data", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "rive-page-"));
-  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const dir = tempDir(t, "rive-page-");
   const board = new Board("A </script> 湖", 120, 60);
   board.rect(0, 60, 30, 100, 40, 5, "FE1939");
   writeFileSync(join(dir, "demo.riv"), board.bytes());
-  const cli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
-  execFileSync(process.execPath, [cli, "demo.riv", "-o", "demo.html", "--html"], { cwd: dir });
+  execFileSync(process.execPath, [compileCli, "demo.riv", "-o", "demo.html", "--html"], { cwd: dir });
   const page = readFileSync(join(dir, "demo.html"), "utf8");
   assert.equal(page.match(/<\/script>/gi).length, 1);
   const encoded = page.match(/data:text\/javascript;base64,([a-zA-Z\d+/=]+)"/)[1];
@@ -672,9 +637,14 @@ test("explicit static output skips the default timeline and machine", async () =
 });
 
 test("AOT validates nested graphs, tracks and expanded budgets", async () => {
-  const leaf = new Board("Leaf", 40, 40);
-  const leafShape = leaf.rect(0, 4, 4, 18, 18, 2, "EE8844");
-  leaf.clip("Idle", 60, [[leafShape.id, 13, [[0, 4], [60, 10]]]], 1);
+  const board40 = (name, color, setup = () => {}) => {
+    const b = new Board(name, 40, 40);
+    const shape = b.rect(0, 4, 4, 18, 18, 2, color);
+    setup(b, shape);
+    return b;
+  };
+  const leaf = board40("Leaf", "EE8844",
+    (b, shape) => b.clip("Idle", 60, [[shape.id, 13, [[0, 4], [60, 10]]]], 1));
   const withHost = (props = {}, extra = []) => {
     const scene = new Board("Scene", 80, 60);
     scene.rect(0, 4, 4, 30, 20, 2, "4477EE");
@@ -686,9 +656,9 @@ test("AOT validates nested graphs, tracks and expanded budgets", async () => {
     return { scene, host, ids };
   };
   const { scene: cycle } = withHost({ 197: 0 });
-  await assert.rejects(compile(cycle.bytes()), /nested artboard cycle/);
-  await assert.rejects(compile(withHost({ 197: 0xffffffff }).scene.bytes()), /unassigned nested artboard/);
-  await assert.rejects(compile(withHost({ 197: 5 }).scene.bytes()), /invalid nested artboard reference/);
+  await rejectsBoard(cycle, /nested artboard cycle/);
+  await rejectsBoard(withHost({ 197: 0xffffffff }).scene, /unassigned nested artboard/);
+  await rejectsBoard(withHost({ 197: 5 }).scene, /invalid nested artboard reference/);
   await assert.rejects(compile(packBoards([withHost({ 23: 1 }).scene, leaf])), /unsupported nested blend mode/);
   const many = withHost();
   many.ids.push(many.scene.add(96, { 5: many.host, 198: 0, 201: true }));
@@ -700,9 +670,7 @@ test("AOT validates nested graphs, tracks and expanded budgets", async () => {
   await assert.rejects(compile(packBoards([noHost.scene, leaf])), /nested animation has no host/);
   const badClip = withHost({}, [[96, host => ({ 5: host, 198: 4 })]]);
   await assert.rejects(compile(packBoards([badClip.scene, leaf])), /invalid nested animation/);
-  const machineLeaf = new Board("Machine leaf", 40, 40);
-  machineLeaf.rect(0, 4, 4, 18, 18, 2, "EE8844");
-  machineLeaf.add(53, { 55: "SM" });
+  const machineLeaf = board40("Machine leaf", "EE8844", b => b.add(53, { 55: "SM" }));
   await assert.rejects(compile(packBoards([withHost().scene, machineLeaf])), /nested state machine/);
   const keyedAnim = withHost();
   const animation = keyedAnim.scene.add(96, { 5: keyedAnim.host, 198: 0, 201: true });
@@ -711,11 +679,9 @@ test("AOT validates nested graphs, tracks and expanded budgets", async () => {
   const keyedHost = withHost();
   keyedHost.scene.clip("Bad", 60, [[keyedHost.host, 197, [[0, 1], [60, 2]]]]);
   await assert.rejects(compile(packBoards([keyedHost.scene, leaf])), /unsupported animated property 197/);
-  const trackClean = new Board("Track clean", 40, 40);
-  trackClean.rect(0, 4, 4, 18, 18, 2, "4477EE");
-  const trackLeaf = new Board("Track leaf", 40, 40);
-  const trackShape = trackLeaf.rect(0, 4, 4, 18, 18, 2, "EE8844");
-  trackLeaf.clip("Idle", 60, [[trackShape.id, 13, [[0, 4], [60, 10]]]], 1);
+  const trackClean = board40("Track clean", "4477EE");
+  const trackLeaf = board40("Track leaf", "EE8844",
+    (b, shape) => b.clip("Idle", 60, [[shape.id, 13, [[0, 4], [60, 10]]]], 1));
   for (const property of [197, 199]) {
     const badTrack = new Board("Bad track " + property, 80, 60);
     badTrack.rect(0, 4, 4, 30, 20, 2, "4477EE");
@@ -731,8 +697,7 @@ test("AOT validates nested graphs, tracks and expanded budgets", async () => {
     await assert.rejects(compile(withHost({}, [[kind, { 5: 0 }]]).scene.bytes()),
       new RegExp(`unsupported record ${kind}`));
   }
-  const clean = new Board("Clean", 40, 40);
-  clean.rect(0, 4, 4, 18, 18, 2, "4477EE");
+  const clean = board40("Clean", "4477EE");
   const broken = new Board("Broken", 40, 40);
   broken.add(92, { 5: 0, 197: 9 });
   await assert.rejects(compile(packBoards([clean, broken])), /invalid nested artboard reference/);
@@ -822,54 +787,46 @@ test("AOT validates bone graphs, bindings, weights and budgets across boards", a
     return b;
   }
   async function rejectsRig(build, pattern) {
-    await assert.rejects(compile(build().bytes()),
-      e => e instanceof CompileError && pattern.test(e.message));
+    await rejectsBoard(build(), compileError(pattern));
   }
+  const rigErrorBoard = (name, setup) => {
+    const b = new Board(name, 80, 60);
+    setup(b);
+    return b;
+  };
   const valid = rigBoard();
   const { createPlayer, info } = await moduleFor(valid.bytes(), { static: true });
   const player = createPlayer();
   player.draw(createCanvas(info.width, info.height).getContext("2d"));
   player.dispose();
-  await rejectsRig(() => {
-    const b = new Board("Bad bone parent", 80, 60);
-    b.add(40, { 5: 0, 89: 10, 15: 0 });
-    return b;
-  }, /invalid bone parent/);
-  await rejectsRig(() => {
-    const b = new Board("Branch", 80, 60);
-    const root = b.add(41, { 5: 0, 89: 20, 15: 0 });
-    b.add(40, { 5: root, 89: 10, 15: 0 });
-    b.add(40, { 5: root, 89: 10, 15: 0 });
-    return b;
-  }, /branching bone hierarchy/);
-  await rejectsRig(() => {
-    const b = new Board("Cycle", 80, 60);
-    b.add(41, { 5: 2, 89: 20, 15: 0 });
-    b.add(40, { 5: 1, 89: 10, 15: 0 });
-    return b;
-  }, /bone cycle/);
-  await rejectsRig(() => {
-    const b = new Board("Long chain", 80, 60);
-    let parent = 0;
-    for (let i = 0; i < 17; i++) {
-      parent = b.add(i ? 40 : 41, i ? { 5: parent, 89: 10, 15: 0 } : { 5: 0, 89: 10, 15: 0 });
-    }
-    return b;
-  }, /bone chain limit exceeded/);
-  await rejectsRig(() => {
-    const b = new Board("Too many bones", 80, 60);
-    for (let i = 0; i < 129; i++) b.add(41, { 5: 0, 89: 10, 15: 0 });
-    return b;
-  }, /bone limit exceeded/);
-  await rejectsRig(() => {
-    const b = new Board("Too many tendons", 80, 60);
-    const root = b.add(41, { 5: 0, 89: 10, 15: 0 });
-    const shape = b.add(3, { 5: 0 });
-    const path = b.add(16, { 5: shape, 32: 1 });
-    const skin = b.add(43, skinProps(path, mat(0, 0, 0)));
-    for (let i = 0; i < 65; i++) b.add(44, tendonProps(skin, root, mat(0, 0, 0)));
-    return b;
-  }, /tendon limit exceeded/);
+  for (const [name, setup, pattern] of [
+    ["Bad bone parent", b => b.add(40, { 5: 0, 89: 10, 15: 0 }), /invalid bone parent/],
+    ["Branch", b => {
+      const root = b.add(41, { 5: 0, 89: 20, 15: 0 });
+      b.add(40, { 5: root, 89: 10, 15: 0 });
+      b.add(40, { 5: root, 89: 10, 15: 0 });
+    }, /branching bone hierarchy/],
+    ["Cycle", b => {
+      b.add(41, { 5: 2, 89: 20, 15: 0 });
+      b.add(40, { 5: 1, 89: 10, 15: 0 });
+    }, /bone cycle/],
+    ["Long chain", b => {
+      let parent = 0;
+      for (let i = 0; i < 17; i++) {
+        parent = b.add(i ? 40 : 41, i ? { 5: parent, 89: 10, 15: 0 } : { 5: 0, 89: 10, 15: 0 });
+      }
+    }, /bone chain limit exceeded/],
+    ["Too many bones", b => {
+      for (let i = 0; i < 129; i++) b.add(41, { 5: 0, 89: 10, 15: 0 });
+    }, /bone limit exceeded/],
+    ["Too many tendons", b => {
+      const root = b.add(41, { 5: 0, 89: 10, 15: 0 });
+      const shape = b.add(3, { 5: 0 });
+      const path = b.add(16, { 5: shape, 32: 1 });
+      const skin = b.add(43, skinProps(path, mat(0, 0, 0)));
+      for (let i = 0; i < 65; i++) b.add(44, tendonProps(skin, root, mat(0, 0, 0)));
+    }, /tendon limit exceeded/],
+  ]) await rejectsRig(() => rigErrorBoard(name, setup), pattern);
   await rejectsRig(() => rigBoard(({ b, path, skin }) => {
     b.records[skin + 1][1] = { 5: path, 104: 0, 105: 0, 106: 0, 107: 0, 108: 0, 109: 0 };
   }), /singular skin transform/);
@@ -916,7 +873,7 @@ test("AOT validates bone graphs, bindings, weights and budgets across boards", a
   const broken = new Board("Broken rig", 40, 40);
   broken.add(40, { 5: 0, 89: 10, 15: 0 });
   await assert.rejects(compile(packBoards([clean, broken]), { board: 0 }),
-    e => e instanceof CompileError && /invalid bone parent/.test(e.message));
+    compileError(/invalid bone parent/));
   const ik = new Board("IK", 80, 60);
   const ikBone = ik.add(41, { 5: 0, 89: 20, 15: 0 });
   ik.add(81, { 5: ikBone, 173: 0 });
@@ -952,15 +909,13 @@ test("AOT skinned contours stay isolated between players", async () => {
 });
 
 test("AOT koi modules run without external files in an isolated directory", async t => {
-  const dir = mkdtempSync(join(tmpdir(), "rive-koi-"));
-  t.after(() => rmSync(dir, { force: true, recursive: true }));
-  const cli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
+  const dir = tempDir(t, "rive-koi-");
   const input = fileURLToPath(new URL("../examples/koi.riv", import.meta.url));
   for (const [name, args] of [
     ["pond.mjs", ["--machine", "0"]],
     ["red.mjs", ["--board", "1", "--clip", "0"]],
   ]) {
-    execFileSync(process.execPath, [cli, input, "-o", name, ...args], { cwd: dir });
+    execFileSync(process.execPath, [compileCli, input, "-o", name, ...args], { cwd: dir });
   }
   assert.deepEqual(readdirSync(dir).sort(), ["pond.mjs", "red.mjs"]);
   const isolated = execFileSync(process.execPath, ["--input-type=module", "--eval", `
@@ -1019,22 +974,28 @@ function entryEventBoard(names, { mixed = false } = {}) {
   return b;
 }
 
-function eventMachineBoard(mutate) {
-  const b = new Board("Event case", 120, 60);
+function eventShapeBoard(name, setup) {
+  const b = new Board(name, 120, 60);
   const shape = b.rect(0, 10, 10, 80, 30, 0, "3366CC");
   const event = b.add(128, { 4: "Hit", 5: 0 });
-  b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
-  b.add(53, { 55: "SM" });
-  b.add(58, { 138: "go" });
-  b.add(57);
-  b.add(61, { 149: 0 });
-  b.add(65, { 151: 1 });
-  b.add(68, { 155: 0 });
-  b.add(61, { 149: 0 });
-  mutate(b, event, shape);
-  b.add(63);
-  b.add(65, { 151: 0 });
+  setup(b, shape, event);
   return b;
+}
+
+function eventMachineBoard(mutate) {
+  return eventShapeBoard("Event case", (b, shape, event) => {
+    b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
+    b.add(53, { 55: "SM" });
+    b.add(58, { 138: "go" });
+    b.add(57);
+    b.add(61, { 149: 0 });
+    b.add(65, { 151: 1 });
+    b.add(68, { 155: 0 });
+    b.add(61, { 149: 0 });
+    mutate(b, event, shape);
+    b.add(63);
+    b.add(65, { 151: 0 });
+  });
 }
 
 test("AOT compiles the gate event, endpoints, repeated reads and fresh instances", async () => {
@@ -1185,102 +1146,68 @@ test("AOT caps reported entry events at the player queue bound", async () => {
 });
 
 test("AOT rejects unsupported event records, scopes and firing rules", async () => {
-  for (const kind of [131, 407]) {
-    const b = new Board("Other event", 120, 60);
+  const base = (name, setup) => {
+    const b = new Board(name, 120, 60);
     b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    b.add(kind, { 4: "Other", 5: 0 });
-    await assert.rejects(compile(b.bytes()), new RegExp(`unsupported record ${kind}`));
+    setup(b);
+    return b;
+  };
+  for (const kind of [131, 407]) {
+    await rejectsBoard(base("Other event", b => b.add(kind, { 4: "Other", 5: 0 })),
+      new RegExp(`unsupported record ${kind}`));
   }
   for (const kind of [127, 129, 130, 592, 613, 616]) {
-    const b = new Board("Payload", 120, 60);
-    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    const event = b.add(128, { 4: "Payload", 5: 0 });
-    b.add(kind, { 4: "p", 5: event });
-    await assert.rejects(compile(b.bytes()), new RegExp(`unsupported record ${kind}`));
+    await rejectsBoard(base("Payload", b => {
+      const event = b.add(128, { 4: "Payload", 5: 0 });
+      b.add(kind, { 4: "p", 5: event });
+    }), new RegExp(`unsupported record ${kind}`));
   }
-  {
-    const b = new Board("Listener fire", 120, 60);
-    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+  await rejectsBoard(base("Listener fire", b => {
     b.add(128, { 4: "Hit", 5: 0 });
     b.add(168, { 389: 0 });
-    await assert.rejects(compile(b.bytes()), /unsupported\b.*\bListenerFireEvent\b/);
-  }
-  {
-    const b = new Board("Parent", 120, 60);
-    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
+  }), /unsupported\b.*\bListenerFireEvent\b/);
+  await rejectsBoard(base("Parent", b => {
     const group = b.group("Group", 0, 0);
     b.add(128, { 4: "Hit", 5: group });
-    await assert.rejects(compile(b.bytes()), /unsupported event parent/);
-  }
-  {
-    const b = new Board("Empty name", 120, 60);
-    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    b.add(128, { 4: "", 5: 0 });
-    await assert.rejects(compile(b.bytes()), /invalid event name/);
-  }
-  {
-    const b = new Board("Long name", 120, 60);
-    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    b.add(128, { 4: "x".repeat(4097), 5: 0 });
-    await assert.rejects(compile(b.bytes()), /out-of-range property value/);
-  }
-  {
-    const b = new Board("Extra prop", 120, 60);
-    b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    b.add(128, { 4: "Hit", 5: 0, 13: 1 });
-    await assert.rejects(compile(b.bytes()), /unsupported property 13/);
-  }
-  {
-    const b = eventMachineBoard((board, event) => board.add(169, { 392: event, 393: 1 }));
-    await assert.rejects(compile(b.bytes()), /unsupported exit fire event/);
-  }
-  {
-    const b = eventMachineBoard((board, event) => {
-      board.add(65, { 151: 0 });
-      board.add(68, { 155: 0 });
-      board.add(169, { 392: event, 393: 0 });
-    });
-    await assert.rejects(compile(b.bytes()), /unsupported transition fire event/);
-  }
-  {
-    const b = eventMachineBoard((board, event, shape) => board.add(169, { 392: shape.id, 393: 0 }));
-    await assert.rejects(compile(b.bytes()), /invalid event reference/);
-  }
+  }), /unsupported event parent/);
+  await rejectsBoard(base("Empty name", b => b.add(128, { 4: "", 5: 0 })), /invalid event name/);
+  await rejectsBoard(base("Long name", b => b.add(128, { 4: "x".repeat(4097), 5: 0 })),
+    /out-of-range property value/);
+  await rejectsBoard(base("Extra prop", b => b.add(128, { 4: "Hit", 5: 0, 13: 1 })),
+    /unsupported property 13/);
+  await rejectsBoard(eventMachineBoard((board, event) => board.add(169, { 392: event, 393: 1 })),
+    /unsupported exit fire event/);
+  await rejectsBoard(eventMachineBoard((board, event) => {
+    board.add(65, { 151: 0 });
+    board.add(68, { 155: 0 });
+    board.add(169, { 392: event, 393: 0 });
+  }), /unsupported transition fire event/);
+  await rejectsBoard(eventMachineBoard((board, event, shape) =>
+    board.add(169, { 392: shape.id, 393: 0 })), /invalid event reference/);
   for (const id of [0, 999]) {
-    const b = eventMachineBoard(board => board.add(169, { 392: id, 393: 0 }));
-    await assert.rejects(compile(b.bytes()), /invalid event reference/);
+    await rejectsBoard(eventMachineBoard(board => board.add(169, { 392: id, 393: 0 })),
+      /invalid event reference/);
   }
-  {
-    const b = eventMachineBoard(board => board.add(169, { 393: 0 }));
-    await assert.rejects(compile(b.bytes()), /invalid event reference/);
-  }
-  {
-    const b = eventMachineBoard((board, event, shape) => {
-      board.add(114, { 224: shape.id, 225: 6 });
-      board.add(169, { 392: event, 393: 0 });
-    });
-    await assert.rejects(compile(b.bytes()), /unsupported listener fire event/);
-  }
-  {
-    const b = eventMachineBoard((board, event, shape) => {
-      board.add(114, { 224: shape.id, 225: 5 });
-      board.add(169, { 392: event, 393: 0 });
-    });
-    await assert.rejects(compile(b.bytes()), /unsupported pointer listener/);
-  }
+  await rejectsBoard(eventMachineBoard(board => board.add(169, { 393: 0 })), /invalid event reference/);
+  await rejectsBoard(eventMachineBoard((board, event, shape) => {
+    board.add(114, { 224: shape.id, 225: 6 });
+    board.add(169, { 392: event, 393: 0 });
+  }), /unsupported listener fire event/);
+  await rejectsBoard(eventMachineBoard((board, event, shape) => {
+    board.add(114, { 224: shape.id, 225: 5 });
+    board.add(169, { 392: event, 393: 0 });
+  }), /unsupported pointer listener/);
   for (const kind of [62, 63]) {
-    const b = new Board("Target state", 120, 60);
-    const shape = b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    const event = b.add(128, { 4: "Hit", 5: 0 });
-    b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
-    b.add(53, { 55: "SM" });
-    b.add(57);
-    b.add(61, { 149: 0 });
-    b.add(kind);
-    b.add(169, { 392: event, 393: 0 });
-    if (kind !== 63) b.add(63);
-    b.add(65, { 151: 0 });
-    await assert.rejects(compile(b.bytes()), /unsupported event target state/);
+    await rejectsBoard(eventShapeBoard("Target state", (b, shape, event) => {
+      b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
+      b.add(53, { 55: "SM" });
+      b.add(57);
+      b.add(61, { 149: 0 });
+      b.add(kind);
+      b.add(169, { 392: event, 393: 0 });
+      if (kind !== 63) b.add(63);
+      b.add(65, { 151: 0 });
+    }), /unsupported event target state/);
   }
   const plain = new Board("Plain", 60, 40);
   plain.rect(0, 5, 5, 20, 20, 0, "EEAA33");
@@ -1294,10 +1221,7 @@ test("AOT rejects unsupported event records, scopes and firing rules", async () 
   root.add(92, { 5: 0, 197: 1 });
   await assert.rejects(compile(packBoards([root, child]), { board: 0 }),
     /unsupported event outside selected artboard/);
-  {
-    const b = new Board("Machines", 120, 60);
-    const shape = b.rect(0, 10, 10, 80, 30, 0, "3366CC");
-    const event = b.add(128, { 4: "Hit", 5: 0 });
+  await rejectsBoard(eventShapeBoard("Machines", (b, shape, event) => {
     b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
     b.add(53, { 55: "First" });
     b.add(57);
@@ -1310,9 +1234,7 @@ test("AOT rejects unsupported event records, scopes and firing rules", async () 
     b.add(169, { 392: event, 393: 0 });
     b.add(63);
     b.add(65, { 151: 0 });
-    await assert.rejects(compile(b.bytes(), { machine: 0 }),
-      /unsupported event outside selected machine/);
-  }
+  }), /unsupported event outside selected machine/, { machine: 0 });
   const childFire = new Board("Child fire", 40, 40);
   childFire.rect(0, 5, 5, 20, 20, 0, "3366CC");
   childFire.add(53, { 55: "SM" });

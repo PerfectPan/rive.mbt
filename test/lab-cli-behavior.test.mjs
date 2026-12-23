@@ -65,9 +65,7 @@ test("help lists the search commands and TUI bounds and defaults", () => {
 test("gate diff saves two bound v1 records and rolls back a failed pair", t => {
   const dir = directory(t);
   const witness = join(dir, "a.json"), peer = join(dir, "b.json");
-  const result = invoke(["diff", "@gate", "@gate-next", "--save", witness, "--save-peer", peer]);
-  assert.equal(result.status, 1, result.stderr || result.stdout);
-  const report = JSON.parse(result.stdout);
+  const report = json(["diff", "@gate", "@gate-next", "--save", witness, "--save-peer", peer], 1);
   assert.equal(report.status, "different");
   assert.deepEqual([report.runtime, report.against], ["moonbit", "moonbit"]);
   assert.ok(report.first);
@@ -91,17 +89,12 @@ test("gate diff saves two bound v1 records and rolls back a failed pair", t => {
   const existing = join(dir, "existing.json");
   const fresh = join(dir, "fresh.json");
   writeFileSync(existing, "keep\n");
-  const rollback = invoke(["diff", "@gate", "@gate-next", "--save", fresh, "--save-peer", existing]);
-  assert.equal(rollback.status, 2, rollback.stderr || rollback.stdout);
-  assert.match(rollback.stderr, /"error":/);
-  assert.match(rollback.stderr, /EEXIST/);
+  assert.match(failure(["diff", "@gate", "@gate-next", "--save", fresh, "--save-peer", existing]), /EEXIST/);
   assert.equal(existsSync(fresh), false);
   assert.equal(readFileSync(existing, "utf8"), "keep\n");
 
   const same = join(dir, "same.json");
-  const duplicate = invoke(["diff", "@gate", "@gate-next", "--save", same, "--save-peer", same]);
-  assert.equal(duplicate.status, 2, duplicate.stderr || duplicate.stdout);
-  assert.match(duplicate.stderr, /"error":/);
+  failure(["diff", "@gate", "@gate-next", "--save", same, "--save-peer", same]);
   assert.equal(existsSync(same), false);
 });
 
@@ -246,11 +239,10 @@ test("reach and coverage follow expect goals and report sampled inputs", t => {
     "reach", control, "--goal", '{"op":"expect","kind":"event","name":"Missing"}', "--depth", "2",
   ], 1);
   assert.equal(missing.status, "not-found");
-  const bounded = invoke([
+  const bounded = json([
     "reach", "@gate", "--goal", '{"kind":"event","name":"Missing"}', "--depth", "1", "--budget", "1",
-  ]);
-  assert.equal(bounded.status, 2, bounded.stderr || bounded.stdout);
-  assert.equal(JSON.parse(bounded.stdout).status, "inconclusive");
+  ], 2);
+  assert.equal(bounded.status, "inconclusive");
 
   const coverage = json([
     "coverage", "@gate", "--depth", "1", "--budget", "32",
@@ -271,9 +263,7 @@ test("pixels observation detects a visible-only difference at 160x100", t => {
   const plain = json(["diff", old, next, "--depth", "0"]);
   assert.equal(plain.status, "no-difference");
   assert.equal(Object.hasOwn(plain, "first"), false);
-  const result = invoke(["diff", old, next, "--pixels", "--depth", "0"]);
-  assert.equal(result.status, 1, result.stderr || result.stdout);
-  const report = JSON.parse(result.stdout);
+  const report = json(["diff", old, next, "--pixels", "--depth", "0"], 1);
   assert.equal(report.status, "different");
   assert.equal(report.first.field, "frame");
   assert.match(report.first.left, /^[0-9a-f]{64}$/);
@@ -288,8 +278,5 @@ test("tui --once prints a console frame without save and interactive mode needs 
   assert.equal(plain.stdout.trim().startsWith("{"), false);
   assert.doesNotMatch(plain.stderr, /"error":/);
 
-  const interactive = invoke(["tui", "@sky"]);
-  assert.equal(interactive.status, 2, interactive.stderr || interactive.stdout);
-  assert.match(interactive.stderr, /"error":/);
-  assert.match(interactive.stderr, /TTY|tty|terminal|interactive/);
+  assert.match(failure(["tui", "@sky"]), /TTY|tty|terminal|interactive/);
 });
