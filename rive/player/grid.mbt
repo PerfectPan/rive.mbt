@@ -342,34 +342,6 @@ fn LayoutContext::resolve_grid_axis_tracks(
 }
 
 ///|
-/// Content distribution for grid tracks along one axis (matches Yoga's
-/// `TrackSizing::calculateContentDistribution`).
-/// `dist`: 0=start, 1=center, 2=end, 3=spaceBetween.
-/// Why: Rive maps `alignmentType` end to `YGJustifyFlexEnd`/`YGAlignFlexEnd`,
-/// which Yoga's grid content distribution treats as start (only `YGJustifyEnd`/
-/// `YGAlignEnd` shift by `freeSpace`).
-fn grid_content_distribution(
-  dist : Int32,
-  free_space : Double,
-  num_tracks : Int32,
-  base_gap : Double,
-) -> (Double, Double) {
-  if free_space <= 0.0 {
-    return (0.0, base_gap)
-  }
-  match dist {
-    1 => (free_space / 2.0, base_gap)
-    3 =>
-      if num_tracks > 1 {
-        (0.0, base_gap + free_space / (num_tracks - 1).to_double())
-      } else {
-        (0.0, base_gap)
-      }
-    _ => (0.0, base_gap)
-  }
-}
-
-///|
 /// Resolve a grid item's effective inline alignment from YGJustify values.
 /// Returns 0=start, 1=center, 2=end.
 fn grid_item_justify_align(
@@ -404,6 +376,60 @@ fn grid_track_defs(
       { min: Auto, max: Auto, }
     }
   })
+}
+
+///|
+/// Content distribution for grid tracks along one axis (matches Yoga's
+/// `TrackSizing::calculateContentDistribution`).
+/// `distribution`: 0=start, 1=center, 2=end, 3=spaceBetween.
+/// Why: Rive maps `alignmentType` end to `YGJustifyFlexEnd`/`YGAlignFlexEnd`,
+/// which Yoga's grid content distribution treats as start (only `YGJustifyEnd`/
+/// `YGAlignEnd` shift by `freeSpace`).
+fn grid_axis_offsets(
+  sizes : Array[Double],
+  gap : Double,
+  available : Double,
+  distribution : Int32,
+) -> (Double, Double, Array[Double]) {
+  let count = sizes.length()
+  let mut total = gap * (count - 1).to_double().max(0.0)
+  for size in sizes {
+    total += size
+  }
+  let free_space = available - total
+  let mut offset = 0.0
+  let mut eff_gap = gap
+  if !(free_space <= 0.0) {
+    match distribution {
+      1 => offset = free_space / 2.0
+      3 => if count > 1 { eff_gap = gap + free_space / (count - 1).to_double() }
+      _ => ()
+    }
+  }
+  let offsets : Array[Double] = Array::make(count, 0.0)
+  let mut acc = 0.0
+  for i in 0..<count {
+    offsets[i] = acc
+    acc += sizes[i] + eff_gap
+  }
+  (offset, eff_gap, offsets)
+}
+
+///|
+fn grid_cell_extent(
+  sizes : Array[Double],
+  gap : Double,
+  start : Int32,
+  end : Int32,
+) -> Double {
+  let mut total = 0.0
+  for i in start..<end {
+    total += sizes[i]
+  }
+  if end - start > 1 {
+    total += gap * (end - start - 1).to_double()
+  }
+  total
 }
 
 ///|
@@ -461,40 +487,12 @@ fn LayoutContext::solve_grid_container(
     is_row,
   )
 
-  let mut total_col_size = gap_h * (total_cols - 1).to_double().max(0.0)
-  for s in col_sizes {
-    total_col_size += s
-  }
-  let mut total_row_size = gap_v * (total_rows - 1).to_double().max(0.0)
-  for s in row_sizes {
-    total_row_size += s
-  }
-
-  let (grid_inline_offset, eff_gap_h) = grid_content_distribution(
-    justify_content,
-    inner_w - total_col_size,
-    total_cols,
-    gap_h,
+  let (grid_inline_offset, eff_gap_h, col_offsets) = grid_axis_offsets(
+    col_sizes, gap_h, inner_w, justify_content,
   )
-  let (grid_block_offset, eff_gap_v) = grid_content_distribution(
-    block_align,
-    inner_h - total_row_size,
-    total_rows,
-    gap_v,
+  let (grid_block_offset, eff_gap_v, row_offsets) = grid_axis_offsets(
+    row_sizes, gap_v, inner_h, block_align,
   )
-
-  let col_offsets : Array[Double] = Array::make(total_cols, 0.0)
-  let mut cx_acc = 0.0
-  for i in 0..<total_cols {
-    col_offsets[i] = cx_acc
-    cx_acc += col_sizes[i] + eff_gap_h
-  }
-  let row_offsets : Array[Double] = Array::make(total_rows, 0.0)
-  let mut cy_acc = 0.0
-  for i in 0..<total_rows {
-    row_offsets[i] = cy_acc
-    cy_acc += row_sizes[i] + eff_gap_v
-  }
 
   for item in placed {
     let c0 = item.col.max(0).min(total_cols - 1)
@@ -502,20 +500,8 @@ fn LayoutContext::solve_grid_container(
     let r0 = item.row.max(0).min(total_rows - 1)
     let r1 = (r0 + item.row_span).min(total_rows)
 
-    let mut cell_w = 0.0
-    for c in c0..<c1 {
-      cell_w += col_sizes[c]
-    }
-    if c1 - c0 > 1 {
-      cell_w += eff_gap_h * (c1 - c0 - 1).to_double()
-    }
-    let mut cell_h = 0.0
-    for r in r0..<r1 {
-      cell_h += row_sizes[r]
-    }
-    if r1 - r0 > 1 {
-      cell_h += eff_gap_v * (r1 - r0 - 1).to_double()
-    }
+    let cell_w = grid_cell_extent(col_sizes, eff_gap_h, c0, c1)
+    let cell_h = grid_cell_extent(row_sizes, eff_gap_v, r0, r1)
 
     let spec = item.spec
     let (mar_inline_start, mar_inline_end) = if is_ltr {
@@ -558,13 +544,7 @@ fn LayoutContext::solve_grid_container(
     }
     // Why: Rive maps grid cross-axis end to YGAlignFlexEnd, which Yoga's
     // GridLayout.cpp does not shift (only YGAlignCenter and YGAlignEnd shift).
-    let vert_align = if spec.h_scale == 1 {
-      0
-    } else if block_align == 1 {
-      1
-    } else {
-      0
-    }
+    let vert_align = if spec.h_scale == 1 || block_align != 1 { 0 } else { 1 }
 
     let logical_x = stack_axis_pos(
       leading_inline + grid_inline_offset + col_offsets[c0],

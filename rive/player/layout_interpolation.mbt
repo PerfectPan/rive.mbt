@@ -59,6 +59,16 @@ priv struct LayoutTweenData {
 }
 
 ///|
+fn LayoutTweenData::copy_from(
+  self : LayoutTweenData,
+  other : LayoutTweenData,
+) -> Unit {
+  self.from = other.from
+  self.to = other.to
+  self.elapsed = other.elapsed
+}
+
+///|
 priv struct LayoutAnimEntry {
   mut current : LayoutRect
   mut is_smoothing : Bool
@@ -164,19 +174,13 @@ fn board_declares_layout_anim(
   }
   for clip in clips {
     for track in clip.tracks {
-      if track.property == 589 ||
-        track.property == 590 ||
-        track.property == 591 ||
-        track.property == 592 {
+      if track.property >= 589 && track.property <= 592 {
         return true
       }
     }
   }
   for bind in bindings {
-    if bind.property == 589 ||
-      bind.property == 590 ||
-      bind.property == 591 ||
-      bind.property == 592 {
+    if bind.property >= 589 && bind.property <= 592 {
       return true
     }
   }
@@ -392,9 +396,7 @@ fn step_anim_entry(entry : LayoutAnimEntry, dt : Double) -> Unit {
       f,
     )
     if f == 1.0 {
-      entry.previous.from = entry.next.from
-      entry.previous.to = entry.next.to
-      entry.previous.elapsed = entry.next.elapsed
+      entry.previous.copy_from(entry.next)
       entry.is_smoothing = false
     } else {
       entry.previous.elapsed += dt
@@ -451,9 +453,7 @@ fn retarget_anim_entry(
     if !new_target.eq(cur_data.to) {
       if cur_data.elapsed != 0.0 {
         if entry.is_smoothing {
-          entry.previous.from = entry.next.from
-          entry.previous.to = entry.next.to
-          entry.previous.elapsed = entry.next.elapsed
+          entry.previous.copy_from(entry.next)
         }
         entry.is_smoothing = true
       } else {

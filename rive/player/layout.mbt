@@ -781,6 +781,24 @@ priv struct ChildSpec {
 }
 
 ///|
+fn child_margins(
+  style : LayoutStyle,
+  parent_w : Double,
+  parent_h : Double,
+  parent_is_ltr : Bool,
+) -> (Double, Double, Double, Double) {
+  let mar_start = resolve_unit(style.mar_l, style.mar_l_units, parent_w)
+  let mar_end = resolve_unit(style.mar_r, style.mar_r_units, parent_w)
+  let mar_t = resolve_unit(style.mar_t, style.mar_t_units, parent_h)
+  let mar_b = resolve_unit(style.mar_b, style.mar_b_units, parent_h)
+  if parent_is_ltr {
+    (mar_start, mar_end, mar_t, mar_b)
+  } else {
+    (mar_end, mar_start, mar_t, mar_b)
+  }
+}
+
+///|
 fn LayoutContext::read_child_spec(
   self : LayoutContext,
   item : LayoutChildItem,
@@ -818,23 +836,9 @@ fn LayoutContext::read_child_spec(
         h_scale = ohs
       }
     }
-    let mar_start = resolve_unit(
-      base_style.mar_l,
-      base_style.mar_l_units,
-      parent_w,
+    let (mar_l, mar_r, mar_t, mar_b) = child_margins(
+      base_style, parent_w, parent_h, parent_is_ltr,
     )
-    let mar_end = resolve_unit(
-      base_style.mar_r,
-      base_style.mar_r_units,
-      parent_w,
-    )
-    let (mar_l, mar_r) = if parent_is_ltr {
-      (mar_start, mar_end)
-    } else {
-      (mar_end, mar_start)
-    }
-    let mar_t = resolve_unit(base_style.mar_t, base_style.mar_t_units, parent_h)
-    let mar_b = resolve_unit(base_style.mar_b, base_style.mar_b_units, parent_h)
     return {
       id: item.id,
       list_host_id: item.list_host_id,
@@ -864,17 +868,17 @@ fn LayoutContext::read_child_spec(
     return read_participant_spec(self.f, id, pid, parent_is_ltr)
   }
   let obj = self.f.objects[id]
-  let is_nested_layout = obj.kind == 452
-  if is_nested_layout {
-    let base_style = match self.nested_by_id.get(id) {
+  if obj.kind == 452 {
+    let nested_idx = self.nested_by_id.get(id)
+    let base_style = match nested_idx {
       Some(idx) => self.nested[idx].frame.read_layout_style(0)
       None => default_layout_style()
     }
-    let child_w_default = match self.nested_by_id.get(id) {
+    let child_w_default = match nested_idx {
       Some(idx) => self.nested[idx].frame.num(0, 7, 0.0)
       None => 0.0
     }
-    let child_h_default = match self.nested_by_id.get(id) {
+    let child_h_default = match nested_idx {
       Some(idx) => self.nested[idx].frame.num(0, 8, 0.0)
       None => 0.0
     }
@@ -908,31 +912,17 @@ fn LayoutContext::read_child_spec(
           (base_style.h_scale, base_style.h_units)
         }
     }
-    let frac_w = match self.nested_by_id.get(id) {
+    let frac_w = match nested_idx {
       Some(idx) => self.nested[idx].frame.num(0, 706, 1.0).max(0.0)
       None => 1.0
     }
-    let frac_h = match self.nested_by_id.get(id) {
+    let frac_h = match nested_idx {
       Some(idx) => self.nested[idx].frame.num(0, 707, 1.0).max(0.0)
       None => 1.0
     }
-    let mar_start = resolve_unit(
-      base_style.mar_l,
-      base_style.mar_l_units,
-      parent_w,
+    let (mar_l, mar_r, mar_t, mar_b) = child_margins(
+      base_style, parent_w, parent_h, parent_is_ltr,
     )
-    let mar_end = resolve_unit(
-      base_style.mar_r,
-      base_style.mar_r_units,
-      parent_w,
-    )
-    let (mar_l, mar_r) = if parent_is_ltr {
-      (mar_start, mar_end)
-    } else {
-      (mar_end, mar_start)
-    }
-    let mar_t = resolve_unit(base_style.mar_t, base_style.mar_t_units, parent_h)
-    let mar_b = resolve_unit(base_style.mar_b, base_style.mar_b_units, parent_h)
     return {
       id,
       list_host_id: -1,
@@ -957,16 +947,9 @@ fn LayoutContext::read_child_spec(
     }
   }
   let style = self.f.read_layout_style(id)
-  let mar_start = resolve_unit(style.mar_l, style.mar_l_units, parent_w)
-  let mar_end = resolve_unit(style.mar_r, style.mar_r_units, parent_w)
-  let (mar_l, mar_r) = if parent_is_ltr {
-    (mar_start, mar_end)
-  } else {
-    (mar_end, mar_start)
-  }
-  let mar_t = resolve_unit(style.mar_t, style.mar_t_units, parent_h)
-  let mar_b = resolve_unit(style.mar_b, style.mar_b_units, parent_h)
-  let is_ltr = style.is_ltr(parent_is_ltr)
+  let (mar_l, mar_r, mar_t, mar_b) = child_margins(
+    style, parent_w, parent_h, parent_is_ltr,
+  )
   {
     id,
     list_host_id: -1,
@@ -987,7 +970,7 @@ fn LayoutContext::read_child_spec(
     mar_r,
     mar_t,
     mar_b,
-    is_ltr,
+    is_ltr: style.is_ltr(parent_is_ltr),
   }
 }
 
