@@ -38,6 +38,7 @@ function components(records, allowEvents = false) {
   const nodes = [];
   for (const { kind, props } of records) {
     if (kind === 31 || kind === 53) break;
+    const inertKind = inert.has(kind) || kind === 128;
     if (kind === 128) {
       check(allowEvents, "unsupported event scope");
       check(props[5] === undefined || (Number.isInteger(props[5]) && props[5] === 0),
@@ -48,10 +49,10 @@ function components(records, allowEvents = false) {
         check(key === "4" || key === "5", `unsupported event property ${key}`);
       }
     }
-    check(!nodes.length ? kind === 1 : inert.has(kind) || kind === 128 || owners.has(kind),
+    check(!nodes.length ? kind === 1 : inertKind || owners.has(kind),
       kind === 168 ? "unsupported record 168" : `misplaced component ${kind}`);
     nodes.push({
-      kind, props, parent: inert.has(kind) || kind === 128 ? 0 : props[5] ?? 0,
+      kind, props, parent: inertKind ? 0 : props[5] ?? 0,
       children: [], slots: new Map(),
     });
   }
@@ -73,6 +74,12 @@ function components(records, allowEvents = false) {
     }
   }
   return nodes;
+}
+
+function eventName(nodes, id) {
+  check(Number.isInteger(id) && id >= 0 && id < nodes.length && nodes[id]?.kind === 128,
+    "invalid event reference");
+  return nodes[id].props[4];
 }
 
 // Why: the player already validated references and typed conditions. Keep the
@@ -118,10 +125,7 @@ function readMachine(records, machine, tabs, nodes) {
       check(!edge, "unsupported transition fire event");
       check(state.kind === 61, "unsupported event target state");
       check((p[393] ?? 0) === 0, "unsupported exit fire event");
-      const id = p[392];
-      check(Number.isInteger(id) && id >= 0 && id < nodes.length &&
-        nodes[id]?.kind === 128, "invalid event reference");
-      state.enters.push(nodes[id].props[4]);
+      state.enters.push(eventName(nodes, p[392]));
     } else if (kind === 482 && tabs) {
       edge.conditions.push({ kind, value: p[653] ?? 0 });
     } else if ([68, 70, 71].includes(kind)) {
@@ -139,10 +143,7 @@ function readMachine(records, machine, tabs, nodes) {
     } else if (kind === 168) {
       check(listener, "unsupported record 168");
       check(listener.kind === 6, "unsupported listener event type");
-      const id = p[389];
-      check(Number.isInteger(id) && id >= 0 && id < nodes.length &&
-        nodes[id]?.kind === 128, "invalid event reference");
-      listener.events.push(nodes[id].props[4]);
+      listener.events.push(eventName(nodes, p[389]));
       eventActions++;
     } else {
       throw new CompileError(`misplaced machine record ${kind}`);
@@ -296,19 +297,20 @@ function validateDraws(nodes, draws, listeners, clips) {
 }
 
 function simpleEventGeometry(paths) {
-  check(paths.length > 0, "degenerate event listener geometry");
+  const fail = "degenerate event listener geometry";
+  check(paths.length > 0, fail);
   let segments = 0;
   const points = [];
   for (const path of paths) {
     check(Array.isArray(path.segments) && path.segments.length >= 2,
-      "degenerate event listener geometry");
+      fail);
     for (const segment of path.segments) {
       check(Array.isArray(segment) && (segment.length === 2 || segment.length === 6),
-        "degenerate event listener geometry");
+        fail);
       for (let i = 0; i < segment.length; i += 2) {
         const x = segment[i], y = segment[i + 1];
         check(Number.isFinite(x) && Number.isFinite(y),
-          "degenerate event listener geometry");
+          fail);
         points.push([x, y]);
       }
       segments++;
@@ -316,10 +318,10 @@ function simpleEventGeometry(paths) {
   }
   const [x0, y0] = points[0];
   const second = points.find(([x, y]) => x !== x0 || y !== y0);
-  check(second, "degenerate event listener geometry");
+  check(second, fail);
   const ax = second[0] - x0, ay = second[1] - y0;
   check(points.some(([x, y]) => Math.abs(ax * (y - y0) - ay * (x - x0)) > 1e-9),
-    "degenerate event listener geometry");
+    fail);
   return segments;
 }
 
@@ -437,7 +439,10 @@ function collectUsedClips(drafts) {
   const used = new Map();
   for (const draft of drafts.values()) {
     for (const host of draft.hosts) {
+      const target = drafts.get(host.target);
+      check(target, "invalid nested artboard reference");
       if (!host.anim) continue;
+      check(host.anim.clip < target.allClips.length, "invalid nested animation");
       if (!used.has(host.target)) used.set(host.target, new Set());
       used.get(host.target).add(host.anim.clip);
     }
@@ -772,15 +777,6 @@ function buildNested(scene, options, root) {
     };
     drafts.set(definition.index, entry);
     childBoards.push(entry);
-  }
-  for (const draft of [rootBoard, ...childBoards]) {
-    for (const host of draft.hosts) {
-      const target = drafts.get(host.target);
-      check(target, "invalid nested artboard reference");
-      if (host.anim) {
-        check(host.anim.clip < target.allClips.length, "invalid nested animation");
-      }
-    }
   }
   const usedClips = collectUsedClips(drafts);
   let nextClipId = scene.clips.length;

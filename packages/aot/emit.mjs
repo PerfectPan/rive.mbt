@@ -2,6 +2,20 @@ import { matrix } from "./canvas.mjs";
 
 const literal = JSON.stringify;
 
+function constantPool() {
+  const ids = new Map();
+  return {
+    constant(data) {
+      const key = literal(data);
+      if (!ids.has(key)) ids.set(key, "k" + ids.size);
+      return ids.get(key);
+    },
+    lines() {
+      return Array.from(ids, ([data, name]) => `const ${name}=${data};`);
+    },
+  };
+}
+
 function emitClip({ tracks, name, ...clock }, constant, mixing, shared = false) {
   const body = [];
   for (const { keys, slot, property } of tracks) {
@@ -471,12 +485,7 @@ function emitNested(plan, prelude) {
   const eventful = plan.eventful;
   const clicks = plan.clicks ?? [];
   const boards = nested.boards;
-  const ids = new Map();
-  function constant(data) {
-    const key = literal(data);
-    if (!ids.has(key)) ids.set(key, "k" + ids.size);
-    return ids.get(key);
-  }
+  const { constant, lines } = constantPool();
   const rendered = boards.map(board => emitNestedBoard(
     board, boards, constant, board.code === nested.rootCode,
   ));
@@ -499,7 +508,7 @@ function emitNested(plan, prelude) {
     return `function make${board.code}(){return {pose:${literal(board.initial)},hosts:[${hosts}]};}`;
   });
   const dispatch = emitDispatch(root.hits, root.pointer, clicks, eventful);
-  const constants = Array.from(ids, ([data, name]) => `const ${name}=${data};`);
+  const constants = lines();
   const draws = rendered.map((result, code) => {
     const board = boards[code];
     let body = result.body;
@@ -560,17 +569,12 @@ export function emit(plan, prelude = imports) {
   const { info, clips, layers, initial } = plan;
   const eventful = plan.eventful;
   const clicks = plan.clicks ?? [];
-  const ids = new Map();
-  function constant(data) {
-    const key = literal(data);
-    if (!ids.has(key)) ids.set(key, "k" + ids.size);
-    return ids.get(key);
-  }
+  const { constant, lines } = constantPool();
   const { targets, render, dispatch } = emitScene({ ...plan, clicks, eventful }, constant);
   const mixing = layers.some(l => l.states.some(s => s.edges.some(e => e.ms)));
   const animations = clips.map(c => emitClip(c, constant, mixing));
   const controls = plan.tabs ? `,tabs(info.enum,${constant(plan.tabs)},choice,pose)` : "";
-  const constants = Array.from(ids, ([data, name]) => `const ${name}=${data};`);
+  const constants = lines();
   const steps = layers.map((l, i) => emitLayer(l, i));
   if (info.clip !== undefined) {
     steps.push(emitTimeline(0, { clip: info.clip, speed: 1 }, false));
