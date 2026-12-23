@@ -79,6 +79,11 @@ fn listener_has_pointer_triggers(listener : ListenerDef) -> Bool {
 }
 
 ///|
+fn is_pointer_group_listener(listener : ListenerDef) -> Bool {
+  listener.phase == 0 && listener_has_pointer_triggers(listener)
+}
+
+///|
 fn listener_has_type(listener : ListenerDef, event_type : Int32) -> Bool {
   for tr in listener.triggers {
     if tr.kind == event_type {
@@ -174,9 +179,7 @@ fn PointerHitIndex::new(machine : Machine?, action : Int32) -> PointerHitIndex {
   let listeners : Map[Int32, PointerListeners] = Map([])
   if machine is Some(m) {
     for idx, listener in m.listener_defs {
-      if listener.phase != 0 ||
-        listener.target < 0 ||
-        !listener_has_pointer_triggers(listener) {
+      if listener.target < 0 || !is_pointer_group_listener(listener) {
         continue
       }
       let group = match listeners.get(listener.target) {
@@ -517,7 +520,7 @@ fn dispatch_pointer_groups(
     // Why: a drag action can re-enter dispatch. Prepare every group
     // before invoking the first one to preserve pending exits.
     for idx, listener in machine.listener_defs {
-      if listener.phase != 0 || !listener_has_pointer_triggers(listener) {
+      if !is_pointer_group_listener(listener) {
         continue
       }
       let st = pointer_state.group_state(idx)

@@ -118,9 +118,7 @@ fn find_reveal_chain(
   }
   for inst in nested {
     let hid = inst.spec.id
-    if is_collapsed(collapsed, hid) ||
-      layout.hidden.contains(hid) ||
-      frame.is_hidden_in_chain(hid) {
+    if node_hidden_in_artboard(frame, layout, collapsed, hid) {
       continue
     }
     let (nested_world, _) = frame.world_with(hid, local_content, overrides)
@@ -152,9 +150,7 @@ fn find_reveal_chain(
   }
   for list_state in lists {
     let hid = list_state.spec.id
-    if is_collapsed(collapsed, hid) ||
-      layout.hidden.contains(hid) ||
-      frame.is_hidden_in_chain(hid) {
+    if node_hidden_in_artboard(frame, layout, collapsed, hid) {
       continue
     }
     let (list_world, _) = frame.world_with(hid, local_content, overrides)

@@ -75,19 +75,48 @@ fn artboard_setup(
 }
 
 ///|
-fn artboard_masks(
+fn node_hidden_in_artboard(
   frame : Frame,
+  layout : LayoutSolution,
+  collapsed : Array[Bool],
+  id : Int32,
+) -> Bool {
+  is_collapsed(collapsed, id) ||
+  layout.hidden.contains(id) ||
+  frame.is_hidden_in_chain(id)
+}
+
+///|
+fn ArtboardSetup::masks(
+  self : ArtboardSetup,
   parent_masks : Array[ClipPath],
   is_root : Bool,
-  w : Double,
-  h : Double,
-  bg_transform : Matrix,
 ) -> Array[ClipPath] {
   let masks = parent_masks.copy()
-  if !is_root && w > 0.0 && h > 0.0 && frame.num(0, 196, 1) != 0 {
-    masks.push(clip_rect(w, h, bg_transform))
+  if !is_root && self.w > 0.0 && self.h > 0.0 && self.frame.num(0, 196, 1) != 0 {
+    masks.push(clip_rect(self.w, self.h, self.bg_transform))
   }
   masks
+}
+
+///|
+fn ArtboardSetup::scroll_hit(
+  self : ArtboardSetup,
+  parent_masks : Array[ClipPath],
+  is_root : Bool,
+  world_pt : Point,
+) -> ScrollHit {
+  {
+    frame: self.frame,
+    bg_transform: self.bg_transform,
+    content_transform: self.content_transform,
+    effective_masks: self.masks(parent_masks, is_root),
+    overrides: self.overrides,
+    layout: self.layout,
+    w: self.w,
+    h: self.h,
+    world_pt,
+  }
 }
 
 ///|

@@ -37,9 +37,22 @@ fn ScrollState::scroll_by(
   let mult = self.drag_multiplier(f)
   let sx = dx * mult
   let sy = dy * mult
-  let (max_x, max_y) = self.max_offsets(f, sol)
   let prev_x = self.offset_x
   let prev_y = self.offset_y
+  self.apply_constrained_delta(f, sol, sx, sy)
+  self.sync_metrics_to_pose(f, sol)
+  self.offset_x != prev_x || self.offset_y != prev_y
+}
+
+///|
+fn ScrollState::apply_constrained_delta(
+  self : ScrollState,
+  f : Frame,
+  sol : LayoutSolution,
+  sx : Double,
+  sy : Double,
+) -> Unit {
+  let (max_x, max_y) = self.max_offsets(f, sol)
   if self.constrains_x(f) {
     self.offset_x = if self.loops_x(f) {
       self.offset_x + sx
@@ -54,8 +67,6 @@ fn ScrollState::scroll_by(
       clamp_scroll_offset(self.offset_y + sy, max_y)
     }
   }
-  self.sync_metrics_to_pose(f, sol)
-  self.offset_x != prev_x || self.offset_y != prev_y
 }
 
 ///|
@@ -93,21 +104,7 @@ fn ScrollState::drag_view(
       }
     }
   } else {
-    let (max_x, max_y) = self.max_offsets(f, sol)
-    if self.constrains_x(f) {
-      self.offset_x = if self.loops_x(f) {
-        self.offset_x + sx
-      } else {
-        clamp_scroll_offset(self.offset_x + sx, max_x)
-      }
-    }
-    if self.constrains_y(f) {
-      self.offset_y = if self.loops_y(f) {
-        self.offset_y + sy
-      } else {
-        clamp_scroll_offset(self.offset_y + sy, max_y)
-      }
-    }
+    self.apply_constrained_delta(f, sol, sx, sy)
   }
   self.sync_metrics_to_pose(f, sol)
   self.offset_x != prev_x || self.offset_y != prev_y
@@ -499,30 +496,9 @@ fn dispatch_scroll_artboard(
     parent_is_ltr,
     layout_anim,
   )
-  let {
-    frame,
-    layout,
-    overrides,
-    collapsed,
-    w,
-    h,
-    bg_transform,
-    content_transform,
-  } = setup
-  let effective_masks = artboard_masks(
-    frame, parent_masks, is_root, w, h, bg_transform,
-  )
-  let hit : ScrollHit = {
-    frame,
-    bg_transform,
-    content_transform,
-    effective_masks,
-    overrides,
-    layout,
-    w,
-    h,
-    world_pt,
-  }
+  let hit = setup.scroll_hit(parent_masks, is_root, world_pt)
+  let { frame, layout, overrides, collapsed, content_transform, .. } = setup
+  let effective_masks = hit.effective_masks
 
   // 1. Keep routing to a latched scroll view in this board until it goes idle.
   for s in scrolls {
@@ -593,12 +569,33 @@ fn dispatch_scroll_artboard(
     )
   }
 
+  fn scroll_row(
+    id : Int32,
+    row_idx : Int32,
+    inst : NestedInstance,
+    list_masks : Array[ClipPath],
+    list_world : Matrix,
+  ) -> Bool {
+    let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+      id, row_idx, inst, list_world, layout,
+    )
+    dispatch_scroll_instance(
+      inst,
+      child_transform,
+      list_masks,
+      None,
+      child_size,
+      world_pt,
+      world_delta,
+      now,
+      parent_is_ltr=row_ltr,
+    )
+  }
+
   // 2. If a nested artboard or list row holds an active latched gesture, route directly.
   for inst in nested {
     let id = inst.spec.id
-    if is_collapsed(collapsed, id) ||
-      layout.hidden.contains(id) ||
-      frame.is_hidden_in_chain(id) {
+    if node_hidden_in_artboard(frame, layout, collapsed, id) {
       continue
     }
     if has_active_scroll_gesture_tree(
@@ -612,9 +609,7 @@ fn dispatch_scroll_artboard(
   }
   for list_state in lists {
     let id = list_state.spec.id
-    if is_collapsed(collapsed, id) ||
-      layout.hidden.contains(id) ||
-      frame.is_hidden_in_chain(id) {
+    if node_hidden_in_artboard(frame, layout, collapsed, id) {
       continue
     }
     for row_idx, row_opt in list_state.rows {
@@ -632,20 +627,7 @@ fn dispatch_scroll_artboard(
         let list_masks = frame.ancestor_masks(
           id, content_transform, masks, overrides,
         )
-        let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
-          id, row_idx, inst, list_world, layout,
-        )
-        if dispatch_scroll_instance(
-            inst,
-            child_transform,
-            list_masks,
-            None,
-            child_size,
-            world_pt,
-            world_delta,
-            now,
-            parent_is_ltr=row_ltr,
-          ) {
+        if scroll_row(id, row_idx, inst, list_masks, list_world) {
           return true
         }
       }
@@ -660,9 +642,7 @@ fn dispatch_scroll_artboard(
   let drawables = frame.ordered_drawables(board.order)
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
-    if is_collapsed(collapsed, id) ||
-      layout.hidden.contains(id) ||
-      frame.is_hidden_in_chain(id) {
+    if node_hidden_in_artboard(frame, layout, collapsed, id) {
       continue
     }
     let kind = frame.objects[id].kind
@@ -693,21 +673,7 @@ fn dispatch_scroll_artboard(
         if layout.list_row_hidden.contains((id, row_idx)) {
           continue
         }
-        let inst = row.inst
-        let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
-          id, row_idx, inst, list_world, layout,
-        )
-        if dispatch_scroll_instance(
-            inst,
-            child_transform,
-            list_masks,
-            None,
-            child_size,
-            world_pt,
-            world_delta,
-            now,
-            parent_is_ltr=row_ltr,
-          ) {
+        if scroll_row(id, row_idx, row.inst, list_masks, list_world) {
           return true
         }
       }
@@ -730,9 +696,7 @@ fn dispatch_scroll_artboard(
     return true
   }
   for id in drawables {
-    if is_collapsed(collapsed, id) ||
-      layout.hidden.contains(id) ||
-      frame.is_hidden_in_chain(id) {
+    if node_hidden_in_artboard(frame, layout, collapsed, id) {
       continue
     }
     if frame.objects[id].kind == 409 &&

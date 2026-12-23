@@ -1601,6 +1601,7 @@ fn dispatch_pointer_artboard(
     parent_is_ltr,
     layout_anim,
   )
+  let scroll_hit = setup.scroll_hit(parent_masks, is_root, world_pt)
   let {
     frame,
     layout,
@@ -1611,9 +1612,7 @@ fn dispatch_pointer_artboard(
     bg_transform,
     content_transform,
   } = setup
-  let effective_masks = artboard_masks(
-    frame, parent_masks, is_root, w, h, bg_transform,
-  )
+  let effective_masks = scroll_hit.effective_masks
   // Why: collapsing the artboard cancels every active gesture, including
   // scrolling and text selection. A miss on a group preserves a drag.
   let contents_collapsed = artboard_contents_collapsed(frame)
@@ -1621,17 +1620,6 @@ fn dispatch_pointer_artboard(
     for _, st in text_inputs {
       st.dragging = false
     }
-  }
-  let scroll_hit : ScrollHit = {
-    frame,
-    bg_transform,
-    content_transform,
-    effective_masks,
-    overrides,
-    layout,
-    w,
-    h,
-    world_pt,
   }
   let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
     scroll_hit,
@@ -1696,9 +1684,7 @@ fn dispatch_pointer_artboard(
         break
       }
       let id = drawables[i]
-      if is_collapsed(collapsed, id) ||
-        layout.hidden.contains(id) ||
-        frame.is_hidden_in_chain(id) {
+      if node_hidden_in_artboard(frame, layout, collapsed, id) {
         continue
       }
       let kind = frame.objects[id].kind
@@ -1795,9 +1781,7 @@ fn dispatch_pointer_artboard(
   }
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
-    let visible = !is_collapsed(collapsed, id) &&
-      !layout.hidden.contains(id) &&
-      !frame.is_hidden_in_chain(id)
+    let visible = !node_hidden_in_artboard(frame, layout, collapsed, id)
     let kind = frame.objects[id].kind
     if !visible {
       record_hit(id, false)

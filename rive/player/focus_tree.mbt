@@ -148,17 +148,14 @@ fn FocusNode::sync_flags(self : FocusNode, f : Frame) -> Unit {
 }
 
 ///|
-fn FocusManager::add_node(
-  self : FocusManager,
+fn FocusNode::new(
   parent : Int32,
   scope_id : Int32,
   fd_id : Int32,
   target_id : Int32,
-  f : Frame,
   captures_input : Bool,
-) -> Int32 {
-  let id = self.nodes.length()
-  let node : FocusNode = {
+) -> FocusNode {
+  {
     scope_id,
     fd_id,
     target_id,
@@ -180,14 +177,35 @@ fn FocusManager::add_node(
     pos_y: 0.0,
     captures_input,
   }
-  node.sync_flags(f)
+}
+
+///|
+fn FocusManager::append_node(self : FocusManager, node : FocusNode) -> Int32 {
+  let id = self.nodes.length()
+  let parent = node.parent
   self.nodes.push(node)
-  self.node_by_target[(scope_id, target_id)] = id
   if parent >= 0 {
     self.nodes[parent].children.push(id)
   } else {
     self.roots.push(id)
   }
+  id
+}
+
+///|
+fn FocusManager::add_node(
+  self : FocusManager,
+  parent : Int32,
+  scope_id : Int32,
+  fd_id : Int32,
+  target_id : Int32,
+  f : Frame,
+  captures_input : Bool,
+) -> Int32 {
+  let node = FocusNode::new(parent, scope_id, fd_id, target_id, captures_input)
+  node.sync_flags(f)
+  let id = self.append_node(node)
+  self.node_by_target[(scope_id, target_id)] = id
   id
 }
 
@@ -202,41 +220,17 @@ fn FocusManager::add_structural_node(
   virt_row_index : Int32,
   virt_item_id : UInt64,
 ) -> Int32 {
-  let id = self.nodes.length()
-  let node : FocusNode = {
-    scope_id: -1,
-    fd_id: -1,
-    target_id: -1,
-    parent,
-    children: [],
-    can_focus: false,
-    can_traverse: false,
-    edge_behavior: 0,
-    tab_index: 0,
-    has_focus: false,
-    eligible: false,
-    has_bounds: false,
-    bounds_min_x: 0.0,
-    bounds_min_y: 0.0,
-    bounds_max_x: 0.0,
-    bounds_max_y: 0.0,
-    has_pos: false,
-    pos_x: 0.0,
-    pos_y: 0.0,
-    captures_input: false,
-  }
-  self.nodes.push(node)
+  let node = FocusNode::new(parent, -1, -1, -1, false)
+  node.can_focus = false
+  node.can_traverse = false
+  node.eligible = false
+  let id = self.append_node(node)
   if virt_row_index >= 0 {
     let key = (virt_list_scope, virt_list_host_id, virt_item_id)
     self.virt_row_nodes[key] = id
     self.virt_row_by_node[id] = (
       virt_list_scope, virt_list_host_id, virt_row_index, virt_item_id,
     )
-  }
-  if parent >= 0 {
-    self.nodes[parent].children.push(id)
-  } else {
-    self.roots.push(id)
   }
   id
 }
@@ -618,6 +612,30 @@ fn FocusManager::enqueue_pending(
 }
 
 ///|
+fn FocusManager::apply_pending(
+  self : FocusManager,
+  req : PendingFocusKind,
+) -> Bool {
+  match req {
+    FocusTarget(nid) =>
+      if nid < 0 || nid >= self.nodes.length() {
+        true
+      } else {
+        self.set_focus(nid)
+        self.nodes[nid].has_focus
+      }
+    ClearFocus => {
+      self.clear_focus()
+      true
+    }
+    Traverse(kind) => {
+      let prev = self.primary
+      self.apply_traversal(kind) || self.primary != prev
+    }
+  }
+}
+
+///|
 fn FocusManager::request_focus(self : FocusManager, node_id : Int32) -> Unit {
   if node_id < 0 || node_id >= self.nodes.length() {
     return
@@ -625,19 +643,15 @@ fn FocusManager::request_focus(self : FocusManager, node_id : Int32) -> Unit {
   if node_id == self.primary {
     self.focus_reaffirmed = true
   }
-  if self.pending.is_empty() {
-    self.set_focus(node_id)
-    if self.nodes[node_id].has_focus {
-      return
-    }
+  if self.pending.is_empty() && self.apply_pending(FocusTarget(node_id)) {
+    return
   }
   self.enqueue_pending(FocusTarget(node_id))
 }
 
 ///|
 fn FocusManager::request_clear_focus(self : FocusManager) -> Unit {
-  if self.pending.is_empty() {
-    self.clear_focus()
+  if self.pending.is_empty() && self.apply_pending(ClearFocus) {
     return
   }
   self.enqueue_pending(ClearFocus)
@@ -645,11 +659,8 @@ fn FocusManager::request_clear_focus(self : FocusManager) -> Unit {
 
 ///|
 fn FocusManager::request_traversal(self : FocusManager, kind : Int32) -> Unit {
-  if self.pending.is_empty() {
-    let before = self.primary
-    if self.apply_traversal(kind) || self.primary != before {
-      return
-    }
+  if self.pending.is_empty() && self.apply_pending(Traverse(kind)) {
+    return
   }
   self.enqueue_pending(Traverse(kind))
 }
@@ -666,24 +677,7 @@ fn FocusManager::drain_pending(
   let batch = self.pending.copy()
   self.pending.clear()
   for req in batch {
-    let applied = match req {
-      FocusTarget(nid) =>
-        if nid < 0 || nid >= self.nodes.length() {
-          true
-        } else {
-          self.set_focus(nid)
-          self.nodes[nid].has_focus
-        }
-      ClearFocus => {
-        self.clear_focus()
-        true
-      }
-      Traverse(kind) => {
-        let prev = self.primary
-        self.apply_traversal(kind) || self.primary != prev
-      }
-    }
-    if !applied && keep_unapplied {
+    if !self.apply_pending(req) && keep_unapplied {
       self.enqueue_pending(req)
     }
   }
@@ -795,10 +789,8 @@ fn sync_focus_artboard(
     node.eligible = parent_eligible &&
       combined_alpha > 0.0 &&
       !is_collapsed(collapsed, node.fd_id) &&
-      !is_collapsed(collapsed, tid) &&
-      !layout.hidden.contains(tid) &&
-      !is_layout_display_none_in_chain(frame, tid) &&
-      !frame.is_hidden_in_chain(tid)
+      !node_hidden_in_artboard(frame, layout, collapsed, tid) &&
+      !is_layout_display_none_in_chain(frame, tid)
 
     let target_kind = frame.objects[tid].kind
     if target_kind == 409 || target_kind == 1 || target_kind == 569 {
@@ -858,10 +850,8 @@ fn sync_focus_artboard(
     let combined_alpha = board_alpha * nested_alpha
     let child_eligible = parent_eligible &&
       combined_alpha > 0.0 &&
-      !is_collapsed(collapsed, hid) &&
-      !layout.hidden.contains(hid) &&
+      !node_hidden_in_artboard(frame, layout, collapsed, hid) &&
       !is_layout_display_none_in_chain(frame, hid) &&
-      !frame.is_hidden_in_chain(hid) &&
       frame.num(hid, 895, 0.0) == 0.0
     let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
       frame, hid, inst, nested_world, layout,
@@ -878,10 +868,8 @@ fn sync_focus_artboard(
     let combined_alpha = board_alpha * list_alpha
     let child_eligible = parent_eligible &&
       combined_alpha > 0.0 &&
-      !is_collapsed(collapsed, hid) &&
-      !layout.hidden.contains(hid) &&
-      !is_layout_display_none_in_chain(frame, hid) &&
-      !frame.is_hidden_in_chain(hid)
+      !node_hidden_in_artboard(frame, layout, collapsed, hid) &&
+      !is_layout_display_none_in_chain(frame, hid)
     for row_idx, row_opt in list_state.rows {
       guard row_opt is Some(row) else { continue }
       let inst = row.inst
