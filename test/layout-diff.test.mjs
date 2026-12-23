@@ -16,6 +16,13 @@ const installed = dirname(fileURLToPath(import.meta.resolve("@rive-app/canvas-ad
 const rows = "quiet_hosting_rows.riv";
 const options = { board: 0, machine: "auto", steps: [0, 1 / 60] };
 
+function pairedRenderer(R, fixed, configuration) {
+  return async input => ({
+    base: await render(R, fixed, configuration),
+    candidate: await render(R, input, configuration),
+  });
+}
+
 function invoke(...args) {
   const result = spawnSync(process.execPath, [cli, ...args], { encoding: "utf8" });
   assert.ok(result.stdout, result.stderr);
@@ -51,10 +58,7 @@ test("one SDK with two controlled inputs isolates the layout field and checks re
   const [field] = layoutFields(bytes);
   const fixed = bytes.slice();
   new DataView(fixed.buffer).setFloat32(field.offset, 0, true);
-  const sample = async input => ({
-    base: await render(R, fixed, options),
-    candidate: await render(R, input, options),
-  });
+  const sample = pairedRenderer(R, fixed, options);
   const report = await compareLayout(bytes, sample, 1);
   assert.equal(report.status, "different");
   assert.equal(report.original.pixels, 512);
@@ -111,10 +115,7 @@ test("candidate pages reach layout coordinates past unrelated artboards", async 
   new DataView(fixed.buffer).setFloat32(field.offset, 0, true);
   const R = await official();
   const selection = { ...options, board: 1 };
-  const sample = async input => ({
-    base: await render(R, fixed, selection),
-    candidate: await render(R, input, selection),
-  });
+  const sample = pairedRenderer(R, fixed, selection);
   const first = await compareLayout(bytes, sample, 16);
   assert.equal(first.eligible, 17);
   assert.equal(first.offset, 0);

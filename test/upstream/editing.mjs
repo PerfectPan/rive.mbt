@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
-import { opened } from "../movie-scope.mjs";
+import { primedMovie } from "../movie-scope.mjs";
 import { official } from "../reference.mjs";
 
 const next = ["focusNext"], previous = ["focusPrevious"], clear = ["clearFocus"];
@@ -81,14 +81,6 @@ export async function verifyEdits(load) {
   ]);
 }
 
-function open(bytes, board = 0) {
-  const m = opened(bytes);
-  m.select(board, -1, 0);
-  m.picture(0.016);
-  m.picture(0.016);
-  return m;
-}
-
 function lines(picture) {
   return picture.draws.filter(d => d.text).flatMap(d => d.text.paragraphs)
     .flatMap(p => p.lines).map(l => l.segments.map(s => s.text).join(""));
@@ -101,7 +93,7 @@ function hasColor(picture, color) {
 
 export function verifyTextDrawing(load) {
   const bytes = load("text_input_tray.riv");
-  const m = open(bytes), peer = open(bytes), masked = open(bytes, 2);
+  const m = primedMovie(bytes), peer = primedMovie(bytes), masked = primedMovie(bytes, 2);
   const caret = 4294943772, selection = 2164237340;
   const system = process.platform === "win32" ? 2 : 8;
   try {
@@ -148,7 +140,7 @@ export function verifyTextDrawing(load) {
 
 export function verifyTextRouting(load) {
   const bytes = load("listener_input_values.riv");
-  const m = open(bytes), peer = open(bytes);
+  const m = primedMovie(bytes), peer = primedMovie(bytes);
   try {
     assert.equal(m.textInput("世界🐬"), false);
     assert.equal(m.vmGet("typed").text, "世界🐬");
@@ -162,7 +154,7 @@ export function verifyTextRouting(load) {
     peer.dispose();
   }
   {
-    using event = open(load("text_input_event.riv"));
+    using event = primedMovie(load("text_input_event.riv"));
     assert.ok(event.focusNext());
     for (const bad of [16, 2 ** 32, 2 ** 32 + 1]) assert.equal(event.keyInput(65, bad), false);
     assert.equal(event.vmGet("hasKeyed").boolean, false);
@@ -171,7 +163,7 @@ export function verifyTextRouting(load) {
     assert.ok(event.keyInput(65));
   }
   const capture = load("capture_listeners.riv");
-  const host = open(capture), field = open(capture, 1);
+  const host = primedMovie(capture), field = primedMovie(capture, 1);
   try {
     send(host, ["click", 100, 44]);
     host.picture(0.016);
@@ -202,7 +194,7 @@ export function verifyTextRouting(load) {
 
 export function verifyTextInteraction(load) {
   {
-    using tray = open(load("text_input_tray.riv"));
+    using tray = primedMovie(load("text_input_tray.riv"));
     assert.ok(tray.focusNext());
     assert.ok(tray.textInput("ABCD"));
     const field = tray.picture(0.016).layouts.find(l => l.name === "Input Field");
@@ -222,7 +214,7 @@ export function verifyTextInteraction(load) {
     assert.equal(chars.at(-1), "D");
   }
   {
-    using field = open(load("text_input.riv"), 1);
+    using field = primedMovie(load("text_input.riv"), 1);
     assert.ok(lines(field.picture()).join(" ").includes("text input one very very long line"));
     send(field, ["click", 90, 22]);
     assert.ok(field.hasFocus());
@@ -236,7 +228,7 @@ export function verifyTextInteraction(load) {
 export function verifyFieldViewports(load) {
   const viewport = load("text_input_viewport.riv");
   {
-    using host = open(viewport);
+    using host = primedMovie(viewport);
     for (const [x, y, top] of [
       [318, 44, 20], [700, 50, null], [318, 44, 20], [318, 244, 220], [-10, -10, null],
     ]) {
@@ -249,7 +241,7 @@ export function verifyFieldViewports(load) {
 
   for (const [board, y] of [[1, 46], [2, 118]]) {
     {
-      using m = open(viewport, board);
+      using m = primedMovie(viewport, board);
       const caretX = () => {
         const caret = m.picture().draws.find(d => !d.text && !d.image && d.paths?.length &&
           d.paints.some(p => p.stops.some(s => s.argb === 0xff000000)));
@@ -273,7 +265,7 @@ export function verifyFieldViewports(load) {
   const scroll = load("text_input_scroll.riv");
   for (const [board, name] of [[0, "Field Row"], [2, "Cell"]]) {
     {
-      using m = open(scroll, board);
+      using m = primedMovie(scroll, board);
       const row = () => m.picture().layouts.find(b => b.name === name);
       assert.equal(row().y, 0);
       send(m, ["click", 20, 20]);

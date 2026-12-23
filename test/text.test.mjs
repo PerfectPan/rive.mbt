@@ -5,6 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { prepareFonts, getFontState } from "../packages/host/text.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { pixelDiff } from "./host-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
 
 function renderAndMeasure(movie, width, height, fonts, dt = 0) {
@@ -42,21 +43,6 @@ function renderAndMeasure(movie, width, height, fonts, dt = 0) {
     cy: count ? sumY / count : -1,
     bbox: count ? [minX, minY, maxX, maxY] : null,
   };
-}
-
-function pixelDiff(a, b) {
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 4) {
-    if (
-      Math.abs(a[i] - b[i]) > 8 ||
-      Math.abs(a[i + 1] - b[i + 1]) > 8 ||
-      Math.abs(a[i + 2] - b[i + 2]) > 8 ||
-      Math.abs(a[i + 3] - b[i + 3]) > 8
-    ) {
-      diff++;
-    }
-  }
-  return diff;
 }
 
 test("embedded FontAsset indexing, no per-frame bytes, FontFace lifecycle/dispose and fallback warnings", async () => {

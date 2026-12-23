@@ -11,6 +11,7 @@ import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
+import { moduleFor, rejectsBoard } from "./aot-fixtures.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 import { compare } from "./reference.mjs";
@@ -20,25 +21,23 @@ function example(name) {
   return readFileSync(new URL(`../examples/${name}.riv`, import.meta.url));
 }
 
-async function moduleFor(bytes, options) {
-  const { code, info } = await compile(bytes, options);
-  const esm = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
-  assert.deepEqual(esm.info, info);
-  return esm;
-}
-
 const compileError = pattern => error => error instanceof CompileError && pattern.test(error.message);
 const timeSteps = (...times) => [{}, ...times.map(dt => ({ dt }))];
 const nestedTimes = [
   .03, .12, .0045, .27, 0, .29, .46, .318, .425, .07, .093, 1.018, .01, .02, .14, 3.22,
 ];
-const rejectsBoard = (board, matcher, options) =>
-  assert.rejects(compile(board.bytes(), options), matcher);
 const compileCli = fileURLToPath(new URL("../tools/compile.mjs", import.meta.url));
 function tempDir(t, prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   return dir;
+}
+
+function snapshot(ctx, width, height) {
+  return player => {
+    player.draw(ctx);
+    return Buffer.from(ctx.getImageData(0, 0, width, height).data);
+  };
 }
 
 function equalFrame(p, ctx, picture, pixels, events) {
@@ -742,10 +741,7 @@ test("AOT nested child clocks stay isolated between players", async () => {
   const fixture = nestedFixture({ curved: true, rot: .2, loop: 2 });
   const { createPlayer, info } = await moduleFor(fixture, { static: true });
   const ctx = createCanvas(info.width, info.height).getContext("2d");
-  function snap(player) {
-    player.draw(ctx);
-    return Buffer.from(ctx.getImageData(0, 0, info.width, info.height).data);
-  }
+  const snap = snapshot(ctx, info.width, info.height);
   const a = createPlayer(), b = createPlayer(), c = createPlayer();
   const initial = snap(a);
   assert.ok(initial.equals(snap(b)));
@@ -884,10 +880,7 @@ test("AOT skinned contours stay isolated between players", async () => {
   const fixture = boneChainBoard().bytes();
   const { createPlayer, info } = await moduleFor(fixture, { clip: 0 });
   const ctx = createCanvas(info.width, info.height).getContext("2d");
-  function snap(p) {
-    p.draw(ctx);
-    return Buffer.from(ctx.getImageData(0, 0, info.width, info.height).data);
-  }
+  const snap = snapshot(ctx, info.width, info.height);
   const a = createPlayer(), b = createPlayer();
   const initial = snap(a);
   assert.ok(initial.equals(snap(b)));

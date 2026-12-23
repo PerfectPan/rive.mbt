@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { withPair } from "./scene.mjs";
 import { compare } from "../reference.mjs";
+import { pointerMoveSteps } from "../host-fixtures.mjs";
 import { assertStrictPixels } from "../layout-fixtures.mjs";
 
 export async function verifyAlignment(load) {
@@ -49,12 +50,6 @@ export async function verifyAlignment(load) {
     }
   });
 
-  const steps = [[100, 50], [100, 51], [150, 90]].map(([x, y]) => ({
-    dt: 0.016,
-    update(_, player, sm) {
-      sm.pointerMove(x, y, 0);
-      player.pointerMove(x, y);
-    },
-  }));
+  const steps = pointerMoveSteps([[100, 50], [100, 51], [150, 90]]);
   assertStrictPixels("align target", await compare(bytes, { board: 2, machine: 0, steps }));
 }

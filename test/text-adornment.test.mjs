@@ -10,7 +10,7 @@ import {
 } from "../packages/host/text-adornment.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { load } from "./upstream/snapshot.mjs";
-import { opened } from "./movie-scope.mjs";
+import { opened, selectedMovie } from "./movie-scope.mjs";
 import { renderFrame } from "./host-fixtures.mjs";
 
 function render(movie, dt) {
@@ -442,12 +442,6 @@ function adorned(name, content, { flags = 0, value = 0, path = null } = {}) {
   return b.bytes();
 }
 
-const playing = (bytes) => {
-  const movie = new Movie(bytes);
-  movie.select(0);
-  return movie;
-};
-
 const inks = (img) => ({
   glyph: inkOf(img, whiteInk),
   background: inkOf(img, greenInk),
@@ -463,7 +457,7 @@ test("backgrounds and lines turn with their characters about the centre of the a
   // centre of the advance, what lay below it to the left. The background keeps
   // the glyph, the strike crosses it and the underline runs beside it, all on
   // the baseline they turned about.
-  const turned = playing(adorned("Turned", "H", { flags: 8, value: Math.PI / 2 }));
+  const turned = selectedMovie(adorned("Turned", "H", { flags: 8, value: Math.PI / 2 }), 0, -1);
   const { glyph, background, underline, strike } = inks(render(turned));
   assert.ok(glyph.count > 200, `glyph ${glyph.count}`);
   assert.ok(background.count > 500, `background ${background.count}`);
@@ -479,7 +473,7 @@ test("backgrounds and lines turn with their characters about the centre of the a
 
   // Down a vertical line: the background surrounds the turned characters, and
   // the underline runs along the side their baseline turned to.
-  const down = playing(adorned("Down", "ab", { flags: 0, path: [[123, 87], [123, 257]] }));
+  const down = selectedMovie(adorned("Down", "ab", { flags: 0, path: [[123, 87], [123, 257]] }), 0, -1);
   const upright = inks(render(down));
   assert.ok(upright.glyph.count > 250 && upright.background.count > 800, `ink ${upright.glyph.count}, ${upright.background.count}`);
   assert.ok(upright.background.left <= upright.glyph.left - 3, JSON.stringify(upright));
@@ -492,10 +486,10 @@ test("backgrounds and lines turn with their characters about the centre of the a
 
   // Along a bent line, each background still holds the character it was laid
   // out for, whatever its direction.
-  const curve = playing(adorned("Curved", "H H H", {
+  const curve = selectedMovie(adorned("Curved", "H H H", {
     flags: 0,
     path: [[73, 187], [128, 67], [218, 67], [273, 187]],
-  }));
+  }), 0, -1);
   const bent = inks(render(curve));
   assert.ok(bent.glyph.count > 600 && bent.background.count > 1200, `ink ${bent.glyph.count}, ${bent.background.count}`);
   assert.ok(bent.background.left <= bent.glyph.left && bent.background.right >= bent.glyph.right &&

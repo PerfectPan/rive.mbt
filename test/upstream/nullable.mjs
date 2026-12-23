@@ -22,6 +22,21 @@ function assertFinitePicture(pic, nclips, label) {
   }
 }
 
+async function assertSourceBoards(R, bytes, info) {
+  const source = await R.load(bytes, undefined, false);
+  try {
+    assert.equal(info.boards.length, source.artboardCount());
+    for (let i = 0; i < info.boards.length; i++) {
+      const ref = source.artboardByIndex(i);
+      assert.equal(info.boards[i].name, ref.name);
+      assert.equal(info.boards[i].timelines.length, ref.animationCount());
+      ref.delete();
+    }
+  } finally {
+    source.delete();
+  }
+}
+
 // Upstream compatibility assertions:
 // 1. joel_v3.riv & rewards_demo.riv: BlendAnimation1D (75) with omitted 165 (empty animation)
 // 2. library_with_text_and_image.riv: explicit out-of-range NestedArtboard 197=1 isolated with NestedArtboardMissing
@@ -38,18 +53,7 @@ export async function verify(load) {
     assert.ok(charIdx >= 0, "Character board missing");
     assert.equal(m.info.boards[charIdx].timelines.length, 16);
 
-    const source = await R.load(bytes, undefined, false);
-    try {
-      assert.equal(m.info.boards.length, source.artboardCount());
-      for (let i = 0; i < m.info.boards.length; i++) {
-        const ref = source.artboardByIndex(i);
-        assert.equal(m.info.boards[i].name, ref.name);
-        assert.equal(m.info.boards[i].timelines.length, ref.animationCount());
-        ref.delete();
-      }
-    } finally {
-      source.delete();
-    }
+    await assertSourceBoards(R, bytes, m.info);
 
     // Drive Character's 7-layer state machine across aim values and steps without invalid clips or NaN.
     const charBoard = m.info.boards[charIdx];
@@ -83,18 +87,7 @@ export async function verify(load) {
     assert.equal(mainIdx, 0);
     assert.equal(m.info.boards[mainIdx].timelines.length, 1);
 
-    const source = await R.load(bytes, undefined, false);
-    try {
-      assert.equal(m.info.boards.length, source.artboardCount());
-      for (let i = 0; i < m.info.boards.length; i++) {
-        const ref = source.artboardByIndex(i);
-        assert.equal(m.info.boards[i].name, ref.name);
-        assert.equal(m.info.boards[i].timelines.length, ref.animationCount());
-        ref.delete();
-      }
-    } finally {
-      source.delete();
-    }
+    await assertSourceBoards(R, bytes, m.info);
 
     for (let i = 0; i < m.info.boards.length; i++) {
       const b = m.info.boards[i];

@@ -1,15 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
-import { opened } from "./movie-scope.mjs";
-
-function openBoard(bytes, board = 0) {
-  const movie = opened(bytes);
-  movie.select(board, -1, 0);
-  movie.picture(0.016);
-  movie.picture(0.016);
-  return movie;
-}
+import { opened, primedMovie } from "./movie-scope.mjs";
 
 test("text listener routing: capture, bubble, nested focus path, and mismatched source", () => {
   const model = [
@@ -71,7 +63,7 @@ test("text listener routing: capture, bubble, nested focus path, and mismatched 
     assert.equal(unselected.textInput("nope"), false);
   }
 
-  using movie = openBoard(bytes, 0);
+  using movie = primedMovie(bytes, 0);
   assert.deepEqual(movie.board.warnings, []);
   assert.equal(movie.focusNext(), true);
   assert.equal(movie.textInput("hello"), false);
@@ -100,7 +92,7 @@ test("a field's viewport cannot claim presses outside an ancestor mask", () => {
   b.add(53, { 55: "SM" });
   b.add(57);
   b.add(63);
-  using m = openBoard(b.bytes());
+  using m = primedMovie(b.bytes());
   assert.deepEqual(m.board.warnings, []);
   for (const [x, expected] of [[120, false], [20, true], [120, false]]) {
     assert.equal(m.pointerDown(x, 20), expected);

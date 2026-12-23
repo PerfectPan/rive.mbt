@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { drawFrame } from "../../packages/host/canvas.mjs";
 import { prepareFonts } from "../../packages/host/text.mjs";
+import { pixelDiff } from "../host-fixtures.mjs";
 import { compare, official } from "../reference.mjs";
 import { makeCanvas } from "./pixels.mjs";
 
@@ -60,21 +61,6 @@ function countVisiblePixels(data) {
   return n;
 }
 
-function countDiffPixels(a, b) {
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 4) {
-    if (
-      Math.abs(a[i] - b[i]) > 8 ||
-      Math.abs(a[i + 1] - b[i + 1]) > 8 ||
-      Math.abs(a[i + 2] - b[i + 2]) > 8 ||
-      Math.abs(a[i + 3] - b[i + 3]) > 8
-    ) {
-      diff++;
-    }
-  }
-  return diff;
-}
-
 function collectTextDraws(picture) {
   return picture.draws.filter((d) => d.text);
 }
@@ -118,7 +104,7 @@ export async function verify(load) {
     const joinedLate = collectTextDraws(pLate).map((d) => flattenParagraphText(d.text)).join("|");
     assert.notEqual(joined0, joinedLate);
     const imgLate = renderPixels(movie, pLate);
-    assert.ok(countDiffPixels(img0, imgLate) > 50);
+    assert.ok(pixelDiff(img0, imgLate) > 50);
   }
 
   // 2. hello_world.riv (text_test.cpp:166-229)
@@ -152,7 +138,7 @@ export async function verify(load) {
     assert.equal(flattenParagraphText(tDrawsUp[0].text), "你好 Rive!");
     const imgUp = renderPixels(movie, pUpdated);
     assert.ok(countVisiblePixels(imgUp) > 100);
-    assert.ok(countDiffPixels(img0, imgUp) > 100);
+    assert.ok(pixelDiff(img0, imgUp) > 100);
   }
 
   // 3. runtime_nested_text_runs.riv (nested_text_run_test.cpp:11-71)
@@ -199,7 +185,7 @@ export async function verify(load) {
       assert.ok(emittedTexts.has(expected), `Missing emitted nested text: ${expected}`);
     }
     const imgAfter = renderPixels(movie, pAfter);
-    assert.ok(countDiffPixels(imgBefore, imgAfter) > 200);
+    assert.ok(pixelDiff(imgBefore, imgAfter) > 200);
   }
 
   // 4. text_stroke_test.riv (Fill + Stroke on TextStylePaint)

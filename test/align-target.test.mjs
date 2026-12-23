@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Board } from "../tools/artboards/format.mjs";
+import { pointerMoveSteps } from "./host-fixtures.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
@@ -41,13 +42,7 @@ test("pointer alignment uses the parent inverse and applies the artboard origin 
         for (const n of [NaN, Infinity, -Infinity]) m.pointerMove(n, 100);
         assert.deepEqual(local(), before);
       }
-      const steps = [[80, 100], [120, 130]].map(([x, y]) => ({
-        dt: 0.016,
-        update(_, movie, sm) {
-          sm.pointerMove(x, y, 0);
-          movie.pointerMove(x, y);
-        },
-      }));
+      const steps = pointerMoveSteps([[80, 100], [120, 130]]);
       assertStrictPixels("transformed target", await compare(bytes, { machine: 0, steps }));
     }
   }

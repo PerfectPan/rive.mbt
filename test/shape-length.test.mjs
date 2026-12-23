@@ -3,7 +3,7 @@ import test from "node:test";
 import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
-import { opened } from "./movie-scope.mjs";
+import { selectedMovie } from "./movie-scope.mjs";
 
 const settings = [
   [435, { 557: "Settings" }],
@@ -93,18 +93,12 @@ function lengthBoard({
   return { bytes: packBoards([b], settings), follower };
 }
 
-function player(bytes) {
-  const m = opened(bytes);
-  m.select(0, -1, 0);
-  return m;
-}
-
 const markerX = (m, follower) => m.picture().draws.find((d) => d.id === follower).transform.x;
 
 test("a bound number takes the length of a shape and follows its paths", () => {
   for (const flags of [1, 2, 3, 5, 7, 10, 14]) {
     const { bytes, follower } = lengthBoard({ flags });
-    using m = player(bytes);
+    using m = selectedMovie(bytes);
     assert.deepEqual(m.board.warnings, []);
     const length = () => m.vmGet("length").number;
     assert.equal(length(), 200);
@@ -125,7 +119,7 @@ test("a bound number takes the length of a shape and follows its paths", () => {
 });
 
 test("a source-to-target binding cannot set a computed length", () => {
-  using m = player(lengthBoard({ flags: 0 }).bytes);
+  using m = selectedMovie(lengthBoard({ flags: 0 }).bytes);
   m.vmSetNumber("length", 42);
   m.picture(0);
   assert.equal(m.vmGet("length").number, 42);
@@ -154,7 +148,7 @@ test("length sums transformed paths before stroke or trim", () => {
     ["point", { paths: rectangle(0, 0, {}, false) }, 0],
   ];
   for (const [name, options, expected] of cases) {
-    using m = player(lengthBoard(options).bytes);
+    using m = selectedMovie(lengthBoard(options).bytes);
     const actual = m.vmGet("length").number;
     assert.ok(Math.abs(actual - expected) < 0.002, `${name}: ${actual} vs ${expected}`);
   }
@@ -196,7 +190,7 @@ test("a width edit overrides just that axis of a layout-sized path", async () =>
 
 test("an animated path reports its length in the frame that plays it", () => {
   const { bytes, follower } = lengthBoard({ paths: rectangle(60, 40, {}, false), animated: true });
-  using m = player(bytes);
+  using m = selectedMovie(bytes);
   assert.equal(m.vmGet("length").number, 200);
   // The width runs from 60 to 100 over one second: at 0.1 it is 64, at
   // 0.25 it is 70, at 0.5 it is 80, and then 100.
@@ -215,7 +209,7 @@ test("a list path is a source of length", () => {
   b.add(447, { 586: 874, 588: [0, 0] });
   machine(b);
   const corner = [[435, { 557: "corner" }], [431, { 557: "x", 875: 1 }], [431, { 557: "y", 875: 2 }]];
-  using m = player(packBoards([b], [[435, { 557: "Settings" }], [434, { 557: "lis" }], [431, { 557: "length" }], ...corner]));
+  using m = selectedMovie(packBoards([b], [[435, { 557: "Settings" }], [434, { 557: "lis" }], [431, { 557: "length" }], ...corner]));
   const length = () => m.vmGet("length").number;
   assert.equal(length(), 0);
   const corners = [[10, 10], [190, 10], [10, 190]];

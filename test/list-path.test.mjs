@@ -3,7 +3,7 @@ import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
-import { opened } from "./movie-scope.mjs";
+import { selectedMovie } from "./movie-scope.mjs";
 
 const corner = (name = "corner") => [
   [435, { 557: name }],
@@ -33,12 +33,6 @@ function listShape(models, { bind = true, converter = false } = {}) {
   ]);
 }
 
-function player(bytes) {
-  const m = opened(bytes);
-  m.select(0, -1, 0);
-  return m;
-}
-
 const outline = (m) => {
   return m.picture(0).draws.find((d) => d.id > 0)?.paths[0]?.segments ?? null;
 };
@@ -56,7 +50,7 @@ function pixel(m, x, y) {
 }
 
 test("the outline, its pixels and its presses all follow the bound list", () => {
-  using m = player(listShape(corner()));
+  using m = selectedMovie(listShape(corner()));
   assert.equal(m.picture(0).draws.length, 0, "no list, no outline");
   assert.equal(press(m, 40, 40), false);
   for (const [i, [x, y]] of [[10, 10], [190, 10], [10, 190]].entries()) {
@@ -92,7 +86,7 @@ test("a vertex reads the numbers its model declares and nothing else", () => {
     [431, { 557: "first", 875: 2 }],
     [431, { 557: "second", 875: 2 }],
   ];
-  using m = player(listShape(models));
+  using m = selectedMovie(listShape(models));
   m.vmListInsert("lis", 0, "partial");
   m.vmListInsert("lis", 1, "textual");
   m.vmListInsert("lis", 2, "twice");
@@ -114,7 +108,7 @@ test("a vertex reads the numbers its model declares and nothing else", () => {
 
 test("only a converted list binding reports an unsupported path", () => {
   for (const [options, warnings] of [[{ bind: false }, []], [{ converter: true }, ["ListPath"]]]) {
-    using m = player(listShape(corner(), options));
+    using m = selectedMovie(listShape(corner(), options));
     assert.deepEqual(m.board.warnings, warnings);
     m.vmListInsert("lis", 0, "corner");
     m.vmListInsert("lis", 1, "corner");
@@ -151,7 +145,7 @@ function preset(flags, paths = 1, rows = 3) {
 
 test("shared vertices keep edits across a removal and forget them on slot reuse", () => {
   for (const flags of [0, 2, 4]) {
-    using m = player(preset(flags));
+    using m = selectedMovie(preset(flags));
     const handle = () => outline(m).at(-1).slice(2, 4);
     assert.deepEqual(handle(), [70, 50]);
     m.vmSetNumber("lis/0/angle", 90);
@@ -167,7 +161,7 @@ test("shared vertices keep edits across a removal and forget them on slot reuse"
 });
 
 test("a list exceeding its share of the board's vertex budget draws no partial path", () => {
-  using m = player(preset(0, 65, 1024));
+  using m = selectedMovie(preset(0, 65, 1024));
   assert.deepEqual(m.board.warnings, ["ListPathLimit"]);
   assert.equal(outline(m), null);
   assert.equal(m.vmListLength("lis"), 1024);
@@ -192,7 +186,7 @@ test("each nested follower measures the open list path in its own coordinates", 
     board.add(57);
     board.add(63);
   }
-  using m = player(packBoards([host, b], [
+  using m = selectedMovie(packBoards([host, b], [
     [435, { 557: "Root" }], [434, { 557: "lis" }], ...corner(),
   ]));
   function centers(left, right) {

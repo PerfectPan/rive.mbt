@@ -5,6 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { coverage as coverageAt, glyphState, modifierParts, prepareTextModifiers } from "../packages/host/text-modifier.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { renderFrame as pixels } from "./host-fixtures.mjs";
+import { selectedMovie } from "./movie-scope.mjs";
 
 function unmodified(picture) {
   const copy = structuredClone(picture);
@@ -93,15 +94,9 @@ function board(name, { content = "ab cd", text = {}, style = {}, group = {}, ran
   return b;
 }
 
-function open(bytes) {
-  const m = new Movie(bytes);
-  m.select(0);
-  return m;
-}
-
 // The pixels of a board at its current frame.
 function shot(bytes) {
-  const movie = open(bytes);
+  const movie = selectedMovie(bytes, 0, -1);
   const picture = movie.picture();
   return { movie, picture, ...pixels(movie, picture) };
 }
@@ -143,7 +138,7 @@ test("text and character opacity share one final alpha rounding", () => {
 });
 
 test("an opacity range fades only the characters it selects, and inverts to the rest", () => {
-  const plain = open(board("Plain", { group: null }).bytes());
+  const plain = selectedMovie(board("Plain", { group: null }).bytes(), 0, -1);
   const base = pixels(plain, plain.picture());
   const x = splitX(base);
   assert.equal(ink(base, black, leftOf(base, x)).peak, 255);
@@ -158,10 +153,10 @@ test("an opacity range fades only the characters it selects, and inverts to the 
   assert.equal(ink(inverted, black, rightOf(inverted, x)).peak, 255, "the rest stays opaque");
 
   // A falloff scales the opacity of each character.
-  const falloff = open(board("Falloff", {
+  const falloff = selectedMovie(board("Falloff", {
     group: { 335: 32, 324: 0.4 },
     range: { 327: 0, 336: 0.5, 317: 0.25, 318: 0.5 },
-  }).bytes());
+  }).bytes(), 0, -1);
   const img = pixels(falloff, falloff.picture());
   const columns = [];
   for (let c = 0; c < img.w; c++) columns[c] = ink(img, (_r, _g, _b, a) => a > 20, [c, 0, c + 1, img.h]).count > 0;
@@ -179,7 +174,7 @@ test("an opacity range fades only the characters it selects, and inverts to the 
 });
 
 test("a translation lifts its characters alone, follows keyframes, seeks and leaves other players alone", () => {
-  const plain = open(board("Plain", { group: null }).bytes());
+  const plain = selectedMovie(board("Plain", { group: null }).bytes(), 0, -1);
   const base = pixels(plain, plain.picture());
   const x = splitX(base);
 
@@ -244,7 +239,7 @@ test("rotation, scale and origin act about the center of each character's advanc
 test("coverage follows line separators, combined sequences and range modes", () => {
   // Upstream counts every separator. Three fifths of the six characters of
   // "ab\r\ncd" reach the second separator; of five, only the first.
-  const lines = (separator) => open(board("Lines", { content: `ab${separator}cd`, group: { 335: 4 }, range: { 327: 0, 336: 0.6 } }).bytes()).picture().draws[0].text.modifiers;
+  const lines = (separator) => selectedMovie(board("Lines", { content: `ab${separator}cd`, group: { 335: 4 }, range: { 327: 0, 336: 0.6 } }).bytes(), 0, -1).picture().draws[0].text.modifiers;
   const crlf = lines("\r\n");
   assert.deepEqual(crlf.line_breaks, [0, 2]);
   assert.deepEqual(coverage(crlf, ["ab", "cd"]), [1, 1, 1, 1, 0, 0]);
@@ -264,7 +259,7 @@ test("coverage follows line separators, combined sequences and range modes", () 
   paragraphs.add(135, { 5: t, 272: s, 268: "\r\n" });
   const second = paragraphs.add(135, { 5: t, 272: s, 268: "ef gh" });
   paragraphs.add(158, { 5: g, 327: 0, 336: 1, 378: second });
-  assert.deepEqual(open(paragraphs.bytes()).picture().draws[0].text.modifiers.groups[0].ranges[0].run, [4, 9]);
+  assert.deepEqual(selectedMovie(paragraphs.bytes(), 0, -1).picture().draws[0].text.modifiers.groups[0].ranges[0].run, [4, 9]);
 
   // A flag and a base with its mark are one character each. The invert flag
   // leaves every character outside the units at full opacity.

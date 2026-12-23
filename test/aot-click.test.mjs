@@ -1,22 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
-import { compile } from "../packages/aot/compile.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { openOfficial } from "../packages/lab/runtime/official.mjs";
 import { official } from "./official-runtime.mjs";
+import { moduleFor, rejectsBoard } from "./aot-fixtures.mjs";
 import { load } from "./upstream/snapshot.mjs";
-
-async function moduleFor(bytes, options) {
-  const { code, info } = await compile(bytes, options);
-  const esm = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
-  assert.deepEqual(esm.info, info);
-  return esm;
-}
-
-const rejectsBoard = (board, matcher, options) =>
-  assert.rejects(compile(board.bytes(), options), matcher);
 
 function addClickMachine(b, trackId, target, eventId, {
   type = 6, action = 168, ref = eventId, props = {}, input = false,
