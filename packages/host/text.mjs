@@ -24,12 +24,9 @@ const FALLBACK_STACK = 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK 
 
 let nextFontId = 1;
 const movieFontState = new WeakMap();
-// Why: the renderer receives the family map alone. Its lifetime matches
-// the loaded fonts whose line metrics we need when drawing decorations.
-const fontMetricsByMap = new WeakMap();
-// The FontFace prepareFonts loaded for each asset of the same family map, as
-// another map from asset index. Fonts a host callback registered have none.
-const fontFacesByMap = new WeakMap();
+// The renderer receives only the family map. Each movie owns its decoration
+// metrics and the faces the browser registered for that map.
+const fontResources = new WeakMap();
 // The variation settings a face carries, as some draw of its movie last set it.
 const faceSettings = new WeakMap();
 
@@ -121,8 +118,7 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
       }
     },
   };
-  fontMetricsByMap.set(state.families, decorationMetrics);
-  fontFacesByMap.set(state.families, faces);
+  fontResources.set(state.families, { decorationMetrics, faces });
   if (onReady) state.listeners.add(onReady);
   movieFontState.set(movie, state);
 
@@ -151,23 +147,24 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
       state.families.set(idx, family);
       if (parsedMetrics) decorationMetrics.set(idx, parsedMetrics);
     };
+    // A late result belongs to the disposed movie, even if the same file
+    // has since been opened again.
+    const track = (task, reason, install) => {
+      tasks.push(task.then(
+        loaded => {
+          if (state.disposed) return;
+          install?.(loaded);
+          registerLoaded();
+        },
+        () => { if (!state.disposed) reject(idx, fontInfo, reason); },
+      ).finally(done));
+    };
     if (typeof registerFont === "function") {
       try {
         const res = registerFont(family, raw, fontInfo);
         if (res && typeof res.then === "function") {
           state.pending++;
-          tasks.push(
-            res.then(
-              () => {
-                if (state.disposed) return;
-                registerLoaded();
-              },
-              () => {
-                if (state.disposed) return;
-                reject(idx, fontInfo, "加载失败，已降级系统字体");
-              },
-            ).finally(done),
-          );
+          track(res, "加载失败，已降级系统字体");
         } else if (res !== false) {
           registerLoaded();
         } else {
@@ -183,26 +180,14 @@ export function prepareFonts(movie, { onReady, registerFont } = {}) {
       state.pending++;
       const copy = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
       const face = new globalThis.FontFace(family, copy);
-      tasks.push(
-        face.load().then(
-          (loaded) => {
-            // Ignore stale async completion after dispose() so old FontFaces
-            // never leak into document.fonts or overwrite a newer Movie.
-            if (state.disposed) return;
-            globalThis.document.fonts.add(loaded);
-            state.faces.add(loaded);
-            if (acceptsSettings(loaded)) {
-              faces.set(idx, loaded);
-              faceSettings.set(loaded, loaded.variationSettings);
-            }
-            registerLoaded();
-          },
-          () => {
-            if (state.disposed) return;
-            reject(idx, fontInfo, "解码失败，已降级系统字体");
-          },
-        ).finally(done),
-      );
+      track(face.load(), "解码失败，已降级系统字体", loaded => {
+        globalThis.document.fonts.add(loaded);
+        state.faces.add(loaded);
+        if (acceptsSettings(loaded)) {
+          faces.set(idx, loaded);
+          faceSettings.set(loaded, loaded.variationSettings);
+        }
+      });
     } else {
       // Headless environment without FontFace (e.g. Node canvas without host hook).
       reject(idx, fontInfo, "当前宿主不支持 FontFace，已降级系统字体");
@@ -282,11 +267,9 @@ function isCjkOrBreakable(cp) {
   );
 }
 
-// Why: one entry per Unicode scalar, not per grapheme cluster, whatever the
-// name says. Characters are numbered the same way, so a combining mark counts.
-function splitGraphemes(text) {
-  if (!text) return [];
-  return Array.from(text);
+// Modifier offsets count Unicode scalars, including combining marks.
+function scalars(text) {
+  return text ? Array.from(text) : [];
 }
 
 // Why: a cache shared between draws could outlive a font registration or its context.
@@ -350,10 +333,15 @@ function measureStyleMetrics(ctx, style, scale, fontMap, emCache, faces) {
   };
 }
 
-function measureTextAdvance(ctx, text, sm) {
-  if (!text) return 0;
-  applyStyleFont(ctx, sm.measureFontStr, sm.variation, sm.face);
-  return withSpacing(ctx.measureText(text).width * sm.ratio, text, sm);
+function measureTextAdvance(ctx, text, sm, varied = null) {
+  // Both authored and varied runs take the same letter spacing.
+  let width = varied;
+  if (width === null) {
+    if (!text) return 0;
+    applyStyleFont(ctx, sm.measureFontStr, sm.variation, sm.face);
+    width = ctx.measureText(text).width * sm.ratio;
+  }
+  return sm.letterSpacing ? width + sm.letterSpacing * scalars(text).length : width;
 }
 
 // Width of a run of a style at the measure size, without letter spacing, as
@@ -367,12 +355,6 @@ function measureRun(ctx, stylesMetrics, style, text, variation, budget) {
   return ctx.measureText(text).width * sm.ratio;
 }
 
-// A width measured without letter spacing, as a varied run is, takes the
-// spacing of the style from there.
-function withSpacing(width, text, sm) {
-  return sm.letterSpacing ? width + sm.letterSpacing * splitGraphemes(text).length : width;
-}
-
 /**
  * Tokenize a line's styled segments into breakable atoms (spaces, CJK chars,
  * non-CJK word units) while preserving style index and character ranges.
@@ -380,39 +362,22 @@ function withSpacing(width, text, sm) {
  */
 function tokenizeLine(segments, origin = 0) {
   const tokens = [];
-  // Unicode scalars before the current segment, as indexLines counts them.
-  let before = 0;
-  for (const seg of segments) {
-    const chars = splitGraphemes(seg.text);
+  for (const { text, style } of segments) {
+    const chars = scalars(text);
     let i = 0;
     while (i < chars.length) {
       const start = i;
-      const ch = chars[i];
-      const cp = ch.codePointAt(0);
-      if (isWhitespaceChar(ch)) {
-        let j = i + 1;
-        while (j < chars.length && isWhitespaceChar(chars[j])) j++;
-        i = j;
-      } else if (isCjkOrBreakable(cp)) {
-        i++;
-      } else {
-        let j = i + 1;
-        while (j < chars.length) {
-          const next = chars[j];
-          const ncp = next.codePointAt(0);
-          if (isWhitespaceChar(next) || isCjkOrBreakable(ncp)) break;
-          j++;
-        }
-        i = j;
+      const ch = chars[i++];
+      const isSpace = isWhitespaceChar(ch);
+      if (isSpace) {
+        while (i < chars.length && isWhitespaceChar(chars[i])) i++;
+      } else if (!isCjkOrBreakable(ch.codePointAt(0))) {
+        while (i < chars.length && !isWhitespaceChar(chars[i]) &&
+               !isCjkOrBreakable(chars[i].codePointAt(0))) i++;
       }
-      tokens.push({
-        text: chars.slice(start, i).join(""),
-        style: seg.style,
-        isSpace: isWhitespaceChar(ch),
-        index: origin + before + start,
-      });
+      tokens.push({ text: chars.slice(start, i).join(""), style, isSpace, index: origin + start });
     }
-    before += chars.length;
+    origin += chars.length;
   }
   return tokens;
 }
@@ -432,7 +397,7 @@ function finalizeVisualLine(chunks, stylesMetrics, isFirstInParagraph) {
   let droppedAfter = 0;
   // Trim trailing whitespace width from visual line width (matches Rive line breaker).
   while (chunks.length > 0 && chunks[chunks.length - 1].isSpace) {
-    droppedAfter += splitGraphemes(chunks.pop().text).length;
+    droppedAfter += scalars(chunks.pop().text).length;
   }
   let width = 0;
   let realAscent = 0;
@@ -470,18 +435,16 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak, widthO
   if (tokens.length === 0) {
     return [finalizeVisualLine([], stylesMetrics, false)];
   }
-  const measureToken = (tok) => {
-    const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
-    const varied = widthOf ? widthOf(tok.text, tok.style, tok.index) : null;
-    return varied === null
-      ? measureTextAdvance(ctx, tok.text, sm)
-      : withSpacing(varied, tok.text, sm);
+  const advance = (text, style, index) => {
+    const sm = stylesMetrics[style] ?? stylesMetrics[0];
+    const varied = widthOf ? widthOf(text, style, index) : null;
+    return measureTextAdvance(ctx, text, sm, varied);
   };
 
   if (!(maxWidth > 0 && Number.isFinite(maxWidth))) {
     const chunks = [];
     for (const tok of tokens) {
-      pushChunk(chunks, tok.style, tok.text, measureToken(tok), tok.isSpace);
+      pushChunk(chunks, tok.style, tok.text, advance(tok.text, tok.style, tok.index), tok.isSpace);
     }
     return [finalizeVisualLine(chunks, stylesMetrics, false)];
   }
@@ -502,64 +465,29 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak, widthO
     lineWidth = 0;
   };
 
-  const splitTokenByChars = (tok) => {
-    const chars = splitGraphemes(tok.text);
-    let at = 0;
-    for (const ch of chars) {
-      const varied = widthOf ? widthOf(ch, tok.style, tok.index + at) : null;
-      const sm = stylesMetrics[tok.style] ?? stylesMetrics[0];
-      const cw = varied === null
-        ? measureTextAdvance(ctx, ch, sm)
-        : withSpacing(varied, ch, sm);
-      at++;
-      if (chunks.length > 0 && lineWidth + cw > maxWidth) {
-        flushLine();
-      }
-      pushChunk(chunks, tok.style, ch, cw, false);
-      lineWidth += cw;
+  for (const { text, style, index, isSpace } of tokens) {
+    const width = advance(text, style, index);
+    if (isSpace && !chunks.length) {
+      leading += scalars(text).length;
+      continue;
     }
-  };
-
-  for (const tok of tokens) {
-    const w = measureToken(tok);
-    if (tok.isSpace) {
-      if (chunks.length === 0) {
-        // Leading spaces after wrap are dropped unless explicit line start.
-        leading += splitGraphemes(tok.text).length;
+    // A break-all token fills the current line. A whole word gets a fresh
+    // line first, even when the word itself needs to split later.
+    if (!isSpace && !(lineWidth + width <= maxWidth)) {
+      if (wordBreak !== 2 && chunks.length) flushLine();
+      if (wordBreak === 2 || (wordBreak !== 1 && !(width <= maxWidth))) {
+        let at = index;
+        for (const ch of scalars(text)) {
+          const cw = advance(ch, style, at++);
+          if (chunks.length && lineWidth + cw > maxWidth) flushLine();
+          pushChunk(chunks, style, ch, cw, false);
+          lineWidth += cw;
+        }
         continue;
       }
-      pushChunk(chunks, tok.style, tok.text, w, true);
-      lineWidth += w;
-      continue;
     }
-
-    if (lineWidth + w <= maxWidth) {
-      pushChunk(chunks, tok.style, tok.text, w, false);
-      lineWidth += w;
-      continue;
-    }
-
-    // Overflow!
-    // wordBreak: 0 = breakWord, 1 = normal (never split word), 2 = breakAll
-    if (wordBreak === 2) {
-      splitTokenByChars(tok);
-      continue;
-    }
-
-    if (chunks.length > 0) {
-      flushLine();
-      if (w <= maxWidth || wordBreak === 1) {
-        pushChunk(chunks, tok.style, tok.text, w, false);
-        lineWidth += w;
-      } else {
-        splitTokenByChars(tok);
-      }
-    } else if (wordBreak === 1) {
-      pushChunk(chunks, tok.style, tok.text, w, false);
-      lineWidth += w;
-    } else {
-      splitTokenByChars(tok);
-    }
+    pushChunk(chunks, style, text, width, isSpace);
+    lineWidth += width;
   }
 
   if (chunks.length > 0 || lines.length === 0) {
@@ -578,8 +506,9 @@ function breakLineTokens(ctx, tokens, stylesMetrics, maxWidth, wordBreak, widthO
  * the budget is spent.
  */
 function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) {
+  const faces = fontResources.get(fontMap)?.faces;
   const stylesMetrics = textDraw.styles.map((s) =>
-    measureStyleMetrics(ctx, s, scale, fontMap, emCache, fontFacesByMap.get(fontMap)),
+    measureStyleMetrics(ctx, s, scale, fontMap, emCache, faces),
   );
   // Why: a range selects characters by their number in the layout of the
   // original style, so the varied lines number them the same way.
@@ -600,7 +529,6 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) 
   let maxWidth = 0;
   let y = 0;
   let minY = 0;
-  let firstOverallLine = true;
   // The line a wrapped line broke from, counted over every paragraph, as the
   // player counts them for range modifiers.
   let explicit = 0;
@@ -635,12 +563,9 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) 
     for (let li = 0; li < paraLines.length; li++) {
       const vl = paraLines[li];
       const top = y;
-      const asc = firstOverallLine ? vl.realAscent : vl.ascent;
+      const asc = allLines.length ? vl.ascent : vl.realAscent;
       const baseline = y + asc;
       const bottom = baseline + vl.descent;
-      if (firstOverallLine) {
-        firstOverallLine = false;
-      }
       y = bottom;
       if (vl.width > maxWidth) maxWidth = vl.width;
       allLines.push({
@@ -686,18 +611,17 @@ function layoutTextAtScale(ctx, textDraw, scale, fontMap, emCache, vary = null) 
     ? Math.max(0, textDraw.height)
     : Math.max(0, totalHeight - minY - topTrim - bottomTrim);
 
-  const alignWidth = autoWidth ? maxWidth : boxWidth;
   for (const line of allLines) {
     let justifyGap = 0;
     let startX = 0;
-    if (textDraw.align === 3 && !line.isLastInParagraph && !autoWidth && alignWidth > line.width) {
+    if (textDraw.align === 3 && !line.isLastInParagraph && !autoWidth && boxWidth > line.width) {
       let gaps = 0;
       for (const c of line.chunks) {
-        if (c.isSpace) gaps += splitGraphemes(c.text).length;
+        if (c.isSpace) gaps += scalars(c.text).length;
       }
-      if (gaps > 0) justifyGap = (alignWidth - line.width) / gaps;
+      if (gaps > 0) justifyGap = (boxWidth - line.width) / gaps;
     } else {
-      startX = alignStartX(textDraw.align, alignWidth, line.width, line.direction);
+      startX = alignStartX(textDraw.align, boxWidth, line.width, line.direction);
     }
     line.startX = startX;
     line.justifyGap = justifyGap;
@@ -889,13 +813,11 @@ function applyEllipsisToLine(ctx, line, stylesMetrics, maxWidth, widthOf) {
     const csm = stylesMetrics[chunk.style] ?? stylesMetrics[0];
     let kept = "";
     let keptW = 0;
-    const units = widthOf && chunk.clusters ? chunk.clusters : splitGraphemes(chunk.text);
+    const units = widthOf && chunk.clusters ? chunk.clusters : scalars(chunk.text);
     for (const unit of units) {
       const ch = typeof unit === "string" ? unit : unit.text;
       const varied = typeof unit === "string" ? null : widthOf(ch, chunk.style, unit.index);
-      const cw = varied === null
-        ? measureTextAdvance(ctx, ch, csm)
-        : withSpacing(varied, ch, csm);
+      const cw = measureTextAdvance(ctx, ch, csm, varied);
       if (x + keptW + cw + ellWidth > maxWidth) break;
       kept += ch;
       keptW += cw;
@@ -929,7 +851,7 @@ function drawTextString(ctx, text, x, y, letterSpacing, isStroke) {
     return;
   }
   let cursor = x;
-  for (const ch of splitGraphemes(text)) {
+  for (const ch of scalars(text)) {
     if (isStroke) ctx.strokeText(ch, cursor, y);
     else ctx.fillText(ch, cursor, y);
     cursor += ctx.measureText(ch).width + letterSpacing;
@@ -1051,7 +973,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
   ctx.textAlign = "left";
 
   const emCache = new Map();
-  const faces = fontFacesByMap.get(fontMap);
+  const { faces, decorationMetrics: fontMetricsMap } = fontResources.get(fontMap) ?? {};
   // Why: a canvas without the settings property varies a text only through the
   // face prepareFonts loaded for the font of its style.
   const onCanvas = "fontVariationSettings" in ctx;
@@ -1210,11 +1132,10 @@ export function drawText(ctx, shape, helpers, fontMap) {
     td,
     renderLines,
     stylesMetrics,
-    (text) => splitGraphemes(text).length,
+    (text) => scalars(text).length,
     modifiers,
     measure,
   );
-  const fontMetricsMap = fontMap ? fontMetricsByMap.get(fontMap) : null;
   if (adornments) {
     drawTextBackgrounds(ctx, shape, helpers, adornments);
     drawTextDecorations(ctx, shape, helpers, adornments, fontMetricsMap, false);
@@ -1237,7 +1158,7 @@ export function drawText(ctx, shape, helpers, fontMap) {
       const sm = stylesMetrics[chunk.style];
       if (!style || !sm) continue;
       if (chunk.isSpace) {
-        const count = splitGraphemes(chunk.text).length;
+        const count = scalars(chunk.text).length;
         cursorX += chunk.width + (line.justifyGap || 0) * count;
         continue;
       }

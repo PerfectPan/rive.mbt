@@ -608,6 +608,11 @@ function prefixWidths(text, parts, measure, whole) {
     widths.push(base + span);
     base += span;
   }
+  return fitPrefixes(widths, whole);
+}
+
+function fitPrefixes(widths, whole) {
+  const base = widths.at(-1);
   // Why: spans measured apart lose the kerning at their seams. Fitting them to
   // the width the layout measured keeps the chunk's end where it laid it out.
   if (base > 0 && whole > 0 && Math.abs(base - whole) > 1e-9 * whole) {
@@ -638,11 +643,7 @@ function variedPrefixWidths(text, parts, variations, advance, whole) {
     at += run[run.length - 1];
     start = end;
   }
-  if (at > 0 && whole > 0 && Math.abs(at - whole) > 1e-9 * whole) {
-    const fit = whole / at;
-    for (let k = 1; k < widths.length; k++) widths[k] *= fit;
-  }
-  return widths;
+  return fitPrefixes(widths, whole);
 }
 
 // The state of a character whose axes alone differ from those of its style.
