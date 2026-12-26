@@ -3,7 +3,10 @@
 /// loading failed.
 #export_name("describeRive")
 pub fn describe(h : HostHandle) -> String {
-  resolve_handle(h).describe()
+  match resolve_handle(h).movie {
+    Ok(movie) => @json.to_json(movie.info).stringify()
+    Err(message) => error_json(message)
+  }
 }
 
 ///|
@@ -38,7 +41,7 @@ pub fn advance(h : HostHandle, seconds : Double) -> String {
 /// Read the selected machine's input values as JSON without a playback step.
 #export_name("inputsRive")
 pub fn inputs(h : HostHandle) -> String {
-  resolve_handle(h).inputs()
+  resolve_handle(h).active_json(fn(p) { @json.to_json(p.input_values()) })
 }
 
 ///|
@@ -46,7 +49,13 @@ pub fn inputs(h : HostHandle) -> String {
 /// seconds. Use `current` for a read without evaluation.
 #export_name("frameRive")
 pub fn render(h : HostHandle, seconds : Double, seek : Bool) -> String {
-  resolve_handle(h).render(seconds, seek)
+  let handle = resolve_handle(h)
+  let error = handle.step(seconds, seek)
+  if error != "" {
+    error_json(error)
+  } else {
+    handle.current()
+  }
 }
 
 ///|
@@ -54,7 +63,7 @@ pub fn render(h : HostHandle, seconds : Double, seek : Bool) -> String {
 /// trigger inputs accept zero or one. Success returns an empty string.
 #export_name("inputRive")
 pub fn set_value(h : HostHandle, id : Int32, value : Double) -> String {
-  resolve_handle(h).set_value(id, value)
+  resolve_handle(h).active_call(fn(p) raise { p.input(id, value) })
 }
 
 ///|
@@ -62,7 +71,7 @@ pub fn set_value(h : HostHandle, id : Int32, value : Double) -> String {
 /// coordinate-based functions when the player owns hit testing.
 #export_name("pointerRive")
 pub fn pointer(h : HostHandle, id : Int32, event : Int32) -> Bool {
-  resolve_handle(h).pointer(id, event)
+  resolve_handle(h).active is Some(p) && p.pointer(id, event)
 }
 
 ///|
@@ -78,14 +87,14 @@ pub fn current(h : HostHandle) -> String {
 /// the preceding queue.
 #export_name("eventsRive")
 pub fn events(h : HostHandle) -> String {
-  resolve_handle(h).events()
+  resolve_handle(h).active_json(fn(p) { @json.to_json(p.events()) })
 }
 
 ///|
 /// Return queued events as a JSON array and clear them in the same call.
 #export_name("takeEventsRive")
 pub fn take_events(h : HostHandle) -> String {
-  resolve_handle(h).take_events()
+  resolve_handle(h).active_json(fn(p) { @json.to_json(p.take_events()) })
 }
 
 ///|
@@ -98,7 +107,7 @@ pub fn pointer_down(
   y : Double,
   button : Int32,
 ) -> Bool {
-  resolve_handle(h).pointer_down(x, y, button)
+  resolve_handle(h).active is Some(p) && p.pointer_down(x, y, button~)
 }
 
 ///|
@@ -111,7 +120,7 @@ pub fn pointer_up(
   y : Double,
   button : Int32,
 ) -> Bool {
-  resolve_handle(h).pointer_up(x, y, button)
+  resolve_handle(h).active is Some(p) && p.pointer_up(x, y, button~)
 }
 
 ///|
@@ -119,14 +128,14 @@ pub fn pointer_up(
 /// actions.
 #export_name("pointerMoveRive")
 pub fn pointer_move(h : HostHandle, x : Double, y : Double) -> Bool {
-  resolve_handle(h).pointer_move(x, y)
+  resolve_handle(h).active is Some(p) && p.pointer_move(x, y)
 }
 
 ///|
 /// Notify the player that the pointer left the artboard, ending the active hover.
 #export_name("pointerExitRive")
 pub fn pointer_exit(h : HostHandle, x : Double, y : Double) -> Bool {
-  resolve_handle(h).pointer_exit(x, y)
+  resolve_handle(h).active is Some(p) && p.pointer_exit(x, y)
 }
 
 ///|
@@ -140,7 +149,7 @@ pub fn scroll(
   dx : Double,
   dy : Double,
 ) -> Bool {
-  resolve_handle(h).scroll(x, y, dx, dy)
+  resolve_handle(h).active is Some(p) && p.scroll(x, y, dx, dy)
 }
 
 ///|
@@ -148,7 +157,9 @@ pub fn scroll(
 /// unknown path or name.
 #export_name("nestedInputRive")
 pub fn nested_input(h : HostHandle, path : String, name : String) -> String {
-  resolve_handle(h).nested_input(path, name)
+  resolve_handle(h).active_json(fn(p) {
+    { "value": optional_json(p.nested_input(path, name)) }
+  })
 }
 
 ///|
@@ -161,7 +172,9 @@ pub fn set_nested_input(
   name : String,
   value : Double,
 ) -> String {
-  resolve_handle(h).set_nested_input(path, name, value)
+  resolve_handle(h).active_call(fn(p) raise {
+    p.set_nested_input(path, name, value)
+  })
 }
 
 ///|
@@ -173,7 +186,9 @@ pub fn fire_nested_trigger(
   path : String,
   name : String,
 ) -> String {
-  resolve_handle(h).fire_nested_trigger(path, name)
+  resolve_handle(h).active_call(fn(p) raise {
+    p.fire_nested_trigger(path, name)
+  })
 }
 
 ///|
@@ -187,7 +202,9 @@ pub fn fire_component_trigger(
   name : String,
   path : String,
 ) -> String {
-  resolve_handle(h).fire_component_trigger(name, path)
+  resolve_handle(h).active_call(fn(p) raise {
+    p.fire_component_trigger(name, path~)
+  })
 }
 
 ///|
@@ -195,7 +212,12 @@ pub fn fire_component_trigger(
 /// `found` flag distinguishes missing runs from empty text.
 #export_name("textRunRive")
 pub fn text_run(h : HostHandle, name : String, path : String) -> String {
-  resolve_handle(h).text_run(name, path)
+  resolve_handle(h).active_json(fn(p) {
+    match p.text_run(name, path=parse_nested_path(path)) {
+      Some(value) => { "found": true, "value": value }
+      None => { "found": false }
+    }
+  })
 }
 
 ///|
@@ -208,7 +230,8 @@ pub fn set_text_run(
   value : String,
   path : String,
 ) -> Bool {
-  resolve_handle(h).set_text_run(name, value, path)
+  resolve_handle(h).active is Some(p) &&
+  p.set_text_run(name, value, path=parse_nested_path(path))
 }
 
 ///|
@@ -216,7 +239,7 @@ pub fn set_text_run(
 /// return false.
 #export_name("setTextRunByIdRive")
 pub fn set_text_run_by_id(h : HostHandle, id : Int32, value : String) -> Bool {
-  resolve_handle(h).set_text_run_by_id(id, value)
+  resolve_handle(h).active is Some(p) && p.set_text_run_by_id(id, value)
 }
 
 ///|
@@ -224,7 +247,21 @@ pub fn set_text_run_by_id(h : HostHandle, id : Int32, value : String) -> Bool {
 /// null slots. An invalid input array returns an empty array.
 #export_name("textRunsByIdsRive")
 pub fn text_runs_by_ids(h : HostHandle, ids_json : String) -> String {
-  resolve_handle(h).text_runs_by_ids(ids_json)
+  resolve_handle(h).active_json(fn(p) {
+    let parsed = @json.parse(ids_json) catch { _ => return Json::array([]) }
+    guard parsed is Array(items) else { return Json::array([]) }
+    Json::array(
+      items.map(item => {
+        match item {
+          Number(n, ..) if n >= 0 &&
+            n <= 2147483647 &&
+            n.to_int().to_double() == n =>
+            optional_json(p.text_run_by_id(n.to_int()))
+          _ => Json::null()
+        }
+      }),
+    )
+  })
 }
 
 ///|
@@ -232,7 +269,7 @@ pub fn text_runs_by_ids(h : HostHandle, ids_json : String) -> String {
 /// unresolved instance produces an empty array.
 #export_name("vmPropertiesRive")
 pub fn vm_properties(h : HostHandle, path : String) -> String {
-  resolve_handle(h).vm_properties(path)
+  resolve_handle(h).active_json(fn(p) { @json.to_json(p.vm_properties(path~)) })
 }
 
 ///|
@@ -240,7 +277,9 @@ pub fn vm_properties(h : HostHandle, path : String) -> String {
 /// unresolved property.
 #export_name("vmGetRive")
 pub fn vm_get(h : HostHandle, path : String) -> String {
-  resolve_handle(h).vm_get(path)
+  resolve_handle(h).active_json(fn(p) {
+    { "value": optional_json(p.vm_get(path)) }
+  })
 }
 
 ///|
@@ -248,7 +287,10 @@ pub fn vm_get(h : HostHandle, path : String) -> String {
 /// A nonempty error leaves the image property unchanged.
 #export_name("vmSetImageRive")
 pub fn vm_set_image(h : HostHandle, path : String, index : Int32) -> String {
-  resolve_handle(h).vm_set_image(path, index)
+  resolve_handle(h).active_call(fn(p) raise {
+    let selection : Int32? = if index == -1 { None } else { Some(index) }
+    p.vm_set_image(path, selection)
+  })
 }
 
 ///|
@@ -256,7 +298,7 @@ pub fn vm_set_image(h : HostHandle, path : String, index : Int32) -> String {
 /// evaluate pending changes.
 #export_name("vmSetNumberRive")
 pub fn vm_set_number(h : HostHandle, path : String, value : Double) -> String {
-  resolve_handle(h).vm_set_number(path, value)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_number(path, value) })
 }
 
 ///|
@@ -264,7 +306,7 @@ pub fn vm_set_number(h : HostHandle, path : String, value : Double) -> String {
 /// text run.
 #export_name("vmSetStringRive")
 pub fn vm_set_string(h : HostHandle, path : String, value : String) -> String {
-  resolve_handle(h).vm_set_string(path, value)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_string(path, value) })
 }
 
 ///|
@@ -272,7 +314,7 @@ pub fn vm_set_string(h : HostHandle, path : String, value : String) -> String {
 /// returns an error string.
 #export_name("vmSetBooleanRive")
 pub fn vm_set_boolean(h : HostHandle, path : String, value : Bool) -> String {
-  resolve_handle(h).vm_set_boolean(path, value)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_boolean(path, value) })
 }
 
 ///|
@@ -280,7 +322,7 @@ pub fn vm_set_boolean(h : HostHandle, path : String, value : Bool) -> String {
 /// returns an empty string.
 #export_name("vmSetColorRive")
 pub fn vm_set_color(h : HostHandle, path : String, argb : UInt32) -> String {
-  resolve_handle(h).vm_set_color(path, argb)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_color(path, argb) })
 }
 
 ///|
@@ -288,14 +330,14 @@ pub fn vm_set_color(h : HostHandle, path : String, argb : UInt32) -> String {
 /// error string.
 #export_name("vmSetEnumRive")
 pub fn vm_set_enum(h : HostHandle, path : String, index : Int32) -> String {
-  resolve_handle(h).vm_set_enum(path, index)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_enum(path, index) })
 }
 
 ///|
 /// Set an enum by its exact member name. Unknown names return an error string.
 #export_name("vmSetEnumNameRive")
 pub fn vm_set_enum_name(h : HostHandle, path : String, name : String) -> String {
-  resolve_handle(h).vm_set_enum_name(path, name)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_enum_name(path, name) })
 }
 
 ///|
@@ -304,7 +346,7 @@ pub fn vm_set_enum_name(h : HostHandle, path : String, name : String) -> String 
 /// returns an error string and leaves the value unchanged.
 #export_name("vmSetArtboardRive")
 pub fn vm_set_artboard(h : HostHandle, path : String, index : Int32) -> String {
-  resolve_handle(h).vm_set_artboard(path, index)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_set_artboard(path, index) })
 }
 
 ///|
@@ -312,7 +354,7 @@ pub fn vm_set_artboard(h : HostHandle, path : String, index : Int32) -> String {
 /// listeners on its next tick.
 #export_name("vmTriggerRive")
 pub fn vm_trigger(h : HostHandle, path : String) -> String {
-  resolve_handle(h).vm_trigger(path)
+  resolve_handle(h).active_call(fn(p) raise { p.vm_trigger(path) })
 }
 
 ///|
@@ -320,7 +362,9 @@ pub fn vm_trigger(h : HostHandle, path : String) -> String {
 /// when `path` does not resolve to a list property.
 #export_name("vmListLengthRive")
 pub fn vm_list_length(h : HostHandle, path : String) -> String {
-  resolve_handle(h).vm_list_length(path)
+  resolve_handle(h).active_json(fn(p) {
+    { "length": optional_json(p.vm_list_length(path)) }
+  })
 }
 
 ///|
@@ -335,7 +379,9 @@ pub fn vm_list_insert(
   model : String,
   instance : String,
 ) -> String {
-  resolve_handle(h).vm_list_insert(path, index, model, instance)
+  resolve_handle(h).list_action(fn(p) raise {
+    p.vm_list_insert(path, index, model, instance~)
+  })
 }
 
 ///|
@@ -344,7 +390,7 @@ pub fn vm_list_insert(
 /// `{"error": ...}`.
 #export_name("vmListRemoveRive")
 pub fn vm_list_remove(h : HostHandle, path : String, index : Int32) -> String {
-  resolve_handle(h).vm_list_remove(path, index)
+  resolve_handle(h).list_action(fn(p) raise { p.vm_list_remove(path, index) })
 }
 
 ///|
@@ -357,7 +403,9 @@ pub fn vm_list_swap(
   first : Int32,
   second : Int32,
 ) -> String {
-  resolve_handle(h).vm_list_swap(path, first, second)
+  resolve_handle(h).list_action(fn(p) raise {
+    p.vm_list_swap(path, first, second)
+  })
 }
 
 ///|
@@ -365,7 +413,9 @@ pub fn vm_list_swap(
 /// the default for an empty name.
 #export_name("resetViewModelRive")
 pub fn reset_view_model(h : HostHandle, name : String, blank : Bool) -> String {
-  resolve_handle(h).reset_view_model(name, blank)
+  resolve_handle(h).active_call(fn(p) raise {
+    p.reset_view_model(name~, blank~)
+  })
 }
 
 ///|
@@ -378,7 +428,9 @@ pub fn component_prop(
   property : Int32,
   path : String,
 ) -> String {
-  resolve_handle(h).component_prop(name, property, path)
+  resolve_handle(h).active_json(fn(p) {
+    { "value": p.component_prop_json(name, property, path~) }
+  })
 }
 
 ///|
@@ -386,7 +438,7 @@ pub fn component_prop(
 /// without advancing time or mutating state.
 #export_name("semanticNodesRive")
 pub fn semantic_nodes(h : HostHandle) -> String {
-  resolve_handle(h).semantic_nodes()
+  resolve_handle(h).active_json(fn(p) { @json.to_json(p.semantic_nodes()) })
 }
 
 ///|
@@ -394,7 +446,7 @@ pub fn semantic_nodes(h : HostHandle) -> String {
 /// identified by a `key` returned from `semanticNodesRive`.
 #export_name("semanticActionRive")
 pub fn semantic_action(h : HostHandle, key : String, action : String) -> Bool {
-  resolve_handle(h).semantic_action(key, action)
+  resolve_handle(h).active is Some(p) && p.semantic_action(key, action)
 }
 
 ///|
@@ -402,7 +454,7 @@ pub fn semantic_action(h : HostHandle, key : String, action : String) -> Bool {
 /// Returns `false` if the key is stale or the target cannot take focus.
 #export_name("focusSemanticRive")
 pub fn focus_semantic(h : HostHandle, key : String) -> Bool {
-  resolve_handle(h).focus_semantic(key)
+  resolve_handle(h).active is Some(p) && p.focus_semantic(key)
 }
 
 ///|
@@ -410,7 +462,7 @@ pub fn focus_semantic(h : HostHandle, key : String) -> Bool {
 /// lands on a stop, or `false` when focus clears past the root end or stays put.
 #export_name("focusNextRive")
 pub fn focus_next(h : HostHandle) -> Bool {
-  resolve_handle(h).focus_next()
+  resolve_handle(h).active is Some(p) && p.focus_next()
 }
 
 ///|
@@ -419,7 +471,7 @@ pub fn focus_next(h : HostHandle) -> Bool {
 /// put.
 #export_name("focusPreviousRive")
 pub fn focus_previous(h : HostHandle) -> Bool {
-  resolve_handle(h).focus_previous()
+  resolve_handle(h).active is Some(p) && p.focus_previous()
 }
 
 ///|
@@ -427,21 +479,23 @@ pub fn focus_previous(h : HostHandle) -> Bool {
 /// blurred focus chain.
 #export_name("clearFocusRive")
 pub fn clear_focus(h : HostHandle) -> Unit {
-  resolve_handle(h).clear_focus()
+  if resolve_handle(h).active is Some(p) {
+    p.clear_focus()
+  }
 }
 
 ///|
 /// Return `true` when any focusable node currently holds primary focus.
 #export_name("hasFocusRive")
 pub fn has_focus(h : HostHandle) -> Bool {
-  resolve_handle(h).has_focus()
+  resolve_handle(h).active is Some(p) && p.has_focus()
 }
 
 ///|
 /// Return `true` when the active artboard tree contains at least one focus node.
 #export_name("hasFocusNodesRive")
 pub fn has_focus_nodes(h : HostHandle) -> Bool {
-  resolve_handle(h).has_focus_nodes()
+  resolve_handle(h).active is Some(p) && p.has_focus_nodes()
 }
 
 ///|
@@ -450,7 +504,7 @@ pub fn has_focus_nodes(h : HostHandle) -> Bool {
 /// component names. Returns `true` when focus lands on that target.
 #export_name("focusTargetRive")
 pub fn focus_target(h : HostHandle, target : Int32, path : String) -> Bool {
-  resolve_handle(h).focus_target(target, path)
+  resolve_handle(h).active is Some(p) && p.focus_target(target, path~)
 }
 
 ///|
@@ -458,7 +512,11 @@ pub fn focus_target(h : HostHandle, target : Int32, path : String) -> Bool {
 /// space, or `null` when no layout-backed element holds primary focus.
 #export_name("focusBoundsRive")
 pub fn focus_bounds(h : HostHandle) -> String {
-  resolve_handle(h).focus_bounds()
+  resolve_handle(h).active_json(fn(p) {
+    let b = p.focus_bounds()
+    let bounds = if b.length() == 4 { @json.to_json(b) } else { Json::null() }
+    { "bounds": bounds }
+  })
 }
 
 ///|
@@ -473,7 +531,8 @@ pub fn key_input(
   is_down : Bool,
   repeat : Bool,
 ) -> Bool {
-  resolve_handle(h).key_input(key, modifiers, is_down, repeat)
+  resolve_handle(h).active is Some(p) &&
+  p.key_input(key, modifiers~, is_down~, repeat~)
 }
 
 ///|
@@ -489,9 +548,8 @@ pub fn key_input_with_system(
   repeat : Bool,
   system_modifier : Int32,
 ) -> Bool {
-  resolve_handle(h).key_input_with_system(
-    key, modifiers, is_down, repeat, system_modifier,
-  )
+  resolve_handle(h).active is Some(p) &&
+  p.key_input(key, modifiers~, is_down~, repeat~, system_modifier~)
 }
 
 ///|
@@ -500,7 +558,7 @@ pub fn key_input_with_system(
 /// only observed by non-claiming listeners.
 #export_name("textInputRive")
 pub fn text_input(h : HostHandle, text : String) -> Bool {
-  resolve_handle(h).text_input(text)
+  resolve_handle(h).active is Some(p) && p.text_input(text)
 }
 
 ///|
@@ -516,5 +574,5 @@ pub fn set_joystick(
   y : Double,
   path : String,
 ) -> Bool {
-  resolve_handle(h).set_joystick(id, x, y, path)
+  resolve_handle(h).active is Some(p) && p.set_joystick(id, x, y, path~)
 }
