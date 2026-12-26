@@ -246,31 +246,21 @@ fn parse_keyframe_value(obj : RivObject) -> RivValue? {
 /// keyframes are already ordered (the common `.riv` export case). When
 /// `sources` is provided, its entries permute identically to `keys`.
 fn sort_keys_by_frame(keys : Array[Key], sources? : Array[Int32]) -> Unit {
-  let n = keys.length()
-  if n <= 1 {
-    return
-  }
-  let mut sorted = true
-  for i = 1; i < n; i = i + 1 {
-    if keys[i - 1].frame > keys[i].frame {
-      sorted = false
-      break
+  for i in 1..<keys.length() {
+    if keys[i - 1].frame <= keys[i].frame {
+      continue
     }
-  }
-  if sorted {
-    return
-  }
-  let order = Array::makei(n, i => i)
-  order.sort_by((a, b) => (keys[a].frame, a).compare((keys[b].frame, b)))
-  let sorted_keys = Array::makei(n, i => keys[order[i]])
-  for i in 0..<n {
-    keys[i] = sorted_keys[i]
-  }
-  if sources is Some(s) {
-    let sorted_sources = Array::makei(n, i => s[order[i]])
-    for i in 0..<n {
-      s[i] = sorted_sources[i]
+    if sources is Some(indices) {
+      let pairs = keys.mapi((i, key) => (key, indices[i]))
+      pairs.mut_view().stable_sort_by((a, b) => a.0.frame.compare(b.0.frame))
+      for j, pair in pairs {
+        keys[j] = pair.0
+        indices[j] = pair.1
+      }
+    } else {
+      keys.mut_view().stable_sort_by((a, b) => a.frame.compare(b.frame))
     }
+    break
   }
 }
 
@@ -313,149 +303,111 @@ fn extract_animations(
 ) -> (Array[Clip], Array[Array[Array[Int32]]]) {
   let clips : Array[Clip] = []
   let clip_sources : Array[Array[Array[Int32]]] = []
-  let mut artboard_index = -1
-  let mut in_artboard_components = false
-  let mut artboard_slot = 0
-  let mut artboard_interpolators : Map[Int32, Interpolator?] = Map([])
-  let mut current_clip : Clip? = None
-  let mut current_clip_sources : Array[Array[Int32]]? = None
-  let mut current_target : Int32? = None
-  let mut current_track : Track? = None
-  let mut current_track_sources : Array[Int32]? = None
-  let mut current_object_track_start = 0
+  let mut artboard = -1
+  // Slot zero belongs to the artboard. A positive next slot means that we
+  // are still reading its components, before animations and machines.
+  let mut slot = 0
+  let mut curves : Map[Int32, Interpolator?] = Map([])
+  let mut current : Clip? = None
+  let mut target : (Int32, Int32)? = None
+  let mut active : (Track, Array[Int32]?)? = None
 
   for obj_index, obj in file.objects {
     match obj.kind {
-      TYPE_ARTBOARD => {
-        artboard_index += 1
-        in_artboard_components = true
-        // Artboard itself occupies slot 0 of its own component table.
-        artboard_slot = 1
-        artboard_interpolators = Map([])
-        current_clip = None
-        current_clip_sources = None
-        current_target = None
-        current_track = None
-        current_track_sources = None
-      }
-      TYPE_LINEAR_ANIMATION => {
-        in_artboard_components = false
-        current_target = None
-        current_track = None
-        current_track_sources = None
-        if artboard_index >= 0 {
+      TYPE_ARTBOARD | TYPE_STATE_MACHINE | TYPE_LINEAR_ANIMATION => {
+        current = None
+        target = None
+        active = None
+        slot = 0
+        if obj.kind == TYPE_ARTBOARD {
+          artboard += 1
+          slot = 1
+          curves = Map([])
+        } else if obj.kind == TYPE_LINEAR_ANIMATION && artboard >= 0 {
           let duration = prop_int(obj, PROP_LINEAR_DURATION, 60)
           let area = prop_bool(obj, 62, false)
-          let start = if area { prop_int(obj, 60, 0) } else { 0 }
-          let end = if area { prop_int(obj, 61, duration) } else { duration }
           let clip : Clip = {
-            artboard: artboard_index,
+            artboard,
             name: prop_string(obj, PROP_ANIMATION_NAME, ""),
             fps: prop_int(obj, PROP_LINEAR_FPS, 60),
             duration,
             speed: prop_double(obj, 58, 1),
-            start_frame: start,
-            end_frame: end,
+            start_frame: if area {
+              prop_int(obj, 60, 0)
+            } else {
+              0
+            },
+            end_frame: if area {
+              prop_int(obj, 61, duration)
+            } else {
+              duration
+            },
             quantize: prop_bool(obj, 376, false),
             loop_mode: prop_int(obj, PROP_LINEAR_LOOP, 0),
             tracks: [],
           }
           clips.push(clip)
-          current_clip = Some(clip)
           if collect_sources {
-            let cs : Array[Array[Int32]] = []
-            clip_sources.push(cs)
-            current_clip_sources = Some(cs)
-          } else {
-            current_clip_sources = None
+            clip_sources.push([])
           }
-        } else {
-          current_clip = None
-          current_clip_sources = None
+          current = Some(clip)
         }
-      }
-      TYPE_STATE_MACHINE => {
-        in_artboard_components = false
-        current_clip = None
-        current_clip_sources = None
-        current_target = None
-        current_track = None
-        current_track_sources = None
       }
       TYPE_KEYED_OBJECT => {
-        in_artboard_components = false
-        current_track = None
-        current_track_sources = None
-        match current_clip {
-          Some(clip) => {
-            current_target = Some(prop_int(obj, PROP_KEYED_OBJECT_ID, 0))
-            current_object_track_start = clip.tracks.length()
-          }
-          None => current_target = None
-        }
+        slot = 0
+        active = None
+        target = current.map(clip => {
+          (prop_int(obj, PROP_KEYED_OBJECT_ID, 0), clip.tracks.length())
+        })
       }
       TYPE_KEYED_PROPERTY => {
-        in_artboard_components = false
-        match (current_clip, current_target) {
-          (Some(clip), Some(target)) => {
-            let prop = prop_int(obj, PROP_KEYED_PROPERTY_KEY, 0)
-            let track : Track = { target, property: prop, keys: [], }
-            clip.tracks.push(track)
-            current_track = Some(track)
-            if current_clip_sources is Some(cs) {
-              let ts : Array[Int32] = []
-              cs.push(ts)
-              current_track_sources = Some(ts)
-            } else {
-              current_track_sources = None
-            }
-          }
-          _ => {
-            current_track = None
-            current_track_sources = None
-          }
+        slot = 0
+        active = None
+        guard current is Some(clip) && target is Some((id, _)) else { continue }
+        let track : Track = {
+          target: id,
+          property: prop_int(obj, PROP_KEYED_PROPERTY_KEY, 0),
+          keys: [],
         }
+        clip.tracks.push(track)
+        let indices = clip_sources
+          .last()
+          .map(tracks => {
+            let sources = []
+            tracks.push(sources)
+            sources
+          })
+        active = Some((track, indices))
       }
+      TYPE_DATA_BIND | TYPE_DATA_BIND_CONTEXT | TYPE_DATA_BIND_PATH => ()
       _ =>
         match parse_keyframe_value(obj) {
-          Some(value) =>
-            if current_track is Some(track) && current_clip is Some(clip) {
-              match read_track_key(obj, value, artboard_interpolators) {
-                Some(key) => {
-                  track.keys.push(key)
-                  if current_track_sources is Some(ts) {
-                    ts.push(obj_index)
-                  }
-                }
-                None => {
-                  // A broken reference invalidates this KeyedObject, including
-                  // any preceding properties, until the next target begins.
-                  clip.tracks.truncate(current_object_track_start)
-                  if current_clip_sources is Some(cs) {
-                    cs.truncate(current_object_track_start)
-                  }
-                  current_track = None
-                  current_track_sources = None
-                  current_target = None
-                }
+          Some(value) => {
+            guard active is Some((track, indices)) else { continue }
+            if read_track_key(obj, value, curves) is Some(key) {
+              track.keys.push(key)
+              if indices is Some(sources) {
+                sources.push(obj_index)
               }
+            } else if current is Some(clip) && target is Some((_, start)) {
+              // A broken reference invalidates the whole KeyedObject, including
+              // earlier properties and their matching source records.
+              clip.tracks.truncate(start)
+              if clip_sources.last() is Some(tracks) {
+                tracks.truncate(start)
+              }
+              active = None
+              target = None
             }
+          }
           None =>
-            if artboard_index >= 0 && in_artboard_components {
-              if obj.kind != TYPE_DATA_BIND &&
-                obj.kind != TYPE_DATA_BIND_CONTEXT &&
-                obj.kind != TYPE_DATA_BIND_PATH {
-                if obj.kind == TYPE_SCRIPTED_INTERPOLATOR {
-                  artboard_interpolators[artboard_slot] = None
-                } else {
-                  match parse_interpolator(obj) {
-                    Some(interp) =>
-                      artboard_interpolators[artboard_slot] = Some(interp)
-                    None => ()
-                  }
-                }
-                artboard_slot += 1
+            if slot > 0 {
+              if obj.kind == TYPE_SCRIPTED_INTERPOLATOR {
+                curves[slot] = None
+              } else if parse_interpolator(obj) is Some(curve) {
+                curves[slot] = Some(curve)
               }
+              slot += 1
             }
         }
     }
@@ -501,80 +453,48 @@ pub fn animations_with_key_sources(
 /// all artboards and linear animation clips in a decoded file.
 pub fn callbacks(file : RivFile) -> Array[CallbackTrack] {
   let tracks : Array[CallbackTrack] = []
-  let mut artboard_index = -1
-  let mut clip_index = -1
-  let mut current_target : Int32? = None
-  let mut current_property : Int32? = None
-  let mut current_track : CallbackTrack? = None
-
+  let mut artboard = -1
+  let mut clip = -1
+  let mut target : Int32? = None
+  let mut pending : (Int32, Int32)? = None
   for obj in file.objects {
     match obj.kind {
-      TYPE_ARTBOARD => {
-        artboard_index += 1
-        clip_index = -1
-        current_target = None
-        current_property = None
-        current_track = None
-      }
-      TYPE_LINEAR_ANIMATION => {
-        if artboard_index >= 0 {
-          clip_index += 1
+      TYPE_ARTBOARD | TYPE_LINEAR_ANIMATION | TYPE_STATE_MACHINE => {
+        target = None
+        pending = None
+        if obj.kind == TYPE_ARTBOARD {
+          artboard += 1
+          clip = -1
+        } else if obj.kind == TYPE_LINEAR_ANIMATION && artboard >= 0 {
+          clip += 1
         }
-        current_target = None
-        current_property = None
-        current_track = None
-      }
-      TYPE_STATE_MACHINE => {
-        current_target = None
-        current_property = None
-        current_track = None
       }
       TYPE_KEYED_OBJECT => {
-        current_property = None
-        current_track = None
-        if artboard_index >= 0 && clip_index >= 0 {
-          current_target = Some(prop_int(obj, PROP_KEYED_OBJECT_ID, 0))
-        } else {
-          current_target = None
+        pending = None
+        if clip >= 0 {
+          target = Some(prop_int(obj, PROP_KEYED_OBJECT_ID, 0))
         }
       }
-      TYPE_KEYED_PROPERTY => {
-        current_track = None
-        if artboard_index >= 0 && clip_index >= 0 && current_target is Some(_) {
-          current_property = Some(prop_int(obj, PROP_KEYED_PROPERTY_KEY, 0))
-        } else {
-          current_property = None
+      TYPE_KEYED_PROPERTY =>
+        // Most keyed properties have no callback. Allocate only on the
+        // first callback, even if consecutive blocks name the same property.
+        pending = Some(
+          (prop_int(obj, PROP_KEYED_PROPERTY_KEY, 0), tracks.length()),
+        )
+      TYPE_KEYFRAME_CALLBACK => {
+        guard target is Some(owner) && pending is Some((property, index)) else {
+          continue
         }
+        if index == tracks.length() {
+          tracks.push({ artboard, clip, target: owner, property, frames: [], })
+        }
+        tracks[index].frames.push(prop_int(obj, PROP_KEYFRAME_FRAME, 0))
       }
-      TYPE_KEYFRAME_CALLBACK =>
-        match (current_target, current_property) {
-          (Some(target), Some(property)) if artboard_index >= 0 &&
-            clip_index >= 0 => {
-            let track = match current_track {
-              Some(t) => t
-              None => {
-                let t : CallbackTrack = {
-                  artboard: artboard_index,
-                  clip: clip_index,
-                  target,
-                  property,
-                  frames: [],
-                }
-                tracks.push(t)
-                current_track = Some(t)
-                t
-              }
-            }
-            track.frames.push(prop_int(obj, PROP_KEYFRAME_FRAME, 0))
-          }
-          _ => ()
-        }
       _ => ()
     }
   }
-
   for track in tracks {
-    track.frames.sort_by((a, b) => a.compare(b))
+    track.frames.sort()
   }
   tracks
 }

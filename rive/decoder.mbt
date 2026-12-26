@@ -16,41 +16,21 @@ priv struct Reader {
 }
 
 ///|
-fn Reader::new(data : Bytes) -> Reader {
-  { data, pos: 0, }
-}
-
-///|
-fn Reader::remaining(self : Reader) -> Int32 {
-  self.data.length() - self.pos
-}
-
-///|
-fn Reader::at_end(self : Reader) -> Bool {
-  self.pos >= self.data.length()
-}
-
-///|
 fn Reader::read_byte(self : Reader, ctx : String) -> Byte raise DecodeError {
-  if self.pos >= self.data.length() {
+  guard self.data.get(self.pos) is Some(b) else {
     raise UnexpectedEof(offset=self.pos, context=ctx)
   }
-  let b = self.data[self.pos]
   self.pos += 1
   b
 }
 
 ///|
 fn Reader::read_u32_le(self : Reader, ctx : String) -> UInt32 raise DecodeError {
-  if self.remaining() < 4 {
+  guard self.data[self.pos:] is [u32le(value), ..] else {
     raise UnexpectedEof(offset=self.pos, context=ctx)
   }
-  let p = self.pos
-  self.pos = p + 4
-  self.data[p].to_uint() |
-  (self.data[p + 1].to_uint() << 8) |
-  (self.data[p + 2].to_uint() << 16) |
-  (self.data[p + 3].to_uint() << 24)
+  self.pos += 4
+  value
 }
 
 ///|
@@ -60,45 +40,31 @@ fn Reader::read_f32_le(self : Reader, ctx : String) -> Double raise DecodeError 
 }
 
 ///|
-/// Decode an unsigned LEB128 64-bit integer without overflowing.
+/// All integer fields use unsigned LEB128. Keep the start offset for a
+/// narrower field's range error and the offending byte for a wire overflow.
 fn Reader::read_varuint64(
   self : Reader,
   ctx : String,
+  limit~ : UInt64 = 0xFFFF_FFFF_FFFF_FFFFUL,
 ) -> UInt64 raise DecodeError {
-  let mut result : UInt64 = 0UL
+  let offset = self.pos
+  let mut value = 0UL
   let mut shift = 0
   while true {
-    let start = self.pos
     let b = self.read_byte(ctx).to_int()
-    if shift == 63 {
-      // 10th byte: only bit 0 fits into 64 bits and continuation bit must be 0.
-      if b > 1 {
-        raise VarUintOverflow(offset=start, context=ctx)
-      }
-      result = result | (b.to_uint64() << 63)
-      return result
+    if shift == 63 && b > 1 {
+      raise VarUintOverflow(offset=self.pos - 1, context=ctx)
     }
-    let low = (b & 0x7F).to_uint64()
-    result = result | (low << shift)
-    if (b & 0x80) == 0 {
-      return result
+    value = value | ((b & 0x7F).to_uint64() << shift)
+    if b < 0x80 {
+      break
     }
     shift += 7
   }
-  result
-}
-
-///|
-fn Reader::read_varuint_u32(
-  self : Reader,
-  ctx : String,
-) -> UInt32 raise DecodeError {
-  let start = self.pos
-  let value = self.read_varuint64(ctx)
-  if value > 0xFFFF_FFFFUL {
-    raise IntRangeOverflow(offset=start, value~, context=ctx)
+  if value > limit {
+    raise IntRangeOverflow(offset~, value~, context=ctx)
   }
-  value.to_uint()
+  value
 }
 
 ///|
@@ -106,12 +72,7 @@ fn Reader::read_varuint_int(
   self : Reader,
   ctx : String,
 ) -> Int32 raise DecodeError {
-  let start = self.pos
-  let value = self.read_varuint64(ctx)
-  if value > 0x7FFF_FFFFUL {
-    raise IntRangeOverflow(offset=start, value~, context=ctx)
-  }
-  value.to_int()
+  self.read_varuint64(ctx, limit=0x7FFF_FFFFUL).to_int()
 }
 
 ///|
@@ -121,7 +82,7 @@ fn Reader::read_bytes_prefixed(
 ) -> Bytes raise DecodeError {
   let len_offset = self.pos
   let len_u64 = self.read_varuint64(ctx)
-  let rem = self.remaining()
+  let rem = self.data.length() - self.pos
   // Compare at full 64-bit width so a huge length never truncates on 32-bit Int.
   if len_u64 > rem.to_uint64() {
     raise InvalidLength(
@@ -146,42 +107,42 @@ fn read_property_value(
   prop_key : Int32,
   prop_offset : Int32,
 ) -> RivValue raise DecodeError {
-  match field_kind(prop_key) {
-    0 => Uint(reader.read_varuint_u32("property.uint"))
-    1 => {
-      let raw_offset = reader.pos
-      let raw = reader.read_bytes_prefixed("property.string")
-      let text = @utf8.decode(raw[:]) catch {
-        _ => raise InvalidUtf8(offset=raw_offset, property=prop_key)
-      }
-      Text(text)
+  let known = field_kind(prop_key)
+  let from_toc = known < 0
+  let kind = if from_toc { toc.get(prop_key).unwrap_or(-1) } else { known }
+  match kind {
+    0 => {
+      let ctx = if from_toc { "toc.uint" } else { "property.uint" }
+      Uint(reader.read_varuint64(ctx, limit=0xFFFF_FFFFUL).to_uint())
     }
-    2 => Float32(reader.read_f32_le("property.float32"))
-    3 => Color(reader.read_u32_le("property.color"))
+    1 => {
+      // CoreStringType and CoreBytesType share ToC backing type 1. Only
+      // those entries may fall back to a blob when the text is not UTF-8.
+      let offset = reader.pos
+      let ctx = if from_toc { "toc.string_or_bytes" } else { "property.string" }
+      let raw = reader.read_bytes_prefixed(ctx)
+      try @utf8.decode(raw[:]) catch {
+        _ =>
+          if from_toc {
+            Blob(raw)
+          } else {
+            raise InvalidUtf8(offset~, property=prop_key)
+          }
+      } noraise {
+        text => Text(text)
+      }
+    }
+    2 => {
+      let ctx = if from_toc { "toc.float32" } else { "property.float32" }
+      Float32(reader.read_f32_le(ctx))
+    }
+    3 => {
+      let ctx = if from_toc { "toc.color" } else { "property.color" }
+      Color(reader.read_u32_le(ctx))
+    }
     4 => Flag(reader.read_byte("property.bool") == b'\x01')
     5 => Blob(reader.read_bytes_prefixed("property.bytes"))
-    _ =>
-      match toc.get(prop_key) {
-        Some(0) => Uint(reader.read_varuint_u32("toc.uint"))
-        Some(1) => {
-          // CoreStringType and CoreBytesType share ToC backing type 1; preserve
-          // valid UTF-8 as Text and fall back to raw Blob for binary payloads.
-          let raw = reader.read_bytes_prefixed("toc.string_or_bytes")
-          try @utf8.decode(raw[:]) catch {
-            _ => Blob(raw)
-          } noraise {
-            text => Text(text)
-          }
-        }
-        Some(2) => Float32(reader.read_f32_le("toc.float32"))
-        Some(3) => Color(reader.read_u32_le("toc.color"))
-        _ =>
-          raise UnknownField(
-            offset=prop_offset,
-            object_kind~,
-            property=prop_key,
-          )
-      }
+    _ => raise UnknownField(offset=prop_offset, object_kind~, property=prop_key)
   }
 }
 
@@ -210,16 +171,10 @@ fn decode_bounded(
   max_total_props : Int32,
   locations? : (Int32, Map[(Int32, Int32), Int32]),
 ) -> RivFile raise DecodeError {
-  if data.length() < 4 ||
-    data[0] != b'R' ||
-    data[1] != b'I' ||
-    data[2] != b'V' ||
-    data[3] != b'E' {
-    let prefix_len = if data.length() < 4 { data.length() } else { 4 }
-    raise InvalidMagic(data[0:prefix_len].to_owned())
+  guard data.has_prefix(b"RIVE") else {
+    raise InvalidMagic(data[:data.length().min(4)].to_owned())
   }
-  let reader = Reader::new(data)
-  reader.pos = 4
+  let reader : Reader = { data, pos: 4, }
   let major = reader.read_varuint_int("header.major")
   if major != 7 {
     raise UnsupportedMajorVersion(major)
@@ -242,21 +197,18 @@ fn decode_bounded(
   // Official RuntimeHeader::read packs 4 x 2-bit field types into the low byte
   // of each 4-byte little-endian uint32 (currentBit resets at 8, not 32).
   let toc : Map[Int32, Int32] = Map([])
-  let mut current_int : UInt32 = 0U
-  let mut current_bit = 8
-  for key in toc_keys {
-    if current_bit == 8 {
-      current_int = reader.read_u32_le("header.toc.field_types")
-      current_bit = 0
+  let mut types = 0U
+  for i, key in toc_keys {
+    if i % 4 == 0 {
+      types = reader.read_u32_le("header.toc.field_types")
     }
-    let field_index = ((current_int >> current_bit) & 3U).reinterpret_as_int()
-    toc[key] = field_index
-    current_bit += 2
+    toc[key] = (types & 3U).reinterpret_as_int()
+    types = types >> 2
   }
 
   let objects : Array[RivObject] = []
   let mut total_props = 0
-  while !reader.at_end() {
+  while reader.pos < data.length() {
     let obj_offset = reader.pos
     limit(obj_offset, objects.length(), max_objects, "object count limit")
     let kind = reader.read_varuint_int("object.kind")
