@@ -14,32 +14,8 @@ fn be32(v : Int32) -> Array[Byte] {
 }
 
 ///|
-fn put(out : Array[Byte], part : Array[Byte]) -> Unit {
-  for b in part {
-    out.push(b)
-  }
-}
-
-///|
 fn test_bytes(parts : Array[Array[Byte]]) -> Bytes {
-  let out : Array[Byte] = []
-  for part in parts {
-    put(out, part)
-  }
-  Bytes::from_array(out)
-}
-
-///|
-/// `left` followed by `right`.
-fn test_after(left : Bytes, right : Bytes) -> Bytes {
-  let out : Array[Byte] = []
-  for i in 0..<left.length() {
-    out.push(left[i])
-  }
-  for i in 0..<right.length() {
-    out.push(right[i])
-  }
-  Bytes::from_array(out)
+  Bytes::from_array(parts.flatten())
 }
 
 ///|
@@ -73,7 +49,7 @@ fn test_glyph(
 ///|
 /// An fvar table with no axes, which is all it takes to mark a font variable.
 fn test_fvar() -> Bytes {
-  Bytes::from_array(Array::makei(16, fn(_) { b'\x00' }))
+  Bytes::make(16, 0)
 }
 
 ///|
@@ -109,25 +85,25 @@ fn test_sfnt(
   let loca_bytes : Array[Byte] = []
   let glyf : Array[Byte] = []
   for i, glyph in glyphs {
-    put(hmtx, be16(if i + 1 == count { 250 } else { 500 }))
-    put(hmtx, be16(0))
+    hmtx.append(be16(if i + 1 == count { 250 } else { 500 }))
+    hmtx.append(be16(0))
     if loca == 1 {
-      put(loca_bytes, be32(glyf.length()))
+      loca_bytes.append(be32(glyf.length()))
     } else if loca == -1 && i == 9 {
-      put(loca_bytes, be16(0xFFFF))
+      loca_bytes.append(be16(0xFFFF))
     } else {
-      put(loca_bytes, be16(glyf.length() / 2))
+      loca_bytes.append(be16(glyf.length() / 2))
     }
     for b in glyph {
       glyf.push(b)
     }
   }
   if loca == 1 {
-    put(loca_bytes, be32(0))
+    loca_bytes.append(be32(0))
   } else if loca == 0 {
-    put(loca_bytes, be16(glyf.length() / 2))
+    loca_bytes.append(be16(glyf.length() / 2))
   } else {
-    put(loca_bytes, be16(0xFFFF))
+    loca_bytes.append(be16(0xFFFF))
   }
   let all : Array[(UInt32, Bytes)] = [
     (test_tag("head"), head),
@@ -137,12 +113,10 @@ fn test_sfnt(
     (test_tag("loca"), Bytes::from_array(loca_bytes)),
     (test_tag("glyf"), Bytes::from_array(glyf)),
   ]
-  for table in tables {
-    all.push(table)
-  }
+  all.append(tables)
   all.sort_by(fn(a, b) { a.0.compare(b.0) })
   let out : Array[Byte] = []
-  put(out, be32(0x00010000))
+  out.append(be32(0x00010000))
   put16s(out, [all.length(), 0, 0, 0])
   let mut offset = 12 + all.length() * 16
   for (tag, body) in all {
@@ -150,9 +124,7 @@ fn test_sfnt(
     offset += body.length()
   }
   for (_, body) in all {
-    for i in 0..<body.length() {
-      out.push(body[i])
-    }
+    out.append(body.to_array())
   }
   Bytes::from_array(out)
 }
@@ -184,24 +156,23 @@ fn test_cmap4_body(
   declared : Int32,
 ) -> Bytes {
   let out : Array[Byte] = []
-  put(out, be16(4))
-  put(
-    out,
+  out.append(be16(4))
+  out.append(
     be16(if declared < 0 { 16 + segments.length() * 8 } else { declared }),
   )
   put16s(out, [0, segments.length() * 2, 2, 0, 0])
   for (_, end, _) in segments {
-    put(out, be16(end))
+    out.append(be16(end))
   }
-  put(out, be16(0))
+  out.append(be16(0))
   for (start, _, _) in segments {
-    put(out, be16(start))
+    out.append(be16(start))
   }
   for (_, _, delta) in segments {
-    put(out, be16(delta))
+    out.append(be16(delta))
   }
   for _ in segments {
-    put(out, be16(0))
+    out.append(be16(0))
   }
   Bytes::from_array(out)
 }
@@ -215,8 +186,7 @@ fn test_cmap12_body(
 ) -> Bytes {
   let out : Array[Byte] = []
   put16s(out, [12, 0])
-  put(
-    out,
+  out.append(
     be32(if declared < 0 { 16 + groups.length() * 12 } else { declared }),
   )
   put32s(out, [0, groups.length()])
@@ -234,13 +204,11 @@ fn test_cmap_of(records : Array[(Int32, Int32, Bytes)]) -> Bytes {
   let mut offset = 4 + records.length() * 8
   for (platform, encoding, body) in records {
     put16s(out, [platform, encoding])
-    put(out, be32(offset))
+    out.append(be32(offset))
     offset += body.length()
   }
   for (_, _, body) in records {
-    for i in 0..<body.length() {
-      out.push(body[i])
-    }
+    out.append(body.to_array())
   }
   Bytes::from_array(out)
 }
@@ -259,23 +227,21 @@ fn test_cmap() -> Bytes {
 fn test_gpos(lookup_type : Int32, subtables : Array[Bytes]) -> Bytes {
   let out : Array[Byte] = []
   // The script, feature and lookup lists follow the header in that order.
-  put(out, be32(0x00010000))
+  out.append(be32(0x00010000))
   put16s(out, [10, 12, 26, 0])
   // One feature, whose table sits right after the list.
-  put(out, be16(1))
-  put(out, be32(0x6B65726E))
+  out.append(be16(1))
+  out.append(be32(0x6B65726E))
   put16s(out, [8, 0, 1, 0])
   // One lookup, again right after its list.
   put16s(out, [1, 4, lookup_type, 0, subtables.length()])
   let mut offset = 6 + subtables.length() * 2
   for body in subtables {
-    put(out, be16(offset))
+    out.append(be16(offset))
     offset += body.length()
   }
   for body in subtables {
-    for i in 0..<body.length() {
-      out.push(body[i])
-    }
+    out.append(body.to_array())
   }
   Bytes::from_array(out)
 }
@@ -285,10 +251,10 @@ fn test_gpos(lookup_type : Int32, subtables : Array[Bytes]) -> Bytes {
 /// of the one glyph it covers.
 fn test_pair_pos(covered : Int32, pairs : Array[(Int32, Int32)]) -> Bytes {
   let set : Array[Byte] = []
-  put(set, be16(pairs.length()))
+  set.append(be16(pairs.length()))
   for (second, advance) in pairs {
-    put(set, be16(second))
-    put(set, be16(advance))
+    set.append(be16(second))
+    set.append(be16(advance))
   }
   // The header is six 16-bit fields: the format, a coverage offset, two value
   // formats, the pair set count and one pair set offset.
@@ -308,7 +274,7 @@ fn test_pair_pos(covered : Int32, pairs : Array[(Int32, Int32)]) -> Bytes {
 fn test_pair_pos_classes(records : Array[Int32]) -> Bytes {
   let values : Array[Byte] = []
   for record in records {
-    put(values, be16(record))
+    values.append(be16(record))
   }
   test_bytes(
     [
@@ -324,7 +290,7 @@ fn test_pair_pos_classes(records : Array[Int32]) -> Bytes {
 ///|
 /// An Extension subtable of format 1 standing for a PairPos right after it.
 fn test_extension(pair_pos : Bytes) -> Bytes {
-  test_after(test_bytes([be16(1), be16(2), be32(8)]), pair_pos)
+  test_bytes([be16(1), be16(2), be32(8)]) + pair_pos
 }
 
 ///|
@@ -332,9 +298,7 @@ fn test_extension(pair_pos : Bytes) -> Bytes {
 /// `test_glyphs(0, 700)` draws.
 fn test_font(tables : Array[(UInt32, Bytes)]) -> SfntFont? {
   let all : Array[(UInt32, Bytes)] = [(test_tag("cmap"), test_cmap())]
-  for table in tables {
-    all.push(table)
-  }
+  all.append(tables)
   parse_sfnt_font(test_sfnt(all, test_glyphs(0, 700)))
 }
 
@@ -368,9 +332,7 @@ fn test_media(
   tables : Array[(UInt32, Bytes)],
 ) -> Media {
   let all : Array[(UInt32, Bytes)] = [(test_tag("cmap"), test_cmap())]
-  for table in tables {
-    all.push(table)
-  }
+  all.append(tables)
   test_font_media(test_sfnt(all, test_glyphs(low, high)))
 }
 
@@ -635,9 +597,7 @@ fn test_composite(low : Int32, high : Int32, parts : Array[Bytes]) -> Bytes {
   let out : Array[Byte] = []
   put16s(out, [-1, 0, low, 400, high])
   for part in parts {
-    for i in 0..<part.length() {
-      out.push(part[i])
-    }
+    out.append(part.to_array())
   }
   Bytes::from_array(out)
 }
@@ -662,7 +622,7 @@ fn test_component(
     out.push((y & 0xFF).to_byte())
   }
   for value in transform {
-    put(out, be16(value))
+    out.append(be16(value))
   }
   Bytes::from_array(out)
 }
@@ -859,11 +819,6 @@ test "the measurement follows kerning, line height, spacing, wrapping and origin
 test "a fixed box keeps its size and an unreadable font the constant estimate" {
   let glyphs = test_glyphs(0, 700)
   let whole = test_sfnt([(test_tag("cmap"), test_cmap())], glyphs)
-  // The file cut in half.
-  let half : Array[Byte] = []
-  for i in 0..<(whole.length() / 2) {
-    half.push(whole[i])
-  }
   let f = test_text_frame("Hi", [], [])
   // Why: two characters at 0.58 em and a line of 1.2 em is the estimate text
   // without a readable font has always had.
@@ -875,7 +830,7 @@ test "a fixed box keeps its size and an unreadable font the constant estimate" {
       test_sfnt([], glyphs),
       test_sfnt([(test_tag("cmap"), b"\x00\x00\x00\x00")], glyphs),
       test_sfnt([(test_tag("cmap"), cut_cmap)], glyphs),
-      Bytes::from_array(half),
+      whole[:whole.length() / 2].to_owned(),
     ] {
     let (width, height) = estimate_text_intrinsic(
       f,
@@ -913,7 +868,7 @@ test "a final composite without scale never reads past its offsets" {
   let loca = test_bytes(
     [..be32s([0, simple.length(), simple.length() + composite.length()])],
   )
-  let data = test_after(loca, test_after(simple, composite))
+  let data = loca + simple + composite
   let isolated = {
     ..font,
     data,
@@ -940,7 +895,7 @@ fn variation_table(
   let out : Array[Byte] = []
   let total = count.unwrap_or(axes.length())
   for field in [major, 0, offset, 2, total, stride, 0, 4] {
-    put(out, be16(field))
+    out.append(be16(field))
   }
   for _ in 16..<offset {
     out.push(b'\x00')
@@ -996,10 +951,8 @@ test "invalid font variation tables preserve base metrics without reading adjace
   let good = variation_table(axes)
   // Why: an unreadable tag could mask a decoder that accepts records
   // overlapping the last four bytes of the header.
-  let overlap = test_after(
-    variation_table(axes, offset=12)[:12].to_owned(),
-    good[16:].to_owned(),
-  )
+  let overlap = variation_table(axes, offset=12)[:12].to_owned() +
+    good[16:].to_owned()
   for
     table in [
       test_fvar(),
@@ -1038,14 +991,14 @@ fn require_font(font : SfntFont?, loc~ : SourceLoc) -> SfntFont raise {
 ///|
 fn put16s(out : Array[Byte], values : Array[Int32]) -> Unit {
   for value in values {
-    put(out, be16(value))
+    out.append(be16(value))
   }
 }
 
 ///|
 fn put32s(out : Array[Byte], values : Array[Int32]) -> Unit {
   for value in values {
-    put(out, be32(value))
+    out.append(be32(value))
   }
 }
 
