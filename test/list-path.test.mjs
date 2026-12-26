@@ -3,7 +3,8 @@ import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
-import { selectedMovie } from "./movie-scope.mjs";
+import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 const corner = (name = "corner") => [
   [435, { 557: name }],
@@ -19,10 +20,7 @@ function listShape(models, { bind = true, converter = false } = {}) {
   b.paint(shape, "2255ff");
   b.add(619, { 5: shape, 32: 1 });
   if (bind) b.add(447, { 586: 874, 588: [0, 0], ...(converter ? { 660: 0 } : {}) });
-  b.add(53, { 55: "Tap" });
-  b.add(59, { 138: "Hit" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Tap", ["Hit"]);
   b.add(114, { 224: shape, 225: 2 });
   b.add(117, { 227: 0, 228: 1 });
   return packBoards([b], [
@@ -50,7 +48,7 @@ function pixel(m, x, y) {
 }
 
 test("the outline, its pixels and its presses all follow the bound list", () => {
-  using m = selectedMovie(listShape(corner()));
+  using m = opened(listShape(corner()), 0, -1, 0);
   assert.equal(m.picture(0).draws.length, 0, "no list, no outline");
   assert.equal(press(m, 40, 40), false);
   for (const [i, [x, y]] of [[10, 10], [190, 10], [10, 190]].entries()) {
@@ -86,7 +84,7 @@ test("a vertex reads the numbers its model declares and nothing else", () => {
     [431, { 557: "first", 875: 2 }],
     [431, { 557: "second", 875: 2 }],
   ];
-  using m = selectedMovie(listShape(models));
+  using m = opened(listShape(models), 0, -1, 0);
   m.vmListInsert("lis", 0, "partial");
   m.vmListInsert("lis", 1, "textual");
   m.vmListInsert("lis", 2, "twice");
@@ -108,7 +106,7 @@ test("a vertex reads the numbers its model declares and nothing else", () => {
 
 test("only a converted list binding reports an unsupported path", () => {
   for (const [options, warnings] of [[{ bind: false }, []], [{ converter: true }, ["ListPath"]]]) {
-    using m = selectedMovie(listShape(corner(), options));
+    using m = opened(listShape(corner(), options), 0, -1, 0);
     assert.deepEqual(m.board.warnings, warnings);
     m.vmListInsert("lis", 0, "corner");
     m.vmListInsert("lis", 1, "corner");
@@ -127,9 +125,7 @@ function preset(flags, paths = 1, rows = 3) {
     b.add(619, { 5: shape, 32: 1 });
     b.add(447, { 586: 874, 587: flags, 588: [1, 0] });
   }
-  b.add(53, { 55: "SM" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "SM");
   return packBoards([b], [
     ...corner("curve"),
     [431, { 557: "angle", 875: 8 }], [431, { 557: "dx", 875: 3 }],
@@ -145,7 +141,7 @@ function preset(flags, paths = 1, rows = 3) {
 
 test("shared vertices keep edits across a removal and forget them on slot reuse", () => {
   for (const flags of [0, 2, 4]) {
-    using m = selectedMovie(preset(flags));
+    using m = opened(preset(flags), 0, -1, 0);
     const handle = () => outline(m).at(-1).slice(2, 4);
     assert.deepEqual(handle(), [70, 50]);
     m.vmSetNumber("lis/0/angle", 90);
@@ -161,7 +157,7 @@ test("shared vertices keep edits across a removal and forget them on slot reuse"
 });
 
 test("a list exceeding its share of the board's vertex budget draws no partial path", () => {
-  using m = selectedMovie(preset(0, 65, 1024));
+  using m = opened(preset(0, 65, 1024), 0, -1, 0);
   assert.deepEqual(m.board.warnings, ["ListPathLimit"]);
   assert.equal(outline(m), null);
   assert.equal(m.vmListLength("lis"), 1024);
@@ -182,13 +178,11 @@ test("each nested follower measures the open list path in its own coordinates", 
   b.add(447, { 586: 874, 588: [0, 0] });
   b.add(165, { 5: marker.id, 173: path, 363: 0.5, 172: 1 });
   for (const board of [b, host]) {
-    board.add(53, { 55: "SM" });
-    board.add(57);
-    board.add(63);
+    beginMachine(board, "SM");
   }
-  using m = selectedMovie(packBoards([host, b], [
+  using m = opened(packBoards([host, b], [
     [435, { 557: "Root" }], [434, { 557: "lis" }], ...corner(),
-  ]));
+  ]), 0, -1, 0);
   function centers(left, right) {
     const points = m.picture(0).draws.map(d => d.transform).sort((a, b) => a.x - b.x);
     assert.equal(points.length, 2);

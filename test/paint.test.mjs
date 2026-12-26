@@ -3,40 +3,14 @@ import assert from "node:assert/strict";
 import { createCanvas } from "@napi-rs/canvas";
 import { hit } from "../packages/host/canvas.mjs";
 import { packRecords } from "./riv-writer.mjs";
-import { RecordBoard } from "./record-board.mjs";
+import { addClip, RecordBoard } from "./record-board.mjs";
 import { compare, official } from "./reference.mjs";
 import { comparePixels } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
 
-const BOOL_PROPS = new Set([94, 201, 691, 693]);
-const ID_PROPS = new Set([121]);
-
-class PaintBoard extends RecordBoard {
-  rect(parent, x, y, w, h, argb, stroke = 0, extra = {}) {
-    const id = this.add(3, { 5: parent, 13: x, 14: y, ...extra });
-    this.add(7, { 5: id, 20: w, 21: h });
-    const paint = stroke
-      ? this.add(24, { 5: id, 47: stroke, 48: 0, 49: 0 })
-      : this.add(20, { 5: id });
-    this.add(18, { 5: paint, 37: argb });
-    return { id, paint };
-  }
-  clip(name, duration, tracks, loop = 0) {
-    this.addClip(name, duration, tracks, loop, (prop, frame, value, mode) => {
-      if (ID_PROPS.has(prop)) {
-        this.add(50, { 67: frame, 122: value >>> 0 });
-      } else if (BOOL_PROPS.has(prop)) {
-        this.add(84, { 67: frame, 181: value ? 1 : 0 });
-      } else {
-        this.add(30, { 67: frame, 68: mode, 70: value });
-      }
-    });
-  }
-}
-
 test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accurately", async () => {
   await official();
-  const b = new PaintBoard("DrawOrder", 160, 120);
+  const b = new RecordBoard("DrawOrder", 160, 120);
   // Default reverse draw order: green(bottom) -> blue(middle) -> red(top)
   const red = b.rect(0, 70, 60, 60, 60, 0xffe53935);
   const blue = b.rect(0, 85, 60, 60, 60, 0xff1e88e5);
@@ -47,7 +21,7 @@ test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accu
   const rules = b.add(49, { 5: greenGroup, 121: 0xffffffff });
   const tBeforeRed = b.add(48, { 5: rules, 119: red.id, 120: 0 }); // before red -> drawn on top of red!
   const tAfterBlue = b.add(48, { 5: rules, 119: blue.id, 120: 1 }); // after blue -> drawn behind blue
-  b.clip("Shuffle", 60, [
+  addClip(b, "Shuffle", 60, [
     [rules, 121, [
       [0, 0xffffffff],    // normal: green behind blue behind red
       [20, tBeforeRed],   // green moves on top of red
@@ -72,11 +46,11 @@ test("animated DrawRules/DrawTarget reorders shapes and updates hit testing accu
 test("group ClippingShape inherited across nodes, nested artboards, bones and reordered shapes matches official pixels and hit tests", async () => {
   await official();
   // Child artboard (index 1) has a large yellow square that gets clipped by parent group mask
-  const child = new PaintBoard("Child", 80, 80);
+  const child = new RecordBoard("Child", 80, 80);
   child.rect(0, 40, 40, 80, 80, 0xfffbc02d);
 
   // Root artboard (index 0)
-  const root = new PaintBoard("GroupClip", 200, 140);
+  const root = new RecordBoard("GroupClip", 200, 140);
   // Bone drives a group clip source containing two shapes!
   const bone = root.add(41, { 5: 0, 89: 40, 90: 70, 91: 70, 15: 0 });
   const clipSourceGroup = root.add(2, { 5: bone });
@@ -94,7 +68,7 @@ test("group ClippingShape inherited across nodes, nested artboards, bones and re
   // Reorder memberShape before anchor, outside clippedGroup's normal draw order — must keep group mask!
   const rules = root.add(49, { 5: memberShape.id, 121: 0xffffffff });
   const target = root.add(48, { 5: rules, 119: anchor.id, 120: 0 });
-  root.clip("Anim", 60, [
+  addClip(root, "Anim", 60, [
     [rules, 121, [[0, target]]],
     [bone, 15, [[0, 0], [30, 0.5], [60, 0]]],
     [clipComp, 94, [[0, 1], [45, 0], [60, 1]]],
@@ -118,7 +92,7 @@ test("group ClippingShape inherited across nodes, nested artboards, bones and re
 
 test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking and dash-gap hit testing matches official pixels", async () => {
   await official();
-  const b = new PaintBoard("Dashes", 220, 160);
+  const b = new RecordBoard("Dashes", 220, 160);
   // 1) Stroked line-box with fixed 24px dash / 16px gap and animated offset
   const box = b.rect(0, 110, 55, 160, 60, 0xff1565c0, 8);
   const dp1 = b.add(506, { 5: box.paint, 690: 0, 691: 0 });
@@ -138,7 +112,7 @@ test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking 
   b.add(507, { 5: dpZero, 692: 0, 693: 0 });
   b.add(507, { 5: dpZero, 692: 0, 693: 0 });
 
-  b.clip("DashAnim", 60, [
+  addClip(b, "DashAnim", 60, [
     [dp1, 690, [[0, 0], [60, 40]]],
     [d1, 692, [[0, 24], [30, 14], [60, 24]]],
     [dp2, 690, [[0, -0.1], [60, 0.35]]],
@@ -158,7 +132,7 @@ test("DashPath with fixed/percentage dashes, animated offset, TrimPath stacking 
 });
 
 test("paint opacity rounds on both sides of a half byte after normalization", async () => {
-  const board = new PaintBoard("Rounding", 64, 32);
+  const board = new RecordBoard("Rounding", 64, 32);
   board.rect(0, 16, 16, 32, 32, 0x19d7af75, 0, { 18: 0.42 });
   board.rect(0, 48, 16, 32, 32, 0x0ba0b2c4, 0, { 18: 6.5 / 11 });
   const alphas = data => [16, 48].map(x => data[(16 * 64 + x) * 4 + 3]);

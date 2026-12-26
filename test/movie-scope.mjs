@@ -8,18 +8,24 @@ class ScopedMovie extends Movie {
   }
 }
 
-export const opened = (bytes) => new ScopedMovie(bytes);
-
-// Opens a release-scoped Movie on `board`, with no clip and the given state machine.
-export function selectedMovie(bytes, board = 0, machine = 0) {
-  const movie = opened(bytes);
-  movie.select(board, -1, machine);
+// Pass the same arguments as Movie.select, or omit them for an unselected movie.
+export function opened(bytes, ...selection) {
+  const movie = new ScopedMovie(bytes);
+  if (selection.length) {
+    try {
+      movie.select(...selection);
+    } catch (error) {
+      // The caller's using declaration has not acquired the resource yet.
+      using failed = movie;
+      throw error;
+    }
+  }
   return movie;
 }
 
-// Same as selectedMovie, after two 16 ms frames.
+// The input fixtures settle their first machine over two 16 ms frames.
 export function primedMovie(bytes, board = 0) {
-  const movie = selectedMovie(bytes, board);
+  const movie = opened(bytes, board, -1, 0);
   movie.picture(0.016);
   movie.picture(0.016);
   return movie;

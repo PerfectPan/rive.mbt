@@ -74,8 +74,7 @@ function firstInkRow(pixels, bare, width) {
 
 export async function verifyOpacity(load) {
   const bytes = load("text_opacity_modifier.riv");
-  using peer = opened(bytes);
-  peer.select(0, -1, 0);
+  using peer = opened(bytes, 0, -1, 0);
   let first;
   let frame = 0;
   // compare() only inspects a step through the step's own `inspect`.

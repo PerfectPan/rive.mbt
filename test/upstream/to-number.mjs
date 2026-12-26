@@ -4,8 +4,7 @@ import { opened } from "../movie-scope.mjs";
 // data_binding_test.cpp "Convert to number" sends five custom properties
 // through a number converter and a string converter in the same group.
 export function verifyToNumber(load) {
-  using movie = opened(load("data_converter_to_number.riv"));
-  movie.select(0, -1, 0);
+  using movie = opened(load("data_converter_to_number.riv"), 0, -1, 0);
   const observed = [];
   for (let step = 0; step <= 76; step++) {
     if (step) movie.picture(0.016);

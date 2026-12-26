@@ -4,6 +4,7 @@ import { Board } from "../tools/artboards/format.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function slice(board, parent, props) {
   const id = board.add(508, { 5: parent, 697: 100, 698: 80, 699: 185, 700: 135, ...props });
@@ -15,10 +16,7 @@ function slice(board, parent, props) {
 
 function target(board, id) {
   board.add(668, { 5: id, 982: 1, 983: "Select" });
-  board.add(53, { 55: "Tap" });
-  board.add(59, { 138: "Hit" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "Tap", ["Hit"]);
   board.add(114, { 224: id, 225: 2 });
   board.add(117, { 227: 0, 228: 1 });
 }
@@ -39,8 +37,7 @@ test("the nearest sliced node determines the pointer target and semantic bounds"
     const node = slice(b, outer, { 13: left, 14: 36, 699: width });
     const shape = b.shape(node, 50, 40, "aa0000", 8, { 20: 100, 21: 80 });
     target(b, shape.id);
-    using m = opened(b.bytes());
-    m.select(0, -1, 0);
+    using m = opened(b.bytes(), 0, -1, 0);
     if (width === 0) {
       assert.equal(hit(m, left, 85), false);
       continue;
@@ -61,8 +58,7 @@ test("a rotated cubic uses the current slice stops for pixels and hit testing", 
   target(b, curve.id);
   const bytes = b.bytes();
   {
-    using m = opened(bytes);
-    m.select(0, -1, 0);
+    using m = opened(bytes, 0, -1, 0);
     // A coarse approximation misses these points on the inside of the curve.
     assert.equal(hit(m, 63.372, 73.716), true);
     assert.equal(hit(m, 135.372, 181.716), true);

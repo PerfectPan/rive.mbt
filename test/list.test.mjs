@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 test("list length feeds converters and conditions while an unrelated binding stays unsupported", () => {
   const host = new Board("Main", 100, 100, { 583: 1 });
@@ -23,10 +24,7 @@ test("list length feeds converters and conditions while an unrelated binding sta
   host.add(479);
   host.add(484, { 652: 2 });
   host.add(61, { 149: 1 });
-  host.add(62);
-  host.add(63);
-  host.add(65, { 151: 0 });
-  host.add(64);
+  finishLayer(host);
   const validBytes = packBoards([host], [
     [591, { 662: "Len" }],
     [490, { 662: "Str", 764: 3 }],
@@ -78,10 +76,7 @@ test("list length feeds converters and conditions while an unrelated binding sta
   invalid.add(447, { 586: 636, 588: [0, 0] }); // wrong property key (636 != 835)
   invalid.add(479);
   invalid.add(593);
-  invalid.add(62);
-  invalid.add(63);
-  invalid.add(65, { 151: 0 });
-  invalid.add(64);
+  finishLayer(invalid);
   const bad590 = packBoards([invalid], [
     [568, { 662: "NumToList", 816: 0 }],
     [435, { 557: "Host" }],
@@ -103,8 +98,7 @@ test("list edits reject invalid names, paths and indices without changing the fi
     [431, { 557: "num" }],
     [437, { 566: 1 }],
     [441, { 554: 0 }],
-  ]));
-  m.select(0);
+  ]), 0);
   assert.ok(m.vmListInsert("lis", 0, "child"));
   assert.equal(m.vmListLength("num"), null);
   assert.equal(m.vmListLength("missing"), null);

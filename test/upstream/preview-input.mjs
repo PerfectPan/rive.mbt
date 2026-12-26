@@ -5,8 +5,7 @@ import {
 import { opened } from "../movie-scope.mjs";
 
 function withScene(bytes, index, check) {
-  using movie = opened(bytes);
-  movie.select(index, -1, 0);
+  using movie = opened(bytes, index, -1, 0);
   movie.picture(0);
   const proxy = { value: "" };
   const updates = [];

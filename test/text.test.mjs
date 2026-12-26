@@ -167,8 +167,7 @@ test("a malformed axis tag cannot keep the preceding style's optical size", () =
     b.add(144, { 5: style, 289: Buffer.from(tag).readUInt32BE(), 288: 20 + i });
     b.add(135, { 5: text, 272: style, 268: "word" + i });
   }
-  using m = opened(b.bytes());
-  m.select(0);
+  using m = opened(b.bytes(), 0);
   const ctx = createCanvas(400, 80).getContext("2d");
   const axes = [];
   ctx.fillText = () => axes.push(ctx.fontVariationSettings);

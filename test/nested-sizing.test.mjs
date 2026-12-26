@@ -38,8 +38,7 @@ test("a nested instance defaults to fixed size even when its artboard fills", ()
     [true, 2, undefined, 126, 63], [true, 2, 1, 46, 23],
     [true, 1, undefined, 193, 63], [true, 1, 1, 153, 76.5],
   ]) {
-    using m = opened(pair(row, parent, scale));
-    m.select(0);
+    using m = opened(pair(row, parent, scale), 0);
     const boxes = m.picture(0).layouts;
     const box = name => boxes.find(b => b.name === name);
     const length = row ? "width" : "height";

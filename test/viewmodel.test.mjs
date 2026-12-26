@@ -256,8 +256,7 @@ test("rebinding refreshes deeply nested bindings without restarting the active m
     [62], [63], [65, { 151: 0 }], [64],
     [654, { 224: 0 }], [660, { 963: [0, 1] }], [168, { 389: 3 }],
     [471, { 635: "changed" }], [447, { 586: 635, 587: 1, 588: [1, 0] }], [487],
-  ]));
-  m.select(0, -1, 0);
+  ]), 0, -1, 0);
   m.input(0, 42);
   const start = m.picture(0.25);
   assert.equal(start.frames[0], 15);

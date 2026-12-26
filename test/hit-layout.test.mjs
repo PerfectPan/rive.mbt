@@ -2,16 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 test("NestedArtboardLayout and clipped LayoutComponent synchronize hit coordinates with rendered layout", () => {
   // Child board (index 1): 100x100 with a full-bleed layout box that sets bool input 0 on pointerDown.
   const child = new Board("ChildBtn", 100, 100);
   const childLayout = child.add(409, { 5: 0, 7: 100, 8: 100 });
   child.add(420, { 5: childLayout, 655: 1, 656: 1, 597: 1 }); // fill width & height
-  child.add(53, { 55: "ChildSM" });
-  child.add(59, { 138: "pressed", 141: 0 });
-  child.add(57);
-  child.add(63);
+  beginMachine(child, "ChildSM", ["pressed"], 0);
   child.add(114, { 224: childLayout, 225: 2 }); // pointerDown on childLayout
   child.add(117, { 227: 0, 228: 1 });           // pressed = true
 
@@ -42,12 +40,9 @@ test("NestedArtboardLayout and clipped LayoutComponent synchronize hit coordinat
     668: 0, // fixed 80px height
   });
   host.add(95, { 5: nested, 198: 0 }); // NestedStateMachine
-  host.add(53, { 55: "HostSM" });
-  host.add(57);
-  host.add(63);
+  beginMachine(host, "HostSM");
 
-  using m = opened(packBoards([host, child]));
-  m.select(0, -1, 0);
+  using m = opened(packBoards([host, child]), 0, -1, 0);
   const pic = m.picture(0);
   const btnLayout = pic.layouts.find((l) => l.name === "Btn");
   assert.ok(btnLayout, "expected Btn NestedArtboardLayout in picture.layouts");

@@ -22,8 +22,7 @@ function checkOutlines(picture, expected) {
 }
 
 export function verifyFileImages(load) {
-  using m = opened(load("data_binding_images_test.riv"));
-  m.select(0, -1, -1);
+  using m = opened(load("data_binding_images_test.riv"), 0, -1, -1);
   assert.equal(m.board.name, "main");
   assert.deepEqual(m.info.view_models[0].properties.map(p => p.kind),
     ["image", "number", "viewModel", "viewModel"]);
@@ -55,8 +54,7 @@ export function verifyFileImages(load) {
 }
 
 export function verifyClearedImage(load) {
-  using m = opened(load("viewmodel_image_reset.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("viewmodel_image_reset.riv"), 0, -1, 0);
   const drawn = [[1, 1, 0, 0, 1, 158, 135]];
   checkOutlines(m.picture(0.1), drawn);
   assert.equal(m.vmGet("img").image, 1);
@@ -74,8 +72,7 @@ function tap(movie) {
 }
 
 export function verifyImageListener(load) {
-  using m = opened(load("image_binding_with_listener.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("image_binding_with_listener.riv"), 0, -1, 0);
   checkOutlines(m.picture(0.1), [[0, 1, 0, 0, 1, 72.5, 137], [1, 1, 0, 0, 1, 362, 143.5]]);
   assert.deepEqual([m.vmGet("image1").image, m.vmGet("image2").image], [0, 1]);
 
@@ -124,8 +121,7 @@ export function verifyStatefulImage(load) {
 }
 
 export function verifyImageConditions(load) {
-  using m = opened(load("viewmodel_based_condition.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("viewmodel_based_condition.riv"), 0, -1, 0);
   // Timeline listeners write slots 1 and 2. First the image matches a
   // literal, then it matches the other property.
   function check(slot, clips, color) {
@@ -145,8 +141,7 @@ export function verifyImageConditions(load) {
 }
 
 export function verifyFitSelection(load) {
-  using m = opened(load("image_fit_alignment.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("image_fit_alignment.riv"), 0, -1, 0);
   // The initial picture corresponds to frame zero of the native recording.
   // Switch assets between samples and check the first frame after each edit.
   const advance = count => {

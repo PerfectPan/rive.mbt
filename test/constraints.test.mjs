@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { bytesOf, packBytes } from "./riv-writer.mjs";
-import { comparePixels, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
+import { comparePixels, compareRigClip, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 
 test("TranslationConstraint (87) matches official pixels across spaces, per-axis copy, offset, limits and strength", async () => {
   const b = new Board("TranslationConstraint", 320, 240);
@@ -72,14 +72,7 @@ test("TranslationConstraint (87) matches official pixels across spaces, per-axis
     [boxClamp.id, 14, [[0, 210], [30, 120], [60, 210]]],
   ]);
 
-  const bytes = bytesOf(b);
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.18 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.2 }],
-  });
-
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  const m = await compareRigClip(bytesOf(b), 0.18, 0.22, 0.25, 0.2);
   m.select(0, 0);
   const p1 = m.picture(0.3, true);
   const p2 = m.picture();
@@ -125,13 +118,7 @@ test("ScaleConstraint (88) matches official pixels across spaces, offset, per-ax
     [c1, 172, [[0, 1.0], [30, 0.4], [60, 1.0]]],
   ]);
 
-  const bytes = bytesOf(b);
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.2 }, { dt: 0.25 }, { dt: 0.3 }],
-  });
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  await compareRigClip(bytesOf(b), 0.2, 0.25, 0.3);
 });
 
 test("RotationConstraint (89) matches official pixels with wrap-around limits, offset, local spaces and shortest arc", async () => {
@@ -174,13 +161,7 @@ test("RotationConstraint (89) matches official pixels with wrap-around limits, o
     [box3.id, 15, [[0, (170 * Math.PI) / 180], [30, (-150 * Math.PI) / 180], [60, (170 * Math.PI) / 180]]],
   ]);
 
-  const bytes = bytesOf(b);
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.28 }, { dt: 0.18 }],
-  });
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  await compareRigClip(bytesOf(b), 0.16, 0.24, 0.28, 0.18);
 });
 
 test("TransformConstraint (83) and DistanceConstraint (82) match official pixels across modes and spaces", async () => {
@@ -219,13 +200,7 @@ test("TransformConstraint (83) and DistanceConstraint (82) match official pixels
     [cExact, 172, [[0, 0.75], [30, 1.0], [60, 0.75]]],
   ]);
 
-  const bytes = bytesOf(b);
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.17 }, { dt: 0.25 }, { dt: 0.26 }],
-  });
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  await compareRigClip(bytesOf(b), 0.17, 0.25, 0.26);
 });
 
 test("long-chain IK (3-bone and 4-bone) with invertDirection, sibling shapes and skinned mesh matches official pixels", async () => {
@@ -279,13 +254,7 @@ test("long-chain IK (3-bone and 4-bone) with invertDirection, sibling shapes and
       [ik, 172, [[0, 1.0], [30, 0.55], [60, 1.0]]],
     ]);
 
-    const bytes = bytesOf(b);
-    await comparePixels(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.18 }, { dt: 0.27 }, { dt: 0.25 }],
-    });
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, []);
+    await compareRigClip(bytesOf(b), 0.18, 0.27, 0.25);
   }
 });
 
@@ -323,13 +292,7 @@ test("stacked constraints (IK+IK, IK over Rotation/Distance, multi-constraint or
     [ik3, 172, [[0, 0.0], [30, 0.6], [60, 0.0]]],
   ]);
 
-  const bytes = bytesOf(b);
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.16 }, { dt: 0.25 }, { dt: 0.24 }],
-  });
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  await compareRigClip(bytesOf(b), 0.16, 0.25, 0.24);
 });
 
 test("constraints work on and inside NestedArtboard and with StateMachine 1D blending", async () => {

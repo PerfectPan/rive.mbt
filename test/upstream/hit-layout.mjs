@@ -18,14 +18,7 @@ function indicatorColors(pic) {
 // - hittest_test.cpp ("hittest_collapsed_layouts.riv")
 // - solo_test.cpp ("hit_test_solos.riv", "pointer_events_nested_artboards_in_solos.riv")
 export async function verify(load) {
-  // 1) layout_order_pointer_test.riv (layout_test.cpp:935-1009)
-  // Top square (layout) and bottom square (rectangle) toggle red <-> green:
-  //   frame 0:      (red,   red)
-  //   (25, 25):     (green, red)   - child inside layout, outside bottom rect
-  //   (60, 60):     (red,   green) - child inside layout AND inside bottom rect
-  //   (150, 150):   (green, red)   - direct on layout AND inside bottom rect
-  //   (300, 300):   (green, green) - child shape extends BEYOND layout bounds -> layout must NOT trigger!
-  //   (450, 450):   (green, red)   - bottom rect only
+  // The child at (300, 300) extends beyond its layout and must only hit the rectangle.
   {
     const bytes = load("layout_order_pointer_test.riv");
     const m = new Movie(bytes);
@@ -78,30 +71,17 @@ export async function verify(load) {
     const bytes = load("hit_test_solos.riv");
     const m = new Movie(bytes);
     m.select(0, -1, 0);
-    const hovered = () => m.picture().inputs[0];
-
-    m.pointerMove(200, 100);
-    assert.equal(hovered(), 1);
-    m.pointerMove(200, 300);
-    assert.equal(hovered(), 0);
-    m.pointerMove(200, 400);
-    assert.equal(hovered(), 0);
-
-    m.picture(1.5);
-    m.pointerMove(200, 100);
-    assert.equal(hovered(), 0);
-    m.pointerMove(200, 300);
-    assert.equal(hovered(), 1);
-    m.pointerMove(200, 400);
-    assert.equal(hovered(), 0);
-
-    m.picture(1.0);
-    m.pointerMove(200, 100);
-    assert.equal(hovered(), 0);
-    m.pointerMove(200, 300);
-    assert.equal(hovered(), 0);
-    m.pointerMove(200, 400);
-    assert.equal(hovered(), 1);
+    for (const [dt, hits] of [
+      [undefined, [1, 0, 0]],
+      [1.5, [0, 1, 0]],
+      [1, [0, 0, 1]],
+    ]) {
+      if (dt !== undefined) m.picture(dt);
+      for (const [i, y] of [100, 300, 400].entries()) {
+        m.pointerMove(200, y);
+        assert.equal(m.picture().inputs[0], hits[i], `hover at y=${y} after ${dt ?? 0}s`);
+      }
+    }
     m.dispose();
   }
 

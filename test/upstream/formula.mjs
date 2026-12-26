@@ -67,8 +67,7 @@ function verifyFormulaRuns(load) {
 // "trim_size_convert3", which is what lets the text break with the trimmed
 // length of the shape.
 function verifyBoundWidth(load) {
-  using movie = opened(load("text_follow_path_shape_length.riv"));
-  movie.select(0, -1, 0);
+  using movie = opened(load("text_follow_path_shape_length.riv"), 0, -1, 0);
   movie.picture(0.1);
   for (const [key, value, width] of [
     ["size3", 500, 300], ["end3", 0.7, 250], ["start3", 0.4, 150], ["size3", 200, 60],
@@ -83,8 +82,7 @@ function verifyBoundWidth(load) {
 // A change to an item updates the sum immediately. Each percentage eases
 // from its own value, even for items whose only change is the denominator.
 function verifyTotals(load) {
-  using movie = opened(load("data_viz_demo.riv"));
-  movie.select(0, -1, 0);
+  using movie = opened(load("data_viz_demo.riv"), 0, -1, 0);
   const number = (path) => movie.vmGet(path).number;
   const percentages = () => [1, 2, 3, 4, 5, 6].map((i) => number(`item${i}/percentage`));
   const shares = (values, total) => values.map((value) => (value / total) * 100);

@@ -6,6 +6,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { opened } from "./movie-scope.mjs";
 import { pixelAt as pixel } from "./host-fixtures.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function quad(board, host, { indices = [0, 1, 2, 0, 2, 3], shift = 0 } = {}) {
   const mesh = board.add(109, { 5: host, 223: indices });
@@ -26,10 +27,7 @@ test("a moving mesh samples and hits the same child after a seek", () => {
   ], 0);
   const button = child.rect(0, -25, 0, 50, 100, 0, "00ff00");
   child.rect(0, 25, 0, 50, 100, 0, "ff0000");
-  child.add(53, { 55: "SM" });
-  child.add(59, { 138: "Left" });
-  child.add(57);
-  child.add(63);
+  beginMachine(child, "SM", ["Left"]);
   child.add(654, { 224: button.id });
   child.add(658, { 965: 2 });
   child.add(117, { 227: 0 });
@@ -64,8 +62,7 @@ test("nested surfaces share the image store, retain parent clips and composite o
   src.fillStyle = "#0000ff";
   src.fillRect(0, 0, 100, 100);
   const assets = [[105, { 203: "tile.png", 204: 1, 207: 100, 208: 100 }]];
-  using m = opened(packBoards([host, panel, tile], assets));
-  m.select(0);
+  using m = opened(packBoards([host, panel, tile], assets), 0);
   await m.setImage(0, bitmap);
   const ctx = createCanvas(200, 160).getContext("2d");
   const picture = m.picture();
@@ -87,8 +84,7 @@ test("only rejected meshes fall back to the plain child", () => {
     child.rect(0, 50, 50, 100, 100, 0, "ff0000");
     const id = parent.add(92, { 5: 0, 197: 1 });
     quad(parent, id, { indices });
-    using m = opened(packBoards([parent, child]));
-    m.select(0);
+    using m = opened(packBoards([parent, child]), 0);
     const ctx = createCanvas(100, 100).getContext("2d");
     drawFrame(ctx, m.board, m.picture());
     assert.equal(m.board.warnings.includes("Mesh"), rejected);
@@ -104,8 +100,7 @@ test("a partial mesh samples its actual triangles and reports out-of-range UVs",
   const [, , corner] = quad(parent, id, { indices: [0, 1, 2, 0, 1, 3] });
   for (const u of [1, 1.5]) {
     parent.records[corner + 1][1][215] = u;
-    using m = opened(packBoards([parent, child]));
-    m.select(0);
+    using m = opened(packBoards([parent, child]), 0);
     const ctx = createCanvas(100, 100).getContext("2d");
     drawFrame(ctx, m.board, m.picture());
     assert.equal(pixel(ctx, 50, 90)[3], 0);
@@ -125,8 +120,7 @@ test("a surface under a transformed parent keeps debug geometry in root coordina
   panel.add(420, { 5: 1, 613: 1, 614: 1 });
   panel.add(41, { 4: "Joint", 5: 0, 89: 10, 90: 25, 91: 25 });
   panel.rect(0, 25, 25, 100, 100, 0, "1122ff");
-  using m = opened(packBoards([root, holder, panel]));
-  m.select(0);
+  using m = opened(packBoards([root, holder, panel]), 0);
   const { bones, layouts, draws } = m.picture();
   assert.ok(draws[0].surface);
   assert.deepEqual(bones, [{ x: 117.5, y: 133.75, tip_x: 132.5, tip_y: 133.75 }]);
@@ -172,8 +166,7 @@ test("a chain at the nesting limit still composites the last child", () => {
     if (i === 16) board.paint(0, "ff0000");
     else quad(board, board.add(92, { 5: 0, 197: i + 1 }));
   }
-  using m = opened(packBoards(boards));
-  m.select(0);
+  using m = opened(packBoards(boards), 0);
   const ctx = createCanvas(100, 100).getContext("2d");
   const frame = m.picture();
   let draw = frame.draws[0];

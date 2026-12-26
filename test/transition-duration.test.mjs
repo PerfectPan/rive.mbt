@@ -5,6 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 // Two static poses, 2 s and 1 s long, and the transitions between them. Both
 // durations are bound to the view model's `duration` number. The file authors
@@ -26,10 +27,7 @@ function toggled({
     b.add(record, { 586: property, 587: flags, 588: path, 660: converter });
     b.add(71, { 155: 0, 156: i });
   }
-  b.add(62);
-  b.add(63);
-  b.add(65, { 151: 0 });
-  b.add(64);
+  finishLayer(b);
   return packBoards([b], [
     ...converters,
     [435, { 557: "Root" }],
@@ -42,8 +40,7 @@ function toggled({
 // Run a script and return x after each numeric step. `go` toggles the input,
 // `set` writes the bound number and `reset` binds a new default instance.
 function play(bytes, script) {
-  using m = opened(bytes);
-  m.select(0, -1, 0);
+  using m = opened(bytes, 0, -1, 0);
   const seen = [];
   for (const cmd of script) {
     if (cmd === "reset") m.resetViewModel();
@@ -202,8 +199,7 @@ test("duration bindings report converters that are missing or disabled", () => {
     [[629, {}]],
     [[499, {}], [498, { 679: 1 }], [629, {}]],
   ]) {
-    using movie = opened(toggled({ converters, converter: 0 }));
-    movie.select(0, -1, 0);
+    using movie = opened(toggled({ converters, converter: 0 }), 0, -1, 0);
     assert.ok(movie.board.warnings.includes("DataConverter"));
     movie.input(0, 1);
     assert.equal(movie.picture(0.125).draws[0].transform.x, 80);

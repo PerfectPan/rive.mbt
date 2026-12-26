@@ -7,6 +7,7 @@ import { compare } from "./reference.mjs";
 import { official } from "./official-runtime.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function image(name, id, w, h, color) {
   const ctx = createCanvas(w, h).getContext("2d");
@@ -34,10 +35,7 @@ function cards({ flags = 0, initial = 2, masked = false, wrongSource = false, li
   // Bind records attach to an image but occupy no component slot.
   b.records.splice(left + 2, 0, [447, { 586: 206, 587: flags, 588: [0, wrongSource ? 1 : 0] }]);
   b.records.splice(right + 2, 0, [447, { 586: 206, 588: [0, 0] }]);
-  b.add(53, { 55: "Drive" });
-  b.add(59, { 138: "Pressed" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Drive", ["Pressed"]);
   b.add(62);
   b.add(64);
   b.add(654, { 224: left });
@@ -89,8 +87,7 @@ test("an image listener distinguishes slot zero, other assets and the empty ID",
   for (const [literal, expected, slot] of [
     [0, [0, 0], 0], [1, [2, 0], 0], [90, [2, 0], 0], [0xffffffff, [], undefined],
   ]) {
-    using m = opened(cards({ flags: 10, literal }).bytes);
-    m.select(0, -1, 0);
+    using m = opened(cards({ flags: 10, literal }).bytes, 0, -1, 0);
     assert.deepEqual(shown(m.picture(0)), [2, 0]);
     assert.equal(m.vmGet("photo").image, 0);
     m.vmSetImage("photo", 0);
@@ -103,8 +100,7 @@ test("an image listener distinguishes slot zero, other assets and the empty ID",
 });
 
 test("a reverse-first image starts each model from its authored slot", () => {
-  using m = opened(cards({ flags: 2 }).bytes);
-  m.select(0, -1, 0);
+  using m = opened(cards({ flags: 2 }).bytes, 0, -1, 0);
   assert.deepEqual(shown(m.picture(0)), [0, 0]);
   assert.equal(m.vmGet("photo").image, 0);
   m.vmSetImage("photo", 2);
@@ -161,8 +157,7 @@ test("a bound image keeps the host's clip on both drawing and hit testing", asyn
 
 test("an invalid image slot never aliases a font, a number, or slot zero", () => {
   for (const initial of [1, 50, 0xffffffff]) {
-    using m = opened(cards({ initial }).bytes);
-    m.select(0, -1, 0);
+    using m = opened(cards({ initial }).bytes, 0, -1, 0);
     assert.deepEqual(shown(m.picture(0)), []);
     assert.equal("image" in m.vmGet("photo"), false);
     m.vmSetImage("photo", 0);
@@ -175,8 +170,7 @@ test("an invalid image slot never aliases a font, a number, or slot zero", () =>
     assert.deepEqual(shown(m.picture(0)), [0, 0]);
   }
   for (const [flags, count] of [[0, 2], [2, 0], [10, 2]]) {
-    using m = opened(cards({ wrongSource: true, flags }).bytes);
-    m.select(0, -1, 0);
+    using m = opened(cards({ wrongSource: true, flags }).bytes, 0, -1, 0);
     assert.deepEqual(shown(m.picture(0)), [0, 2]);
     assert.equal(m.vmGet("count").number, count);
   }

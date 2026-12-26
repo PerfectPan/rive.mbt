@@ -146,8 +146,7 @@ export function verifyHostData(load) {
 // white style. "Stateful" is red and blue once its own `pressed` is set by a
 // targetless down listener; "Plain" is green, "Plain2" yellow, "Empty" no style.
 export function verifyBoundRuns(load) {
-  using m = opened(load("text_style_global_bound_run.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("text_style_global_bound_run.riv"), 0, -1, 0);
   const idle = [["aaa ", 20, RED], ["bbb ", 20, RED], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]];
   const pressedA = [["aaa ", 20, BLUE], ["bbb ", 20, RED], ["ccc ", 20, GREEN], ["ddd", 20, WHITE]];
   const check = (expected) => assert.deepEqual(segments(m, 1), expected);
@@ -202,8 +201,7 @@ export function verifyBoundRuns(load) {
 // "two" share a handle whose size follows the host's `linkSize`, "three" has a
 // handle of its own, and `linkStyle` swaps the first handle's artboard.
 export function verifyStyleListeners(load) {
-  using m = opened(load("text_style_global_listeners.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("text_style_global_listeners.riv"), 0, -1, 0);
   // Colors of the two runs on the first handle and of "three"; its size
   // follows `linkSize`, the other handle keeps 30.
   const run = (links, three, size = 30) => [
@@ -268,8 +266,7 @@ export function verifyStyleListeners(load) {
 // text_style_global_list.riv: two texts driven by the `items` list. "Text A"
 // has a local style "Local" (12), "Text B" only a "Heading" handle exposing 48.
 export function verifyListRuns(load) {
-  using m = opened(load("text_style_global_list.riv"));
-  m.select(0);
+  using m = opened(load("text_style_global_list.riv"), 0);
   // Text and font size of each run of a text.
   const brief = (id) => segments(m, id).map(([text, size]) => [text, size]);
   const both = (a, b) => assert.deepEqual([brief(1), brief(4)], [a, b]);
@@ -314,8 +311,7 @@ export function verifyListRuns(load) {
 // text_style_global_list_item.riv: two runs, one per item, each reading its
 // item's `urlState`. non-visited is teal, visited red.
 export function verifyListItems(load) {
-  using m = opened(load("text_style_global_list_item.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("text_style_global_list_item.riv"), 0, -1, 0);
   const visited = [["visited ", 20, RED], ["non visited ", 20, TEAL]];
   const check = (expected) => assert.deepEqual(segments(m, 1), expected);
   const settle = () => {
@@ -371,8 +367,7 @@ export async function verifyDecorationText(load) {
 }
 
 export function verifyStyleControl(load) {
-  using movie = opened(load("text_style_global_binding.riv"));
-  movie.select(0);
+  using movie = opened(load("text_style_global_binding.riv"), 0);
   const fontSize = () =>
     movie.picture().draws.find((d) => d.text)?.text.styles[0].font_size;
   const fields = collectViewModelFields(movie);
@@ -418,8 +413,7 @@ export function verifyStyleControl(load) {
 // quiet_rows_test.cpp drives a style with a per-item input and an exposed
 // input on the host. The row that owns the handle can change between frames.
 export function verifyStyleRows(load) {
-  using m = opened(load("quiet_style_rows.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("quiet_style_rows.riv"), 0, -1, 0);
   const idle = 0xff444444, active = 0xff0b57d0, note = 0xff777777;
   const unseen = 0xff888888, visited = 0xff00aaaa, strong = 0xffaa00aa;
   function row(current, pressed, ink) {

@@ -48,8 +48,7 @@ export function verifyAxes(load) {
   });
 
   {
-    using nested = opened(load("joystick_nested_remap.riv"));
-    nested.select(1);
+    using nested = opened(load("joystick_nested_remap.riv"), 1);
     near(nested.componentProp("rect", 13, "child"), 250);
     for (const [value, expected] of [[1, 500], [-1, 0], [0.375, 343.75]]) {
       assert.ok(nested.setJoystick(5, value, 0));
@@ -72,8 +71,7 @@ export function verifyAxes(load) {
 export async function verifyBoundAxes(load) {
   const bytes = load("joystick_databound_keyframe_test.riv");
   {
-    using m = opened(bytes);
-    m.select(0, -1, 0);
+    using m = opened(bytes, 0, -1, 0);
     const check = (dt, x, y) => {
       const pos = m.picture(dt).draws.find(d => d.id === 2).transform;
       near(pos.x, x);

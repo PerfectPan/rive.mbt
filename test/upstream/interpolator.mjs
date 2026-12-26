@@ -319,8 +319,7 @@ export function verifyEasedRowChanges(load) {
 // serialized_rendering_test.cpp checks that the interpolator runs until
 // settling. The formatter after it must see each intermediate value.
 export function verifyEasedText(load) {
-  using movie = opened(load("interpolate_to_end.riv"));
-  movie.select(1, -1, 0);
+  using movie = opened(load("interpolate_to_end.riv"), 1, -1, 0);
   assert.equal(movie.board.name, "child");
   const step = dt => {
     const frame = movie.picture(dt);

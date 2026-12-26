@@ -4,6 +4,7 @@ import {Board,packBoards} from "../tools/artboards/format.mjs";
 import {compare} from "./reference.mjs";
 import {addLayoutBox,assertStrictPixels} from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function cards(virtual, buffer, path) {
   const host = new Board("Host", 160, 120, { 583: 1 });
@@ -29,9 +30,7 @@ function cards(virtual, buffer, path) {
   row.add(653, { 5: slot.id, 1033: 7 });
   row.add(668, { 5: slot.id, 982: 11, 983: "Item" });
   for (const b of [host, row]) {
-    b.add(53, { 55: "SM" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "SM");
   }
   return packBoards([host, row], [
     [568, { 662: "Count", 816: 0 }], [435, { 557: "Row" }], [437, { 4: "Default", 566: 0 }],
@@ -46,8 +45,7 @@ for (const [virtual, buffer, path, count, x, y] of [
 ]) {
   test(`list placement with virtualization=${virtual}, buffer=${buffer}, path=${path}`, async () => {
     const bytes = cards(virtual, buffer, path);
-    using m = opened(bytes);
-    m.select(0, -1, 0);
+    using m = opened(bytes, 0, -1, 0);
     const drawn = m.picture(0.064).draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xffef804d);
     assert.equal(drawn.length, count);
     const t = drawn[0].transform;

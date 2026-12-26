@@ -4,8 +4,7 @@ import { assertStrictPixels } from "../layout-fixtures.mjs";
 import { opened } from "../movie-scope.mjs";
 
 function scene(bytes, index, check) {
-  using m = opened(bytes);
-  m.select(index, -1, 0);
+  using m = opened(bytes, index, -1, 0);
   m.picture(0);
   m.picture(0);
   check(m);
@@ -40,8 +39,7 @@ export function verifySizeOverrides(load) {
       close(board === 0 ? group.height : group.width, count * (extent + spacing) - spacing, 0.01);
     };
     {
-      using peer = opened(bytes);
-      peer.select(board, -1, 0);
+      using peer = opened(bytes, board, -1, 0);
       check(m.picture(0.1), 7, 110);
       check(advance(m, 20), 7, 142);
       advance(m, 10);

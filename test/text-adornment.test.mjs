@@ -10,7 +10,7 @@ import {
 } from "../packages/host/text-adornment.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { load } from "./upstream/snapshot.mjs";
-import { opened, selectedMovie } from "./movie-scope.mjs";
+import { opened } from "./movie-scope.mjs";
 import { renderFrame } from "./host-fixtures.mjs";
 
 function render(movie, dt) {
@@ -165,8 +165,7 @@ test("paragraph spacing leaves a transparent gap between backgrounds", () => {
   const bgg = bGap.add(1069, { 5: sg, 1071: 0 });
   bGap.paint(bgg, "00ff00");
   bGap.add(135, { 5: tg, 272: sg, 268: "Line One\nLine Two" });
-  using mg = opened(bGap.bytes());
-  mg.select(0);
+  using mg = opened(bGap.bytes(), 0);
   const gapImg = render(mg);
   const rowHasGreen = [];
   for (let y = 0; y < gapImg.h; y++) {
@@ -299,8 +298,7 @@ test("fixed box clipping clips backgrounds and decorations, and legacy payloads 
   b.paint(dec, "ff0000");
   b.add(135, { 5: t, 272: s, 268: "VERY LONG OVERFLOWING TEXT" });
 
-  using m = opened(b.bytes());
-  m.select(0);
+  using m = opened(b.bytes(), 0);
   const img = render(m);
   const inside = countWhere(img, (_r, _g, _b, a) => a > 10, 30, 20, 100, 46);
   const outsideRight = countWhere(img, (_r, _g, _b, a) => a > 10, 102, 0, img.w, img.h);
@@ -367,8 +365,7 @@ test("trimming the top shifts glyphs, background and strike by the same distance
   b.paint(b.add(1069, { 5: style }), "00ff00");
   b.paint(b.add(207, { 5: style, 1149: 1, 1150: 3 }), "ff0000");
   b.add(135, { 5: text, 272: style, 268: "Head" });
-  using m = opened(b.bytes());
-  m.select(0);
+  using m = opened(b.bytes(), 0);
   const pic = m.picture();
   const canvas = createCanvas(220, 120);
   const ctx = canvas.getContext("2d");
@@ -457,7 +454,7 @@ test("backgrounds and lines turn with their characters about the centre of the a
   // centre of the advance, what lay below it to the left. The background keeps
   // the glyph, the strike crosses it and the underline runs beside it, all on
   // the baseline they turned about.
-  const turned = selectedMovie(adorned("Turned", "H", { flags: 8, value: Math.PI / 2 }), 0, -1);
+  const turned = opened(adorned("Turned", "H", { flags: 8, value: Math.PI / 2 }), 0, -1, -1);
   const { glyph, background, underline, strike } = inks(render(turned));
   assert.ok(glyph.count > 200, `glyph ${glyph.count}`);
   assert.ok(background.count > 500, `background ${background.count}`);
@@ -473,7 +470,7 @@ test("backgrounds and lines turn with their characters about the centre of the a
 
   // Down a vertical line: the background surrounds the turned characters, and
   // the underline runs along the side their baseline turned to.
-  const down = selectedMovie(adorned("Down", "ab", { flags: 0, path: [[123, 87], [123, 257]] }), 0, -1);
+  const down = opened(adorned("Down", "ab", { flags: 0, path: [[123, 87], [123, 257]] }), 0, -1, -1);
   const upright = inks(render(down));
   assert.ok(upright.glyph.count > 250 && upright.background.count > 800, `ink ${upright.glyph.count}, ${upright.background.count}`);
   assert.ok(upright.background.left <= upright.glyph.left - 3, JSON.stringify(upright));
@@ -486,10 +483,10 @@ test("backgrounds and lines turn with their characters about the centre of the a
 
   // Along a bent line, each background still holds the character it was laid
   // out for, whatever its direction.
-  const curve = selectedMovie(adorned("Curved", "H H H", {
+  const curve = opened(adorned("Curved", "H H H", {
     flags: 0,
     path: [[73, 187], [128, 67], [218, 67], [273, 187]],
-  }), 0, -1);
+  }), 0, -1, -1);
   const bent = inks(render(curve));
   assert.ok(bent.glyph.count > 600 && bent.background.count > 1200, `ink ${bent.glyph.count}, ${bent.background.count}`);
   assert.ok(bent.background.left <= bent.glyph.left && bent.background.right >= bent.glyph.right &&

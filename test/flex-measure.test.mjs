@@ -92,8 +92,7 @@ function withRail(row, count) {
 test("a fixed sibling reduces the line length before the parent measures the wrapped child", async () => {
   for (const row of [true, false]) {
     const bytes = withRail(row, 1);
-    using m = opened(bytes);
-    m.select(0);
+    using m = opened(bytes, 0);
     const boxes = m.picture().layouts;
     const box = name => boxes.find(b => b.name === name);
     assert.equal(box("List")[row ? "width" : "height"], 300);
@@ -104,8 +103,7 @@ test("a fixed sibling reduces the line length before the parent measures the wra
 });
 
 test("repeated independent rows keep their measured height throughout the board", () => {
-  using m = opened(withRail(true, 70));
-  m.select(0);
+  using m = opened(withRail(true, 70), 0);
   const rows = m.picture().layouts.filter(b => b.name === "Parent");
   assert.equal(rows.length, 70);
   for (const [i, box] of rows.entries()) {

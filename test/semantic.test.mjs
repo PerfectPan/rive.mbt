@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 test("semantic focus actions use the selected nested instance even when component IDs collide", () => {
   function focusBox(board, width) {
@@ -17,23 +18,18 @@ test("semantic focus actions use the selected nested instance even when componen
     const instance = host.add(92, { 4: "Card", 5: 0, 13: x, 197: 1 });
     host.add(95, { 5: instance, 198: 0 });
   }
-  host.add(53, { 55: "Host" });
-  host.add(57);
-  host.add(63);
+  beginMachine(host, "Host");
   const card = new Board("Card", 80, 40);
   const child = focusBox(card, 80);
   assert.equal(root, child);
   card.add(668, { 5: child, 982: 1, 983: "Activate" });
   card.paint(child, "f05543");
-  card.add(53, { 55: "Button" });
-  card.add(57);
-  card.add(63);
+  beginMachine(card, "Button");
   card.add(654, { 224: child });
   card.add(669, { 965: 16 });
   card.add(670);
   card.add(652, { 952: child });
-  using movie = opened(packBoards([host, card]));
-  movie.select(0, -1, 0);
+  using movie = opened(packBoards([host, card]), 0, -1, 0);
   const buttons = movie.semanticNodes();
   assert.deepEqual(buttons.map(n => n.x), [100, 220]);
   for (const node of buttons) {
@@ -78,8 +74,7 @@ test("semantic dispatch isolates sibling nodes, pointer listeners and unknown ac
   b.add(658, { 965: 6 });
   b.add(118, { 227: 1, 229: 99 });
 
-  using movie = opened(b.bytes());
-  movie.select(0, -1, 0);
+  using movie = opened(b.bytes(), 0, -1, 0);
   const nodes = new Map(movie.semanticNodes().map(n => [n.label, n]));
   const act = (name, action) => movie.semanticAction(nodes.get(name).key, action);
   assert.deepEqual(nodes.get("Volume").actions, ["increase", "decrease"]);

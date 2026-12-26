@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Movie } from "../packages/host/runtime.mjs";
 import { compare } from "./reference.mjs";
 
 export function validPixels(results, context = {}) {
@@ -9,6 +10,15 @@ export function validPixels(results, context = {}) {
 
 export async function comparePixels(bytes, options) {
   validPixels(await compare(bytes, options));
+}
+
+// Compare clip zero from its initial pose, then check a fresh import before
+// any selection. Some cases also probe repeated reads on that same movie.
+export async function compareRigClip(bytes, ...deltas) {
+  await comparePixels(bytes, { clip: 0, steps: [{}, ...deltas.map(dt => ({ dt }))] });
+  const movie = new Movie(bytes);
+  assert.deepEqual(movie.info.boards[0].warnings, []);
+  return movie;
 }
 
 // Pack up to 4 byte lanes into a uint32 matching Rive Weight/CubicWeight encoding.

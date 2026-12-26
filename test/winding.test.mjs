@@ -6,23 +6,7 @@ import { Board } from "../tools/artboards/format.mjs";
 import { bytesOf } from "./riv-writer.mjs";
 import { comparePixels, contourWindings } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
-
-const BOOL_PROPS = new Set([32, 94, 164, 770]);
-
-function addClipWithBools(board, name, duration, tracks, loop = 0) {
-  board.add(31, { 55: name, 56: 60, 57: duration, 59: loop });
-  for (const [id, prop, keys] of tracks) {
-    board.add(25, { 51: id });
-    board.add(26, { 53: prop });
-    for (const [frame, value] of keys) {
-      if (BOOL_PROPS.has(prop)) {
-        board.add(84, { 67: frame, 181: value ? 1 : 0 });
-      } else {
-        board.add(30, { 67: frame, 68: 1, 70: value });
-      }
-    }
-  }
-}
+import { addClip } from "./record-board.mjs";
 
 test("ClockwiseFill handles CW/CCW paths, animated isHole, curves, open paths and unreversed stroked TrimPath with matching canvas/MoonBit hits", async () => {
   const b = new Board("ClockwiseFillFeatures", 320, 220);
@@ -72,9 +56,9 @@ test("ClockwiseFill handles CW/CCW paths, animated isHole, curves, open paths an
   b.add(42, { 5: clipped.id, 92: clipSrc, 93: 2, 94: 1 });
 
   // Timeline animates animHole.isHole (770): true at frame 0, false at frame 30
-  addClipWithBools(b, "ToggleHole", 60, [
+  addClip(b, "ToggleHole", 60, [
     [animHole, 770, [[0, 1], [30, 0]]],
-  ]);
+  ], 0);
 
   // State machine with click listeners on s1 and clipped to verify MoonBit pointer hits match canvas hits!
   b.add(53, { 4: "SM" });

@@ -4,6 +4,7 @@ import { Board } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 // Two poses and the transitions between them. Each transition takes 500 ms
 // and fires once `go` holds the value the other pose was left for. Flag 32 on
@@ -24,10 +25,7 @@ function reversible(forward, backward) {
     b.add(71, { 155: 0, 156: i });
     b.add(169, { 392: i ? leftStart : rightEnd, 393: i ? 0 : 1 });
   }
-  b.add(62);
-  b.add(63);
-  b.add(65, { 151: 0 });
-  b.add(64);
+  finishLayer(b);
   return b.bytes();
 }
 
@@ -71,8 +69,7 @@ test("only the transition in progress may allow a reversal", async () => {
 
 test("a blocked reversal reports completion before the return starts", () => {
   for (const early of [false, true]) {
-    using movie = opened(reversible(early, !early));
-    movie.select(0, -1, 0);
+    using movie = opened(reversible(early, !early), 0, -1, 0);
     movie.input(0, 1);
     movie.picture(0.125);
     movie.input(0, 0);

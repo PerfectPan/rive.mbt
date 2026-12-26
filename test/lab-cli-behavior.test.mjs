@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { directory, failure, invoke, json } from "./lab-cli.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 function boardBytes(color = "FF0000") {
   const board = new Board("Pixel", 120, 90);
@@ -31,10 +32,7 @@ function semanticFile(dir, name, ...controls) {
   b.add(53, { 55: "Labels" });
   b.add(57);
   b.add(61, { 149: 0 });
-  b.add(62);
-  b.add(63);
-  b.add(65, { 151: 0 });
-  b.add(64);
+  finishLayer(b);
   const path = join(dir, name);
   writeFileSync(path, packBoards([b], [
     [435, { 557: "Labels" }], [443, { 557: "level" }], [437, { 4: "Default", 566: 0 }], [433, { 554: 0, 561: "" }],

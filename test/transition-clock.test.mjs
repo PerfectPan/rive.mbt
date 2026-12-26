@@ -4,6 +4,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine, finishLayer } from "./record-board.mjs";
 
 function chain({ gate = false, exit = 100, speed = 1, loop = 0 } = {}) {
   const b = new Board("Timing", 450, 90);
@@ -35,8 +36,7 @@ function chain({ gate = false, exit = 100, speed = 1, loop = 0 } = {}) {
 }
 
 function check(options, steps) {
-  using m = opened(chain(options));
-  m.select(0, -1, 0);
+  using m = opened(chain(options), 0, -1, 0);
   for (const [dt, clip, x, ...events] of steps) {
     if (dt === "run") m.input(0, 1);
     const p = dt === "run" ? m.picture() : m.picture(dt);
@@ -82,10 +82,7 @@ function recurring({ tween = false, nested = false, inherited = false, speed = 1
     board.add(65, { 151: 1 - i, 152: percent ? 12 : 4, 158: 800, 160: percent ? 50 : 250 });
     board.add(447, { 586: 158, 588: [0, 0], 660: tween ? 0 : undefined });
   }
-  board.add(62);
-  board.add(63);
-  board.add(65, { 151: 0 });
-  board.add(64);
+  finishLayer(board);
   const assets = [
     [435, { 557: "Root" }], [431, { 557: "duration" }],
     [437, { 4: "Default", 566: 0 }], [442, { 554: 0, 575: 400 }],
@@ -101,9 +98,7 @@ function recurring({ tween = false, nested = false, inherited = false, speed = 1
     const model = host.add(437, { 5: child, 566: 0 });
     return host.add(442, { 5: model, 554: 0, 575: 400 });
   });
-  host.add(53, { 55: "Main" });
-  host.add(57);
-  host.add(63);
+  beginMachine(host, "Main");
   if (inherited) return packBoards([host, board], assets);
   // Insert the bind records last so the two local model slots stay stable.
   for (const i of [1, 0]) {
@@ -188,8 +183,7 @@ test("rebinding while nested durations are changing preserves the running mixes"
     [19, [200, 200]], [20, [187.73007, 200]],
     [31, [80, 117.60735]], [32, [98.604652, 108.71846]],
   ]);
-  using movie = opened(recurring({ nested: true, tween: true }));
-  movie.select(0, -1, 0);
+  using movie = opened(recurring({ nested: true, tween: true }), 0, -1, 0);
   for (let i = 0; i <= 32; i++) {
     if (i === 18 || i === 31) movie.resetViewModel();
     for (const [key, value] of Object.entries(localEdits[i] ?? {})) movie.vmSetNumber(key, value);

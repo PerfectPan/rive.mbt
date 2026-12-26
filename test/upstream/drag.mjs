@@ -75,8 +75,7 @@ export async function verifyDrag(load) {
 }
 
 export function verifyOrder(load) {
-  using m = opened(load("sorted_listeners.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("sorted_listeners.riv"), 0, -1, 0);
   for (const [event, xy, expected] of [
     ["pointerDown", 250, "down"], ["pointerUp", 250, "click"], ["pointerMove", 0, "exit"],
     ["pointerDown", 250, "down"], ["pointerMove", 251, "drag"], ["pointerUp", 251, "up"],
@@ -109,8 +108,7 @@ export function verifyHosts(load) {
     ["capture_listeners.riv", "slotADragged", 100, 44],
     ["nested_mesh_pointers.riv", "HostDragged", 430, 300],
   ]) {
-    using m = opened(load(file));
-    m.select(0, -1, 0);
+    using m = opened(load(file), 0, -1, 0);
     m.picture(0);
     const idx = m.board.machines[0].inputs.findIndex(i => i.name === name);
     m.pointerDown(x, y);

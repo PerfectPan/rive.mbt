@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function form(editor = false) {
   const host = new Board("Host", 100, 120, { 583: 1 });
@@ -23,9 +24,7 @@ function form(editor = false) {
   row.add(653, { 5: target, 1033: 7 });
   row.add(668, { 5: target, 982: 11, 983: "Option" });
   for (const b of [host, row]) {
-    b.add(53, { 55: "SM" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "SM");
   }
   row.add(654, { 224: target });
   row.add(666, { 965: 8 });

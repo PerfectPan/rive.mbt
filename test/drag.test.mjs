@@ -3,6 +3,7 @@ import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function eventSurface(listenerType) {
   const b = new Board("Phase", 200, 120);
@@ -10,9 +11,7 @@ function eventSurface(listenerType) {
   const phases = [[0, "In"], [1, "Out"], [2, "Down"], [3, "Up"], [4, "Move"],
     [6, "Click"], [9, "Start"], [10, "End"], [12, "Drag"]];
   const ids = phases.map(([, name]) => b.add(128, { 4: name, 5: 0 }));
-  b.add(53, { 55: "Motion" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Motion");
   for (const [i, [type]] of phases.entries()) {
     if (listenerType === 114) {
       b.add(114, { 224: shape, 225: type });
@@ -66,9 +65,7 @@ test("an action fired only by drag start or end is reported to the host", () => 
   const { id: shape } = b.rect(0, 60, 45, 90, 70, 0, "115599");
   const start = b.add(128, { 4: "Started", 5: 0 });
   const end = b.add(128, { 4: "Ended", 5: 0 });
-  b.add(53, { 55: "Motion" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Motion");
   b.add(114, { 224: shape, 225: 12 });
   for (const [type, id] of [[9, start], [10, end]]) {
     b.add(114, { 224: shape, 225: type });
@@ -77,18 +74,13 @@ test("an action fired only by drag start or end is reported to the host", () => 
   const host = new Board("Host", 180, 90);
   const slot = host.add(92, { 4: "Slot", 5: 0, 197: 1 });
   host.add(95, { 5: slot, 198: 0 });
-  host.add(53, { 55: "Outer" });
-  host.add(59, { 138: "started", 141: 0 });
-  host.add(59, { 138: "ended", 141: 0 });
-  host.add(57);
-  host.add(63);
+  beginMachine(host, "Outer", ["started", "ended"], 0);
   for (const [index, id] of [start, end].entries()) {
     host.add(114, { 224: slot, 225: 5, 399: id });
     host.add(117, { 227: index, 228: 1 });
   }
   for (const nested of [false, true]) {
-    using m = opened(nested ? packBoards([host, b]) : b.bytes());
-    m.select(0, -1, 0);
+    using m = opened(nested ? packBoards([host, b]) : b.bytes(), 0, -1, 0);
     m.pointerDown(60, 45);
     for (const [op, x, name, inputs] of [
       ["pointerMove", 62, "Started", [1, 0]],
@@ -108,14 +100,11 @@ test("an out-of-range button cannot become a primary pointer listener", () => {
     const b = new Board("Invalid", 100, 100);
     const { id: shape } = b.rect(0, 50, 50, 80, 80, 0, "004488");
     const event = b.add(128, { 4: "Invalid", 5: 0 });
-    b.add(53, { 55: "Check" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "Check");
     b.add(654, { 224: shape });
     b.add(155, { 965: 6, 468: button });
     b.add(168, { 389: event });
-    using m = opened(b.bytes());
-    m.select(0, -1, 0);
+    using m = opened(b.bytes(), 0, -1, 0);
     for (const value of [0, 1, 2]) {
       m.pointerDown(50, 50, value);
       m.pointerUp(50, 50, value);
@@ -139,9 +128,7 @@ function dragTarget(wholeBoard) {
   const names = [["Down", 2], ["Move", 4], ["Drag", 12], ["Up", 3],
     ["Click", 6], ["Exit", 1], ["Done", 10]];
   const ids = names.map(([name]) => b.add(128, { 4: name, 5: 0 }));
-  b.add(53, { 55: "Machine" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Machine");
   for (const [i, [, type]] of names.entries()) {
     b.add(114, { 224: pad.id, 225: type });
     b.add(168, { 389: ids[i] });
@@ -152,8 +139,7 @@ function dragTarget(wholeBoard) {
 
 test("a collapsed artboard cancels a drag and a temporarily missed shape keeps it", () => {
   for (const wholeBoard of [true, false]) {
-    using m = opened(dragTarget(wholeBoard));
-    m.select(0, -1, 0);
+    using m = opened(dragTarget(wholeBoard), 0, -1, 0);
     m.picture(0.1);
     const send = (op, x, names) => {
       m[op](x, 60);
@@ -190,9 +176,7 @@ function scrollable() {
     });
   }
   const event = b.add(128, { 5: 0, 4: "Capture" });
-  b.add(53, { 55: "Machine" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Machine");
   b.add(114, { 224: 0, 225: 2, 535: 1 });
   b.add(168, { 389: event });
   b.records.splice(2, 0, [447, { 586: 17, 588: [0, 0] }]);
@@ -200,8 +184,7 @@ function scrollable() {
 }
 
 test("a collapsed artboard rejects capture and cancels an active scroll drag", () => {
-  using m = opened(scrollable());
-  m.select(0, -1, 0);
+  using m = opened(scrollable(), 0, -1, 0);
   const setScale = scale => {
     m.vmSetNumber("scale", scale);
     m.picture(0);
@@ -238,9 +221,7 @@ function groupedDrags(drag, phases, second) {
   const listeners = [[phases, 9, "Start"], [drag, 12, "Drag"], [phases, 10, "End"]];
   if (second) listeners.push([second, 12, "Extra"]);
   const events = listeners.map(([, , name]) => b.add(128, { 4: name, 5: 0 }));
-  b.add(53, { 55: "Motion" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Motion");
   for (const [i, [target, type]] of listeners.entries()) {
     b.add(114, { 224: targets[target], 225: type });
     b.add(168, { 389: events[i] });
@@ -256,8 +237,7 @@ test("drag phases follow hit groups and preserve the order of simultaneous start
     ["pad", "group", "pad", ["Start", "Drag", "Start", "Extra"], ["Drag", "Extra"], ["End"]],
     ["background", "pad", "pad", ["Start", "Extra", "Start", "Drag"], ["Extra", "Drag"], ["End"]],
   ]) {
-    using m = opened(groupedDrags(drag, phases, second));
-    m.select(0, -1, 0);
+    using m = opened(groupedDrags(drag, phases, second), 0, -1, 0);
     const events = () => m.takeEvents().map(e => e.name);
     m.pointerDown(50, 50);
     assert.deepEqual(events(), []);
@@ -274,15 +254,12 @@ test("the drag-start limit preserves complete passes and later drag actions", ()
   const b = new Board("Many", 100, 100);
   const { id } = b.rect(0, 50, 50, 80, 80, 0, "2277cc");
   const events = ["Start", "Drag", "End"].map(name => b.add(128, { 4: name, 5: 0 }));
-  b.add(53, { 55: "Motion" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Motion");
   for (const [type, index] of [[9, 0], ...Array(65).fill([12, 1]), [10, 2]]) {
     b.add(114, { 224: id, 225: type });
     b.add(168, { 389: events[index] });
   }
-  using m = opened(b.bytes());
-  m.select(0, -1, 0);
+  using m = opened(b.bytes(), 0, -1, 0);
   m.pointerDown(50, 50);
   m.pointerMove(51, 50);
   assert.deepEqual(m.takeEvents().map(e => e.name), [

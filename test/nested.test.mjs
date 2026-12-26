@@ -6,15 +6,13 @@ import { hit } from "../packages/host/canvas.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { comparePixels } from "./rig-helpers.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 function addSimpleMachine(board, clipIndex = 0) {
   board.add(53, { 55: "SM" });
   board.add(57, { 138: "Layer 1" });
   board.add(61, { 149: clipIndex });
-  board.add(62);
-  board.add(63);
-  board.add(65, { 151: 0 });
-  board.add(64);
+  finishLayer(board);
 }
 
 test("nested transforms, origin, clip, opacity, draw order and child masks match official pixels", async () => {
@@ -171,10 +169,7 @@ test("NestedBool and NestedNumber drive child state machine while child IDs stay
   child.add(71, { 155: 0, 156: 0 });
   child.add(70, { 155: 1, 156: 3, 157: 5 });
   child.add(61, { 149: 1 }); // state 1: On
-  child.add(62);
-  child.add(63);
-  child.add(65, { 151: 0 });
-  child.add(64);
+  finishLayer(child);
 
   const parent = new Board("Switchboard", 240, 140);
   parent.paint(0, "F8FAFC");
@@ -192,10 +187,7 @@ test("NestedBool and NestedNumber drive child state machine while child IDs stay
   parent.add(59, { 138: "armed", 141: 0 });
   parent.add(57, { 138: "L1" });
   parent.add(61, { 149: 0 });
-  parent.add(62);
-  parent.add(63);
-  parent.add(65, { 151: 0 });
-  parent.add(64);
+  finishLayer(parent);
   parent.add(114, { 224: button.id, 225: 6 });
   parent.add(117, { 227: 0, 228: 1 });
 

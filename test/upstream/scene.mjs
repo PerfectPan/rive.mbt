@@ -12,8 +12,7 @@ export function boardIndex(movie, name) {
 }
 
 export function scene(bytes, board, check) {
-  using movie = opened(bytes);
-  movie.select(board, -1, 0);
+  using movie = opened(bytes, board, -1, 0);
   movie.picture(0);
   check(movie);
 }

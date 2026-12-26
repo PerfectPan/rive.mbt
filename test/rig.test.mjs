@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-import { comparePixels, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
+import { compareRigClip, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 
 test("forward-kinematic bone chain honors parent transforms, length animation and opacity", async () => {
   const b = new Board("FKChain", 320, 220);
@@ -25,13 +25,7 @@ test("forward-kinematic bone chain honors parent transforms, length animation an
     [tip, 18, [[0, 0.7], [30, 0.3], [60, 0.7]]],
   ], 1);
 
-  const bytes = b.bytes();
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.15 }, { dt: 0.2 }, { dt: 0.25 }, { dt: 0.3 }],
-  });
-  const movie = new Movie(bytes);
-  assert.deepEqual(movie.info.boards[0].warnings, []);
+  await compareRigClip(b.bytes(), 0.15, 0.2, 0.25, 0.3);
 });
 
 test("skinned straight PointsPath matches official pixels with 4-way weights, default weights, rotated bind and shape transform", async () => {
@@ -89,13 +83,7 @@ test("skinned straight PointsPath matches official pixels with 4-way weights, de
     [shape, 13, [[0, 55], [30, 140], [60, 55]]],
   ], 1);
 
-  const bytes = b.bytes();
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.12 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.31 }],
-  });
-  const movie = new Movie(bytes);
-  assert.deepEqual(movie.info.boards[0].warnings, []);
+  await compareRigClip(b.bytes(), 0.12, 0.22, 0.25, 0.31);
 });
 
 test("skinned cubic PointsPath deforms detached, asymmetric and mirrored handles with CubicWeight", async () => {
@@ -151,13 +139,7 @@ test("skinned cubic PointsPath deforms detached, asymmetric and mirrored handles
     [root, 91, [[0, 120], [30, 145], [60, 120]]],
   ], 1);
 
-  const bytes = b.bytes();
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.35 }],
-  });
-  const movie = new Movie(bytes);
-  assert.deepEqual(movie.info.boards[0].warnings, []);
+  await compareRigClip(b.bytes(), 0.16, 0.24, 0.35);
 });
 
 test("skinned path clips another shape accurately with non-zero artboard origin", async () => {
@@ -196,13 +178,7 @@ test("skinned path clips another shape accurately with non-zero artboard origin"
     [bone, 15, [[0, 0], [30, -0.9], [60, 0]]],
   ], 1);
 
-  const bytes = b.bytes();
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.2 }, { dt: 0.3 }],
-  });
-  const movie = new Movie(bytes);
-  assert.deepEqual(movie.info.boards[0].warnings, []);
+  await compareRigClip(b.bytes(), 0.2, 0.3);
 });
 
 test("unweighted vertices, invalid bone/weight indices stay safe and unsupported IK/Mesh warnings remain", () => {

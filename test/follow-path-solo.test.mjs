@@ -5,22 +5,8 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { hit } from "../packages/host/canvas.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { bytesOf, packBytes } from "./riv-writer.mjs";
-import { comparePixels } from "./rig-helpers.mjs";
-
-function addIdClip(board, name, duration, tracks, loop = 1) {
-  board.add(31, { 55: name, 56: 60, 57: duration, 59: loop });
-  for (const [id, prop, keys] of tracks) {
-    board.add(25, { 51: id });
-    board.add(26, { 53: prop });
-    for (const [frame, value] of keys) {
-      if (prop === 296) {
-        board.add(50, { 67: frame, 122: value });
-      } else {
-        board.add(30, { 67: frame, 68: 1, 70: value });
-      }
-    }
-  }
-}
+import { comparePixels, compareRigClip } from "./rig-helpers.mjs";
+import { addClip } from "./record-board.mjs";
 
 test("FollowPathConstraint (165) matches official pixels across open/closed cubic paths, orient, offset, wrapping, spaces and 0 opacity", async () => {
   const b = new Board("FollowPathComprehensive", 360, 240);
@@ -80,13 +66,7 @@ test("FollowPathConstraint (165) matches official pixels across open/closed cubi
     [fp3, 172, [[0, 1.0], [30, 0.45], [60, 1.0]]],
   ]);
 
-  const bytes = bytesOf(b);
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.14 }, { dt: 0.22 }, { dt: 0.25 }, { dt: 0.24 }],
-  });
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  await compareRigClip(bytesOf(b), 0.14, 0.22, 0.25, 0.24);
 });
 
 test("Solo (147) freezes collapsed NestedArtboard clocks, gates constraints/bones/hits and matches official pixels", async () => {
@@ -116,9 +96,9 @@ test("Solo (147) freezes collapsed NestedArtboard clocks, gates constraints/bone
   host.add(87, { 5: follower.id, 173: shapeB.id, 172: 1.0 });
 
   // Timeline switches Solo: 0..20 nestedA, 20..40 shapeB, 40..60 nestedA (resumes frozen clock!)
-  addIdClip(host, "Switch", 60, [
+  addClip(host, "Switch", 60, [
     [solo, 296, [[0, nestedA], [20, shapeB.id], [40, nestedA]]],
-  ]);
+  ], 1);
 
   // State machine with a click listener on collapsed-when-inactive shapeB
   host.add(53, { 4: "SM" });
@@ -170,9 +150,9 @@ test("Solo (147) freezes collapsed NestedArtboard clocks, gates constraints/bone
   const optA = bBone.rect(sBone, 40, 60, 24, 24, 2, "3B82F6");
   const optBone = bBone.add(41, { 5: sBone, 90: 80, 91: 60, 89: 40 });
   bBone.records[sBone + 1][1][296] = optA.id;
-  addIdClip(bBone, "ToggleBone", 60, [
+  addClip(bBone, "ToggleBone", 60, [
     [sBone, 296, [[0, optA.id], [30, optBone]]],
-  ]);
+  ], 1);
   const mBone = new Movie(bytesOf(bBone));
   assert.deepEqual(mBone.info.boards[0].warnings, []);
   mBone.select(0, 0);

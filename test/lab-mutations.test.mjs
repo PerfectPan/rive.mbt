@@ -4,6 +4,7 @@ import { mutate } from "../packages/lab/mutations.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { backend as engine } from "../tools/lab/backend.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 const openBackend = (bytes, trace = {}) => engine("moonbit", bytes, trace);
 const emptyTrace = { version: 1, steps: [] };
@@ -33,10 +34,7 @@ function thresholdBoard(name, machines) {
         : { 155: 0, 156: 3, 157: threshold });
     }
     board.add(61, {});
-    board.add(62);
-    board.add(63);
-    board.add(65, { 151: 0 });
-    board.add(64);
+    finishLayer(board);
   }
   return board;
 }

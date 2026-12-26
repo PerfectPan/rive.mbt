@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function boundSquare(manifest, path) {
   const b = new Board("Board", 140, 80, { 583: 0 });
@@ -24,8 +25,7 @@ const paths = [1, 4, 1, 0, 1, 7];
 
 test("a named binding can follow a UTF-8 name after an unknown manifest section", () => {
   // Why: section 256 aliases section 0 if a reader truncates IDs to one byte.
-  using m = opened(boundSquare([128, 2, 1, 255, ...names, ...paths], [0]));
-  m.select(0);
+  using m = opened(boundSquare([128, 2, 1, 255, ...names, ...paths], [0]), 0);
   const point = () => {
     const { x, y } = m.picture(0).draws[0].transform;
     return [x, y];
@@ -39,8 +39,7 @@ test("a named binding can follow a UTF-8 name after an unknown manifest section"
 
 test("a named context uses only a valid first ID and never retries its numeric suffix", () => {
   for (const [ids, expected] of [[[0, 0], 66], [[9, 0, 0], 9], [[0, 128], 9]]) {
-    using m = opened(boundSquare([...names, ...paths], ids));
-    m.select(0);
+    using m = opened(boundSquare([...names, ...paths], ids), 0);
     assert.equal(m.picture(0).draws[0].transform.x, expected);
     assert.deepEqual(m.board.warnings, expected === 9 ? ["DataBind"] : []);
   }
@@ -50,8 +49,7 @@ test("an invalid name path cannot become a numeric model and property pair", () 
   for (const bytes of [null, [], [...names, ...paths.slice(0, -1)],
     [...names, 1, 4, 1, 0, 1, 6], [0, 1, 1, ...names.slice(3), ...paths],
     [0, 6, 255, 255, 255, 255, 31, 0, ...paths]]) {
-    using m = opened(boundSquare(bytes, [0, 0]));
-    m.select(0);
+    using m = opened(boundSquare(bytes, [0, 0]), 0);
     m.vmSetNumber("first", 32);
     const { x, y } = m.picture(0).draws[0].transform;
     assert.deepEqual([x, y], [9, 32]);
@@ -72,8 +70,7 @@ test("name resolution honors section boundaries, rejects malformed tails and sup
     [[...names, ...paths, 0, 2, 0, 0], 9],
     [[...names, ...paths, ...Array(9).fill(128), 2, 0], 9],
   ]) {
-    using m = opened(boundSquare(manifest, [0]));
-    m.select(0);
+    using m = opened(boundSquare(manifest, [0]), 0);
     const t = m.picture(0).draws[0].transform;
     assert.deepEqual([t.x, t.y], [expected, 21]);
     assert.equal(m.board.warnings.includes("DataBind"), expected === 9);
@@ -91,9 +88,7 @@ function namedRows(byName) {
   row.records[1][1][494] = row.add(420, { 5: 0 });
   row.paint(0, "304ecc");
   for (const b of [host, row]) {
-    b.add(53, { 55: "SM" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "SM");
   }
   const names = [0, 8, 1, 7, 5, ...new TextEncoder().encode("count")];
   host.records.push(...row.records.slice(1));
@@ -107,8 +102,7 @@ function namedRows(byName) {
 
 test("list sources resolve the same numeric and named field before converting it to rows", () => {
   for (const byName of [false, true]) {
-    using m = opened(namedRows(byName));
-    m.select(0, -1, 0);
+    using m = opened(namedRows(byName), 0, -1, 0);
     const count = () => m.picture(0.016).draws.filter(d => d.id < 0).length;
     assert.equal(count(), 3);
     m.vmSetNumber("count", 2);

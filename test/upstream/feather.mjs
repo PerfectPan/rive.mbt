@@ -8,8 +8,7 @@ import { opened } from "../movie-scope.mjs";
 // Why: the official Canvas renderer can omit feathered paths without WebGL.
 // Check the native paint values and the host's falloff separately.
 export function verifyButton(load) {
-  using m = opened(load("feather_render_test.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("feather_render_test.riv"), 0, -1, 0);
   assert.equal(m.board.name, "button 2");
   const ctx = createCanvas(800, 200).getContext("2d");
   for (const [dt, x, y, haloX, haloY] of [

@@ -22,8 +22,7 @@ export function verifyParticipants(load) {
     ...["group", "solo"].map(k => [k, [container, [3, 0, 0, 200, 200]]]),
     ...["stack", "display_none", "animated", "animated_cubic"].map(k => [k, [container, [2, 0, 0, 200, 200]]]),
   ]) {
-    using m = opened(load(`layout/${kind}_participant.riv`));
-    m.select(0);
+    using m = opened(load(`layout/${kind}_participant.riv`), 0);
     assert.ok(!m.board.warnings.includes("LayoutParticipant"), kind);
     const boxes = m.picture(0).layouts;
     assert.deepEqual(boxes.map(b => [b.id, ...dimensions(b)]), expected, kind);
@@ -50,8 +49,7 @@ export function verifyParticipants(load) {
   // Why: a filling nested artboard supplies no intrinsic flex basis. Its
   // authored height must not displace the first focus target.
   {
-    using focus = opened(load("focus_traversal_test.riv"));
-    focus.select(0);
+    using focus = opened(load("focus_traversal_test.riv"), 0);
     const boxes = focus.picture(0).layouts;
     close(dimensions(boxes.find(b => b.id === 3)), [20, 20, 460, 115], "first focus area");
     close(dimensions(boxes.find(b => b.id === 10)), [20, 135, 460, 345], "second focus area");

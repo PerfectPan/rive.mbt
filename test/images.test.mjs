@@ -6,26 +6,11 @@ import { drawFrame, hit } from "../packages/host/canvas.mjs";
 import { ImageStore, inspectImageBytes } from "../packages/host/images.mjs";
 import { varuints } from "../tools/artboards/format.mjs";
 import { packRecords } from "./riv-writer.mjs";
-import { RecordBoard } from "./record-board.mjs";
+import { addClip, RecordBoard } from "./record-board.mjs";
 import { compare, official } from "./reference.mjs";
 import { mat, skinProps, tendonProps, validPixels } from "./rig-helpers.mjs";
 import { opened } from "./movie-scope.mjs";
 import { pixelAt } from "./host-fixtures.mjs";
-
-class MediaBoard extends RecordBoard {
-  rect(parent, x, y, w, h, argb, extra = {}) {
-    const id = this.add(3, { 5: parent, 13: x, 14: y, ...extra });
-    this.add(7, { 5: id, 20: w, 21: h });
-    const fill = this.add(20, { 5: id });
-    this.add(18, { 5: fill, 37: argb });
-    return id;
-  }
-  clip(name, duration, tracks, loop = 1) {
-    this.addClip(name, duration, tracks, loop, (prop, frame, value, mode) => {
-      this.add(30, { 67: frame, 68: mode, 70: value });
-    });
-  }
-}
 
 function packRiv(boards, assets = []) {
   const assetRecords = [];
@@ -72,19 +57,19 @@ test("embedded PNG/JPEG/WebP, global asset slots, draw order, origin, opacity, c
   const webp = makeSolidImage("#3060f0", "webp", 24);
 
   // Child artboard (index 1) has WebP image (slot 4) with non-default origin & clip.
-  const child = new MediaBoard("Badge", 60, 60);
+  const child = new RecordBoard("Badge", 60, 60);
   child.add(100, { 5: 0, 13: 30, 14: 30, 15: 0.2, 18: 0.85, 206: 4, 380: 0.25, 381: 0.75 });
 
   // Root artboard (index 0): Shape behind Image behind Shape, plus clipped JPEG and nested child.
-  const root = new MediaBoard("Main", 200, 140);
-  const topShape = root.rect(0, 75, 45, 22, 22, 0xff222222); // drawn last (on top)
-  const clipMask = root.rect(0, 150, 50, 20, 20, 0x00000000); // transparent clip source
+  const root = new RecordBoard("Main", 200, 140);
+  const { id: topShape } = root.rect(0, 75, 45, 22, 22, 0xff222222); // drawn last (on top)
+  const { id: clipMask } = root.rect(0, 150, 50, 20, 20, 0x00000000); // transparent clip source
   const jpgNode = root.add(100, { 5: 0, 13: 150, 14: 50, 16: 1.5, 17: 1.5, 206: 3 });
   root.add(42, { 5: jpgNode, 92: clipMask, 94: 1 });
   const pngNode = root.add(100, { 5: 0, 13: 55, 14: 55, 15: 0.25, 16: 1.4, 17: 1.2, 18: 0.9, 206: 2, 380: 0.5, 381: 0.5 });
   root.add(92, { 5: 0, 13: 110, 14: 95, 18: 0.8, 197: 1 }); // NestedArtboard -> Badge
   root.rect(0, 55, 55, 70, 70, 0xffeeeeee); // drawn first (behind)
-  root.clip("Move", 60, [
+  addClip(root, "Move", 60, [
     [pngNode, 13, [[0, 55], [60, 75]]],
     [topShape, 14, [[0, 45], [60, 65]]],
   ], 1);
@@ -131,7 +116,7 @@ test("host external overrides, async redraw while paused, missing/corrupt/bomb d
   const red = makeSolidImage("#e01010", "png", 16);
   const blue = makeSolidImage("#1030e0", "png", 16);
 
-  const b = new MediaBoard("External", 64, 64);
+  const b = new RecordBoard("External", 64, 64);
   b.add(100, { 5: 0, 13: 16, 14: 32, 206: 0, 380: 0.5, 381: 0.5 }); // embedded
   b.add(100, { 5: 0, 13: 48, 14: 32, 206: 1, 380: 0.5, 381: 0.5 }); // referenced (out of band)
   const bytes = packRiv([b], [
@@ -235,7 +220,7 @@ function slicedImage(board, props, mode, stops = [10, 30]) {
 test("sliced quadrants keep fixed corners, repeat the center and mirror the hole", async () => {
   await official();
   const { bytes } = makeQuadrantImage("png", 40);
-  const board = new MediaBoard("Slices", 320, 160);
+  const board = new RecordBoard("Slices", 320, 160);
   const hole = slicedImage(board, { 13: 60, 14: 40, 16: 3, 17: 2 }, 2);
   const tiles = slicedImage(board, { 13: 240, 14: 40, 16: 3, 17: 2 }, 1);
   const mirror = slicedImage(board, { 13: 60, 14: 120, 16: -3, 17: 2 }, 2);
@@ -273,7 +258,7 @@ test("coincident slice axes stretch one texture coordinate across a visible cent
   await official();
   const { bytes } = makeQuadrantImage();
   for (const filter of [1, 2]) {
-    const board = new MediaBoard("Slice", 80, 80);
+    const board = new RecordBoard("Slice", 80, 80);
     const image = slicedImage(board, { 13: 40, 14: 40, 16: 2, 17: 2, 1076: filter }, 0, [16, 16]);
     using movie = opened(packRiv([board], [{ kind: 105, width: 32, height: 32, bytes }]));
     await movie.ready();
@@ -297,7 +282,7 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
   const quad = makeQuadrantImage("png", 64);
 
   // Build child artboard with an animated unskinned mesh + degenerate triangle.
-  const child = new MediaBoard("MeshChild", 100, 100);
+  const child = new RecordBoard("MeshChild", 100, 100);
   const img = child.add(100, { 5: 0, 13: 50, 14: 50, 206: 0 });
   // 4 corners + 1 collinear vertex for a degenerate triangle [0,1,4] that must be skipped safely.
   const mesh = child.add(109, { 5: img, 223: varuints([0, 1, 2, 0, 2, 3, 0, 1, 4]) });
@@ -306,13 +291,13 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
   const v2 = child.add(111, { 5: mesh, 24: 40, 25: 40, 215: 1, 216: 1 });   // BR yellow
   const v3 = child.add(111, { 5: mesh, 24: -40, 25: 40, 215: 0, 216: 1 });  // BL blue
   child.add(108, { 5: mesh, 24: 0, 25: -40, 215: 0.5, 216: 0 });            // collinear with v0,v1
-  child.clip("Stretch", 60, [
+  addClip(child, "Stretch", 60, [
     [v1, 24, [[0, 40], [60, 0]]], // pull green corner left across the top edge
     [v2, 24, [[0, 40], [60, 0]]],
   ], 0);
 
   // Root artboard (0): skinned mesh bound to a rotating bone + nested MeshChild.
-  const root = new MediaBoard("MeshRoot", 240, 140);
+  const root = new RecordBoard("MeshRoot", 240, 140);
   const mRoot = mat(60, 70, 0);
   const bone = root.add(41, { 5: 0, 89: 50, 90: 60, 91: 70, 15: 0 });
   const skImg = root.add(100, { 5: 0, 13: 0, 14: 0, 206: 0 });
@@ -334,7 +319,7 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
   // Mesh center (50, 50) lands at (190, 70), TR green quadrant at [190..222] x [38..70].
   const nestedHost = root.add(92, { 5: 0, 13: 150, 14: 30, 16: 0.8, 17: 0.8, 197: 1 });
   root.add(96, { 5: nestedHost, 198: 0, 201: 1 }); // NestedSimpleAnimation playing Stretch
-  root.clip("RotateBone", 60, [
+  addClip(root, "RotateBone", 60, [
     [bone, 15, [[0, 0], [60, Math.PI / 2]]], // 90 deg CW: TL red -> TR, TR green -> BR
   ], 0);
 
@@ -379,7 +364,7 @@ test("mesh vertex animation, skinned bone deformation, nested mesh transform and
 
 test("images and fonts share the same file asset order even after artboards", () => {
   const font = Uint8Array.of(0x4f, 0x54, 0x54, 0x4f);
-  const file = packRiv([new MediaBoard("Page", 10, 10)], [
+  const file = packRiv([new RecordBoard("Page", 10, 10)], [
     { kind: 649, name: "opaque", bytes: Uint8Array.of(7) },
     { kind: 105, name: "external", width: 1, height: 1 },
     { kind: 141, name: "embedded", assetId: 0xfedcba98, bytes: font },

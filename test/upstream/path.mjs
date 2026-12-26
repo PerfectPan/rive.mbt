@@ -31,41 +31,18 @@ export async function verify(load) {
     validPixels(await compare(bytes, { machine: 0, steps: [{ dt: 0 }] }));
   }
 
-  // 4. follow_path_constraint.riv (exact timeline/state-machine cadence from spec)
-  {
-    const bytes = load("follow_path_constraint.riv");
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, [], "follow_path_constraint warnings");
-    const steps = [0, 0.047, 0.106, 0.16, 0.314, 0.12, 0.16, 0.273].map((dt) => ({ dt }));
-    validPixels(await compare(bytes, { machine: 0, steps }));
+  for (const [name, times] of [
+    ["follow_path_constraint", [0, 0.047, 0.106, 0.16, 0.314, 0.12, 0.16, 0.273]],
+    ["follow_path_shapes", [0.1, 0.16, 0.24, 0.32, 0.32]],
+    ["follow_path_solos", [0.1, 0.5, 0.8, 0.8, 0.8]],
+  ]) {
+    const bytes = load(`${name}.riv`);
+    const movie = new Movie(bytes);
+    assert.deepEqual(movie.info.boards[0].warnings, [], `${name} warnings`);
+    validPixels(await compare(bytes, { machine: 0, steps: times.map(dt => ({ dt })) }));
   }
 
-  {
-    const bytes = load("follow_path_shapes.riv");
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, [], "follow_path_shapes warnings");
-    validPixels(
-      await compare(bytes, {
-        machine: 0,
-        steps: [{ dt: 0.1 }, { dt: 0.16 }, { dt: 0.24 }, { dt: 0.32 }, { dt: 0.32 }],
-      }),
-    );
-  }
-
-  // 6. follow_path_solos.riv (FollowPathConstraint + Solo)
-  {
-    const bytes = load("follow_path_solos.riv");
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, [], "follow_path_solos warnings");
-    validPixels(
-      await compare(bytes, {
-        machine: 0,
-        steps: [{ dt: 0.1 }, { dt: 0.5 }, { dt: 0.8 }, { dt: 0.8 }, { dt: 0.8 }],
-      }),
-    );
-  }
-
-  // 7. solo_test.riv (solo_test.cpp — static active=Blue in file; machine switches Red -> Green -> Blue)
+  // solo_test.riv (solo_test.cpp — static active=Blue in file; machine switches Red -> Green -> Blue)
   {
     const bytes = load("solo_test.riv");
     const { components } = parseArtboard0(bytes);
@@ -108,7 +85,7 @@ export async function verify(load) {
     );
   }
 
-  // 9. solos_with_nested_artboards.riv (nested artboard clock freeze while collapsed + switching)
+  // solos_with_nested_artboards.riv (nested artboard clock freeze while collapsed + switching)
   {
     const bytes = load("solos_with_nested_artboards.riv");
     const m = new Movie(bytes);
@@ -138,31 +115,23 @@ export async function verify(load) {
     assert.deepEqual(pAfter.inputs, [1]);
   }
 
-  // 10. solos_collapse_tests.riv (all 10 boards: solo in shape, solo in clips, nested solos, solo + constraints)
+  // solos_collapse_tests.riv (all 10 boards: solo in shape, solo in clips, nested solos, solo + constraints)
   {
     const bytes = load("solos_collapse_tests.riv");
     const m = new Movie(bytes);
     for (const [bi, b] of m.info.boards.entries()) {
       assert.deepEqual(b.warnings, [], `solos_collapse_tests board ${bi} warnings`);
     }
-    const boardSteps = [
-      [0, [{ dt: 0 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
-      [1, [{ dt: 0 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
-      [2, [{ dt: 3 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
-      [3, [{ dt: 0 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
-      [4, [{ dt: 3 }, { dt: 1 }, { dt: 3 }, { dt: 1 }]],
-      [5, [{ dt: 0 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
-      [6, [{ dt: 5 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
-      [7, [{ dt: 0 }, { dt: 1 }, { dt: 1 }, { dt: 4 }]],
-      [8, [{ dt: 3 }, { dt: 1 }, { dt: 3 }, { dt: 1 }]],
-      [9, [{ dt: 0 }, { dt: 1 }, { dt: 1 }, { dt: 1 }]],
+    const times = [
+      [0, 1, 1, 1], [0, 1, 1, 1], [3, 1, 1, 1], [0, 1, 1, 1], [3, 1, 3, 1],
+      [0, 1, 1, 1], [5, 1, 1, 1], [0, 1, 1, 4], [3, 1, 3, 1], [0, 1, 1, 1],
     ];
-    for (const [bi, steps] of boardSteps) {
-      validPixels(await compare(bytes, { board: bi, machine: 0, steps }));
+    for (const [board, frames] of times.entries()) {
+      validPixels(await compare(bytes, { board, machine: 0, steps: frames.map(dt => ({ dt })) }));
     }
   }
 
-  // 11. hit_test_solos.riv (active option switches cleanly and collapsed shapes do not render)
+  // hit_test_solos.riv (active option switches cleanly and collapsed shapes do not render)
   {
     const bytes = load("hit_test_solos.riv");
     const m = new Movie(bytes);

@@ -41,8 +41,7 @@ export function verifyComponentWindow(load) {
 export async function verifyBoundTrigger(load) {
   const bytes = load("custom_property_trigger.riv");
   {
-    using m = opened(bytes);
-    m.select(0, -1, 0);
+    using m = opened(bytes, 0, -1, 0);
     const counts = () => [m.componentProp("Trig", 870), m.vmGet(ITEM_TRIGGER).trigger_count];
     m.picture(0);
     assert.deepEqual(counts(), [0, 0]);

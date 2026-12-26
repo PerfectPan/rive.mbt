@@ -236,8 +236,7 @@ test("a world offset follows the child artboard while the hit area stays on the 
   const paint = child.add(20, { 5: tile });
   child.add(18, { 5: paint, 37: BLACK });
   child.add(533, { 5: paint, 749: 0, 750: 20 });
-  using m = opened(packBoards([root, child]));
-  m.select(0);
+  using m = opened(packBoards([root, child]), 0);
   const frame = m.picture();
   const [draw] = frame.draws;
   const fx = draw.paints[0].feather;
@@ -307,8 +306,7 @@ function textAlpha(kind, inner, shift = 0) {
     b.add(158, { 5: group });
   }
   b.add(135, { 5: text, 272: style, 268: "Hello world" });
-  using m = opened(b.bytes());
-  m.select(0);
+  using m = opened(b.bytes(), 0);
   const ctx = createCanvas(360, 110).getContext("2d");
   drawFrame(ctx, m.board, m.picture());
   const data = ctx.getImageData(0, 0, 360, 110).data;

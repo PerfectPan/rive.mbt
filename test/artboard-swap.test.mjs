@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 // A click changes only the active view model. No binding writes it back
 // to the parent, so a newly allocated model cannot recover the clicked value.
@@ -19,18 +20,14 @@ function buttons(local) {
     root.add(437, { 5: slot, 566: 1 });
     root.add(442, { 5: slot + 1, 554: 0, 575: 5 });
   }
-  root.add(53, { 55: "Host" });
-  root.add(57);
-  root.add(63);
+  beginMachine(root, "Host");
 
   function button(name, model) {
     const board = new Board(name, 100, 100, { 583: model });
     const rect = board.rect(0, 50, 50, 90, 90, 0, "aa3311");
     board.add(127, { 5: 0, 4: "Value", 243: 1 });
     if (model === 1) board.add(447, { 586: 243, 588: [1, 0] });
-    board.add(53, { 55: "Drive" });
-    board.add(57);
-    board.add(63);
+    beginMachine(board, "Drive");
     if (model === 1) {
       board.add(114, { 224: rect.id, 225: 6 });
       board.add(473, { 636: 8 });
@@ -44,8 +41,7 @@ function buttons(local) {
 
 test("a slot keeps its local model across incompatible and empty sources but releases owned defaults", () => {
   for (const local of [true, false]) {
-    using m = opened(buttons(local));
-    m.select(0, -1, 0);
+    using m = opened(buttons(local), 0, -1, 0);
     const values = [];
     for (const action of [1, "click", 3, 1, 2, 1, "click", -1, 1, 2, 3]) {
       if (action === "click") {

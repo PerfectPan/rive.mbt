@@ -5,6 +5,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function animatedBox(participant, style = {}) {
   const b = new Board("Motion", 240, 100, { 583: 0 });
@@ -26,10 +27,7 @@ function animatedBox(participant, style = {}) {
   }
   b.add(653, { 5: target, 1033: 7 });
   b.add(668, { 5: target, 982: 1, 983: "Action" });
-  b.add(53, { 55: "Main" });
-  b.add(59, { 138: "hit" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Main", ["hit"]);
   b.add(114, { 224: target, 225: 2 });
   b.add(117, { 227: 0, 228: 1 });
   // Why: a binding immediately follows its target but occupies no component slot.
@@ -107,8 +105,7 @@ test("unsupported layout interpolation stays visible and reports a diagnostic", 
     [{ 590: 4 }, "ScriptedInterpolator", 190],
   ]) {
     const { bytes, target } = animatedBox(false, style);
-    using m = opened(bytes);
-    m.select(0, -1, 0);
+    using m = opened(bytes, 0, -1, 0);
     assert.ok(m.board.warnings.includes(warning));
     m.vmSetNumber("width", 100);
     m.picture(0);

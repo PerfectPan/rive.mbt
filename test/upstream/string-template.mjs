@@ -2,8 +2,7 @@ import assert from "node:assert/strict";
 import { opened } from "../movie-scope.mjs";
 
 export function verifyTemplate(load) {
-  using m = opened(load("string_template.riv"));
-  m.select(0);
+  using m = opened(load("string_template.riv"), 0);
   const result = () => {
     m.picture(0);
     return m.componentProp("result", 246);

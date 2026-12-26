@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened, primedMovie } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 test("text listener routing: capture, bubble, nested focus path, and mismatched source", () => {
   const model = [
@@ -21,9 +22,7 @@ test("text listener routing: capture, bubble, nested focus path, and mismatched 
   const child = new Board("Child", 100, 100, { 583: 0 });
   const leaf = child.group("Leaf");
   child.add(653, { 5: leaf });
-  child.add(53, { 55: "ChildSM" });
-  child.add(57);
-  child.add(63);
+  beginMachine(child, "ChildSM");
   child.add(654, { 224: leaf });
   child.add(666, { 965: 8 });
   child.add(471);
@@ -46,9 +45,7 @@ test("text listener routing: capture, bubble, nested focus path, and mismatched 
   host.add(653, { 5: scope, 1033: 6 });
   const nested = host.add(92, { 4: "ChildHost", 5: scope, 197: 1 });
   host.add(95, { 5: nested, 198: 0 });
-  host.add(53, { 55: "HostSM" });
-  host.add(57);
-  host.add(63);
+  beginMachine(host, "HostSM");
   for (const [phase, property] of [[1, 0], [0, 1]]) {
     host.add(654, { 224: scope, 535: phase });
     host.add(666, { 965: 8 });
@@ -89,9 +86,7 @@ test("a field's viewport cannot claim presses outside an ancestor mask", () => {
   b.add(573, { 5: field, 274: 20 });
   b.add(653, { 5: field });
   b.add(42, { 5: viewport, 92: mask.id, 94: 1 });
-  b.add(53, { 55: "SM" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "SM");
   using m = primedMovie(b.bytes());
   assert.deepEqual(m.board.warnings, []);
   for (const [x, expected] of [[120, false], [20, true], [120, false]]) {

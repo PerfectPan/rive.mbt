@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
-import { comparePixels, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
+import { compareRigClip, mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 
 test("single-bone IK (parentBoneCount=0) matches official pixels on root and non-root bones with animated strength", async () => {
   const b = new Board("SingleBoneIK", 320, 220);
@@ -22,13 +22,7 @@ test("single-bone IK (parentBoneCount=0) matches official pixels on root and non
     [ik, 172, [[0, 1.0], [30, 0.35], [45, 0.0], [60, 1.0]]],
   ]);
 
-  const bytes = b.bytes();
-  await comparePixels(bytes, {
-    clip: 0,
-    steps: [{}, { dt: 0.14 }, { dt: 0.21 }, { dt: 0.25 }, { dt: 0.28 }],
-  });
-  const m = new Movie(bytes);
-  assert.deepEqual(m.info.boards[0].warnings, []);
+  const m = await compareRigClip(b.bytes(), 0.14, 0.21, 0.25, 0.28);
 
   // Repeated picture() observations at partial strength never accumulate rotation.
   m.select(0, 0);
@@ -88,13 +82,7 @@ test("two-bone IK with invertDirection, unreachable clamping, non-root chain and
       [root, 15, [[0, -0.1], [30, 0.25], [60, -0.1]]],
     ]);
 
-    const bytes = b.bytes();
-    await comparePixels(bytes, {
-      clip: 0,
-      steps: [{}, { dt: 0.12 }, { dt: 0.18 }, { dt: 0.25 }, { dt: 0.28 }],
-    });
-    const m = new Movie(bytes);
-    assert.deepEqual(m.info.boards[0].warnings, []);
+    await compareRigClip(b.bytes(), 0.12, 0.18, 0.25, 0.28);
   }
 });
 

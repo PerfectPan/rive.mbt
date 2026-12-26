@@ -253,8 +253,7 @@ export async function verify(load) {
   // Verify the same selection path as the preview, including a nested
   // property and recovery after the runtime rejects an invalid slot.
   {
-    using images = opened(load("data_binding_images_test.riv"));
-    images.select(0, -1, 0);
+    using images = opened(load("data_binding_images_test.riv"), 0, -1, 0);
     const fields = collectViewModelFields(images).filter(field => field.kind === "image");
     assert.deepEqual(fields.map(f => f.path).sort(), ["main_im", "sub_1/sub_1_im", "sub_2/sub_2_im"]);
     const selected = () => fields.map(f => dropdownValue(f.kind, images.vmGet(f.path)));
@@ -272,8 +271,7 @@ export async function verify(load) {
   }
 
   {
-    using host = opened(load("stateful_component_image_test.riv"));
-    host.select(0, -1, 0);
+    using host = opened(load("stateful_component_image_test.riv"), 0, -1, 0);
     assert.deepEqual(collectViewModelFields(host).map(f => [f.path, f.kind]), [["img", "image"]]);
   }
 }

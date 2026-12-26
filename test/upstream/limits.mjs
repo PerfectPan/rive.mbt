@@ -39,40 +39,26 @@ function safeRenderAndHit(movie, picture) {
 export async function verify(load) {
   await official();
 
-  // 1. layout/matrix/matrix.riv: 433 artboards starting with SourceZero 60x40
-  {
-    const movie = new Movie(load("layout/matrix/matrix.riv"));
-    assert.equal(movie.info.boards.length, 433);
+  for (const [name, count] of [["matrix", 433], ["matrix_font", 130]]) {
+    const movie = new Movie(load(`layout/matrix/${name}.riv`));
+    assert.equal(movie.info.boards.length, count);
     assert.equal(movie.info.boards[0].name, "SourceZero");
     assert.equal(movie.info.boards[0].width, 60);
     assert.equal(movie.info.boards[0].height, 40);
     movie.select(0);
-    const p0 = movie.picture(0);
-    assertPictureFinite(p0, "matrix[0]");
-    assert.deepEqual(movie.picture(), p0);
-    safeRenderAndHit(movie, p0);
-    // Select last artboard too and ensure invalid index does not corrupt playback
-    movie.select(432);
-    const pLast = movie.picture(0);
-    assertPictureFinite(pLast, "matrix[432]");
-    assert.throws(() => movie.select(433), /artboard/);
-    assert.deepEqual(movie.picture(), pLast);
+    const first = movie.picture(0);
+    assertPictureFinite(first, `${name}[0]`);
+    if (name === "matrix") assert.deepEqual(movie.picture(), first);
+    safeRenderAndHit(movie, first);
+    if (name === "matrix") {
+      movie.select(count - 1);
+      const last = movie.picture(0);
+      assertPictureFinite(last, `${name}[${count - 1}]`);
+      assert.throws(() => movie.select(count), /artboard/);
+      assert.deepEqual(movie.picture(), last);
+    }
   }
 
-  // 2. layout/matrix/matrix_font.riv: 130 artboards starting with SourceZero 60x40
-  {
-    const movie = new Movie(load("layout/matrix/matrix_font.riv"));
-    assert.equal(movie.info.boards.length, 130);
-    assert.equal(movie.info.boards[0].name, "SourceZero");
-    assert.equal(movie.info.boards[0].width, 60);
-    assert.equal(movie.info.boards[0].height, 40);
-    movie.select(0);
-    const p0 = movie.picture(0);
-    assertPictureFinite(p0, "matrix_font[0]");
-    safeRenderAndHit(movie, p0);
-  }
-
-  // 3. text_vertical_trim_test.riv: ~10 MiB (> 8 MiB, <= 16 MiB), 1 artboard Main 358x247
   {
     const bytes = load("text_vertical_trim_test.riv");
     assert.ok(bytes.byteLength > 8388608 && bytes.byteLength <= 16777216);
@@ -92,73 +78,50 @@ export async function verify(load) {
     assert.ok(visible > 100);
   }
 
-  // 4. library_export_animation_test.riv (library_asset_test.cpp:54-82)
-  {
-    const movie = new Movie(load("library_export_animation_test.riv"));
+  // The library's 0 × 0 board must be safe both when nested and played directly.
+  for (const [kind, prefix, collection] of [
+    ["animation", "LA", "timelines"],
+    ["state_machine", "SM", "machines"],
+  ]) {
+    const movie = new Movie(load(`library_export_${kind}_test.riv`));
     assert.equal(movie.info.boards.length, 2);
-    const b0 = movie.info.boards[0];
-    const b1 = movie.info.boards[1];
-    assert.equal(b0.name, "My Artboard");
-    assert.equal(b0.width, 1920);
-    assert.equal(b0.height, 1080);
-    assert.equal(b1.name, "LA parent");
-    assert.equal(b1.width, 0);
-    assert.equal(b1.height, 0);
-    assert.equal(b1.timelines.length, 1);
-    assert.equal(b1.timelines[0].name, "LA Rocket");
-
-    // Host artboard nests the 0x0 asset artboard cleanly
-    movie.select(0);
-    const p0 = movie.picture(0);
-    const p0Next = movie.picture(0.1);
-    assertPictureFinite(p0, "library_export_animation[0]@0");
-    assertPictureFinite(p0Next, "library_export_animation[0]@0.1");
-    safeRenderAndHit(movie, p0Next);
-
-    // Selecting and rendering the 0x0 asset artboard directly must stay safe (no NaN / div0)
-    movie.select(1, 0, -1);
-    const p1 = movie.picture(0);
-    assertPictureFinite(p1, "library_export_animation[1]");
-    safeRenderAndHit(movie, p1);
-    assert.throws(() => movie.picture(-1), /time/);
-    assert.throws(() => movie.picture(NaN, true), /seek/);
-    assert.deepEqual(movie.picture(), p1);
-  }
-
-  // 5. library_export_state_machine_test.riv (library_asset_test.cpp:84-113)
-  {
-    const movie = new Movie(load("library_export_state_machine_test.riv"));
-    assert.equal(movie.info.boards.length, 2);
-    const b0 = movie.info.boards[0];
-    const b1 = movie.info.boards[1];
-    assert.equal(b0.name, "My Artboard");
-    assert.equal(b0.width, 1920);
-    assert.equal(b0.height, 1080);
-    assert.equal(b1.name, "SM parent");
-    assert.equal(b1.width, 0);
-    assert.equal(b1.height, 0);
-    assert.equal(b1.machines.length, 1);
-    assert.equal(b1.machines[0].name, "SM Rocket");
+    const [host, asset] = movie.info.boards;
+    assert.equal(host.name, "My Artboard");
+    assert.equal(host.width, 1920);
+    assert.equal(host.height, 1080);
+    assert.equal(asset.name, `${prefix} parent`);
+    assert.equal(asset.width, 0);
+    assert.equal(asset.height, 0);
+    assert.equal(asset[collection].length, 1);
+    assert.equal(asset[collection][0].name, `${prefix} Rocket`);
 
     movie.select(0);
-    const p0 = movie.picture(0);
-    assertPictureFinite(p0, "library_export_sm[0]");
-    safeRenderAndHit(movie, p0);
-
-    // Asset artboard's placeholder SM has 0 layers (unsupported), so select as static or playable SM.
-    if (b1.machines[0].unsupported) {
-      movie.select(1);
+    const first = movie.picture(0);
+    if (kind === "animation") {
+      const next = movie.picture(0.1);
+      assertPictureFinite(first, "library_export_animation[0]@0");
+      assertPictureFinite(next, "library_export_animation[0]@0.1");
+      safeRenderAndHit(movie, next);
+      movie.select(1, 0, -1);
+      const picture = movie.picture(0);
+      assertPictureFinite(picture, "library_export_animation[1]");
+      safeRenderAndHit(movie, picture);
+      assert.throws(() => movie.picture(-1), /time/);
+      assert.throws(() => movie.picture(NaN, true), /seek/);
+      assert.deepEqual(movie.picture(), picture);
     } else {
-      movie.select(1, -1, 0);
+      assertPictureFinite(first, "library_export_sm[0]");
+      safeRenderAndHit(movie, first);
+      if (asset.machines[0].unsupported) movie.select(1);
+      else movie.select(1, -1, 0);
+      const picture = movie.picture(0);
+      const next = movie.picture(0.1);
+      assertPictureFinite(picture, "library_export_sm[1]@0");
+      assertPictureFinite(next, "library_export_sm[1]@0.1");
+      safeRenderAndHit(movie, next);
     }
-    const p1 = movie.picture(0);
-    const p1Next = movie.picture(0.1);
-    assertPictureFinite(p1, "library_export_sm[1]@0");
-    assertPictureFinite(p1Next, "library_export_sm[1]@0.1");
-    safeRenderAndHit(movie, p1Next);
   }
 
-  // 6. reset_phase.riv: 3rd artboard "part" is 0x0 with 4 timelines and 1 state machine
   {
     const movie = new Movie(load("reset_phase.riv"));
     assert.ok(movie.info.boards.length >= 3);

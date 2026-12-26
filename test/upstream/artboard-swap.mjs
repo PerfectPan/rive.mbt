@@ -12,8 +12,7 @@ function step(m, count) {
 // Follow the Main board in component_test.cpp. StrokedButton's bindings
 // reference ButtonVM, so it draws the authored label and rectangle width.
 export function verifySwap(load) {
-  using m = opened(load("stateful_artboard_swap.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("stateful_artboard_swap.riv"), 0, -1, 0);
   const empty = step(m, 2);
   assert.deepEqual(empty.draws.map(d => d.id), [0]);
   assert.equal(m.vmGet("buttonArtboard").number, -1);
@@ -59,8 +58,7 @@ export function verifySwap(load) {
 // Select evaluates the first frame at zero. The stateful child keeps
 // receiving the parent's label and width while another model is visible.
 export function verifySourceSwitch(load) {
-  using m = opened(load("stateful_source_switch.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("stateful_source_switch.riv"), 0, -1, 0);
   let frame = 0;
   const run = (count, board, label, start, delta = -1.6) => {
     for (let i = 0; i < count; i++, frame++) {

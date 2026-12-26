@@ -4,6 +4,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function cards(rules, mapped = false) {
   const host = new Board("Host", 300, 180, { 583: 1 });
@@ -25,9 +26,7 @@ function cards(rules, mapped = false) {
   }
   const boards = [host, card("Card", 96, 56, "ff9900"), card("Second", 105, 65, "cc123c")];
   for (const b of boards) {
-    b.add(53, { 55: "Main" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "Main");
   }
   return packBoards(boards, [
     [568, { 662: "Rows", 816: 0 }],
@@ -62,8 +61,7 @@ test("size rules use the mapped board, the first exact match and the last wildca
 });
 
 test("an override that points outside the file does not replace a valid rule", () => {
-  using m = opened(cards([{ 859: 80, 860: 46 }, { 858: 999, 859: 140, 860: 82 }]));
-  m.select(0, -1, 0);
+  using m = opened(cards([{ 859: 80, 860: 46 }, { 858: 999, 859: 140, 860: 82 }]), 0, -1, 0);
   assert.ok(m.board.warnings.includes("ArtboardComponentListOverride"));
   const rows = m.picture(0).draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xffff9900);
   assert.deepEqual(rows.map(d => d.paths[0].segments[2]), [[80, 46], [80, 46]]);

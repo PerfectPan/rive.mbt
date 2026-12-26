@@ -6,6 +6,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function assertBoxClose(actual, expected, label, tol = 0.01) {
   assert.ok(actual, `${label}: missing layout box`);
@@ -53,14 +54,7 @@ test("painted shape participants in grid, group, solo and display:none match off
   b.add(1066, { 5: inactiveShape.id, 655: 1, 656: 1 });
   b.records[solo + 1][1][296] = activeShape.id;
 
-  b.add(53, { 55: "Hit" });
-  b.add(59, { 138: "fixedHit", 141: 0 });
-  b.add(59, { 138: "hiddenHit", 141: 0 });
-  b.add(59, { 138: "inactiveHit", 141: 0 });
-  b.add(59, { 138: "zeroHit", 141: 0 });
-  b.add(59, { 138: "semanticTap", 141: 0 });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Hit", ["fixedHit", "hiddenHit", "inactiveHit", "zeroHit", "semanticTap"], 0);
   b.add(114, { 224: fixedShape.id, 225: 2 });
   b.add(117, { 227: 0, 228: 1 });
   b.add(114, { 224: hiddenShape.id, 225: 2 });
@@ -156,10 +150,7 @@ test("a nested participant uses the reflowed slot for painting and hits", async 
   addLayoutBox(child, 0, "Left", { width: 20, height: 60, fill: "334155" });
   const nestedShape = child.rect(0, 0, 0, 10, 10, 0, "f97316", { 4: "NestedPart" });
   child.add(1066, { 5: nestedShape.id, 655: 1, 656: 1 });
-  child.add(53, { 55: "CardHit" });
-  child.add(59, { 138: "hit", 141: 0 });
-  child.add(57);
-  child.add(63);
+  beginMachine(child, "CardHit", ["hit"], 0);
   child.add(114, { 224: nestedShape.id, 225: 2 });
   child.add(117, { 227: 0, 228: 1 });
 
@@ -171,8 +162,7 @@ test("a nested participant uses the reflowed slot for painting and hits", async 
   host.add(95, { 5: hostNested, 198: 0 });
 
   const nestedBytes = packBoards([host, child]);
-  using nestedMovie = opened(nestedBytes);
-  nestedMovie.select(0);
+  using nestedMovie = opened(nestedBytes, 0);
   const pic = nestedMovie.picture(0);
   const nestedPartBox = pic.layouts.find((l) => l.name === "NestedPart");
   assertBoxClose(nestedPartBox && boxTuple(nestedPartBox), [50, 20, 120, 80], "NestedPart root box");
@@ -221,10 +211,7 @@ test("resize keeps direct image offsets and places a participant at its image or
     });
     if (participant) b.add(1066, { 5: image, 655: 1, 656: 1 });
     b.add(668, { 5: image, 982: 1, 983: "Panel" });
-    b.add(53, { 55: "Tap" });
-    b.add(59, { 138: "Hit" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "Tap", ["Hit"]);
     b.add(114, { 224: image, 225: 2 });
     b.add(117, { 227: 0, 228: 1 });
     for (const minor of [1, 2, 5]) {
@@ -270,8 +257,7 @@ test("a text box with no usable style keeps its bounds and emits no glyphs", () 
     b.add(135, { 5: text, 268: "Missing", 272: 27 });
     const bytes = b.bytes();
     bytes[5] = 4;
-    using m = opened(bytes);
-    m.select(0);
+    using m = opened(bytes, 0);
     const frame = m.picture(0);
     const box = frame.layouts.find(item => item.id === row.id);
     assertBoxClose([box.x, box.y, box.width, box.height], [0, 0, 48.72, 14.4], "unresolved style");

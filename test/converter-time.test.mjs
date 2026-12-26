@@ -44,8 +44,7 @@ const near = (actual, expected) =>
 
 test("a group that uses one interpolator twice gives each item its own clock", () => {
   const { bytes, second, twice } = easedBoard();
-  using m = opened(bytes);
-  m.select(0);
+  using m = opened(bytes, 0);
   assert.deepEqual(m.board.warnings, []);
   const x = (p, id) => p.draws.find(d => d.id === id).transform.x;
   // The first frames with time take the value as it is.
@@ -74,8 +73,7 @@ test("a group that uses one interpolator twice gives each item its own clock", (
 });
 
 test("a to-source interpolator eases what an animated property writes", () => {
-  using m = opened(easedBoard().bytes);
-  m.select(0, 0);
+  using m = opened(easedBoard().bytes, 0, 0);
   assert.deepEqual(m.board.warnings, []);
   // Two frames first: they take a value without easing.
   m.picture(1 / 60);
@@ -131,8 +129,7 @@ test("players of one file ease independently", () => {
 
 test("seeking the timeline does not spend time on a bound tween", () => {
   const { bytes, second, twice } = easedBoard();
-  using movie = opened(bytes);
-  movie.select(0);
+  using movie = opened(bytes, 0);
   const read = picture => [second, twice].map(id =>
     picture.draws.find(d => d.id === id).transform.x);
   movie.picture(0.05);

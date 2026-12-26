@@ -5,8 +5,7 @@ import { opened } from "../movie-scope.mjs";
 import { labels } from "./scene.mjs";
 
 function scene(bytes, check, board = 0) {
-  using movie = opened(bytes);
-  movie.select(board, -1, 0);
+  using movie = opened(bytes, board, -1, 0);
   check(movie, movie.picture(0));
 }
 

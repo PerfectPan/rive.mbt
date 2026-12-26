@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function nestedControls(flags) {
   const boards = [], models = [];
@@ -22,9 +23,7 @@ function nestedControls(flags) {
         buttons.push([button.id, n]);
       }
     }
-    b.add(53, { 55: "Drive" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "Drive");
     for (const [target, n] of buttons) {
       b.add(114, { 224: target, 225: 6 });
       b.add(473, { 636: n });
@@ -48,8 +47,7 @@ test("a grandchild writes through a two-way parent without replaying stale value
     [6, 7, 26, 52, 38, 26], // two-way, child first, once
     [14, 12, 26, 52, 38, 26], // two-way, parent first, once
   ]) {
-    using m = opened(nestedControls(flags));
-    m.select(0, -1, 0);
+    using m = opened(nestedControls(flags), 0, -1, 0);
     const check = (n) => {
       assert.equal(m.vmGet("n").number, n, "flags=" + flags);
       m.picture(0.1);

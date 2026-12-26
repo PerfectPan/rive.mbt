@@ -14,8 +14,7 @@ function near(actual, expected, what) {
 }
 
 export function verifyShapeLength(load) {
-  using m = opened(load("text_follow_path_shape_length.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("text_follow_path_shape_length.riv"), 0, -1, 0);
   const sizes = () => ["size1", "size2", "size3"].map((key) => m.vmGet(key).number);
   const widths = (picture) => Object.fromEntries(
     picture.draws.filter((d) => [32, 41, 57, 121].includes(d.id)).map((d) => [d.id, d.text.width]));

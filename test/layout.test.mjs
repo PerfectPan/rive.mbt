@@ -7,6 +7,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { compare } from "./reference.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 test("flex row/column, reverse, RTL, gap, percent, fill, padding, margin, alignment, wrap, absolute, display:none, rounded clip match official pixels", async () => {
   const b = new Board("FlexCore", 400, 260);
@@ -351,10 +352,7 @@ test("Stack uses the same aligned, offset boxes for drawing and pointer hits", a
     style: { 655: 1, 656: 1 },
   });
 
-  b.add(53, { 55: "Stack input" });
-  b.add(59, { 138: "pressed", 141: 0 });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Stack input", ["pressed"], 0);
   b.add(114, { 224: foreground.id, 225: 2 });
   b.add(117, { 227: 0, 228: 1 });
 
@@ -395,16 +393,12 @@ test("Grid uses the last column for both a painted cell and its listener", async
   const cell = addLayoutBox(board, id, "Target", { fill: "f97316", style: { 655: 1, 656: 1 } });
   // Why: signed grid lines use ZigZag encoding on the wire. Column -1 and row 2 become 1 and 4.
   board.add(1068, { 5: cell.id, 1047: 1, 1048: 4 });
-  board.add(53, { 55: "Press" });
-  board.add(59, { 138: "pressed", 141: 0 });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "Press", ["pressed"], 0);
   board.add(114, { 224: cell.id, 225: 2 });
   board.add(117, { 227: 0, 228: 1 });
 
   const bytes = board.bytes();
-  using movie = opened(bytes);
-  movie.select(0, -1, 0);
+  using movie = opened(bytes, 0, -1, 0);
   const { x, y, width, height } = movie.picture(0).layouts[1];
   assert.deepEqual([x, y, width, height], [88, 60, 112, 60]);
   assertStrictPixels("Grid input", await compare(bytes, { machine: 0 }));
@@ -434,8 +428,7 @@ test("layout clips apply to direct paints and stop before the foreground layer",
   board.records.length = end;
   const foreground = board.add(513, { 5: cell.id });
   board.paint(foreground, "d65658", 4);
-  using movie = opened(board.bytes());
-  movie.select(0);
+  using movie = opened(board.bytes(), 0);
   assert.ok(!movie.board.warnings.includes("ForegroundLayoutDrawable"));
   const draws = movie.picture(0).draws.filter(d => d.id === cell.id || d.id === foreground);
   assert.deepEqual(draws.map(d => [d.paints[0].width, d.masks.length]), [[0, 2], [4, 1]]);

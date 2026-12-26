@@ -7,6 +7,7 @@ import { skyBytes } from "../tools/artboards/sky.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { load } from "./upstream/snapshot.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 async function standalone(bytes) {
   const { code, info } = await compile(bytes);
@@ -44,9 +45,7 @@ function transport({ movingTab, movingMask, keyedText } = {}) {
     tracks.push([target.id, 13, [[0, 16], [60, option ? 304 : 92]]]);
     board.clip(option ? "Dash" : "Roll", 60, tracks, 0);
   }
-  board.add(53, { 55: "Schedule" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "Schedule");
   board.add(62);
   for (const option of [1, 0]) {
     board.add(65, { 151: 2 + option });

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { Movie, seekSeconds } from "../packages/host/runtime.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { comparePixels } from "./rig-helpers.mjs";
+import { beginMachine, finishLayer } from "./record-board.mjs";
 
 const radio = readFileSync(new URL("../examples/radio.riv", import.meta.url));
 
@@ -92,10 +93,7 @@ test("scrubbing respects each state's rate and reaches every quantized work-area
     b.add(53, { 55: "Controller" });
     b.add(57, { 138: "Slide" });
     b.add(61, { 149: 0, 292: stateSpeed });
-    b.add(62);
-    b.add(63);
-    b.add(65, { 151: 0 });
-    b.add(64);
+    finishLayer(b);
     const m = new Movie(b.bytes());
     m.select(0, -1, 0);
     const rate = m.picture().rates[0];
@@ -165,9 +163,7 @@ test("BlendState1D with omitted driver (167) evaluates at 0 while explicit inval
   const ok = new Board("NoDriver", 120, 80);
   const dot = ok.rect(0, 20, 40, 20, 20, 0, "1E88E5");
   ok.clip("Shift", 60, [[dot.id, 13, [[0, 90], [60, 90]]]], 1);
-  ok.add(53, { 55: "SM" });
-  ok.add(57);
-  ok.add(63);
+  beginMachine(ok, "SM");
   ok.add(65, { 151: 1 });
   ok.add(76); // omitted 167 -> evaluates at 0.0
   ok.add(75, { 165: 0, 166: 0 });

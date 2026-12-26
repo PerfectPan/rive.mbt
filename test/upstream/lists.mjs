@@ -56,8 +56,7 @@ export function verifyLists(load) {
   });
 
   {
-    using menu = opened(load("semantic/data_binding_lists.riv"));
-    menu.select(0, -1, 0);
+    using menu = opened(load("semantic/data_binding_lists.riv"), 0, -1, 0);
     function rows(expected) {
       assert.equal(menu.vmListLength("menu"), expected.length);
       for (const [i, name] of expected.entries()) {

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 // A v2 connect for device 0 followed by a single change to button 0.
 const press = Uint8Array.of(
@@ -23,16 +24,12 @@ test("an invalid filter never becomes a wildcard or disables valid siblings", ()
     const board = new Board("Filters", 100, 100);
     const target = board.group("Target");
     board.add(653, { 5: target });
-    board.add(53, { 55: "Filtered" });
-    board.add(59, { 138: "fired" });
-    board.add(57);
-    board.add(63);
+    beginMachine(board, "Filtered", ["fired"]);
     board.add(654, { 224: target });
     board.add(kind === 17 ? 973 : 665, { 965: kind });
     for (const spec of specs) board.add(kind === 17 ? 974 : 664, spec);
     board.add(117, { 227: 0, 228: 1 });
-    using movie = opened(board.bytes());
-    movie.select(0, -1, 0);
+    using movie = opened(board.bytes(), 0, -1, 0);
     assert.equal(movie.board.warnings.includes("Listener"), specs[0][971] !== max);
     assert.ok(movie.focusNext());
     if (kind === 17) assert.ok(movie.submitGamepadsFromBuffer(press));
@@ -45,9 +42,7 @@ test("out-of-range input selectors cannot write a constant or alias button zero"
   const board = new Board("Bad values", 100, 100, { 583: 0 });
   const target = board.group("Target");
   board.add(653, { 5: target });
-  board.add(53, { 55: "Values" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "Values");
   board.add(654, { 224: target });
   board.add(973, { 965: 17 });
   board.add(974, { 1019: 0, 1020: 1 });
@@ -60,8 +55,7 @@ test("out-of-range input selectors cannot write a constant or alias button zero"
   using movie = opened(packBoards([board], [
     [435, { 557: "VM" }], [448, { 557: "badSource" }], [431, { 557: "badIndex" }],
     [437, { 566: 0 }], [449, { 554: 0 }], [442, { 554: 1, 575: 9 }],
-  ]));
-  movie.select(0, -1, 0);
+  ]), 0, -1, 0);
   assert.ok(movie.board.warnings.includes("Listener"));
   assert.ok(movie.focusNext());
   assert.ok(movie.submitGamepadsFromBuffer(press));
@@ -86,11 +80,7 @@ test("capture owns a key through release while unhandled keys reach the parent",
   board.add(653, { 5: parent, 1033: 6 });
   const child = board.group("Child", 0, 0, parent);
   board.add(653, { 5: child });
-  board.add(53, { 55: "Keys" });
-  board.add(59, { 138: "capturedX" });
-  board.add(59, { 138: "bubbledSpace" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "Keys", ["capturedX", "bubbledSpace"]);
   board.add(654, { 224: child });
   board.add(665, { 965: 15 });
   board.add(664, { 971: 65, 972: 5 });
@@ -112,8 +102,7 @@ test("capture owns a key through release while unhandled keys reach the parent",
     board.add(664, { 971: key, 972: 1 });
     board.add(117, { 227: input, 228: 1 });
   }
-  using m = opened(packBoards([board], model));
-  m.select(0, -1, 0);
+  using m = opened(packBoards([board], model), 0, -1, 0);
   assert.deepEqual(m.board.warnings, []);
   assert.ok(m.focusNext());
   assert.equal(m.vmGet("isFocused").boolean, true);

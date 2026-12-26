@@ -5,6 +5,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox, assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function scrollColumn(name, height = 100, scroll = {}) {
   const board = new Board(name, 100, height);
@@ -33,8 +34,7 @@ test("focus follows one nested instance while its siblings move through a viewpo
   child.add(668, { 5: focusableRow(child, 0), 982: 11, 983: "Item" });
   const [root, content] = scrollColumn("Root", 120);
   for (const name of ["A", "B", "C"]) root.add(452, { 4: name, 5: content, 197: 1, 667: 1 });
-  using m = opened(packBoards([root, child]));
-  m.select(0);
+  using m = opened(packBoards([root, child]), 0);
   m.picture(0);
   for (const [row, offset, y, next] of [
     [0, 0, 0, true], [1, -40, 40, true], [2, -120, 40, true],
@@ -56,8 +56,7 @@ test("an outer scroll view reveals the inner target after accounting for the inn
   const [root, outer] = scrollColumn("Outer");
   focusableRow(root, outer, 100);
   root.add(452, { 4: "Inner", 5: outer, 197: 1, 667: 1 });
-  using m = opened(packBoards([root, child]));
-  m.select(0);
+  using m = opened(packBoards([root, child]), 0);
   m.picture(0);
   assert.ok(m.focusTarget(last, "Inner"));
   assert.deepEqual(m.focusBounds(), [0, 20, 100, 100]);
@@ -73,8 +72,7 @@ test("focus reveal uses the referenced physics object", () => {
     const [board, content] = scrollColumn("Physics", 100, scroll);
     focusableRow(board, content);
     const target = focusableRow(board, content);
-    using m = opened(packBoards([board], assets));
-    m.select(0);
+    using m = opened(packBoards([board], assets), 0);
     assert.ok(m.focusTarget(target));
     m.picture(0.016);
     assert.ok(Math.abs(m.focusBounds()[1] - top) < 0.01, JSON.stringify({ scroll, assets }));
@@ -93,15 +91,11 @@ async function checkParticipant(grouped) {
   b.add(1066, { 5: shape.id, 1066: 100, 1067: 100 });
   b.add(668, { 5: shape.id, 982: 1, 983: "Orange" });
   addLayoutBox(b, rows, "End", { width: 100, height: 200 });
-  b.add(53, { 55: "Hit" });
-  b.add(59, { 138: "rowHit", 141: 0 });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Hit", ["rowHit"], 0);
   b.add(114, { 224: shape.id, 225: 2 });
   b.add(117, { 227: 0, 228: 1 });
   const bytes = b.bytes();
-  using m = opened(bytes);
-  m.select(0, -1, 0);
+  using m = opened(bytes, 0, -1, 0);
   m.picture(0);
   assert.ok(m.scroll(50, 50, 0, -50));
   const { draws, layouts } = m.picture();
@@ -138,8 +132,7 @@ test("wheel input, focus and semantics include the natural size of an image", ()
   using m = opened(packBoards([b], [
     [105, { 203: "photo.png", 204: 1, 208: 100, 207: 180 }],
     [106, { 212: png }],
-  ]));
-  m.select(0);
+  ]), 0);
   const slot = id => m.picture().layouts.find(l => l.id === id);
   assert.equal(slot(content).height, 200);
   assert.ok(m.scroll(50, 50, 0, -50));

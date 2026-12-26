@@ -96,8 +96,7 @@ test("clientToBoard handles scaling, horizontal/vertical letterbox and zero-size
 test("createPointerBridge drives signal and airship clicks exactly once and handles exit/cancel cleanly", () => {
   // Airship: boolean toggle input 0 must flip 0 -> 1 on a single click (never double-flip back to 0)
   {
-    using movie = opened(example("airship"));
-    movie.select(0, -1, 0);
+    using movie = opened(example("airship"), 0, -1, 0);
     movie.picture(0);
     assert.deepEqual(movie.picture().inputs, [0]);
     const rect = { left: 0, top: 0, width: 960, height: 600 };
@@ -132,8 +131,7 @@ test("createPointerBridge drives signal and airship clicks exactly once and hand
 
   // Signal: trigger input fires once on click
   {
-    using movie = opened(example("signal"));
-    movie.select(0, -1, 0);
+    using movie = opened(example("signal"), 0, -1, 0);
     const startPic = movie.picture(0);
     const rect = { left: 0, top: 0, width: 960, height: 600 };
     let fired = 0;
@@ -153,8 +151,7 @@ test("createPointerBridge drives signal and airship clicks exactly once and hand
 
 test("collectViewModelFields skips unsupported kinds, stays bounded on deep/cyclic trees and returns empty for koi.riv", () => {
   {
-    using koi = opened(example("koi"));
-    koi.select(0, -1, 0);
+    using koi = opened(example("koi"), 0, -1, 0);
     assert.deepEqual(collectViewModelFields(koi), []);
   }
 

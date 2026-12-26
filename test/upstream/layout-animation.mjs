@@ -6,8 +6,7 @@ import { opened } from "../movie-scope.mjs";
 const box = (p, id) => p.layouts.find(b => b.id === id);
 
 function checkFrames(bytes, targets, measure) {
-  using m = opened(bytes);
-  m.select(0, -1, 0);
+  using m = opened(bytes, 0, -1, 0);
   let step = 0;
   for (const [frame, ...expected] of targets) {
     // Why: interpolated layouts can change target while still moving.
@@ -65,8 +64,7 @@ export async function verifyPixels(load) {
 }
 
 export function verifyMenu(load) {
-  using m = opened(load("semantic/data_binding_lists_items.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("semantic/data_binding_lists_items.riv"), 0, -1, 0);
   const settle = () => {
     for (let i = 0; i < 8; i++) m.picture(0.1);
   };

@@ -21,8 +21,7 @@ export async function verifyImageFit(load) {
     for (const minor of [0, 2]) {
       const bytes = new Uint8Array(source);
       bytes[5] = minor;
-      using m = opened(bytes);
-      m.select(0, -1, 0);
+      using m = opened(bytes, 0, -1, 0);
       const first = m.picture(0.1);
       assert.deepEqual(m.picture(), first);
       for (let i = 0; i < 60; i++) m.picture(0.016);

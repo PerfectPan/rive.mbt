@@ -4,6 +4,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function loopingScene(speed = 2) {
   const board = new Board("Clock", 320, 90);
@@ -14,9 +15,7 @@ function loopingScene(speed = 2) {
   board.add(25, { 51: fire });
   board.add(26, { 53: 869 });
   for (const frame of [0, 24, 30, 60, 90, 120]) board.add(171, { 67: frame });
-  board.add(53, { 55: "Machine" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "Machine");
   board.add(65, { 151: 3 });
   board.add(62);
   board.add(64);
@@ -75,11 +74,8 @@ test("a late remap replays the following pose without moving its clock or firing
   host.add(98, { 5: slot, 198: 0 });
   host.add(447, { 586: 202, 588: [0, 0] });
   host.add(96, { 5: slot, 198: 0, 201: 1 });
-  host.add(53, { 55: "Machine" });
-  host.add(57);
-  host.add(63);
-  using m = opened(packBoards([host, loopingScene()], models));
-  m.select(0, -1, 0);
+  beginMachine(host, "Machine");
+  using m = opened(packBoards([host, loopingScene()], models), 0, -1, 0);
   const fires = () => m.componentProp("Fire", 870, "Child");
   for (let step = 1; step <= 61; step++) {
     m.vmSetNumber("t", step % 2 * 0.5);

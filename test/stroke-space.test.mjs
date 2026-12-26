@@ -6,6 +6,7 @@ import { drawFrame, hit } from "../packages/host/canvas.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function tile({ nested = false, effect, interactive = false } = {}) {
   const root = new Board("Root", 400, 260);
@@ -29,10 +30,7 @@ function tile({ nested = false, effect, interactive = false } = {}) {
     for (const length of [16, 7]) board.add(507, { 5: dash, 692: length });
   }
   if (interactive) {
-    board.add(53, { 55: "Touch" });
-    board.add(59, { 138: "pressed" });
-    board.add(57);
-    board.add(63);
+    beginMachine(board, "Touch", ["pressed"]);
     board.add(62);
     board.add(64);
     board.add(654, { 224: id });
@@ -68,8 +66,7 @@ test("a stroke keeps the enclosing artboard's rotation and scale", async () => {
 
 test("a compressed shape has a ten-unit stroke on both axes for drawing and both hit paths", () => {
   const { bytes, id } = tile({ interactive: true });
-  using m = opened(bytes);
-  m.select(0, -1, 0);
+  using m = opened(bytes, 0, -1, 0);
   const ctx = createCanvas(400, 260).getContext("2d");
   const picture = m.picture();
   drawFrame(ctx, m.board, picture);

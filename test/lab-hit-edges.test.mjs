@@ -6,6 +6,7 @@ import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { collectEdgeHints, edgePictureCandidates, MAX_EDGE_CANDIDATES } from "../packages/lab/edges.mjs";
 import { directory, failure, invoke, json } from "./lab-cli.mjs";
 import { load } from "./upstream/snapshot.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function clickAsset(dir) {
   const path = join(dir, "click_event.riv");
@@ -281,9 +282,7 @@ test("fractional artboard dimensions are valid edge hint metadata", t => {
   const board = new Board("Fraction", 160.5, 100.25);
   const shape = board.rect(0, 80, 50, 40, 20, 0, "336699");
   const event = board.add(128, { 4: "edge", 5: 0 });
-  board.add(53, { 55: "SM" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "SM");
   board.add(114, { 224: shape.id, 225: 6 });
   board.add(168, { 389: event });
   const asset = saveBoard(dir, "fraction.riv", board);
@@ -305,9 +304,7 @@ test("fractional artboard dimensions are valid edge hint metadata", t => {
 test("requested hit edges with no outlines reports an edge limitation", t => {
   const dir = directory(t);
   const board = new Board("Blank", 100, 100);
-  board.add(53, { 55: "SM" });
-  board.add(57);
-  board.add(63);
+  beginMachine(board, "SM");
   const asset = saveBoard(dir, "blank.riv", board);
   const report = json(moonbitSelfDiff(asset), 2);
   assert.equal(report.status, "inconclusive");

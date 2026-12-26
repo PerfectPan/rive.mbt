@@ -20,8 +20,7 @@ const paints = item => item.paints.map(p => [p.width, p.stops[0].argb]);
 
 export async function verifyBackground(load) {
   const bytes = load("text_style_background.riv");
-  using peer = opened(bytes);
-  peer.select(0);
+  using peer = opened(bytes, 0);
   const inspect = ({ movie, picture, pixels, canvas, fonts }) => {
     assert.deepEqual(movie.board.warnings, []);
     assert.deepEqual(movie.picture(), picture);
@@ -73,8 +72,7 @@ export function verifyWarnings(load) {
     ["text_adornment_modifiers.riv", 0, "PaintImage"],
     ["text_style_global_decoration.riv", 1, "DashPath"],
   ]) {
-    using m = opened(load(file));
-    m.select(board);
+    using m = opened(load(file), board);
     assert.ok(m.board.warnings.includes(effect), file);
     assert.ok(!m.board.warnings.includes("TextStyleBackground"), file);
     if (!board) assert.ok(!m.board.warnings.includes("TextStyleDecoration"), file);

@@ -34,8 +34,7 @@ export function verifyGlobalSignal(load) {
 
 export function verifyGlobalDefaults(load) {
   const bytes = load("global_viewmodels_test.riv");
-  using m = opened(bytes);
-  m.select(0, -1, 0);
+  using m = opened(bytes, 0, -1, 0);
   step(m, 4);
   const initial = m.picture();
   const runs = labels(initial);
@@ -57,8 +56,7 @@ export function verifyGlobalDefaults(load) {
 }
 
 export function verifyGlobalRows(load) {
-  using m = opened(load("global_variables_test.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("global_variables_test.riv"), 0, -1, 0);
   step(m, 10);
   const frame = m.picture();
   const expected = [...Array(7).fill("€ 25"), "¥ 25", "# 100", "€ 100", "€ 50"];
@@ -77,8 +75,7 @@ export function verifyGlobalRows(load) {
 }
 
 export function verifyRelativePaths(load) {
-  using m = opened(load("relative_data_bind_path.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("relative_data_bind_path.riv"), 0, -1, 0);
   assert.ok(m.info.boards[1].warnings.includes("ScriptedDrawable"));
   m.vmSetNumber("vm4/yPos", 12);
   m.vmSetNumber("vm4/vm5/xPos", 88);
@@ -153,8 +150,7 @@ export async function verifyRelativeBinds(load) {
 
 export function verifyLocalValues(load) {
   {
-    using first = opened(load("component_stateful_vm_instance.riv"));
-    first.select(0, -1, 0);
+    using first = opened(load("component_stateful_vm_instance.riv"), 0, -1, 0);
     first.picture(0.1);
     const heights = () => first.picture().draws.filter(d => d.paints[0]?.stops[0]?.argb === 0xff01ff00)
       .map(d => d.paths[0].segments[2].at(-1) - d.paths[0].segments[0].at(-1));
@@ -165,8 +161,7 @@ export function verifyLocalValues(load) {
       assert.deepEqual(heights(), [h, 10]);
     }
   }
-  using second = opened(load("component_stateful_vm_instance_2.riv"));
-  second.select(0, -1, 0);
+  using second = opened(load("component_stateful_vm_instance_2.riv"), 0, -1, 0);
   assert.deepEqual(labels(second.picture(0.1)), ["Star"]);
   second.vmSetString("label", "海🌙");
   step(second, 30);
@@ -255,8 +250,7 @@ export function verifyNestedWriteback(load) {
 // Why: the second press writes the same labels as the first. Clear them
 // between presses to tell a new notification from a stale display value.
 export function verifyPressTriggers(load) {
-  using m = opened(load("trigger_based_listeners.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("trigger_based_listeners.riv"), 0, -1, 0);
   for (const count of [1, 2, 3]) {
     m.vmSetString("vm1/str1", "waiting");
     m.vmSetString("vm1/str2", "waiting");
@@ -283,8 +277,7 @@ export function verifyTransitionTriggers(load) {
   const exited = ["changed-from-main", "vm2-text", "updated-from-child-2", "changed-from-child-3"];
   const entered = ["changed-from-child", "child-text", "updated-from-child-2", "changed-from-child-3"];
   {
-    using movie = opened(bytes);
-    movie.select(0, -1, 0);
+    using movie = opened(bytes, 0, -1, 0);
     const check = (dt, counts, expected, events = []) => {
       const frame = movie.picture(dt);
       assert.deepEqual(paths.map(path => movie.vmGet(path).trigger_count), counts);
@@ -307,8 +300,7 @@ export function verifyTransitionTriggers(load) {
   }
   // One long step takes every transition. Their reports still wait for the
   // next advance, which needs no time.
-  using once = opened(bytes);
-  once.select(0, -1, 0);
+  using once = opened(bytes, 0, -1, 0);
   assert.deepEqual(labels(once.picture(3.25)), initial);
   once.picture(0);
   const rows = labels(once.picture());

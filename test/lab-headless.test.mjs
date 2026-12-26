@@ -25,8 +25,7 @@ test("advancing without drawing preserves zero-time delivery and the observable 
 });
 
 test("a headless host can observe inputs between pointer events without releasing reports", () => {
-  using m = opened(load("light_switch.riv"));
-  m.select(0, -1, 0);
+  using m = opened(load("light_switch.riv"), 0, -1, 0);
   const values = m.inputs();
   values[0] = 0;
   assert.deepEqual(m.inputs(), [1]);

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 test("a discarded target, interleaved machine and duplicate out-of-order keys do not redirect a binding", () => {
   const b = new Board("Host", 200, 120, { 583: 0 });
@@ -21,9 +22,7 @@ test("a discarded target, interleaved machine and duplicate out-of-order keys do
     if (clip === 0) {
       b.add(30, { 67: 0, 68: 1, 70: 15 });
       b.add(447, { 586: 70, 588: [0, 2] });
-      b.add(53, { 55: "SM" });
-      b.add(57);
-      b.add(63);
+      beginMachine(b, "SM");
     }
   }
   using movie = opened(packBoards([b], [
@@ -53,8 +52,7 @@ test("two named instances of one board keep same-named joysticks independent", (
   const host = new Board("Host", 400, 100);
   host.add(92, { 4: "left", 5: 0, 197: 0 });
   host.add(92, { 4: "right", 5: 0, 13: 200, 197: 0 });
-  using m = opened(packBoards([child, host]));
-  m.select(1);
+  using m = opened(packBoards([child, host]), 1);
   const xy = path => [13, 14].map(id => m.componentProp("dot", id, path));
   assert.deepEqual(xy("left"), [50, 50]);
   assert.ok(m.setJoystick(horizontal, 1, 0, "left"));

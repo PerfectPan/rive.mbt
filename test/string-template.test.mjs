@@ -3,6 +3,7 @@ import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 const bind = (property, path, flags = 0, converter) =>
   [447, { 586: property, 587: flags, 588: path, 660: converter }];
@@ -55,8 +56,7 @@ test("delimiters and arguments bind to view model strings and keep UTF-8 text", 
     template("{{", "}}"), bind(485, [0, 3]), bind(486, [0, 4]),
     ...number("score", [0, 1]),
     ...string("player", [0, 2]),
-  ], model("中文{{player}}☃️🌏🥕{{0:+.2E}}", 8.6, "李⚡️", [["open", "{{"], ["close", "}}"]])));
-  m.select(0);
+  ], model("中文{{player}}☃️🌏🥕{{0:+.2E}}", 8.6, "李⚡️", [["open", "{{"], ["close", "}}"]])), 0);
   assert.deepEqual(read(m), ["中文李⚡️☃️🌏🥕+8.60E+00", "中文李⚡️☃️🌏🥕+8.60E+00"]);
   // Only the opening delimiter changed: nothing is a placeholder any more.
   m.vmSetString("open", "[");
@@ -67,8 +67,7 @@ test("delimiters and arguments bind to view model strings and keep UTF-8 text", 
 });
 
 test("long output stops at the output cap on a whole character", () => {
-  using m = opened(sample([template(), ...string("u", [0, 2])], model("{}", 0, "")));
-  m.select(0);
+  using m = opened(sample([template(), ...string("u", [0, 2])], model("{}", 0, "")), 0);
   const dolphins = "🐬".repeat(40000);
   for (const [text, units] of [[dolphins, 65536], ["a" + dolphins, 65535], ["🐬" + "a".repeat(80000), 65536]]) {
     m.vmSetString("player", text);
@@ -93,9 +92,7 @@ function labelList() {
   row.add(135, { 5: text, 268: "Initial", 272: style });
   row.add(447, { 586: 268, 660: 0, 588: [0, 0] });
   for (const b of [host, row]) {
-    b.add(53, { 55: "SM" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "SM");
   }
   return packBoards([host, row], [
     [177, { 485: "{" }], [157, { 481: "name" }],
@@ -110,8 +107,7 @@ function labelList() {
 }
 
 test("a one-time template argument follows its row without leaking to a replacement", () => {
-  using m = opened(labelList());
-  m.select(0, -1, 0);
+  using m = opened(labelList(), 0, -1, 0);
   const labels = () => m.picture(0.016).draws
     .filter(d => d.text).sort((a, b) => a.transform.y - b.transform.y)
     .map(d => d.text.paragraphs[0].lines[0].segments[0].text);

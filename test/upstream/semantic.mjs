@@ -7,8 +7,7 @@ const items = nodes => nodes.filter(n => n.role === 11);
 const selected = nodes => nodes.filter(n => n.role === 12 && n.selected).map(n => n.label);
 
 function scene(bytes, check) {
-  using movie = opened(bytes);
-  movie.select(0, -1, 0);
+  using movie = opened(bytes, 0, -1, 0);
   check(movie, movie.semanticNodes());
 }
 

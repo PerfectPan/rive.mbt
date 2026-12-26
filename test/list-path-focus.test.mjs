@@ -3,6 +3,7 @@ import test from "node:test";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { addLayoutBox } from "./layout-fixtures.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 function pathList(moving) {
   const host = new Board("Host", 160, 120, { 583: 1 });
@@ -21,9 +22,7 @@ function pathList(moving) {
   row.add(653, { 5: box.id, 1033: 7 });
   row.add(668, { 5: box.id, 982: 11, 983: "Row" });
   for (const b of [host, row]) {
-    b.add(53, { 55: "Interact" });
-    b.add(57);
-    b.add(63);
+    beginMachine(b, "Interact");
   }
   return packBoards([host, row], [
     [568, { 662: "Count", 816: 0 }],
@@ -35,8 +34,7 @@ function pathList(moving) {
 
 test("revealing a row along a path uses its constrained position", () => {
   for (const moving of [false, true]) {
-    using m = opened(pathList(moving));
-    m.select(0, -1, 0);
+    using m = opened(pathList(moving), 0, -1, 0);
     m.picture(0);
     m.picture(0);
     assert.deepEqual(m.semanticNodes().map(n => n.y), [170, 170]);

@@ -7,6 +7,7 @@ import { gateBytes } from "../tools/artboards/gate.mjs";
 import { Board } from "../tools/artboards/format.mjs";
 import { directory, failure, invoke, json } from "./lab-cli.mjs";
 import { pixelDifference } from "../tools/pixels.mjs";
+import { finishLayer } from "./record-board.mjs";
 
 function boardBytes(color, semantic) {
   const board = new Board("Pixel", 160, 100);
@@ -41,10 +42,7 @@ function twoConditionBoard() {
   board.add(70, { 155: 0, 156: 3, 157: 0.25 });
   board.add(70, { 155: 0, 156: 3, 157: 0.75 });
   board.add(61, { 149: 1 });
-  board.add(62);
-  board.add(63);
-  board.add(65, { 151: 0 });
-  board.add(64);
+  finishLayer(board);
   return board.bytes();
 }
 

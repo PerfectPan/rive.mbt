@@ -6,6 +6,7 @@ import { compare } from "./reference.mjs";
 import { assertTextPlacement } from "./text-ink.mjs";
 import { load } from "./upstream/snapshot.mjs";
 import { opened } from "./movie-scope.mjs";
+import { beginMachine } from "./record-board.mjs";
 
 // Both renderers must use the same font to compare distances along a curve.
 function embeddedFont() {
@@ -97,8 +98,7 @@ test("each character samples its advance centre even when neighbouring advances 
 
 test("an animated offset advances only on its own player and survives reads", async () => {
   const bytes = scene({ points: horizontal, animated: true, content: "Bit" });
-  using peer = opened(bytes);
-  peer.select(0, 0, -1);
+  using peer = opened(bytes, 0, 0, -1);
   const initial = peer.picture();
   const steps = [0, 0.25, 0.25].map((dt, i) => ({
     dt,
@@ -122,9 +122,7 @@ function listScene(direct) {
   // Bind directives occupy no component slots.
   b.records.splice(path + 2, 0, [447, { 586: 874, 588: [1, 0] }]);
   b.records.splice(shape + 2, 0, [447, { 586: 14, 588: [1, 1] }]);
-  b.add(53, { 55: "Drive" });
-  b.add(57);
-  b.add(63);
+  beginMachine(b, "Drive");
   return packBoards([b], [
     ...font,
     [435, { 557: "Point" }], [431, { 557: "x", 875: 1 }], [431, { 557: "y", 875: 2 }],
