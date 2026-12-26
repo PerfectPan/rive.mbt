@@ -1,12 +1,8 @@
 ///|
+#derive(Default)
 priv struct NodeSlices {
   by_target : Map[Int32, NodeSlice]
   sizes : Map[Int32, (Double, Double)]?
-}
-
-///|
-fn NodeSlices::new() -> NodeSlices {
-  { by_target: Map([]), sizes: None, }
 }
 
 ///|

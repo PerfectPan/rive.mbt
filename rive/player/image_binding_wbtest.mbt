@@ -52,7 +52,7 @@ test "image conditions distinguish a cleared selection from the wrong type of as
   let number = p.vm_get("n").unwrap()
   assert_eq(number.number, 5.0)
   assert_eq(number.image, None)
-  let bindable = parse_bindable_spec(rig_obj(588, []))
+  let bindable = parse_bindable_spec(rig_obj(588, [])).unwrap()
   attach_bind_to_bindable(
     bindable,
     wb_model_binding(b"\x01\x00", 0U, property=823U),
@@ -60,26 +60,23 @@ test "image conditions distinguish a cleared selection from the wrong type of as
   fn holds(right : VmComparatorSpec, op : Int32) -> Bool {
     let cond : VmConditionSpec = {
       op,
-      left: PropertyViewModel(bindable),
-      right,
-      has_left: true,
-      has_right: true,
+      operands: [PropertyViewModel(bindable), right],
     }
     eval_vm_condition(
       cond,
       p.board,
-      p.frame,
+      p.scene.frame,
       p.vm_store,
       [p.vm_root],
-      Map([]),
+      { consumed: Map([]), touched: [], },
       trigger_baseline=0UL,
-    ).0
+    )
   }
   assert_true(holds(ValueAsset(2U), 0))
   assert_false(holds(ValueAsset(0U), 0))
   assert_true(holds(ValueAsset(0U), 1))
-  assert_false(holds(ValueNumber(2.0), 0))
-  assert_false(holds(ValueEnum(2U), 0))
+  assert_false(holds(Literal(Number(2.0)), 0))
+  assert_false(holds(Literal(EnumVal(2U.reinterpret_as_int(), -1)), 0))
   p.vm_set_image("img", None)
   assert_true(holds(ValueAsset(EMPTY_ASSET_ID), 0))
   assert_false(holds(ValueAsset(1U), 0))

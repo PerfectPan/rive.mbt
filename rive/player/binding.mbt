@@ -2,53 +2,70 @@
 const MAX_CONVERTER_DEPTH : Int32 = 16
 
 ///|
-priv enum DataVal {
-  Number(Double)
-  Text(String)
-  Boolean(Bool)
-  Color(UInt32)
-  EnumVal(Int32, Int32)
-  Trigger(UInt32)
-  UintVal(UInt32)
-  Image(Int32?)
-  VmRef(Int32)
-  ListVal(Int32, Int32)
-  Empty
+/// A source path, its lookup mode and conversion travel together. A target
+/// can be a component, a keyframe, a duration or a bindable property.
+priv struct BindSource {
+  path : Array[Int32]
+  flags : Int32
+  converter_id : Int32
+}
+
+///|
+let unbound_source : BindSource = { path: [], flags: 0, converter_id: -1, }
+
+///|
+fn BindSource::read(
+  obj : @rive.RivObject,
+  read_path~ : Bool = true,
+) -> BindSource {
+  let flags = int_field(obj, 587, 0)
+  {
+    path: if read_path {
+      data_bind_source_path(obj, flags)
+    } else {
+      []
+    },
+    flags,
+    converter_id: int_field(obj, 660, -1),
+  }
+}
+
+///|
+fn BindSource::writes_target(self : BindSource) -> Bool {
+  (self.flags & 3) != 1
+}
+
+///|
+fn BindSource::writes_source(self : BindSource) -> Bool {
+  (self.flags & 3) != 0
+}
+
+///|
+fn BindSource::resolve(
+  self : BindSource,
+  store : VmStore,
+  context : Array[Int32],
+) -> (Int32, Int32, VmCell)? {
+  guard store.resolve_bind_path(context, self.path, self.flags)
+    is Some((id, idx)) else {
+    return None
+  }
+  Some((id, idx, store.instances[id].cells[idx]))
 }
 
 ///|
 priv struct ComponentBindSpec {
   target : Int32
   property : Int32
-  flags : Int32
-  converter_id : Int32
-  source_path : Array[Int32]
-}
-
-///|
-fn ComponentBindSpec::writes_target(self : ComponentBindSpec) -> Bool {
-  (self.flags & 1) == 0 || (self.flags & 2) != 0
-}
-
-///|
-fn ComponentBindSpec::writes_source(self : ComponentBindSpec) -> Bool {
-  (self.flags & 3) != 0
+  source : BindSource
 }
 
 ///|
 priv struct BindableSpec {
   kind : Int32
-  number : Double
-  text : String
-  boolean : Bool
-  color : UInt32
-  uint_val : UInt32
-  mut to_target_path : Array[Int32]
-  mut to_target_conv : Int32
-  mut to_target_flags : Int32
-  mut to_source_path : Array[Int32]
-  mut to_source_conv : Int32
-  mut to_source_flags : Int32
+  fallback : DataVal
+  mut to_target : BindSource
+  mut to_source : BindSource
   /// Number of the bindable in its state machine, which tells its interpolator
   /// site apart in each state machine instance.
   mut site : Int32
@@ -57,12 +74,7 @@ priv struct BindableSpec {
 ///|
 priv enum VmComparatorSpec {
   PropertyViewModel(BindableSpec)
-  ValueNumber(Double)
-  ValueBoolean(Bool)
-  ValueString(String)
-  ValueColor(UInt32)
-  ValueEnum(UInt32)
-  ValueTrigger(UInt32)
+  Literal(DataVal)
   ValueAsset(UInt32)
   SelfChanged
   PropertyComponent(Int32, Int32)
@@ -73,150 +85,58 @@ priv enum VmComparatorSpec {
 ///|
 priv struct VmConditionSpec {
   op : Int32
-  mut left : VmComparatorSpec
-  mut right : VmComparatorSpec
-  mut has_left : Bool
-  mut has_right : Bool
+  operands : Array[VmComparatorSpec]
 }
 
 ///|
-fn is_bindable_property_kind(kind : Int32) -> Bool {
-  match kind {
-    471 | 472 | 473 | 474 | 475 | 503 => true
-    567 | 588 | 590 | 596 | 597 | 662 => true
-    _ => false
-  }
+/// A transition commits the trigger reads of all its conditions together,
+/// only if the layer selects it.
+priv struct TriggerReads {
+  consumed : Map[(Int32, Int32), UInt64]
+  touched : Array[(Int32, Int32, UInt64)]
 }
 
 ///|
-fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec {
-  let color = color_argb(obj.props.get(638))
-  let uint_val : UInt32 = match obj.kind {
-    474 => int_field(obj, 637, 0).reinterpret_as_uint()
-    567 => int_field(obj, 686, 0).reinterpret_as_uint()
-    590 => int_field(obj, 835, -1).reinterpret_as_uint()
-    596 => int_field(obj, 823, 0).reinterpret_as_uint()
-    588 => uint_field(obj, 823, EMPTY_ASSET_ID)
-    _ => 0U
+fn TriggerReads::changed(
+  self : TriggerReads,
+  cell : (Int32, Int32),
+  seq : UInt64,
+) -> Bool {
+  seq > self.consumed.get(cell).unwrap_or(0UL)
+}
+
+///|
+fn parse_bindable_spec(obj : @rive.RivObject) -> BindableSpec? {
+  let fallback : DataVal = match obj.kind {
+    471 => Text(text(obj, 635))
+    472 => Boolean(number(obj.props.get(634), 0.0) != 0.0)
+    473 => Number(number(obj.props.get(636), 0.0))
+    474 => EnumVal(int_field(obj, 637, 0), -1)
+    475 => Color(color_argb(obj.props.get(638)))
+    503 => Trigger(0U)
+    567 => UintVal(int_field(obj, 686, 0).reinterpret_as_uint())
+    588 => UintVal(uint_field(obj, 823, EMPTY_ASSET_ID))
+    596 => UintVal(int_field(obj, 823, 0).reinterpret_as_uint())
+    590 | 597 | 662 => Empty
+    _ => return None
   }
-  {
+  Some({
     kind: obj.kind,
-    number: number(obj.props.get(636), 0.0),
-    text: text(obj, 635),
-    boolean: number(obj.props.get(634), 0.0) != 0.0,
-    color,
-    uint_val,
-    to_target_path: [],
-    to_target_conv: -1,
-    to_target_flags: 0,
-    to_source_path: [],
-    to_source_conv: -1,
-    to_source_flags: 0,
+    fallback,
+    to_target: unbound_source,
+    to_source: unbound_source,
     site: -1,
-  }
+  })
 }
 
 ///|
 fn attach_bind_to_bindable(b : BindableSpec, obj : @rive.RivObject) -> Unit {
-  if b.kind == 590 && int_field(obj, 586, -1) != 835 {
-    return
-  }
-  let flags = int_field(obj, 587, 0)
-  let conv = int_field(obj, 660, -1)
-  let path = data_bind_source_path(obj, flags)
-  if (flags & 1) == 1 {
-    b.to_source_path = path
-    b.to_source_conv = conv
-    b.to_source_flags = flags
+  guard b.kind != 590 || int_field(obj, 586, -1) == 835 else { return }
+  let source = BindSource::read(obj)
+  if (source.flags & 1) == 1 {
+    b.to_source = source
   } else {
-    b.to_target_path = path
-    b.to_target_conv = conv
-    b.to_target_flags = flags
-  }
-}
-
-///|
-fn read_cell_data_val(
-  cell : VmCell,
-  inst_id : Int32,
-  prop_idx : Int32,
-) -> DataVal {
-  match cell.kind {
-    "number" => Number(cell.number)
-    "string" => Text(cell.text)
-    "boolean" => Boolean(cell.boolean)
-    "color" => Color(cell.color)
-    "enum" => EnumVal(cell.enum_index, cell.enum_id)
-    "trigger" => Trigger(cell.trigger_count)
-    "symbol" => UintVal(cell.symbol_index)
-    "artboard" => UintVal(cell.number.to_int().reinterpret_as_uint())
-    "image" => Image(cell.image)
-    "viewModel" => VmRef(cell.ref_inst)
-    "list" => ListVal(inst_id, prop_idx)
-    _ => Empty
-  }
-}
-
-///|
-fn write_cell_data_val(
-  store : VmStore,
-  inst_id : Int32,
-  prop_idx : Int32,
-  val : DataVal,
-) -> Unit {
-  guard store.get_inst(inst_id) is Some(inst) &&
-    inst.cells.get(prop_idx) is Some(cell) else {
-    return
-  }
-  match (cell.kind, val) {
-    ("number", Number(v)) =>
-      if v.is_finite() && cell.number != v {
-        cell.number = v
-        store.cell_changed(cell)
-      }
-    ("number", UintVal(u)) => {
-      let v = u.to_double()
-      if cell.number != v {
-        cell.number = v
-        store.cell_changed(cell)
-      }
-    }
-    ("string", Text(s)) =>
-      if cell.text != s {
-        cell.text = s
-        store.cell_changed(cell)
-      }
-    ("boolean", Boolean(b)) =>
-      if cell.boolean != b {
-        cell.boolean = b
-        store.cell_changed(cell)
-      }
-    ("color", Color(c)) =>
-      if cell.color != c {
-        cell.color = c
-        store.cell_changed(cell)
-      }
-    ("enum", EnumVal(idx, _)) =>
-      if cell.enum_index != idx {
-        cell.enum_index = idx
-        store.cell_changed(cell)
-      }
-    ("enum", UintVal(u)) => {
-      let idx = u.reinterpret_as_int()
-      if cell.enum_index != idx {
-        cell.enum_index = idx
-        store.cell_changed(cell)
-      }
-    }
-    ("trigger", _) => store.fire_trigger_cell(inst_id, prop_idx)
-    ("viewModel", VmRef(rid)) =>
-      if cell.ref_inst != rid {
-        cell.ref_inst = rid
-        store.cell_changed(cell)
-      }
-    ("image", Image(selection)) =>
-      store.assign_image(cell, selection, ApplyAsset)
-    _ => ()
+    b.to_target = source
   }
 }
 
@@ -269,25 +189,13 @@ fn reverse_arith_op(op : Int32, input : Double, operand : Double) -> Double {
 
 ///|
 fn remove_trailing_zeros_str(s : String) -> String {
-  let len = s.length()
-  let mut dot = -1
-  for i in 0..<len {
-    if s[i] == '.' {
-      dot = i
-      break
-    }
+  guard s.find_code_unit('.') is Some(dot) else { return s }
+  let trimmed = s.trim_end(chars="0")
+  if trimmed.length() == dot + 1 {
+    s[:dot].to_owned()
+  } else {
+    trimmed.to_owned()
   }
-  if dot < 0 {
-    return s
-  }
-  let mut end = len
-  while end > dot + 1 && s[end - 1] == '0' {
-    end -= 1
-  }
-  if end == dot + 1 {
-    end = dot
-  }
-  s[:end].to_owned()
 }
 
 ///|
@@ -908,24 +816,21 @@ fn riv_value_to_source_input(
 }
 
 ///|
-fn convert_bind_val(
+fn BindSource::convert(
+  self : BindSource,
   store : VmStore,
   context : Array[Int32],
-  conv_id : Int32,
   input : DataVal,
-  bind_flags : Int32,
   is_main~ : Bool,
   scope~ : ConverterScope? = None,
 ) -> DataVal {
-  if conv_id < 0 {
-    return input
-  }
+  guard self.converter_id >= 0 else { return input }
   apply_converter(
     store,
     context,
-    conv_id,
+    self.converter_id,
     input,
-    bind_flags,
+    self.flags,
     0,
     reverse=!is_main,
     scope~,
@@ -940,10 +845,10 @@ fn bind_converter_scope(
   store : VmStore,
   bind : ComponentBindSpec,
   bind_idx : Int32,
-  track_inputs~ : Bool = false,
+  track_inputs~ : Bool,
 ) -> ConverterScope? {
-  guard bind.converter_id >= 0 &&
-    store.catalog.converters.get(bind.converter_id) is Some(conv) &&
+  guard bind.source.converter_id >= 0 &&
+    store.catalog.converters.get(bind.source.converter_id) is Some(conv) &&
     conv.needs_scope else {
     return None
   }
@@ -1015,26 +920,7 @@ fn bind_ease_in_flight(frame : Frame, idx : Int32) -> (Bool, Bool) {
 /// advanced with time still to cover. Upstream then marks its converter dirty,
 /// so the bind applies although neither side of it changed.
 fn bind_ease_dirtied(frame : Frame, idx : Int32) -> Bool {
-  match frame.eases.get(bind_ease_key(idx)) {
-    Some(site) => site.dirtied
-    None => false
-  }
-}
-
-///|
-fn VmStore::find_enum_index(
-  self : VmStore,
-  enum_id : Int32,
-  name : String,
-) -> Int32 {
-  if self.catalog.enums.get(enum_id) is Some(e) {
-    for i, v in e.values {
-      if v == name {
-        return i
-      }
-    }
-  }
-  -1
+  frame.eases.get(bind_ease_key(idx)) is Some(site) && site.dirtied
 }
 
 ///|
@@ -1077,113 +963,89 @@ fn bind_inputs_read(
   read : BindInputs,
   eased~ : Bool,
 ) -> BindInputs {
-  if eased {
-    match synced {
-      Some(before) if before.step == store.ease_clock.step =>
-        bind_inputs_union(before.inputs, read)
-      _ => read
-    }
-  } else {
-    read
+  match synced {
+    Some(before) if eased && before.step == store.ease_clock.step =>
+      bind_inputs_union(before.inputs, read)
+    _ => read
   }
 }
 
 ///|
 /// Whether every cell a converter chain read still holds the value it read.
 fn bind_inputs_current(store : VmStore, inputs : BindInputs) -> Bool {
-  for (inst_id, prop_idx, seq) in inputs {
-    guard store.get_inst(inst_id) is Some(inst) else { return false }
-    guard inst.cells.get(prop_idx) is Some(read) else { return false }
-    if read.changed_seq != seq {
-      return false
-    }
-  }
-  true
+  inputs.all(entry => {
+    let (id, idx, seq) = entry
+    store.get_inst(id) is Some(inst) &&
+    inst.cells.get(idx) is Some(cell) &&
+    cell.changed_seq == seq
+  })
 }
 
 ///|
-/// Write the converted source to the target. A chain with an interpolator
-/// applies when `dirty` or over an advance of its own, as upstream applies a
-/// bind only while it is dirty.
-fn apply_bind_to_target(
-  frame : Frame,
-  store : VmStore,
-  context : Array[Int32],
-  bind : ComponentBindSpec,
-  bind_idx : Int32,
-  inst_id : Int32,
-  prop_idx : Int32,
-  cell : VmCell,
-  dirty~ : Bool = true,
-) -> BindInputs {
-  if bind.target < 0 || bind.target >= frame.objects.length() {
-    return []
-  }
-  let scope = bind_converter_scope(
-    frame,
-    store,
-    bind,
-    bind_idx,
-    track_inputs=true,
-  )
-  let raw = read_cell_data_val(cell, inst_id, prop_idx)
-  let converted = convert_bind_val(
+/// One resolved component binding for this pass. Its source can change when
+/// a host rebinds, even while the target component keeps the same id.
+priv struct ResolvedBinding {
+  frame : Frame
+  store : VmStore
+  context : Array[Int32]
+  bind : ComponentBindSpec
+  idx : Int32
+  source : (Int32, Int32)
+  cell : VmCell
+}
+
+///|
+fn ResolvedBinding::convert(
+  self : ResolvedBinding,
+  value : DataVal,
+  to_source~ : Bool,
+  track_inputs~ : Bool = true,
+) -> (DataVal, BindInputs) {
+  let { frame, store, context, bind, idx, source, .. } = self
+  let scope = bind_converter_scope(frame, store, bind, idx, track_inputs~)
+  let converted = bind.source.convert(
     store,
     context,
-    bind.converter_id,
-    raw,
-    bind.flags,
-    is_main=(bind.flags & 1) == 0,
+    value,
+    is_main=((bind.source.flags & 1) != 0) == to_source,
     scope=bind_ease_scope(
       scope,
       frame,
       store,
-      bind.converter_id,
-      bind_idx,
-      (inst_id, prop_idx),
+      bind.source.converter_id,
+      idx,
+      source,
+      to_source~,
     ),
   )
-  if !dirty && !bind_ease_dirtied(frame, bind_idx) {
-    return scope_read_cells(scope)
+  (converted, scope_read_cells(scope))
+}
+
+///|
+fn ResolvedBinding::write_target(
+  self : ResolvedBinding,
+  dirty~ : Bool = true,
+) -> BindInputs {
+  let { frame, store, bind, idx, cell, source, .. } = self
+  guard frame.objects.get(bind.target) is Some(target) else { return [] }
+  let raw = read_cell_data_val(cell, source.0, source.1)
+  let (converted, read) = self.convert(raw, to_source=false)
+  if !dirty && !bind_ease_dirtied(frame, idx) {
+    return read
   }
-  // Solo (147) property 296 (activeComponentId) expects a component ID, while
-  // data binding drives it by 0-based option index (number) or option name (string/enum).
-  if frame.objects[bind.target].kind == 147 && bind.property == 296 {
-    match converted {
-      Number(v) =>
-        if v.is_finite() {
-          let r = v.round()
-          if r >= 0.0 && r <= 2147483647.0 {
-            frame.solo_update_by_index(bind.target, r.to_int())
-          }
-        }
-      UintVal(u) =>
-        if u <= 2147483647U {
-          frame.solo_update_by_index(bind.target, u.reinterpret_as_int())
-        }
-      Text(s) => frame.solo_update_by_name(bind.target, s)
-      EnumVal(idx, eid) => {
-        let name = store.enum_value_name(eid, idx)
-        if name != "" {
-          frame.solo_update_by_name(bind.target, name)
-        }
-      }
-      _ => ()
-    }
+  if target.kind == 147 && bind.property == 296 {
+    frame.select_solo(bind.target, converted, store)
     return []
   }
   // Why: a run's styleId (272) bound to an artboard property names a file
   // artboard, not a component ID. Writing it would point the run at an
   // unrelated component; the text style resolver reads the property itself.
-  if frame.objects[bind.target].kind == 135 &&
-    bind.property == 272 &&
-    cell.kind == "artboard" {
+  if target.kind == 135 && bind.property == 272 && cell.kind == "artboard" {
     return []
   }
   // Why: DataBindContextValueArtboard uses the source index directly. A
   // number converted to an index could replace or clear an unrelated child.
-  let written = if bind.property == 197 &&
-    is_nested_host_kind(frame.objects[bind.target].kind) {
+  let written = if bind.property == 197 && is_nested_host_kind(target.kind) {
     guard cell.kind == "artboard" else { return [] }
     data_val_to_riv_value(raw)
   } else if bind.targets_image(frame.objects) {
@@ -1195,8 +1057,7 @@ fn apply_bind_to_target(
   if written is Some(rv) {
     let key = (bind.target, bind.property)
     frame.pose[key] = rv
-    if bind.property is (20 | 21) &&
-      is_path_kind(frame.objects[bind.target].kind) {
+    if bind.property is (20 | 21) && is_path_kind(target.kind) {
       if cell.changed_seq > 0UL {
         frame.bound_dimensions.insert(key)
       } else {
@@ -1204,120 +1065,100 @@ fn apply_bind_to_target(
       }
     }
   }
-  scope_read_cells(scope)
+  read
 }
 
 ///|
-/// Write the converted target to the source, with `dirty` as in
-/// `apply_bind_to_target`: here the target or a converter input changed.
-fn apply_bind_to_source(
-  frame : Frame,
-  store : VmStore,
-  context : Array[Int32],
-  bind : ComponentBindSpec,
-  bind_idx : Int32,
-  inst_id : Int32,
-  prop_idx : Int32,
-  cell : VmCell,
-  cur_rv : @rive.RivValue,
+fn ResolvedBinding::write_source(
+  self : ResolvedBinding,
+  current : @rive.RivValue,
   dirty~ : Bool = true,
 ) -> BindInputs {
-  if bind.target < 0 || bind.target >= frame.objects.length() {
-    return []
-  }
-  if frame.objects[bind.target].kind == 147 && bind.property == 296 {
-    let cur_dv : DataVal = match cell.kind {
-      "number" => Number(frame.solo_active_child_index(bind.target).to_double())
-      "string" => Text(frame.solo_active_child_name(bind.target))
-      "enum" => {
-        let name = frame.solo_active_child_name(bind.target)
-        let eidx = store.find_enum_index(cell.enum_id, name)
-        if eidx >= 0 {
-          EnumVal(eidx, cell.enum_id)
-        } else {
-          Empty
-        }
-      }
-      _ => Empty
-    }
-    if cur_dv is Empty {
+  let { frame, store, bind, idx, cell, source, .. } = self
+  guard frame.objects.get(bind.target) is Some(target) else { return [] }
+  let solo = target.kind == 147 && bind.property == 296
+  let value = if solo {
+    guard frame.solo_value(bind.target, cell, store) is Some(value) else {
       return []
     }
-    let rev = convert_bind_val(
-      store,
-      context,
-      bind.converter_id,
-      cur_dv,
-      bind.flags,
-      is_main=(bind.flags & 1) == 1,
-      scope=bind_ease_scope(
-        bind_converter_scope(frame, store, bind, bind_idx),
-        frame,
-        store,
-        bind.converter_id,
-        bind_idx,
-        (inst_id, prop_idx),
-        to_source=true,
-      ),
-    )
-    if !dirty && !bind_ease_dirtied(frame, bind_idx) {
-      return []
-    }
-    write_cell_data_val(store, inst_id, prop_idx, rev)
-    return []
-  }
-  if bind.property == 197 &&
-    is_nested_host_kind(frame.objects[bind.target].kind) &&
+    value
+  } else if bind.property == 197 &&
+    is_nested_host_kind(target.kind) &&
     cell.kind != "artboard" {
     return []
-  }
-  let scope = bind_converter_scope(
-    frame,
-    store,
-    bind,
-    bind_idx,
-    track_inputs=true,
-  )
-  let cur_dv = if cell.kind == "image" {
-    guard bind.targets_image(frame.objects) && cur_rv is @rive.Uint(id) else {
+  } else if cell.kind == "image" {
+    guard bind.targets_image(frame.objects) && current is @rive.Uint(id) else {
       return []
     }
     store.asset_literal(id)
   } else {
-    riv_value_to_source_input(cur_rv, cell.kind, bind.converter_id >= 0)
+    riv_value_to_source_input(current, cell.kind, bind.source.converter_id >= 0)
   }
-  let rev = convert_bind_val(
-    store,
-    context,
-    bind.converter_id,
-    cur_dv,
-    bind.flags,
-    is_main=(bind.flags & 1) == 1,
-    scope=bind_ease_scope(
-      scope,
-      frame,
-      store,
-      bind.converter_id,
-      bind_idx,
-      (inst_id, prop_idx),
-      to_source=true,
-    ),
+  let (converted, read) = self.convert(
+    value,
+    to_source=true,
+    track_inputs=!solo,
   )
-  if !dirty && !bind_ease_dirtied(frame, bind_idx) {
-    return scope_read_cells(scope)
+  if dirty || bind_ease_dirtied(frame, idx) {
+    write_cell_data_val(store, source.0, source.1, converted)
   }
-  write_cell_data_val(store, inst_id, prop_idx, rev)
-  scope_read_cells(scope)
+  read
+}
+
+///|
+/// Why: a changed model wins over a changed component. A nested Once
+/// binding stops following the model but still observes component writes.
+fn ResolvedBinding::sync_both(
+  self : ResolvedBinding,
+  previous : BindSync?,
+  nested : Bool,
+  once : Bool,
+  moving : Bool,
+  writing : Bool,
+) -> BindInputs? {
+  let { frame, bind, cell, store, source, .. } = self
+  if previous is Some(last) {
+    let follows_model = !(once && nested)
+    if follows_model && cell.changed_seq != last.source_seq {
+      return Some(self.write_target())
+    }
+    let current = board_target_value(frame, bind)
+    let target_dirty = current != last.target_value
+    let inputs_dirty = !bind_inputs_current(store, last.inputs)
+    if target_dirty || writing {
+      return Some(
+        self.write_source(current, dirty=target_dirty || inputs_dirty),
+      )
+    }
+    if follows_model && (inputs_dirty || moving) {
+      return Some(self.write_target(dirty=inputs_dirty))
+    }
+    return None
+  }
+  let image = bind.targets_image(frame.objects)
+  let node_image = image && bind.property == 206 && cell.kind == "image"
+  if node_image {
+    frame.pose.remove((bind.target, bind.property))
+  }
+  let current = board_target_value(frame, bind)
+  // Why: only bit 3 opts a nested override or image into a source-first bind.
+  let source_first = (bind.source.flags & 8) != 0 ||
+    (!nested && !image && (bind.source.flags & 1) == 0)
+  guard source_first else { return Some(self.write_source(current)) }
+  let read = self.write_target()
+  // Why: setting the rendered image leaves its authored assetId intact.
+  // The first reverse write publishes that id to other model consumers.
+  if node_image && current is @rive.Uint(id) {
+    write_cell_data_val(store, source.0, source.1, store.asset_literal(id))
+  }
+  Some(read)
 }
 
 ///|
 /// Whether the converter of a board binding reaches an interpolator, so that
 /// the binding answers differently once its clock steps.
 fn converter_eases(store : VmStore, conv_id : Int32) -> Bool {
-  match store.catalog.converters.get(conv_id) {
-    Some(conv) => conv.reaches_ease
-    None => false
-  }
+  store.catalog.converters.get(conv_id) is Some(conv) && conv.reaches_ease
 }
 
 ///|
@@ -1339,18 +1180,17 @@ fn board_target_value(
 /// to cover. A chain without an interpolator answers the same for the same
 /// inputs and keeps no record. `defer_triggers` skips ordinary trigger writes;
 /// a component trigger synchronizes during the transition search.
-fn apply_board_bindings(
-  board : Board,
+fn Frame::apply_bindings(
   frame : Frame,
+  board : Board,
   store : VmStore,
   context : Array[Int32],
-  applied_once : Set[Int32],
-  bind_sync : Map[Int32, BindSync],
   defer_triggers~ : Bool = false,
 ) -> Unit {
   if context.is_empty() || board.bindings.is_empty() {
     return
   }
+  let { applied_once, bind_sync, .. } = frame
   for pass in 0..<2 {
     let seq_before = store.seq
     let mut geometry : ShapeMeasures? = None
@@ -1358,7 +1198,7 @@ fn apply_board_bindings(
       let reads_length = bind.targets_shape_length(frame.objects)
       // Why: length is read-only. Once limits writes to the component,
       // but the model keeps observing changes in the measured value.
-      let once = (bind.flags & 4) != 0 && !reads_length
+      let once = (bind.source.flags & 4) != 0 && !reads_length
       let is_nested_wb = !board.nested_vm_writeback_targets.is_empty() &&
         board.nested_vm_writeback_targets.contains((bind.target, bind.property))
       let trigger_target = bind.targets_component_trigger(frame)
@@ -1374,19 +1214,18 @@ fn apply_board_bindings(
         }
         continue
       }
-      guard store.resolve_bind_path(context, bind.source_path, bind.flags)
-        is Some((inst_id, prop_idx)) else {
+      guard bind.source.resolve(store, context)
+        is Some((inst_id, prop_idx, cell)) else {
         ease_forget(frame.eases, bind_ease_key(idx))
-        if list_path_target && bind.writes_target() {
+        if list_path_target && bind.source.writes_target() {
           frame.list_paths.remove(bind.target)
         }
         continue
       }
-      let cell = store.instances[inst_id].cells[prop_idx]
       // Why: a list path has no scalar target to write back. Even a two-way
       // bind follows edits to the items without a change to the list itself.
       if list_path_target {
-        if bind.writes_target() && bind.converter_id < 0 {
+        if bind.source.writes_target() && bind.source.converter_id < 0 {
           frame.sync_list_path(store, bind.target, cell)
           if once {
             applied_once.insert(idx)
@@ -1414,182 +1253,58 @@ fn apply_board_bindings(
       if defer_triggers && cell.kind == "trigger" {
         continue
       }
-      let to_target = !reads_length && bind.writes_target()
-      let to_source = bind.writes_source()
+      let to_target = !reads_length && bind.source.writes_target()
+      let to_source = bind.source.writes_source()
       // Read first: an evaluation below resets it.
       let (moving, writing) = bind_ease_in_flight(frame, idx)
       // A chain with an interpolator is stepped by a frame alone. A read or a
       // zero-time evaluation takes no new target, so for such a chain it
       // leaves the record of what changed to the next frame.
-      let eased = converter_eases(store, bind.converter_id)
+      let eased = converter_eases(store, bind.source.converter_id)
       let live = !eased || store.ease_clock.live()
+      let resolved : ResolvedBinding = {
+        frame,
+        store,
+        context,
+        bind,
+        idx,
+        source: (inst_id, prop_idx),
+        cell,
+      }
+      let last = bind_sync.get(idx)
+      fn remember(value : @rive.RivValue, read : BindInputs?) -> Unit {
+        let inputs = match (read, last) {
+          (Some(cells), _) => bind_inputs_read(store, last, cells, eased~)
+          (None, Some(before)) => before.inputs
+          _ => []
+        }
+        bind_sync[idx] = {
+          source_seq: cell.changed_seq,
+          target_value: value,
+          inputs,
+          step: store.ease_clock.step,
+        }
+      }
       if to_target && to_source {
-        let last = bind_sync.get(idx)
-        let image_target = bind.targets_image(frame.objects)
-        let node_image = image_target &&
-          bind.property == 206 &&
-          cell.kind == "image"
-        if node_image && last is None {
-          frame.pose.remove((bind.target, bind.property))
-        }
-        let cur_val = board_target_value(frame, bind)
-        // Upstream marks a bind dirty again when the source of a converter
-        // input changes or an interpolator of the chain is in flight, even if
-        // neither side of the bind did.
-        let ran : BindInputs? = match last {
-          None => {
-            // Why: local overrides and image slots use bit 3 alone.
-            // Other components keep the legacy flags=2 source-first order.
-            let src_first = if is_nested_wb || image_target {
-              (bind.flags & 8) != 0
-            } else {
-              (bind.flags & 8) != 0 || (bind.flags & 1) == 0
-            }
-            Some(
-              if src_first {
-                let read = apply_bind_to_target(
-                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
-                )
-                // Why: Image::setAsset replaces the rendered image but
-                // leaves assetId unchanged. The first reverse write still
-                // publishes the authored ID to other model consumers.
-                if node_image && cur_val is @rive.Uint(id) {
-                  write_cell_data_val(
-                    store,
-                    inst_id,
-                    prop_idx,
-                    store.asset_literal(id),
-                  )
-                }
-                read
-              } else {
-                apply_bind_to_source(
-                  frame, store, context, bind, idx, inst_id, prop_idx, cell, cur_val,
-                )
-              },
-            )
-          }
-          Some(synced) => {
-            let target_dirty = cur_val != synced.target_value
-            let inputs_dirty = !bind_inputs_current(store, synced.inputs)
-            if once && is_nested_wb {
-              // Why: DataBind::source only skips subscribing to source updates
-              // when bindsOnce() is set; target-to-source observation stays active.
-              if target_dirty || writing {
-                Some(
-                  apply_bind_to_source(
-                    frame,
-                    store,
-                    context,
-                    bind,
-                    idx,
-                    inst_id,
-                    prop_idx,
-                    cell,
-                    cur_val,
-                    dirty=target_dirty || inputs_dirty,
-                  ),
-                )
-              } else {
-                None
-              }
-            } else if cell.changed_seq != synced.source_seq {
-              Some(
-                apply_bind_to_target(
-                  frame, store, context, bind, idx, inst_id, prop_idx, cell,
-                ),
-              )
-            } else if target_dirty || writing {
-              // Why: a target change that starts a tween keeps flowing to the
-              // source until it lands, although the target no longer changes.
-              Some(
-                apply_bind_to_source(
-                  frame,
-                  store,
-                  context,
-                  bind,
-                  idx,
-                  inst_id,
-                  prop_idx,
-                  cell,
-                  cur_val,
-                  dirty=target_dirty || inputs_dirty,
-                ),
-              )
-            } else if inputs_dirty || moving {
-              // A converter input changed, or a tween from the source is still
-              // in flight: the converter belongs to the source side, so its
-              // result goes to the target again.
-              Some(
-                apply_bind_to_target(
-                  frame,
-                  store,
-                  context,
-                  bind,
-                  idx,
-                  inst_id,
-                  prop_idx,
-                  cell,
-                  dirty=inputs_dirty,
-                ),
-              )
-            } else {
-              None
-            }
-          }
-        }
-        let after_val = board_target_value(frame, bind)
-        let inputs = match ran {
-          Some(read) => bind_inputs_read(store, last, read, eased~)
-          None =>
-            match last {
-              Some(synced) => synced.inputs
-              None => []
-            }
-        }
+        let read = resolved.sync_both(last, is_nested_wb, once, moving, writing)
         if live {
-          bind_sync[idx] = {
-            source_seq: cell.changed_seq,
-            target_value: after_val,
-            inputs,
-            step: store.ease_clock.step,
-          }
+          remember(board_target_value(frame, bind), read)
         }
       } else if to_target {
-        let synced = bind_sync.get(idx)
-        let source_dirty = match synced {
+        let dirty = match last {
+          Some(prev) =>
+            cell.changed_seq != prev.source_seq ||
+            !bind_inputs_current(store, prev.inputs)
           None => true
-          Some(before) => cell.changed_seq != before.source_seq
         }
-        let inputs_dirty = match synced {
-          None => true
-          Some(before) => !bind_inputs_current(store, before.inputs)
-        }
-        // Only a chain with an interpolator keeps a record: any other answers
-        // the same for the same inputs.
-        if source_dirty || inputs_dirty || moving {
-          let read = apply_bind_to_target(
-            frame,
-            store,
-            context,
-            bind,
-            idx,
-            inst_id,
-            prop_idx,
-            cell,
-            dirty=source_dirty || inputs_dirty,
-          )
+        if dirty || moving {
+          let read = resolved.write_target(dirty~)
           if eased && live {
-            bind_sync[idx] = {
-              source_seq: cell.changed_seq,
-              target_value: board_target_value(frame, bind),
-              inputs: bind_inputs_read(store, synced, read, eased~),
-              step: store.ease_clock.step,
-            }
+            remember(board_target_value(frame, bind), Some(read))
           }
         }
       } else if to_source {
-        let cur_val = if reads_length {
+        let current = if reads_length {
           let solved = match geometry {
             Some(g) => g
             None => {
@@ -1605,33 +1320,16 @@ fn apply_board_bindings(
         } else {
           board_target_value(frame, bind)
         }
-        let synced = bind_sync.get(idx)
-        let dirty = match synced {
+        let dirty = match last {
+          Some(prev) =>
+            current != prev.target_value ||
+            !bind_inputs_current(store, prev.inputs)
           None => true
-          Some(before) =>
-            cur_val != before.target_value ||
-            !bind_inputs_current(store, before.inputs)
         }
         if dirty || writing {
-          let read = apply_bind_to_source(
-            frame,
-            store,
-            context,
-            bind,
-            idx,
-            inst_id,
-            prop_idx,
-            cell,
-            cur_val,
-            dirty~,
-          )
+          let read = resolved.write_source(current, dirty~)
           if live {
-            bind_sync[idx] = {
-              source_seq: cell.changed_seq,
-              target_value: cur_val,
-              inputs: bind_inputs_read(store, synced, read, eased~),
-              step: store.ease_clock.step,
-            }
+            remember(current, Some(read))
           }
         }
       }
@@ -1655,7 +1353,7 @@ fn bindable_site(
   b : BindableSpec,
   source : (Int32, Int32),
 ) -> EaseSite? {
-  if b.to_target_conv < 0 && (b.to_target_flags & 4) == 0 {
+  if b.to_target.converter_id < 0 && (b.to_target.flags & 4) == 0 {
     return None
   }
   let site = ease_site(table, bindable_ease_key(b.site), source)
@@ -1690,7 +1388,7 @@ fn bindable_scope(
     Some(site.bindable.unwrap().once)
   }
   let scope = ConverterScope::new(b.site, once, Some([]))
-  if converter_eases(store, b.to_target_conv) {
+  if converter_eases(store, b.to_target.converter_id) {
     scope.ease = Some({
       node: site.root,
       site: Some(site),
@@ -1715,40 +1413,9 @@ fn apply_bindable_chain(
   input : DataVal,
   order~ : Int32,
 ) -> (DataVal, BindInputs) {
-  let scope : ConverterScope? = match site {
-    Some(s) => Some(bindable_scope(store, s, b, order~))
-    None => None
-  }
-  let value = apply_converter(
-    store,
-    context,
-    b.to_target_conv,
-    input,
-    b.to_target_flags,
-    0,
-    scope~,
-  )
+  let scope = site.map(s => bindable_scope(store, s, b, order~))
+  let value = b.to_target.convert(store, context, input, is_main=true, scope~)
   (value, scope_read_cells(scope))
-}
-
-///|
-/// Run the converter chain of bindable `b` on the value of its source cell,
-/// with whatever temporary state it needs. A caller that keeps no state
-/// machine instance reads a bindable this way; one that does reads what its
-/// bind last wrote, in `stored_bindable`.
-fn run_bindable_chain(
-  b : BindableSpec,
-  store : VmStore,
-  context : Array[Int32],
-  inst_id : Int32,
-  prop_idx : Int32,
-) -> DataVal {
-  let raw = read_cell_data_val(
-    store.instances[inst_id].cells[prop_idx],
-    inst_id,
-    prop_idx,
-  )
-  apply_bindable_chain(b, store, context, None, raw, order=EASE_CONDITION).0
 }
 
 ///|
@@ -1837,7 +1504,7 @@ fn stored_bindable(
   }
   let seq = cell.changed_seq
   // Why: upstream subscribes a `Once` bind to its source only while binding.
-  let source_dirty = (b.to_target_flags & 4) == 0 &&
+  let source_dirty = (b.to_target.flags & 4) == 0 &&
     state.applied &&
     seq != state.seq
   if state.applied && state.step == clock.step {
@@ -1957,119 +1624,62 @@ fn stored_bindable(
 /// The authored value of bindable `b`, which it has while its path is empty
 /// or resolves to nothing.
 fn bindable_literal(store : VmStore, b : BindableSpec) -> DataVal {
-  match b.kind {
-    473 => Number(b.number)
-    471 => Text(b.text)
-    472 => Boolean(b.boolean)
-    475 => Color(b.color)
-    474 => EnumVal(b.uint_val.reinterpret_as_int(), -1)
-    567 | 596 => UintVal(b.uint_val)
-    588 => store.asset_literal(b.uint_val)
-    503 => Trigger(0U)
-    _ => Empty
+  // Only the receiving file can tell an image slot from another asset.
+  match (b.kind, b.fallback) {
+    (588, UintVal(id)) => store.asset_literal(id)
+    _ => b.fallback
   }
 }
 
 ///|
-/// The value a blend state reads from bindable `b`, as upstream's
-/// `BlendState*::advance` reads `propertyValue`: the pre-advance value in a
-/// frame with time and the stepped value in a zero-time pass. A read changes
-/// nothing and repeats what the layers last read.
+/// A blend remembers what it showed for repeat reads. A condition instead
+/// records trigger reads for the layer and sees the value after the sweep.
 fn read_stored_bindable(
   b : BindableSpec,
   store : VmStore,
   context : Array[Int32],
   sites : Map[(Int32, Int32, Int32, Int32), EaseSite]?,
   order~ : Int32 = EASE_KEYFRAME,
+  triggers? : TriggerReads,
 ) -> DataVal {
-  if !b.to_target_path.is_empty() {
-    match
-      store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
-      None =>
-        if sites is Some(table) {
-          ease_forget(table, bindable_ease_key(b.site))
-        }
-      Some((inst_id, prop_idx)) => {
-        if b.kind == 590 {
-          return Empty
-        }
-        match sites {
-          None =>
-            return run_bindable_chain(b, store, context, inst_id, prop_idx)
-          Some(table) => {
-            let (value, site) = stored_bindable(
-              b,
-              store,
-              context,
-              table,
-              inst_id,
-              prop_idx,
-              order~,
-            )
-            if !store.ease_clock.reading && site is Some(s) {
-              s.bindable.unwrap().shown = Some(value)
-            }
-            return value
-          }
-        }
-      }
+  guard !b.to_target.path.is_empty() else { return bindable_literal(store, b) }
+  guard b.to_target.resolve(store, context) is Some((inst_id, prop_idx, cell)) else {
+    if sites is Some(table) {
+      ease_forget(table, bindable_ease_key(b.site))
     }
+    return bindable_literal(store, b)
   }
-  bindable_literal(store, b)
-}
-
-///|
-/// Value of a comparator's bindable. `eases` is the table of sites of the
-/// state machine instance that reads it: a condition reads what the bind last
-/// wrote after the frame's `ease_sweep` advanced the chain.
-fn eval_bindable_val(
-  b : BindableSpec,
-  store : VmStore,
-  context : Array[Int32],
-  layer_consumed : Map[(Int32, Int32), UInt64],
-  eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
-) -> (DataVal, (Int32, Int32, UInt64)?) {
-  if !b.to_target_path.is_empty() {
-    match
-      store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
-      None =>
-        if eases is Some(table) {
-          ease_forget(table, bindable_ease_key(b.site))
-        }
-      Some((inst_id, prop_idx)) => {
-        let cell = store.instances[inst_id].cells[prop_idx]
-        let trigger_info : (Int32, Int32, UInt64)? = if b.kind == 503 ||
-          cell.kind == "trigger" {
-          Some((inst_id, prop_idx, cell.changed_seq))
+  guard b.kind != 590 else { return Empty }
+  let source = (inst_id, prop_idx)
+  if triggers is Some(reads) && (b.kind == 503 || cell.kind == "trigger") {
+    reads.touched.push((inst_id, prop_idx, cell.changed_seq))
+    if b.kind == 503 {
+      return Trigger(
+        if reads.changed(source, cell.changed_seq) {
+          1U
         } else {
-          None
-        }
-        if b.kind == 503 {
-          let prev = layer_consumed.get((inst_id, prop_idx)).unwrap_or(0UL)
-          let fired : UInt32 = if cell.changed_seq > prev { 1U } else { 0U }
-          return (Trigger(fired), trigger_info)
-        }
-        if b.kind == 590 {
-          return (Empty, None)
-        }
-        let conv = match eases {
-          Some(table) =>
-            stored_bindable(
-              b,
-              store,
-              context,
-              table,
-              inst_id,
-              prop_idx,
-              order=EASE_CONDITION,
-            ).0
-          None => run_bindable_chain(b, store, context, inst_id, prop_idx)
-        }
-        return (conv, trigger_info)
-      }
+          0U
+        },
+      )
     }
   }
-  (bindable_literal(store, b), None)
+  guard sites is Some(table) else {
+    let raw = read_cell_data_val(cell, inst_id, prop_idx)
+    return apply_bindable_chain(b, store, context, None, raw, order~).0
+  }
+  let (value, site) = stored_bindable(
+    b,
+    store,
+    context,
+    table,
+    inst_id,
+    prop_idx,
+    order~,
+  )
+  if triggers is None && !store.ease_clock.reading && site is Some(s) {
+    s.bindable.unwrap().shown = Some(value)
+  }
+  value
 }
 
 ///|
@@ -2097,41 +1707,6 @@ fn component_comparand(
       EnumVal(u.reinterpret_as_int(), int_field(obj, 873, -1))
     @rive.Uint(u) => UintVal(u)
     _ => Empty
-  }
-}
-
-///|
-fn eval_comparator(
-  comp : VmComparatorSpec,
-  board : Board,
-  frame : Frame,
-  store : VmStore,
-  context : Array[Int32],
-  layer_consumed : Map[(Int32, Int32), UInt64],
-  eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
-  trigger_baseline~ : UInt64,
-) -> (DataVal, (Int32, Int32, UInt64)?) {
-  match comp {
-    PropertyViewModel(b) =>
-      eval_bindable_val(b, store, context, layer_consumed, eases~)
-    ValueNumber(v) => (Number(v), None)
-    ValueBoolean(v) => (Boolean(v), None)
-    ValueString(s) => (Text(s), None)
-    ValueColor(c) => (Color(c), None)
-    ValueEnum(u) => (EnumVal(u.reinterpret_as_int(), -1), None)
-    ValueTrigger(u) => (Trigger(u), None)
-    ValueAsset(u) => (store.asset_literal(u), None)
-    PropertyArtboard(prop_type) => {
-      let v = if prop_type == 0 {
-        frame.num(0, 7, board.info.width)
-      } else {
-        frame.num(0, 8, board.info.height)
-      }
-      (Number(v), None)
-    }
-    PropertyComponent(obj_id, prop_key) =>
-      (component_comparand(frame, obj_id, prop_key, trigger_baseline), None)
-    SelfChanged | Unsupported => (Empty, None)
   }
 }
 
@@ -2164,73 +1739,48 @@ fn eval_vm_condition(
   frame : Frame,
   store : VmStore,
   context : Array[Int32],
-  layer_consumed : Map[(Int32, Int32), UInt64],
+  reads : TriggerReads,
   eases~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
   trigger_baseline~ : UInt64,
-) -> (Bool, Array[(Int32, Int32, UInt64)]) {
-  let touched : Array[(Int32, Int32, UInt64)] = []
-  if !cond.has_left || !cond.has_right {
-    return (false, touched)
-  }
-  // SelfChanged or VM Trigger compared against ValueTrigger: checks if source changed since last consumed.
-  match (cond.left, cond.right) {
-    (PropertyViewModel(lb), SelfChanged) => {
-      if !lb.to_target_path.is_empty() &&
-        store.resolve_bind_path(context, lb.to_target_path, lb.to_target_flags)
-        is Some((inst_id, prop_idx)) {
-        let cell = store.instances[inst_id].cells[prop_idx]
-        if lb.kind == 590 && cell.kind != "list" {
-          return (false, touched)
-        }
-        let prev = layer_consumed.get((inst_id, prop_idx)).unwrap_or(0UL)
-        if cell.changed_seq > prev {
-          touched.push((inst_id, prop_idx, cell.changed_seq))
-          return (true, touched)
-        }
-      }
-      return (false, touched)
+) -> Bool {
+  guard cond.operands is [left, right] else { return false }
+  // Comparing a trigger with a trigger literal tests for a change, just as
+  // SelfChanged does, regardless of the literal's value.
+  if left is PropertyViewModel(b) &&
+    (right is SelfChanged || (b.kind == 503 && right is Literal(Trigger(_)))) {
+    guard b.to_target.resolve(store, context) is Some((inst, prop, cell)) else {
+      return false
     }
-    (PropertyViewModel(lb), ValueTrigger(_)) if lb.kind == 503 => {
-      if store.resolve_bind_path(context, lb.to_target_path, lb.to_target_flags)
-        is Some((inst_id, prop_idx)) {
-        let cell = store.instances[inst_id].cells[prop_idx]
-        let prev = layer_consumed.get((inst_id, prop_idx)).unwrap_or(0UL)
-        if cell.changed_seq > prev {
-          touched.push((inst_id, prop_idx, cell.changed_seq))
-          return (true, touched)
-        }
-      }
-      return (false, touched)
+    let source = (inst, prop)
+    guard (b.kind != 590 || cell.kind == "list") &&
+      reads.changed(source, cell.changed_seq) else {
+      return false
     }
-    _ => ()
+    reads.touched.push((inst, prop, cell.changed_seq))
+    return true
   }
-  let (lv, lt) = eval_comparator(
-    cond.left,
-    board,
-    frame,
-    store,
-    context,
-    layer_consumed,
-    eases~,
-    trigger_baseline~,
-  )
-  let (rv, rt) = eval_comparator(
-    cond.right,
-    board,
-    frame,
-    store,
-    context,
-    layer_consumed,
-    eases~,
-    trigger_baseline~,
-  )
-  if lt is Some(t) {
-    touched.push(t)
+
+  fn value(comp : VmComparatorSpec) -> DataVal {
+    match comp {
+      PropertyViewModel(b) =>
+        read_stored_bindable(
+          b,
+          store,
+          context,
+          eases,
+          order=EASE_CONDITION,
+          triggers=reads,
+        )
+      Literal(v) => v
+      ValueAsset(id) => store.asset_literal(id)
+      PropertyArtboard(0) => Number(frame.num(0, 7, board.info.width))
+      PropertyArtboard(_) => Number(frame.num(0, 8, board.info.height))
+      PropertyComponent(id, key) =>
+        component_comparand(frame, id, key, trigger_baseline)
+      SelfChanged | Unsupported => Empty
+    }
   }
-  if rt is Some(t) {
-    touched.push(t)
-  }
-  let matched = match (lv, rv) {
+  match (value(left), value(right)) {
     (Number(a), Number(b)) => compare_op(cond.op, a, b)
     (Number(a), UintVal(b)) => compare_op(cond.op, a, b.to_double())
     (UintVal(a), Number(b)) => compare_op(cond.op, a.to_double(), b)
@@ -2249,7 +1799,6 @@ fn eval_vm_condition(
     (Image(a), Image(b)) => compare_op(cond.op, asset_id(a), asset_id(b))
     _ => false
   }
-  (matched, touched)
 }
 
 ///|
@@ -2263,6 +1812,7 @@ fn resolve_listener_input_value(
   bindable_kind : Int32,
   source : InputSource,
 ) -> DataVal? {
+  let index = input_value_index.reinterpret_as_int()
   match (input_value, bindable_kind, source) {
     (1U, 473, SrcPointer(pos, _)) => Some(Number(pos.x))
     (2U, 473, SrcPointer(pos, _)) => Some(Number(pos.y))
@@ -2271,19 +1821,12 @@ fn resolve_listener_input_value(
     (5U, 472, SrcKey(is_down)) => Some(Boolean(is_down))
     (6U, 471, SrcText(s)) => Some(Text(s))
     (7U, 472, SrcFocus(is_focus)) => Some(Boolean(is_focus))
-    (8U, 472, SrcGamepadConnected(snap))
-    | (8U, 472, SrcGamepadEvent(snap, _)) => {
-      let pressed = input_value_index < 64U &&
-        ((snap.button_mask >> input_value_index.reinterpret_as_int()) & 1UL) !=
-        0UL
-      Some(Boolean(pressed))
-    }
-    (9U, 473, SrcGamepadConnected(snap))
-    | (9U, 473, SrcGamepadEvent(snap, _)) =>
-      Some(Number(snap.button_value_at(input_value_index)))
-    (10U, 473, SrcGamepadConnected(snap))
-    | (10U, 473, SrcGamepadEvent(snap, _)) =>
-      Some(Number(snap.axis_value_at(input_value_index)))
+    (8U, 472, SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _)) =>
+      Some(Boolean(snap.button_values.get(index).unwrap_or(0.0) >= 0.5))
+    (9U, 473, SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _)) =>
+      Some(Number(snap.button_values.get(index).unwrap_or(0.0)))
+    (10U, 473, SrcGamepadConnected(snap) | SrcGamepadEvent(snap, _)) =>
+      Some(Number(snap.axes.get(index).unwrap_or(0.0)))
     (11U, 473, SrcGamepadEvent(_, ch)) => Some(Number(ch.value))
     _ => None
   }
@@ -2295,26 +1838,19 @@ fn execute_vm_listener_change(
   input_value : UInt32,
   store : VmStore,
   context : Array[Int32],
-  pointer_pos : Point?,
-  input_value_index~ : UInt32 = 0U,
-  source~ : InputSource = SrcNone,
+  input_value_index : UInt32,
+  source : InputSource,
 ) -> Bool {
-  guard !b.to_source_path.is_empty() else { return false }
-  guard store.resolve_bind_path(context, b.to_source_path, b.to_source_flags)
-    is Some((dst_inst, dst_prop)) else {
+  guard b.to_source.resolve(store, context) is Some((dst_inst, dst_prop, _)) else {
     return false
   }
   let mut val : DataVal = Empty
   if input_value != 0U {
-    let eff_source = match (source, pointer_pos) {
-      (SrcNone, Some(p)) => SrcPointer(p, p)
-      (s, _) => s
-    }
     guard resolve_listener_input_value(
         input_value,
         input_value_index,
         b.kind,
-        eff_source,
+        source,
       )
       is Some(resolved) else {
       return false
@@ -2323,29 +1859,17 @@ fn execute_vm_listener_change(
   } else if b.kind == 503 {
     store.fire_trigger_cell(dst_inst, dst_prop)
     return true
-  } else if !b.to_target_path.is_empty() {
-    if (b.to_target_flags & 16) == 0 &&
-      b.to_target_path.length() == 1 &&
+  } else if !b.to_target.path.is_empty() {
+    if (b.to_target.flags & 16) == 0 &&
+      b.to_target.path.length() == 1 &&
       b.kind == 662 {
       if !context.is_empty() {
         val = VmRef(context[0])
       }
-    } else if store.resolve_bind_path(
-        context,
-        b.to_target_path,
-        b.to_target_flags,
-      )
-      is Some((src_inst, src_prop)) {
-      let src_cell = store.instances[src_inst].cells[src_prop]
-      let raw = read_cell_data_val(src_cell, src_inst, src_prop)
-      val = apply_converter(
-        store,
-        context,
-        b.to_target_conv,
-        raw,
-        b.to_target_flags,
-        0,
-      )
+    } else if b.to_target.resolve(store, context)
+      is Some((src_inst, src_prop, cell)) {
+      let raw = read_cell_data_val(cell, src_inst, src_prop)
+      val = b.to_target.convert(store, context, raw, is_main=true)
     } else {
       return false
     }
@@ -2354,14 +1878,11 @@ fn execute_vm_listener_change(
   }
   // Why: `DataBind::updateSourceBinding` passes `isMainToSource()` = `(flags & 1) == 1`.
   // When writing in the bind's primary direction (`ToSource`), converters run forward.
-  let converted = apply_converter(
+  let converted = b.to_source.convert(
     store,
     context,
-    b.to_source_conv,
     val,
-    b.to_source_flags,
-    0,
-    reverse=(b.to_source_flags & 1) != 1,
+    is_main=(b.to_source.flags & 1) == 1,
   )
   write_cell_data_val(store, dst_inst, dst_prop, converted)
   true
@@ -2371,21 +1892,12 @@ fn execute_vm_listener_change(
 /// Runs the listeners of this machine on the view model writes they watch.
 /// `flush` also reads what states and transitions reported in the running
 /// frame for a machine about to be discarded.
-fn check_vm_listeners(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
-  store : VmStore,
-  context : Array[Int32],
-  consumed : Ref[UInt64],
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
+fn MachineContext::check_vm_listeners(
+  self : MachineContext,
   flush~ : Bool = false,
 ) -> Bool {
+  let { store, vm_context: context, instance, .. } = self
+  let { machine, vm_listener_consumed: consumed, .. } = instance
   let seen = consumed.val.max(store.listener_floor)
   // Why: upstream applies a machine's reports before it advances it again. A
   // released report takes a new number, which no cursor has read past, so
@@ -2437,24 +1949,8 @@ fn check_vm_listeners(
   let mut fired = false
   for (_, listeners) in pending {
     for listener in listeners {
-      for act in listener.actions {
-        if execute_listener_action(
-            board,
-            frame,
-            machine,
-            values,
-            nested,
-            source_path,
-            act,
-            store,
-            context,
-            None,
-            queue,
-            local_pending,
-            bubble_out,
-          ) {
-          fired = true
-        }
+      if self.run_actions(listener.actions) {
+        fired = true
       }
     }
   }
@@ -2478,10 +1974,7 @@ fn find_component_prop(
     if name != "" {
       return Some(frame.value(id, prop_key))
     }
-    if frame.pose.get((id, prop_key)) is Some(v) {
-      return Some(v)
-    }
-    if obj.props.get(prop_key) is Some(v) {
+    if frame.prop(id, prop_key) is Some(v) {
       return Some(v)
     }
     if custom_prop_initial(obj.kind, prop_key) is Some(v) {

@@ -27,17 +27,14 @@ priv struct ShapeMeasures {
 ///|
 fn Frame::shape_measures(
   f : Frame,
-  media~ : Media = empty_media(),
+  media~ : Media = Default::default(),
 ) -> ShapeMeasures {
   let collapsed = f.compute_collapsed()
-  let layout = f.solve_layout(
-    f.num(0, 7, 0),
-    f.num(0, 8, 0),
-    [],
-    {},
-    collapsed~,
-    media~,
-  )
+  let layout = if f.index.has_layout {
+    f.static_scene(media~).layout(f.dimensions(None), collapsed, true)
+  } else {
+    Default::default()
+  }
   let (frame, worlds) = f.solve_geometry(layout, collapsed)
   { frame, collapsed, worlds, sizes: layout.path_sizes, lengths: Map([]), }
 }
@@ -50,11 +47,11 @@ fn Frame::path_read(f : Frame, id : Int32, record~ : Bool) -> PathRead {
   let mut at = id
   let mut visible = true
   while at > 0 {
-    if f.clip_sources.contains(at) {
+    if f.clip_sources is Some(sources) && sources.contains(at) {
       return live
     }
     visible = visible && f.num(at, 18, 1.0) != 0
-    at = int_field(f.objects[at], 5, 0)
+    at = f.parents[at]
   }
   if visible {
     live
@@ -81,6 +78,6 @@ fn ShapeMeasures::length(
       mode~,
       path_sizes=self.sizes,
     )
-    measure_follow_contours(contours).1
+    measure_contour_list(contours, wang=FOLLOW_TOLERANCE).1
   })
 }

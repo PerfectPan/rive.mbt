@@ -48,6 +48,13 @@ priv struct PooledRowSnapshot {
 const MAX_POOLED_ROW_SNAPSHOTS : Int32 = 64
 
 ///|
+priv enum ScrollDrag {
+  Idle
+  Tracking(Point)
+  Dragging(Point)
+}
+
+///|
 /// Playback-owned mutable state of one ScrollConstraint. Offsets represent
 /// content displacement in viewport space (negative toward trailing content).
 /// Owned strictly by `Player` or `NestedInstance`; `picture()` only reads it.
@@ -60,14 +67,8 @@ priv struct ScrollState {
   /// True while a wheel gesture owns this view (closes after SCROLL_IDLE_SECONDS).
   mut scrolling : Bool
   mut idle_seconds : Double
-  /// True while a primary pointer press is tracking this viewport.
-  mut dragging : Bool
-  /// True while an associated ScrollBarConstraint thumb is being dragged.
+  mut drag : ScrollDrag
   mut scrollbar_dragging : Bool
-  /// True once the press moved beyond the configured threshold.
-  mut drag_started : Bool
-  mut last_x : Double
-  mut last_y : Double
   /// Last offset written to `frame.pose` so external animation/binding updates
   /// can be distinguished from our own writes.
   mut synced_x : Double
@@ -78,7 +79,6 @@ priv struct ScrollState {
   mut virtual_segment_hosts : Array[Int32]
   mut virtual_is_column : Bool
   mut virtual_windows_columns : Bool
-  mut virtual_valid : Bool
   mut anchor_item : Int32
   mut anchor_host_id : Int32
   mut anchor_item_id : UInt64
@@ -94,17 +94,13 @@ priv struct ScrollState {
 /// Playback-owned drag state of one ScrollBarConstraint (522).
 priv struct ScrollBarState {
   spec : ScrollBarSpec
-  mut dragging_thumb : Bool
-  mut last_x : Double
-  mut last_y : Double
+  mut thumb_press : Point?
 }
 
 ///|
 fn ScrollState::new(spec : ScrollSpec, f : Frame) -> ScrollState {
-  let ox = f.num(spec.id, 759, 0.0)
-  let oy = f.num(spec.id, 760, 0.0)
-  let init_x = if ox.is_finite() { ox } else { 0.0 }
-  let init_y = if oy.is_finite() { oy } else { 0.0 }
+  let init_x = f.num(spec.id, 759, 0.0)
+  let init_y = f.num(spec.id, 760, 0.0)
   {
     spec,
     offset_x: init_x,
@@ -113,11 +109,8 @@ fn ScrollState::new(spec : ScrollSpec, f : Frame) -> ScrollState {
     last_frame_y: init_y,
     scrolling: false,
     idle_seconds: 0.0,
-    dragging: false,
+    drag: Idle,
     scrollbar_dragging: false,
-    drag_started: false,
-    last_x: 0.0,
-    last_y: 0.0,
     synced_x: init_x,
     synced_y: init_y,
     physics: ScrollPhysicsRuntime::new(spec.physics),
@@ -125,7 +118,6 @@ fn ScrollState::new(spec : ScrollSpec, f : Frame) -> ScrollState {
     virtual_segment_hosts: [],
     virtual_is_column: true,
     virtual_windows_columns: false,
-    virtual_valid: false,
     anchor_item: -1,
     anchor_host_id: -1,
     anchor_item_id: 0UL,
@@ -136,18 +128,19 @@ fn ScrollState::new(spec : ScrollSpec, f : Frame) -> ScrollState {
 }
 
 ///|
-fn ScrollBarState::new(spec : ScrollBarSpec) -> ScrollBarState {
-  { spec, dragging_thumb: false, last_x: 0.0, last_y: 0.0, }
+fn ScrollState::stop_wheel(self : ScrollState) -> Unit {
+  self.scrolling = false
+  self.idle_seconds = 0.0
 }
 
 ///|
-fn build_scroll_states(board : Board) -> Array[ScrollState] {
-  board.scrolls.map(spec => ScrollState::new(spec, board.frame))
-}
-
-///|
-fn build_scroll_bar_states(board : Board) -> Array[ScrollBarState] {
-  board.scroll_bars.map(spec => ScrollBarState::new(spec))
+fn Scene::clear_scroll_input(self : Scene, now : Double) -> Unit {
+  for scroll in self.scrolls {
+    scroll.clear_gesture(self.frame, now)
+  }
+  for bar in self.scroll_bars {
+    bar.clear_gesture()
+  }
 }
 
 ///|
@@ -156,18 +149,16 @@ fn ScrollState::clear_gesture(
   f : Frame,
   now : Double,
 ) -> Unit {
-  self.scrolling = false
-  self.idle_seconds = 0.0
-  self.dragging = false
+  self.stop_wheel()
+  self.drag = Idle
   self.scrollbar_dragging = false
-  self.drag_started = false
   self.physics.reset(now)
   self.sync_to_pose(f)
 }
 
 ///|
 fn ScrollBarState::clear_gesture(self : ScrollBarState) -> Unit {
-  self.dragging_thumb = false
+  self.thumb_press = None
 }
 
 ///|
@@ -177,14 +168,12 @@ fn ScrollState::direction(self : ScrollState, f : Frame) -> Int32 {
 
 ///|
 fn ScrollState::constrains_x(self : ScrollState, f : Frame) -> Bool {
-  let d = self.direction(f)
-  d == 0 || d == 2
+  self.direction(f) is (0 | 2)
 }
 
 ///|
 fn ScrollState::constrains_y(self : ScrollState, f : Frame) -> Bool {
-  let d = self.direction(f)
-  d == 1 || d == 2
+  self.direction(f) is (1 | 2)
 }
 
 ///|
@@ -199,12 +188,7 @@ fn ScrollState::wheel_enabled(self : ScrollState, f : Frame) -> Bool {
 
 ///|
 fn ScrollState::drag_multiplier(self : ScrollState, f : Frame) -> Double {
-  let m = f.num(self.spec.id, 1029, 1.0)
-  if m.is_finite() {
-    m
-  } else {
-    1.0
-  }
+  f.num(self.spec.id, 1029, 1.0)
 }
 
 ///|
@@ -230,12 +214,7 @@ fn ScrollState::infinite(self : ScrollState, f : Frame) -> Bool {
 ///|
 fn ScrollState::virtualize_buffer(self : ScrollState, f : Frame) -> Int32 {
   let raw = f.uint(self.spec.id, 221, 0U)
-  let limit = MAX_VIRTUAL_BUFFER.reinterpret_as_uint()
-  if raw > limit {
-    MAX_VIRTUAL_BUFFER
-  } else {
-    raw.reinterpret_as_int()
-  }
+  raw.min(MAX_VIRTUAL_BUFFER.reinterpret_as_uint()).reinterpret_as_int()
 }
 
 ///|
@@ -250,7 +229,7 @@ fn ScrollState::loops_y(self : ScrollState, f : Frame) -> Bool {
 
 ///|
 fn ScrollState::scroll_active(self : ScrollState) -> Bool {
-  self.dragging ||
+  !(self.drag is Idle) ||
   self.scrollbar_dragging ||
   self.scrolling ||
   self.physics.running()
@@ -273,13 +252,10 @@ fn ScrollState::sync_to_pose(self : ScrollState, f : Frame) -> Unit {
 
 ///|
 fn scroll_metric_ratio(offset : Double, max_offset : Double) -> Double {
-  if max_offset.is_finite() && max_offset != 0.0 {
-    let pct = offset / max_offset
-    if pct.is_finite() {
-      pct
-    } else {
-      0.0
-    }
+  guard max_offset.is_finite() && max_offset != 0.0 else { return 0.0 }
+  let pct = offset / max_offset
+  if pct.is_finite() {
+    pct
   } else {
     0.0
   }
@@ -320,28 +296,6 @@ fn ScrollState::adopt_pose_offsets(self : ScrollState, f : Frame) -> Unit {
 }
 
 ///|
-fn ScrollBarState::direction(self : ScrollBarState, f : Frame) -> Int32 {
-  f.num(self.spec.id, 722, self.spec.direction.to_double()).to_int()
-}
-
-///|
-fn ScrollBarState::constrains_x(self : ScrollBarState, f : Frame) -> Bool {
-  let d = self.direction(f)
-  d == 0 || d == 2
-}
-
-///|
-fn ScrollBarState::constrains_y(self : ScrollBarState, f : Frame) -> Bool {
-  let d = self.direction(f)
-  d == 1 || d == 2
-}
-
-///|
-fn ScrollBarState::auto_size(self : ScrollBarState, f : Frame) -> Bool {
-  f.num(self.spec.id, 734, 1.0) != 0.0
-}
-
-///|
 fn scroll_node_depth(objects : Array[@rive.RivObject], id : Int32) -> Int32 {
   let mut depth = 0
   let mut at = id
@@ -353,37 +307,41 @@ fn scroll_node_depth(objects : Array[@rive.RivObject], id : Int32) -> Int32 {
 }
 
 ///|
+fn scroll_hierarchy(
+  objects : Array[@rive.RivObject],
+  id : Int32,
+) -> (Int32, Int32, Int32)? {
+  let child = int_field(objects[id], 5, 0)
+  let dir = int_field(objects[id], 722, 1)
+  guard child > 0 &&
+    objects.get(child) is Some({ kind: 409, .. }) &&
+    dir is (0 | 1 | 2) else {
+    return None
+  }
+  let parent = int_field(objects[child], 5, 0)
+  guard objects.get(parent) is Some(obj) && obj.kind is (409 | 1) else {
+    return None
+  }
+  Some((child, parent, dir))
+}
+
+///|
 /// Collect valid ScrollConstraint (521) entries on a board, sorted outermost
 /// first so nested scrolls compose cleanly. Invalid setups or non-virtualized
 /// infinite views retain "ScrollConstraint" warnings.
 fn extract_scroll(
   objects : Array[@rive.RivObject],
-  _children : Array[Array[Int32]],
-  physics : Array[ScrollPhysicsSpec],
+  physics : Array[ScrollPhysicsKind],
   warnings : Set[String],
 ) -> Array[ScrollSpec] {
   let specs : Array[ScrollSpec] = []
   for id in 1..<objects.length() {
-    if objects[id].kind != 521 {
-      continue
-    }
-    let content = int_field(objects[id], 5, 0)
-    let content_ok = content > 0 &&
-      content < objects.length() &&
-      objects[content].kind == 409
-    let viewport = if content_ok {
-      int_field(objects[content], 5, 0)
-    } else {
-      -1
-    }
-    let viewport_ok = viewport >= 0 &&
-      viewport < objects.length() &&
-      (objects[viewport].kind == 409 || objects[viewport].kind == 1)
-    let dir = int_field(objects[id], 722, 1)
-    let dir_ok = dir >= 0 && dir <= 2
-    let virtualize = number(objects[id].props.get(850), 0.0) != 0.0
-    let infinite = number(objects[id].props.get(851), 0.0) != 0.0
-    if !content_ok || !viewport_ok || !dir_ok || (infinite && !virtualize) {
+    guard objects[id].kind == 521 else { continue }
+    guard scroll_hierarchy(objects, id) is Some((content, viewport, dir)) &&
+      (
+        number(objects[id].props.get(851), 0.0) == 0.0 ||
+        number(objects[id].props.get(850), 0.0) != 0.0
+      ) else {
       warnings.insert("ScrollConstraint")
       continue
     }
@@ -392,16 +350,8 @@ fn extract_scroll(
     // instantiate a physics object when physicsId is unset (-1 / 0xFFFFFFFF).
     let phys_kind : ScrollPhysicsKind = match objects[id].props.get(726) {
       None | Some(@rive.Uint(0xFFFF_FFFFU)) => PhysicsNone
-      Some(@rive.Uint(v)) if v <= 2147483647U =>
-        match physics.get(v.reinterpret_as_int()) {
-          Some(p) if p.kind == 524 => PhysicsClamped
-          Some(p) if p.kind == 525 =>
-            PhysicsElastic(p.friction, p.speed_multiplier, p.elastic_factor)
-          _ => {
-            warnings.insert("ScrollPhysics")
-            PhysicsNone
-          }
-        }
+      Some(@rive.Uint(v)) if physics.get(v.reinterpret_as_int()) is Some(kind) &&
+        !(kind is PhysicsNone) => kind
       _ => {
         warnings.insert("ScrollPhysics")
         PhysicsNone
@@ -435,25 +385,13 @@ fn extract_scroll_bars(
   }
   let bars : Array[ScrollBarSpec] = []
   for id in 1..<objects.length() {
-    if objects[id].kind != 522 {
+    guard objects[id].kind == 522 else { continue }
+    guard scroll_hierarchy(objects, id) is Some((thumb, track, direction)) &&
+      by_id.get(int_field(objects[id], 725, -1)) is Some(scroll_index) else {
+      warnings.insert("ScrollBarConstraint")
       continue
     }
-    let thumb = int_field(objects[id], 5, 0)
-    let thumb_ok = thumb > 0 &&
-      thumb < objects.length() &&
-      objects[thumb].kind == 409
-    let track = if thumb_ok { int_field(objects[thumb], 5, 0) } else { -1 }
-    let track_ok = track >= 0 &&
-      track < objects.length() &&
-      (objects[track].kind == 409 || objects[track].kind == 1)
-    let dir = int_field(objects[id], 722, 1)
-    let dir_ok = dir >= 0 && dir <= 2
-    let target_id = int_field(objects[id], 725, -1)
-    match by_id.get(target_id) {
-      Some(scroll_index) if thumb_ok && track_ok && dir_ok =>
-        bars.push({ id, thumb, track, scroll_index, direction: dir, })
-      _ => warnings.insert("ScrollBarConstraint")
-    }
+    bars.push({ id, thumb, track, scroll_index, direction, })
   }
   bars
 }

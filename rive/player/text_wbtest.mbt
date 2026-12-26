@@ -175,7 +175,7 @@ test "text_draw_with resolves TextStylePaint, TextStyle(573), axes, paints, mask
     // 17: ClippingShape masking Text 3 with Shape 1
     rig_obj(42, [(5, Uint(3U)), (92, Uint(1U)), (94, Flag(true))]),
   ])
-  guard f.text_draw_with(3, identity(), 0.8, [], true, {}) is Some(draw) else {
+  guard static_draw(f, 3, alpha=0.8) is Some(draw) else {
     fail("expected TextDraw")
   }
   inspect(draw.id, content="3")
@@ -202,8 +202,5 @@ test "text_draw_with resolves TextStylePaint, TextStyle(573), axes, paints, mask
   f.text_overrides[14] = ""
   f.text_overrides[15] = ""
   f.text_overrides[16] = ""
-  inspect(
-    f.text_draw_with(3, identity(), 1.0, [], true, {}) is None,
-    content="true",
-  )
+  inspect(static_draw(f, 3) is None, content="true")
 }

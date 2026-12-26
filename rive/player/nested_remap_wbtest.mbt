@@ -25,15 +25,8 @@ fn remap_host(
       @rive.Key::new(60, Float32(end)),
     ]
     {
+      ..rig_clip("x"),
       artboard: 1,
-      name: "x",
-      fps: 60,
-      duration: 60,
-      loop_mode: 0,
-      speed: 1.0,
-      start_frame: 0,
-      end_frame: 60,
-      quantize: false,
       tracks: [{ target: 1, property: 13, keys, }],
     }
   }
@@ -42,14 +35,8 @@ fn remap_host(
     clip(0, 100),
     clip(75, 75),
   ])
-  let (instances, _) = build_nested_instances(
-    [host, child],
-    host,
-    0,
-    Ref(0),
-    FocusManager::new(),
-    Ref(1),
-  )
+  let mounts = Mounts::new([host, child], FocusManager::new())
+  let (instances, _) = mounts.children(host, 0, [])
   (instances[0], host.frame)
 }
 
@@ -90,7 +77,7 @@ test "replaying a changed remap preserves the following simple pose and consumes
   inst.adopt_remap_time(host)
   guard inst.reapply_start(host) is Some(start) else { fail("missing remap") }
   inst.replay_from(host, start, VmStore::new(empty_vm_catalog()), [])
-  assert_eq(inst.frame.num(1, 13, -1.0), 75.0)
+  assert_eq(inst.scene.frame.num(1, 13, -1.0), 75.0)
   assert_eq(inst.reapply_start(host), None)
 }
 
@@ -106,7 +93,7 @@ test "a joystick only needs the extra transform pass when it moves a settled pos
     inst.apply_remap(host, anim.spec, state, store, [])
     host.pose[(anim.spec.id, 202)] = @rive.Float32(time)
     settle_joystick_remaps(host, [inst], keyed, store, [])
-    inst.frame.num(1, 13, -1.0)
+    inst.scene.frame.num(1, 13, -1.0)
   }
   assert_eq(frame(0.25), 10.9375)
   assert_eq(frame(0.25), 17.08984375)

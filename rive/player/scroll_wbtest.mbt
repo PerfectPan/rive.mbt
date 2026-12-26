@@ -123,26 +123,19 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
     make_obj(409, [(5, Uint(4U))]),
     make_obj(522, [(5, Uint(5U)), (725, Uint(3U))]),
   ]
-  let children : Array[Array[Int32]] = [[1, 4], [2], [3], [], [5], [6], []]
-  let phys_clamped : Array[ScrollPhysicsSpec] = [
-    { kind: 524, friction: 8.0, speed_multiplier: 1.0, elastic_factor: 0.66, },
-  ]
-  let phys_elastic : Array[ScrollPhysicsSpec] = [
-    { kind: 525, friction: 8.0, speed_multiplier: 1.0, elastic_factor: 0.66, },
-  ]
-  let phys_base : Array[ScrollPhysicsSpec] = [
-    { kind: 523, friction: 8.0, speed_multiplier: 1.0, elastic_factor: 0.66, },
-  ]
+  let phys_clamped = [PhysicsClamped]
+  let phys_elastic = [PhysicsElastic(8.0, 1.0, 0.66)]
+  let phys_base = [PhysicsNone]
 
   let w_clamped : Set[String] = Set([])
-  let s_clamped = extract_scroll(objects, children, phys_clamped, w_clamped)
+  let s_clamped = extract_scroll(objects, phys_clamped, w_clamped)
   let b_clamped = extract_scroll_bars(objects, s_clamped, w_clamped)
   assert_eq(s_clamped.length(), 1)
   assert_eq(b_clamped.length(), 1)
   assert_true(w_clamped.is_empty())
 
   let w_elastic : Set[String] = Set([])
-  let s_elastic = extract_scroll(objects, children, phys_elastic, w_elastic)
+  let s_elastic = extract_scroll(objects, phys_elastic, w_elastic)
   let b_elastic = extract_scroll_bars(objects, s_elastic, w_elastic)
   assert_eq(s_elastic.length(), 1)
   assert_eq(b_elastic.length(), 1)
@@ -150,7 +143,7 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
 
   // Unknown base ScrollPhysics (523) still warns ScrollPhysics.
   let w_base : Set[String] = Set([])
-  ignore(extract_scroll(objects, children, phys_base, w_base))
+  ignore(extract_scroll(objects, phys_base, w_base))
   assert_true(w_base.contains("ScrollPhysics"))
 
   let virt_objects = [
@@ -163,7 +156,7 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
     objects[6],
   ]
   let w_virt : Set[String] = Set([])
-  let s_virt = extract_scroll(virt_objects, children, phys_clamped, w_virt)
+  let s_virt = extract_scroll(virt_objects, phys_clamped, w_virt)
   let b_virt = extract_scroll_bars(virt_objects, s_virt, w_virt)
   assert_eq(s_virt.length(), 1)
   assert_eq(b_virt.length(), 1)
@@ -173,7 +166,7 @@ test "extract_scroll and extract_scroll_bars validate hierarchy, physics and orp
   // scrollbar must stay inactive if the scroll constraint is rejected.
   virt_objects[3] = make_obj(521, [(5, Uint(2U)), (851, Flag(true))])
   let bad : Set[String] = Set([])
-  let rejected = extract_scroll(virt_objects, children, phys_clamped, bad)
+  let rejected = extract_scroll(virt_objects, phys_clamped, bad)
   assert_true(rejected.is_empty())
   assert_true(extract_scroll_bars(virt_objects, rejected, bad).is_empty())
   assert_true(bad.contains("ScrollConstraint"))

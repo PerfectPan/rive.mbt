@@ -1,23 +1,12 @@
 ///|
+#derive(Default)
 priv struct DrawOrderPlan {
   drawables : Array[Int32]
-  id_to_slot : Map[Int32, Int32]
   flattened_rules : Map[Int32, Int32]
   targets : Array[Int32]
-  target_set : Set[Int32]
-  target_drawable : Map[Int32, Int32]
-}
-
-///|
-fn empty_draw_order() -> DrawOrderPlan {
-  {
-    drawables: [],
-    id_to_slot: Map([]),
-    flattened_rules: Map([]),
-    targets: [],
-    target_set: Set([]),
-    target_drawable: Map([]),
-  }
+  /// Valid DrawTarget IDs in dependency discovery order, with the slot
+  /// of the referenced drawable in the front-to-back list.
+  target_slots : Map[Int32, Int32]
 }
 
 ///|
@@ -34,25 +23,19 @@ fn is_clip_source_kind(kind : Int32) -> Bool {
 /// Build draw-rule ownership and topological DrawTarget order matching
 /// Artboard::initialize. Targets pointing at missing or non-drawable IDs are
 /// dropped safely; cyclic target graphs terminate without hanging.
-fn build_draw_order(
-  objects : Array[@rive.RivObject],
-  children : Array[Array[Int32]],
+fn Frame::build_draw_order(
+  self : Frame,
   warnings : Set[String],
 ) -> DrawOrderPlan {
-  let plan = empty_draw_order()
-  let drawables = plan.drawables
-  let id_to_slot = plan.id_to_slot
-  let flattened_rules = plan.flattened_rules
-  let targets = plan.targets
-  let target_set = plan.target_set
-  let target_drawable = plan.target_drawable
+  let { objects, children, index, .. } = self
+  let plan : DrawOrderPlan = Default::default()
+  let { drawables, flattened_rules, targets, target_slots, } = plan
   let component_rules : Map[Int32, Int32] = Map([])
   let owned_pairs : Array[(Int32, Int32)] = []
 
   for id in 1..<objects.length() {
     let kind = objects[id].kind
-    if is_drawable_kind(kind) {
-      id_to_slot[id] = drawables.length()
+    if !index.has_layout && is_drawable_kind(kind) {
       drawables.push(id)
     } else if kind == 49 {
       let owner = int_field(objects[id], 5, -1)
@@ -70,130 +53,90 @@ fn build_draw_order(
     }
   }
 
-  if has_layout_nodes(objects) {
+  if index.has_layout {
     // Layout containers paint behind their contents. Use postorder for the
     // front-to-back list so a draw rule can still move a whole container.
-    drawables.clear()
     fn collect(owner : Int32) -> Unit {
       for child in children[owner] {
         collect(child)
         if is_drawable_kind(objects[child].kind) {
-          id_to_slot[child] = drawables.length()
           drawables.push(child)
         }
       }
     }
     collect(0)
   }
-  if !component_rules.is_empty() {
-    for d in drawables {
-      let mut at = d
-      let mut depth = 0
-      while at >= 0 && depth < 128 {
-        if component_rules.get(at) is Some(rule_id) {
-          flattened_rules[d] = rule_id
-          break
-        }
-        if at == 0 {
-          break
-        }
-        at = int_field(objects[at], 5, 0)
-        depth += 1
+  guard !owned_pairs.is_empty() else { return plan }
+  let slots : Map[Int32, Int32] = Map([])
+  for slot, drawable in drawables {
+    slots[drawable] = slot
+    let mut at = drawable
+    for _ in 0..<128 {
+      if component_rules.get(at) is Some(rule_id) {
+        flattened_rules[drawable] = rule_id
+        break
       }
+      if at <= 0 {
+        break
+      }
+      at = self.parents[at]
     }
   }
 
-  if owned_pairs.is_empty() {
-    return plan
-  }
-
-  // Keep only the last DrawRules per owner, ordered by owner index.
+  // Keep the original owner sort and skip all but the last rule of each
+  // group. Discovery order also decides the fallback order for cycles.
   owned_pairs.sort_by((a, b) => a.0.compare(b.0))
-  let rules_list : Array[Int32] = []
-  for i in 0..<owned_pairs.length() {
-    if i + 1 < owned_pairs.length() && owned_pairs[i + 1].0 == owned_pairs[i].0 {
+  let by_rule : Map[Int32, Array[Int32]] = Map([])
+  let dependents : Map[Int32, Array[Int32]] = Map([])
+  for i, (owner, rule) in owned_pairs {
+    if owned_pairs.get(i + 1) is Some((next, _)) && next == owner {
       continue
     }
-    rules_list.push(owned_pairs[i].1)
-  }
-
-  let root_deps : Array[Int32] = []
-  let valid_targets_of_rule : Map[Int32, Array[Int32]] = Map([])
-  for rule_id in rules_list {
-    let list : Array[Int32] = []
-    for child in children[rule_id] {
-      if objects[child].kind != 48 {
+    for child in children[rule] {
+      let obj = objects[child]
+      guard obj.kind == 48 && slots.get(int_field(obj, 119, -1)) is Some(slot) else {
         continue
       }
-      let drawable_id = int_field(objects[child], 119, -1)
-      if drawable_id > 0 &&
-        objects.get(drawable_id) is Some(d_obj) &&
-        is_drawable_kind(d_obj.kind) {
-        list.push(child)
-        root_deps.push(child)
-        target_set.insert(child)
-        target_drawable[child] = drawable_id
-      }
+      target_slots[child] = slot
+      by_rule.get_or_init(rule, () => []).push(child)
+      dependents[child] = []
     }
-    valid_targets_of_rule[rule_id] = list
   }
-
-  // Build DrawTarget dependency graph matching Artboard::initialize.
-  let dependents : Map[Int32, Array[Int32]] = Map([])
-  for t in root_deps {
-    dependents[t] = []
-  }
-  for t in root_deps {
-    guard target_drawable.get(t) is Some(d_id) else { continue }
-    if flattened_rules.get(d_id) is Some(dep_rule) {
-      if valid_targets_of_rule.get(dep_rule) is Some(dep_targets) {
-        for dep_t in dep_targets {
-          if dependents.get(dep_t) is Some(arr) {
-            arr.push(t)
-          }
-        }
-      }
+  for target, slot in target_slots {
+    guard flattened_rules.get(drawables[slot]) is Some(rule) &&
+      by_rule.get(rule) is Some(deps) else {
+      continue
+    }
+    for dep in deps {
+      dependents[dep].push(target)
     }
   }
 
-  // Topological sort (Tarjan DFS) with cycle immunity matching DependencySorter.
-  let perm : Set[Int32] = Set([])
-  let temp : Set[Int32] = Set([])
-  let rev_order : Array[Int32] = []
+  // False marks the active DFS path. A cycle abandons only its unfinished
+  // branch so a later root can still visit the remaining dependencies.
+  let visited : Map[Int32, Bool] = Map([])
   fn visit(node : Int32) -> Bool {
-    if perm.contains(node) {
-      return true
+    if visited.get(node) is Some(done) {
+      return done
     }
-    if temp.contains(node) {
-      return false
-    }
-    temp.insert(node)
-    if dependents.get(node) is Some(deps) {
-      for dep in deps {
-        if !visit(dep) {
-          temp.remove(node)
-          return false
-        }
+    visited[node] = false
+    for dep in dependents[node] {
+      guard visit(dep) else {
+        visited.remove(node)
+        return false
       }
     }
-    temp.remove(node)
-    perm.insert(node)
-    rev_order.push(node)
+    visited[node] = true
+    targets.push(node)
     true
   }
-  for t in root_deps {
-    ignore(visit(t))
+  for target, _ in target_slots {
+    ignore(visit(target))
   }
-  // Any remaining targets skipped when a cycle short-circuited DFS are appended
-  // deterministically so their rules still participate if acyclic at runtime.
-  for i = rev_order.length() - 1; i >= 0; i = i - 1 {
-    targets.push(rev_order[i])
-  }
-  let in_targets : Set[Int32] = Set::from_array(targets)
-  for t in root_deps {
-    if !in_targets.contains(t) {
-      targets.push(t)
-      in_targets.insert(t)
+  targets.rev_in_place()
+  for target, _ in target_slots {
+    if !visited.contains(target) {
+      targets.push(target)
     }
   }
 
@@ -215,14 +158,12 @@ fn Frame::ordered_drawables(f : Frame, plan : DrawOrderPlan) -> Array[Int32] {
     return fallback
   }
   if plan.targets.is_empty() {
-    return Array::makei(n, fn(i) { plan.drawables[n - 1 - i] })
+    return plan.drawables.rev()
   }
 
   let prev : Array[Int32] = Array::make(n, -1)
   let next : Array[Int32] = Array::make(n, -1)
-  let t_first : Map[Int32, Int32] = Map([])
-  let t_last : Map[Int32, Int32] = Map([])
-  let mut main_first : Int32 = -1
+  let chains : Map[Int32, (Int32, Int32)] = Map([])
   let mut main_last : Int32 = -1
   for slot in 0..<n {
     let d = plan.drawables[slot]
@@ -230,37 +171,27 @@ fn Frame::ordered_drawables(f : Frame, plan : DrawOrderPlan) -> Array[Int32] {
       Some(rule_id) => f.int_prop(rule_id, 121, -1)
       None => -1
     }
-    if active_target >= 0 && plan.target_set.contains(active_target) {
-      let first = t_first.get(active_target).unwrap_or(-1)
-      if first < 0 {
-        t_first[active_target] = slot
-        t_last[active_target] = slot
-      } else {
-        let last = t_last.get(active_target).unwrap_or(first)
-        next[last] = slot
-        prev[slot] = last
-        t_last[active_target] = slot
+    if plan.target_slots.contains(active_target) {
+      match chains.get(active_target) {
+        Some((first, last)) => {
+          next[last] = slot
+          prev[slot] = last
+          chains[active_target] = (first, slot)
+        }
+        None => chains[active_target] = (slot, slot)
       }
     } else {
       prev[slot] = main_last
-      if main_last < 0 {
-        main_first = slot
-        main_last = slot
-      } else {
+      if main_last >= 0 {
         next[main_last] = slot
-        main_last = slot
       }
+      main_last = slot
     }
   }
 
   for t in plan.targets {
-    let first = t_first.get(t).unwrap_or(-1)
-    if first < 0 {
-      continue
-    }
-    let last = t_last.get(t).unwrap_or(first)
-    guard plan.target_drawable.get(t) is Some(d_id) else { continue }
-    guard plan.id_to_slot.get(d_id) is Some(target_slot) else { continue }
+    guard chains.get(t) is Some((first, last)) else { continue }
+    let target_slot = plan.target_slots[t]
     // Guard against splicing a chain onto a member of itself (runtime cycle).
     let mut in_chain = false
     let mut scan = first
@@ -286,9 +217,6 @@ fn Frame::ordered_drawables(f : Frame, plan : DrawOrderPlan) -> Array[Int32] {
       if p >= 0 {
         next[p] = first
         prev[first] = p
-      }
-      if target_slot == main_first {
-        main_first = first
       }
       prev[target_slot] = last
       next[last] = target_slot
@@ -362,9 +290,7 @@ fn Frame::collect_clip_source(
       let fill_cw = f.num(child, 40, 0) == 2
       let mut trimmed : Array[Contour]? = None
       for sub in f.children[child] {
-        if f.objects[sub].kind != 47 {
-          continue
-        }
+        guard f.objects[sub].kind == 47 else { continue }
         let mode = int_field(f.objects[sub], 117, 0)
         if mode != 1 && mode != 2 {
           continue
@@ -451,7 +377,9 @@ fn Frame::ancestor_masks(
   overrides : Map[Int32, Matrix],
 ) -> Array[ClipPath] {
   let masks : Array[ClipPath] = inherited.copy()
-  if id <= 0 || id >= f.objects.length() {
+  if id <= 0 ||
+    id >= f.objects.length() ||
+    (f.clip_sources is Some(sources) && sources.is_empty()) {
     return masks
   }
   let chain : Array[Int32] = []
@@ -459,7 +387,7 @@ fn Frame::ancestor_masks(
   let mut depth = 0
   while at > 0 && depth < 128 {
     chain.push(at)
-    at = int_field(f.objects[at], 5, 0)
+    at = f.parents[at]
     depth += 1
   }
   let collapsed = f.compute_collapsed()

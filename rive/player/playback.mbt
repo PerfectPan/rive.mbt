@@ -16,52 +16,52 @@ pub struct Picture {
 }
 
 ///|
+priv struct DisplayList {
+  draws : Array[Draw]
+  bones : Array[Bone]
+  layouts : Array[LayoutBox]
+  store : VmStore?
+}
+
+///|
+#derive(Default)
+priv struct LayerOutput {
+  clips : Array[Int32]
+  frames : Array[Double]
+  contributions : Array[Contribution]
+}
+
+///|
 /// Playback state for one selected artboard. Create separate players from a movie
 /// for independent inputs, clocks, poses and event queues.
 pub struct Player {
-  priv boards : Array[Board]
+  /// The mount table survives a view model reset. Its live count also covers
+  /// rows that get released when bindings change.
+  priv mounts : Mounts
   priv board : Board
+  /// A root scene plays at most one machine. A nested scene can run several.
+  priv scene : Scene
   priv board_index : Int32
-  priv frame : Frame
-  priv machine : Machine?
-  priv cursors : Array[Cursor]
-  priv values : Array[Double]
   priv clip : Int32
+  /// Wall time drives direct samples. The clip clock also tracks loop
+  /// direction and callback boundaries across advances.
   priv mut clock : Double
   priv clip_clock : ClipClock
   priv mut scrubbing : Bool
-  priv active_clips : Array[Int32]
-  priv active_frames : Array[Double]
-  priv contributions : Array[Contribution]
-  priv nested : Array[NestedInstance]
-  priv nested_by_id : Map[Int32, Int32]
-  priv lists : Array[ComponentListState]
-  priv lists_by_id : Map[Int32, Int32]
+  priv output : LayerOutput
   priv has_swaps : Bool
-  priv held_vms : Map[Int32, HeldVms]
-  priv nested_budget : Ref[Int32]
-  priv next_scope : Ref[Int32]
-  priv next_row_key : Ref[Int32]
+  /// Why: a target id is local to one artboard. Queued focus changes keep
+  /// the original scope and target even when list edits rebuild the focus
+  /// tree and assign different node indices.
   priv events : EventQueue
   priv focus : FocusManager
-  priv gamepads : GamepadState
-  priv pointer_state : PointerState
-  priv scrolls : Array[ScrollState]
-  priv scroll_bars : Array[ScrollBarState]
-  priv text_inputs : Map[Int32, TextInputState]
-  priv text_styles : TextStyles
+  priv gamepads : Map[Int32, GamepadSnapshot]
   /// Whether the board, a nested artboard or a list row may own text styles.
   priv uses_text_styles : Bool
   priv mut scroll_clock : Double
-  priv joystick_overrides : Map[Int32, (Double, Double)]
   priv mut vm_store : VmStore
   priv mut vm_root : Int32
   priv mut vm_globals : Array[Int32]
-  priv applied_once : Set[Int32]
-  priv bind_sync : Map[Int32, BindSync]
-  priv vm_listener_consumed : Ref[UInt64]
-  priv held_events : HeldEvents
-  priv layout_anim : LayoutAnimState
   priv mut in_tick : Bool
 }
 
@@ -116,33 +116,15 @@ fn Movie::start_player(
   selected : Int32,
   active : Machine?,
 ) -> Player raise {
-  let values = match active {
-    Some(m) => m.inputs.map(input => input.initial)
-    None => []
-  }
   let focus = FocusManager::new()
-  let cursors = match active {
-    Some(m) => {
-      // Every layer of the state machine instance shares the interpolators of
-      // its bindables.
-      let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
-      m.layers.map(layer => Cursor::new(layer, focus~, scope=0, eases~))
-    }
+  let machines = match active {
+    Some(m) => [m.instantiate(focus~)]
     None => []
   }
-  let frame = b.frame.instantiate()
-  let budget : Ref[Int32] = Ref(0)
-  let next_scope : Ref[Int32] = Ref(1)
-  let (nested, nested_by_id) = build_nested_instances(
-    self.boards,
-    b,
-    0,
-    budget,
-    focus,
-    next_scope,
-    ancestors=[board],
-  )
-  let (lists, lists_by_id) = build_component_list_states(b)
+  let mounts = Mounts::new(self.boards, focus)
+  let (nested, nested_by_id) = mounts.children(b, 0, [board])
+  let styles = TextStyles::new(self.boards, ancestors=[board], board=b)
+  let scene = b.new_scene(nested, nested_by_id, machines, styles)
   let vm_store = VmStore::new(
     self.vm_catalog,
     global_vm_ids=b.global_vm_ids,
@@ -157,56 +139,30 @@ fn Movie::start_player(
   let vm_globals = vm_store.instantiate_globals(
     skip_vm_id=if vm_root >= 0 { b.view_model_id } else { -1 },
   )
-  let text_styles = TextStyles::new(self.boards, ancestors=[board], board=b)
   let has_swaps = self.boards.any(fn(artboard) { !artboard.swaps.is_empty() })
   // Why: a newly bound artboard or list row can introduce the first style.
   let uses_text_styles = has_swaps ||
-    !text_styles.boards.is_empty() ||
-    tree_uses_text_styles(nested, lists) ||
-    !lists.is_empty()
+    scene.uses_text_styles() ||
+    !scene.lists.is_empty()
   let player : Player = {
-    boards: self.boards,
+    mounts,
     board: b,
     board_index: board,
-    frame,
-    machine: active,
-    cursors,
-    values,
+    scene,
     clip: selected,
     clock: 0.0,
     clip_clock: ClipClock::new(),
     scrubbing: false,
-    active_clips: [],
-    active_frames: [],
-    contributions: [],
-    nested,
-    nested_by_id,
-    lists,
-    lists_by_id,
+    output: Default::default(),
     has_swaps,
-    held_vms: Map([]),
-    nested_budget: budget,
-    next_scope,
-    next_row_key: Ref(1),
     events: EventQueue::new(focus~),
     focus,
-    gamepads: GamepadState::new(),
-    pointer_state: PointerState::new(),
-    scrolls: build_scroll_states(b),
-    scroll_bars: build_scroll_bar_states(b),
-    text_inputs: build_text_input_states(frame),
-    text_styles,
+    gamepads: Map([]),
     uses_text_styles,
     scroll_clock: 0.0,
-    joystick_overrides: Map([]),
     vm_store,
     vm_root,
     vm_globals,
-    applied_once: Set([]),
-    bind_sync: Map([]),
-    vm_listener_consumed: Ref(0UL),
-    held_events: HeldEvents::new(),
-    layout_anim: LayoutAnimState::new(),
     in_tick: false,
   }
   ignore(player.sync_lists())
@@ -219,60 +175,18 @@ fn Movie::start_player(
 ///|
 fn Player::sync_lists(self : Player) -> Bool {
   let swapped = self.sync_swaps()
-  sync_nested_local_vms_tree(self.frame, self.nested, self.lists, self.vm_store)
-  let ancestors : Array[(Int32, (Int32, Int32)?)] = []
-  let reclaim_vm : Ref[Bool] = Ref(false)
-  let ctx = self.vm_context()
-  let lists_changed = sync_component_lists_tree(
-    self.boards,
-    self.frame,
-    self.scrolls,
-    self.nested,
-    self.lists,
-    "",
-    self.vm_store,
-    ctx,
-    0,
-    self.nested_budget,
-    self.focus,
-    self.events,
-    self.next_scope,
-    self.next_row_key,
-    ancestors,
-    reclaim_vm,
-  )
-  let virt_changed = if has_any_virtual_scrolls(
-      self.frame,
-      self.scrolls,
-      self.nested,
-      self.lists,
-    ) {
-    sync_virtual_scrolls_artboard(
-      self.boards,
-      self.frame,
-      self.board.media,
-      self.scrolls,
-      self.scroll_bars,
-      self.nested,
-      self.nested_by_id,
-      self.lists,
-      self.lists_by_id,
-      "",
-      self.vm_store,
-      ctx,
-      0,
-      self.nested_budget,
-      self.focus,
-      self.events,
-      self.next_scope,
-      self.next_row_key,
-      ancestors,
-      reclaim_vm,
-    )
-  } else {
-    false
+  self.scene.sync_local_vms(self.vm_store)
+  let sync : ListSync = {
+    mounts: self.mounts,
+    store: self.vm_store,
+    queue: self.events,
+    ancestors: [],
+    reclaim_vm: Ref(false),
   }
-  if reclaim_vm.val {
+  let ctx = self.vm_context()
+  let lists_changed = self.scene.sync_lists(sync, "", ctx, 0)
+  let virt_changed = self.scene.sync_virtual_scrolls(sync, "", ctx, 0)
+  if sync.reclaim_vm.val {
     self.vm_store.reclaim_unreachable(self.vm_gc_roots())
   }
   let changed = swapped || lists_changed || virt_changed
@@ -288,16 +202,10 @@ fn Player::flush_nested_vm_writebacks(
   ctx : Array[Int32],
 ) -> Bool {
   if !self.board.has_nested_vm_writeback ||
-    (self.nested.is_empty() && self.lists.is_empty()) {
+    (self.scene.nested.is_empty() && self.scene.lists.is_empty()) {
     return false
   }
-  flush_nested_local_vm_writebacks_tree(
-    self.frame,
-    self.nested,
-    self.lists,
-    self.vm_store,
-    ctx,
-  )
+  self.scene.flush_writebacks(self.vm_store, ctx)
 }
 
 ///|
@@ -306,7 +214,7 @@ fn Player::apply_nested_vm_writebacks(
   ctx : Array[Int32],
 ) -> Unit {
   if self.flush_nested_vm_writebacks(ctx) {
-    self.apply_bindings(ctx)
+    self.scene.frame.apply_bindings(self.board, self.vm_store, ctx)
   }
 }
 
@@ -316,7 +224,12 @@ fn Player::apply_nested_vm_writebacks(
 fn Player::write_back_animated(self : Player, ctx : Array[Int32]) -> Bool {
   guard self.board.binds_to_source else { return false }
   let before = self.vm_store.seq
-  self.apply_bindings(ctx, defer_triggers=true)
+  self.scene.frame.apply_bindings(
+    self.board,
+    self.vm_store,
+    ctx,
+    defer_triggers=true,
+  )
   self.vm_store.seq != before
 }
 
@@ -335,48 +248,12 @@ fn Player::vm_context(self : Player) -> Array[Int32] {
 }
 
 ///|
-fn Player::active_layout_anim(self : Player) -> LayoutAnimState? {
-  if self.board.has_layout_anim {
-    Some(self.layout_anim)
-  } else {
-    None
-  }
-}
-
-///|
 fn Player::sync_layout_animations(
   self : Player,
   animate~ : Bool = true,
 ) -> Unit {
-  if !self.board.has_layout_anim {
-    return
-  }
-  sync_layout_animations_artboard(
-    self.board,
-    self.frame,
-    self.nested,
-    self.nested_by_id,
-    self.scrolls,
-    self.scroll_bars,
-    self.lists,
-    self.lists_by_id,
-    self.layout_anim,
-    true,
-    None,
-    true,
-    animate,
-  )
-}
-
-///|
-fn Player::clear_triggers(self : Player) -> Unit {
-  if self.machine is Some(m) {
-    for i, input in m.inputs {
-      if input.kind == "trigger" {
-        self.values[i] = 0.0
-      }
-    }
-  }
+  guard self.board.has_layout_anim else { return }
+  self.scene.sync_layout_animations(self.board, None, true, animate)
 }
 
 ///|
@@ -386,7 +263,9 @@ fn Player::tick(self : Player, dt : Double, new_frame~ : Bool = false) -> Unit {
   }
   self.in_tick = true
   self.evaluate(Some(dt), new_frame~)
-  self.clear_triggers()
+  if self.scene.machines.get(0) is Some(sm) {
+    sm.clear_triggers()
+  }
   self.in_tick = false
 }
 
@@ -422,16 +301,16 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
   } else {
     self.clip_clock.reset()
   }
-  for i, c in self.cursors {
-    c.elapsed = seconds
-    c.elapsed32 = Float::from_double(seconds)
-    c.previous = -1
-    c.mix = 1.0
-    c.transition_completed = true
-    c.mix_from = 1.0
-    c.transition_reset.clear()
-    if self.machine is Some(m) {
-      let state = m.layers[i].states[c.selected]
+  if self.scene.machines.get(0) is Some(sm) {
+    for i, c in sm.cursors {
+      c.elapsed = seconds
+      c.elapsed32 = Float::from_double(seconds)
+      c.previous = -1
+      c.mix = 1.0
+      c.transition_completed = true
+      c.mix_from = 1.0
+      c.transition_reset.clear()
+      let state = sm.machine.layers[i].states[c.selected]
       c.seek_travel(seconds, state, self.board.clips)
       if self.board.clips.get(state.clip) is Some(clip) {
         c.clip_clock.seek(clip, seconds, state.speed)
@@ -440,39 +319,25 @@ pub fn Player::seek(self : Player, seconds : Double) -> Unit raise {
       }
     }
   }
-  clear_pose_for_seek(
-    self.board,
-    self.frame,
-    self.nested,
-    self.applied_once,
-    self.bind_sync,
-  )
-  for _, st in self.text_inputs {
-    st.dragging = false
-  }
-  restore_text_inputs_pose(self.frame, self.text_inputs)
+  self.scene.clear_pose_for_seek(self.board)
+  self.scene.restore_text_inputs()
   self.focus.pending_reveals.clear()
   self.focus.reveal_target = None
   self.focus.reveal_frames = 0
-  restore_joystick_overrides(self.frame, self.joystick_overrides)
-  for s in self.scrolls {
-    s.clear_gesture(self.frame, self.scroll_clock)
-  }
-  for bar in self.scroll_bars {
-    bar.clear_gesture()
-  }
+  self.scene.restore_joystick_overrides()
+  self.scene.clear_scroll_input(self.scroll_clock)
   if self.board.has_layout_anim {
-    reset_layout_animations_tree(self.nested, self.lists, self.layout_anim)
+    self.scene.reset_layout_animations()
   }
   self.evaluate(None)
-  let settle = self.machine is Some(_)
-  let collapsed = self.frame.compute_collapsed()
+  let settle = !self.scene.machines.is_empty()
+  let collapsed = self.scene.frame.compute_collapsed()
   let ctx = self.vm_context()
-  self.seek_children(seconds, settle, collapsed, ctx)
+  self.scene.seek_children(seconds, settle, collapsed, self.vm_store, ctx)
   // Why: the first seek may resolve a binding inside a nested board.
   // Newly mounted children need the same absolute time as their parent.
   if self.has_swaps && self.sync_lists() {
-    self.seek_children(seconds, settle, collapsed, ctx)
+    self.scene.seek_children(seconds, settle, collapsed, self.vm_store, ctx)
   }
   self.apply_nested_vm_writebacks(ctx)
   self.sync_layout_animations(animate=false)
@@ -486,14 +351,15 @@ pub fn Player::input(
   index : Int32,
   value : Double,
 ) -> Unit raise {
-  guard self.machine is Some(m) && m.inputs.get(index) is Some(item) else {
+  guard self.scene.machines.get(0) is Some(sm) &&
+    sm.machine.inputs.get(index) is Some(item) else {
     fail("unknown input")
   }
   guard value.is_finite() else { fail("invalid input value") }
   if item.kind != "number" && value != 0.0 && value != 1.0 {
     fail("input must be zero or one")
   }
-  self.values[index] = value
+  sm.values[index] = value
   self.tick(0)
 }
 
@@ -653,33 +519,30 @@ fn Player::evaluate(
   if new_frame &&
     tick is Some(dt) &&
     self.board.has_layout_anim &&
-    self.layout_anim.initialized {
-    advance_layout_animations_artboard(
-      self.frame,
-      self.nested,
-      self.lists,
-      self.layout_anim,
-      dt,
-    )
+    self.scene.layout_anim.initialized {
+    self.scene.advance_layout_animations(dt)
   }
-  self.active_clips.clear()
-  self.active_frames.clear()
-  self.contributions.clear()
+  self.output.clear()
   let ctx = self.vm_context()
   if tick is Some(_) {
     ignore(self.flush_nested_vm_writebacks(ctx))
   }
-  self.apply_bindings(ctx)
-  sync_text_inputs(self.frame, self.text_inputs)
+  self.scene.frame.apply_bindings(self.board, self.vm_store, ctx)
+  sync_text_inputs(self.scene.frame, self.scene.text_inputs)
   ignore(self.sync_lists())
-  stage_nested_remaps(self.nested, self.frame)
+  stage_nested_remaps(self.scene.nested, self.scene.frame)
   let emit_queue : EventQueue? = if tick is Some(_) && !self.scrubbing {
     Some(self.events)
   } else {
     None
   }
-  let local_pending : Array[EventRecord] = []
-  let bubble_out : Array[EventRecord] = []
+  let events = EventPass::new(
+    self.board,
+    self.scene.frame,
+    self.scene.nested,
+    "",
+    emit_queue,
+  )
   let mut events_mutated = false
   self.events.focus.active_scope = 0
   if emit_queue is Some(_) {
@@ -688,69 +551,17 @@ fn Player::evaluate(
       events_mutated = true
     }
   }
-  if self.machine is Some(m) {
-    if emit_queue is Some(q) {
-      release_held_events(self.vm_store, self.held_events, local_pending)
-      if check_vm_listeners(
-          self.board,
-          self.frame,
-          m,
-          self.values,
-          self.nested,
-          "",
-          self.vm_store,
-          ctx,
-          self.vm_listener_consumed,
-          q,
-          local_pending,
-          bubble_out,
-        ) {
-        events_mutated = true
-      }
-    }
-    self.evaluate_pose(
-      m,
-      "",
-      self.scrubbing,
-      tick,
-      ctx,
-      emit_queue,
-      local_pending,
-      bubble_out,
-    )
-    if emit_queue is Some(q) {
-      if ListenerContext::new(
-          self.board,
-          self.frame,
-          m,
-          self.values,
-          self.nested,
-          "",
-          self.vm_store,
-          ctx,
-          q,
-          local_pending~,
-          bubble_out~,
-        ).apply_local() {
-        events_mutated = true
-      }
+  let active = self.scene.machines
+    .get(0)
+    .map(sm => events.machine(sm, self.vm_store, ctx))
+  if active is Some(step) {
+    if step.evaluate(tick, self.scrubbing, output=self.output) {
+      events_mutated = true
     }
   } else if self.board.clips.get(self.clip) is Some(c) {
     if tick is Some(dt) {
       if dt > 0.0 && !self.scrubbing {
-        advance_clip_clock_callbacks(
-          self.clip_clock,
-          self.board,
-          self.frame,
-          self.nested,
-          "",
-          self.clip,
-          dt,
-          1.0,
-          Some(self.events),
-          local_pending,
-          bubble_out,
-        )
+        events.advance_clip(self.clip_clock, self.clip, dt, 1.0)
       }
       self.clock += dt
     }
@@ -764,7 +575,7 @@ fn Player::evaluate(
       Some(p) => p.frame(precise~)
       None => precise
     }
-    self.frame.apply_clip(
+    self.scene.frame.apply_clip(
       c,
       t,
       1,
@@ -772,60 +583,40 @@ fn Player::evaluate(
       key_binds?=self.board.clip_key_binds.get(self.clip),
       store=self.vm_store,
       vm_context=ctx,
-      eases=Some(self.frame.key_eases(EASE_TIMELINE, self.clip)),
+      eases=Some(self.scene.frame.key_eases(EASE_TIMELINE, self.clip)),
     )
-    self.active_clips.push(self.clip)
-    self.active_frames.push(t)
+    self.output.clips.push(self.clip)
+    self.output.frames.push(t)
   }
-  let seq_before_joysticks = self.vm_store.seq
-  self.apply_joysticks(ctx, refresh_remaps=false)
-  stage_nested_remaps(self.nested, self.frame, ids=self.board.joystick_remaps)
-  let axes_after_first = if self.board.joysticks.is_empty() {
-    []
-  } else {
-    snapshot_joystick_axes(self.board, self.frame)
-  }
+  let sampled = self.scene.sample_joysticks(
+    self.board,
+    self.vm_store,
+    ctx,
+    self.vm_store.seq,
+    stage=true,
+  )
   if tick is Some(dt) {
     if !self.scrubbing && dt > 0.0 && dt.is_finite() {
-      advance_text_inputs_blink(self.text_inputs, dt)
+      advance_text_inputs_blink(self.scene.text_inputs, dt)
     }
     if new_frame && dt > 0.0 && dt.is_finite() {
       self.scroll_clock += dt
     }
-    advance_nested_scrolls(
-      self.frame,
-      self.board.media,
-      self.nested,
-      self.nested_by_id,
-      self.scrolls,
-      self.scroll_bars,
-      dt,
-      self.scroll_clock,
-      new_frame,
-      lists=self.lists,
-      lists_by_id=self.lists_by_id,
-      layout_anim=self.active_layout_anim(),
-    )
+    self.scene.advance_scrolls(dt, self.scroll_clock, new_frame)
     ignore(self.sync_lists())
-    let collapsed = self.frame.compute_collapsed()
+    let collapsed = self.scene.frame.compute_collapsed()
     let seq_before_nested = self.vm_store.seq
-    if run_children(
-        self.board,
-        self.frame,
-        self.machine,
-        self.values,
-        self.nested,
-        self.lists,
-        "",
-        AdvanceChildren,
-        collapsed,
+    fn run(pass : ChildPass, flags : Array[Bool]) -> Bool {
+      events.run_children(
+        self.scene.lists,
+        self.scene.machines.get(0),
+        pass,
+        flags,
         self.vm_store,
         ctx,
-        emit_queue,
-        local_pending,
-        bubble_out,
-        dt~,
-      ) {
+      )
+    }
+    if run(AdvanceChildren(dt, []), collapsed) {
       events_mutated = true
     }
     self.apply_nested_vm_writebacks(ctx)
@@ -847,113 +638,35 @@ fn Player::evaluate(
     // across nested instances so siblings see the change in the same frame.
     if self.vm_store.seq != seq_before_nested || focus_changed {
       ignore(self.sync_lists())
-      let nested_collapsed = self.frame.compute_collapsed()
-      for inst in self.nested {
-        ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
-      }
-      self.settle_lists(
-        nested_collapsed,
-        self.machine,
-        ctx,
-        emit_queue,
-        local_pending,
-        bubble_out,
-      )
+      ignore(run(AfterInput, self.scene.frame.compute_collapsed()))
       self.apply_nested_vm_writebacks(ctx)
     }
     // If event, VM or focus listeners updated inputs/triggers/focus during this
     // tick, settle state machines with bounded passes so chained transitions
     // take effect.
-    if self.machine is Some(m) && emit_queue is Some(q) {
-      let listener = ListenerContext::new(
-        self.board,
-        self.frame,
-        m,
-        self.values,
-        self.nested,
-        "",
-        self.vm_store,
-        ctx,
-        q,
-        local_pending~,
-        bubble_out~,
-      )
+    if active is Some(listener) && emit_queue is Some(_) {
+      let sm = listener.instance
       let mut pass = 0
       while pass < MAX_SETTLE_PASSES {
         let wrote_back = self.write_back_animated(ctx)
-        let vm_fired = check_vm_listeners(
-          self.board,
-          self.frame,
-          m,
-          self.values,
-          self.nested,
-          "",
-          self.vm_store,
-          ctx,
-          self.vm_listener_consumed,
-          q,
-          local_pending,
-          bubble_out,
-        )
+        let vm_fired = listener.check_vm_listeners()
         let can_step = (
             events_mutated || vm_fired || wrote_back || focus_changed
           ) &&
-          machine_can_transition(
-            self.board,
-            self.frame,
-            m,
-            self.cursors,
-            self.values,
-            self.board.clips,
-            self.vm_store,
-            ctx,
-          )
+          listener.can_transition()
         let had_focus_work = focus_changed
         focus_changed = false
         if !can_step && !vm_fired && !had_focus_work {
           break
         }
         if can_step {
-          self.active_clips.clear()
-          self.active_frames.clear()
-          self.contributions.clear()
-          self.evaluate_pose(
-            m,
-            "",
-            false,
-            Some(0.0),
-            ctx,
-            Some(q),
-            local_pending,
-            bubble_out,
-          )
+          self.output.clear()
+          listener.evaluate_pose(Some(0.0), false, output=self.output)
         }
         ignore(listener.apply_local())
-        let settled_collapsed = self.frame.compute_collapsed()
+        let settled_collapsed = self.scene.frame.compute_collapsed()
         ignore(self.sync_lists())
-        for inst in self.nested {
-          if is_collapsed(settled_collapsed, inst.spec.id) {
-            continue
-          }
-          let settled_bubble = inst.settle(
-            self.frame,
-            "",
-            self.vm_store,
-            ctx,
-            Some(q),
-          )
-          if !settled_bubble.is_empty() {
-            ignore(listener.dispatch(settled_bubble, inst.spec.id))
-          }
-        }
-        self.settle_lists(
-          settled_collapsed,
-          Some(m),
-          ctx,
-          Some(q),
-          local_pending,
-          bubble_out,
-        )
+        ignore(run(SettleChildren, settled_collapsed))
         self.apply_nested_vm_writebacks(ctx)
         self.sync_focus_state()
         let (changed, touched) = self.process_focus_pass(true, false)
@@ -963,7 +676,7 @@ fn Player::evaluate(
         if touched {
           events_mutated = true
         }
-        self.clear_triggers()
+        sm.clear_triggers()
         pass += 1
       }
     }
@@ -971,53 +684,43 @@ fn Player::evaluate(
       self.sync_focus_state()
       let (final_changed, _) = self.process_focus_pass(false, new_frame)
       if final_changed {
-        let final_collapsed = self.frame.compute_collapsed()
-        for inst in self.nested {
-          ignore(inst.settle(self.frame, "", self.vm_store, ctx, emit_queue))
-        }
-        self.settle_lists(
-          final_collapsed,
-          self.machine,
-          ctx,
-          emit_queue,
-          local_pending,
-          bubble_out,
-        )
+        ignore(run(AfterInput, self.scene.frame.compute_collapsed()))
         ignore(self.flush_nested_vm_writebacks(ctx))
       }
     }
   }
-  self.apply_bindings(ctx)
-  if !self.board.joysticks.is_empty() &&
-    (
-      events_mutated ||
-      self.vm_store.seq != seq_before_joysticks ||
-      !self.board.joysticks_before_update ||
-      joystick_axes_changed(self.board, self.frame, axes_after_first)
-    ) {
-    self.apply_joystick_bindings(ctx, refresh_remaps=false)
-  }
+  self.scene.finish_bindings(
+    self.board,
+    self.vm_store,
+    ctx,
+    if events_mutated {
+      None
+    } else {
+      sampled
+    },
+    refresh_remaps=false,
+  )
   if tick is Some(_) && !self.board.joysticks.is_empty() {
     settle_joystick_remaps(
-      self.frame,
-      self.nested,
+      self.scene.frame,
+      self.scene.nested,
       self.board.joystick_remaps,
       self.vm_store,
       ctx,
-      settle=self.machine is Some(_),
+      settle=!self.scene.machines.is_empty(),
     )
   }
-  sync_text_inputs(self.frame, self.text_inputs)
+  sync_text_inputs(self.scene.frame, self.scene.text_inputs)
   ignore(self.sync_lists())
   // After the list sync so rows mounted in this tick resolve their styles too.
   if self.uses_text_styles {
     self.sync_text_styles(ctx, tick, emit_queue)
   }
-  mark_virtual_rows_layout_ready(self.nested, self.lists)
+  self.scene.each_descendant(inst => inst.layout_ready = true)
   self.sync_layout_animations(
-    animate=tick is Some(_) && self.layout_anim.initialized,
+    animate=tick is Some(_) && self.scene.layout_anim.initialized,
   )
-  self.frame.update_text_paths(self.board.media)
+  self.scene.frame.update_text_paths(self.board.media)
   self.sync_focus_state()
   // Why: writes after a child already checked its listeners must survive
   // until the next evaluation. A seek does not deliver any notifications.
@@ -1039,78 +742,68 @@ fn Player::sync_text_styles(
   tick : Double?,
   queue : EventQueue?,
 ) -> Unit {
-  let mut dropped = self.text_styles.resolve(self.frame, self.vm_store)
-  if resolve_text_styles_tree(self.nested, self.lists, self.vm_store) {
-    dropped = true
-  }
+  let mut dropped = self.scene.text_styles.resolve(
+    self.scene.frame,
+    self.vm_store,
+  )
+  self.scene.each_descendant(inst => {
+    if inst.scene.text_styles.resolve(inst.scene.frame, self.vm_store) {
+      dropped = true
+    }
+  })
   // Why: reclaim before the next phase instances a style, so a handle that
   // just swapped can allocate even when the store was full.
   if dropped {
     self.vm_store.reclaim_unreachable(self.vm_gc_roots())
   }
-  self.text_styles.evaluate(self.frame, ctx, self.vm_store, queue, tick, "")
-  evaluate_text_styles_tree(
-    self.nested,
-    self.lists,
-    ctx,
-    self.vm_store,
-    queue,
-    tick,
-    "",
-  )
+  let store = self.vm_store
+  fn evaluate(scene : Scene, context : Array[Int32], path : String) -> Unit {
+    scene.text_styles.evaluate(scene.frame, context, store, queue, tick, path)
+    scene.each_child((inst, is_row) => {
+      let child_ctx = inst.effective_vm_context(store, context)
+      // Why: styles inside a row report to the host path without a row segment.
+      let child_path = if is_row {
+        path
+      } else {
+        join_source_path(path, nested_path_label(inst))
+      }
+      evaluate(inst.scene, child_ctx, child_path)
+    })
+  }
+  evaluate(self.scene, ctx, "")
 }
 
 ///|
 /// Read the current state-machine inputs in declaration order, without
 /// evaluating a frame or creating the display list.
 pub fn Player::input_values(self : Player) -> Array[Double] {
-  self.values.copy()
+  match self.scene.machines.get(0) {
+    Some(sm) => sm.values.copy()
+    None => []
+  }
 }
 
 ///|
 /// Produce a renderer-independent vector display list without advancing time.
 pub fn Player::picture(self : Player) -> Picture {
-  let draws : Array[Draw] = []
-  let bones : Array[Bone] = []
-  let layouts : Array[LayoutBox] = []
-  display_artboard(
-    self.frame,
-    self.nested,
-    self.nested_by_id,
-    identity(),
-    1.0,
-    [],
-    true,
-    None,
-    draws,
-    bones,
-    media=self.board.media,
-    order=self.board.order,
-    scroll=self.scrolls,
-    scroll_bars=self.scroll_bars,
-    text_inputs=self.text_inputs,
-    lists=self.lists,
-    lists_by_id=self.lists_by_id,
-    vm_store=self.vm_store,
-    layouts_out=layouts,
-    layout_anim=self.active_layout_anim(),
-  )
+  let display = DisplayList::new(Some(self.vm_store))
+  self.scene.draw(display)
   {
-    draws,
-    bones,
-    layouts,
-    clips: self.active_clips.copy(),
-    frames: self.active_frames.copy(),
-    rates: self.active_clips.mapi(fn(i, clip) {
+    draws: display.draws,
+    bones: display.bones,
+    layouts: display.layouts,
+    clips: self.output.clips.copy(),
+    frames: self.output.frames.copy(),
+    rates: self.output.clips.mapi(fn(i, clip) {
       guard self.board.clips.get(clip) is Some(c) else { return 0.0 }
-      if self.machine is Some(m) {
-        c.speed * m.layers[i].states[self.cursors[i].selected].speed
+      if self.scene.machines.get(0) is Some(sm) {
+        c.speed * sm.machine.layers[i].states[sm.cursors[i].selected].speed
       } else {
         c.speed
       }
     }),
     inputs: self.input_values(),
-    contributions: self.contributions.copy(),
+    contributions: self.output.contributions.copy(),
   }
 }
 
@@ -1119,51 +812,20 @@ pub fn Player::picture(self : Player) -> Picture {
 /// supplies a hit-tested component ID and Rive's pointer event code
 /// (enter=0, exit=1, down=2, up=3, move=4, click=6).
 pub fn Player::pointer(self : Player, target : Int32, event : Int32) -> Bool {
-  if is_collapsed(self.frame.compute_collapsed(), target) ||
-    self.frame.is_hidden_in_chain(target) {
+  if is_collapsed(self.scene.frame.compute_collapsed(), target) ||
+    self.scene.frame.is_hidden_in_chain(target) {
     return false
   }
-  guard self.machine is Some(m) else { return false }
+  guard self.scene.machines.get(0) is Some(sm) else { return false }
   if self.in_tick {
     return false
   }
   let ctx = self.vm_context()
   self.events.focus.active_scope = 0
-  let local_pending : Array[EventRecord] = []
-  let bubble_out : Array[EventRecord] = []
-  let fired = fire_pointer_listeners(
-    self.board,
-    self.frame,
-    m,
-    self.values,
-    self.nested,
-    "",
-    target,
-    event,
-    0,
-    self.vm_store,
-    ctx,
-    None,
-    self.events,
-    local_pending,
-    bubble_out,
-  )
+  let listener = self.root_scope(ctx).listener(sm)
+  let fired = listener.fire_pointer(target, event, 0, None)
   if fired {
-    ignore(
-      ListenerContext::new(
-        self.board,
-        self.frame,
-        m,
-        self.values,
-        self.nested,
-        "",
-        self.vm_store,
-        ctx,
-        self.events,
-        local_pending~,
-        bubble_out~,
-      ).apply_local(),
-    )
+    ignore(listener.apply_local())
     self.tick(0.0)
   }
   fired
@@ -1187,35 +849,20 @@ fn Player::dispatch_pointer_xy(
     self.focus.focus_reaffirmed = false
   }
   let hit_text_input_node : Ref[Int32] = Ref(-1)
-  let (_, fired, _, _) = dispatch_pointer_artboard(
-    self.board,
-    self.frame,
-    self.machine,
-    self.values,
-    self.pointer_state,
-    self.nested,
-    self.nested_by_id,
-    identity(),
-    [],
-    true,
-    None,
-    "",
-    pt(x, y),
-    action_kind,
-    button,
-    self.vm_store,
-    ctx,
-    self.events,
-    scrolls=self.scrolls,
-    scroll_bars=self.scroll_bars,
-    scroll_clock=self.scroll_clock,
-    text_inputs=self.text_inputs,
-    hit_text_input_node~,
-    lists=self.lists,
-    lists_by_id=self.lists_by_id,
-    layout_anim=self.active_layout_anim(),
-    text_styles=Some(self.text_styles),
-  )
+  let fired = self
+    .root_scope(ctx)
+    .dispatch_pointer(
+      {
+        world_pt: pt(x, y),
+        action_kind,
+        button,
+        missing: false,
+        scroll_clock: self.scroll_clock,
+        hit_text_input_node,
+      },
+      Placement::root(),
+      [],
+    ).fired
   let hit_ti = hit_text_input_node.val >= 0
   if action_kind == 2 &&
     button == 0 &&
@@ -1233,8 +880,7 @@ fn Player::dispatch_pointer_xy(
     !self.focus.pending_reveals.is_empty() ||
     !self.focus.queued_events.is_empty() {
     self.tick(0.0)
-  } else if !self.focus.nodes.is_empty() &&
-    has_any_scrolls(self.scrolls, self.nested, lists=self.lists) {
+  } else if !self.focus.nodes.is_empty() && self.scene.has_scrolls() {
     self.sync_focus_state()
   }
   fired || hit_ti
@@ -1294,23 +940,12 @@ pub fn Player::scroll(
     self.in_tick {
     return false
   }
-  let handled = dispatch_scroll_artboard(
-    self.board,
-    self.frame,
-    self.scrolls,
-    self.scroll_bars,
-    self.nested,
-    self.nested_by_id,
-    identity(),
+  let handled = self.scene.dispatch_scroll(
+    Placement::root(),
     [],
-    true,
-    None,
     pt(x, y),
     pt(dx, dy),
     self.scroll_clock,
-    lists=self.lists,
-    lists_by_id=self.lists_by_id,
-    layout_anim=self.active_layout_anim(),
   )
   if handled {
     let seq_before = self.vm_store.seq
@@ -1334,19 +969,11 @@ pub fn Player::nested_input(
   path : String,
   name : String,
 ) -> Double? {
-  guard resolve_nested_path(self.frame, self.nested, path) is Some((_, inst)) else {
+  guard self.scene.nested_path(path) is Some((_, inst)) &&
+    inst.input_named(name) is Some((sm, _, i)) else {
     return None
   }
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      for i, info in sm.machine.inputs {
-        if info.name == name {
-          return Some(sm.values[i])
-        }
-      }
-    }
-  }
-  None
+  Some(sm.values[i])
 }
 
 ///|
@@ -1358,33 +985,24 @@ pub fn Player::set_nested_input(
   value : Double,
 ) -> Unit raise {
   guard value.is_finite() else { fail("invalid input value") }
-  guard resolve_nested_path(self.frame, self.nested, path)
-    is Some((parent_frame, inst)) else {
+  guard self.scene.nested_path(path) is Some((parent_frame, inst)) else {
     fail("unknown nested artboard path")
   }
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      for i, info in sm.machine.inputs {
-        if info.name == name {
-          if info.kind != "number" && value != 0.0 && value != 1.0 {
-            fail("input must be zero or one")
-          }
-          sm.values[i] = value
-          for inp in anim.spec.inputs {
-            if inp.input_id == i {
-              if inp.kind == 123 {
-                parent_frame.pose[(inp.id, 238)] = @rive.Flag(value != 0.0)
-              } else if inp.kind == 124 {
-                parent_frame.pose[(inp.id, 239)] = @rive.Float32(value)
-              }
-            }
-          }
-          return
-        }
-      }
+  guard inst.input_named(name) is Some((sm, spec, i)) else {
+    fail("unknown nested input")
+  }
+  if sm.machine.inputs[i].kind != "number" && value != 0.0 && value != 1.0 {
+    fail("input must be zero or one")
+  }
+  sm.values[i] = value
+  for inp in spec.inputs {
+    guard inp.input_id == i else { continue }
+    match inp.kind {
+      123 => parent_frame.pose[(inp.id, 238)] = @rive.Flag(value != 0.0)
+      124 => parent_frame.pose[(inp.id, 239)] = @rive.Float32(value)
+      _ => ()
     }
   }
-  fail("unknown nested input")
 }
 
 ///|
@@ -1394,20 +1012,13 @@ pub fn Player::fire_nested_trigger(
   path : String,
   name : String,
 ) -> Unit raise {
-  guard resolve_nested_path(self.frame, self.nested, path) is Some((_, inst)) else {
+  guard self.scene.nested_path(path) is Some((_, inst)) else {
     fail("unknown nested artboard path")
   }
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      for i, info in sm.machine.inputs {
-        if info.name == name && info.kind == "trigger" {
-          sm.values[i] = 1.0
-          return
-        }
-      }
-    }
+  guard inst.input_named(name, trigger_only=true) is Some((sm, _, i)) else {
+    fail("unknown nested trigger")
   }
-  fail("unknown nested trigger")
+  sm.values[i] = 1.0
 }
 
 ///|
@@ -1419,15 +1030,10 @@ pub fn Player::fire_component_trigger(
   name : String,
   path~ : String = "",
 ) -> Unit raise {
-  let frame = if path == "" {
-    Some(self.frame)
-  } else {
-    resolve_nested_path(self.frame, self.nested, path).map(found => {
-      found.1.frame
-    })
+  guard self.scene.frame_at(path) is Some(f) else {
+    fail("unknown nested artboard path")
   }
-  guard frame is Some(f) else { fail("unknown nested artboard path") }
-  guard f.find_component_trigger(name) is Some(id) else {
+  guard f.named_component(name, 613) is Some(id) else {
     fail(
       if name != "" && f.objects.exists(obj => text(obj, 4) == name) {
         "not a component trigger: " + name
@@ -1440,213 +1046,41 @@ pub fn Player::fire_component_trigger(
 }
 
 ///|
-/// Enumerate ViewModel properties on the root instance or a nested VM path.
-/// Read-only: never triggers events or mutates playback state.
-pub fn Player::vm_properties(
-  self : Player,
-  path~ : String = "",
-) -> Array[VmPropertyEntry] {
-  self.vm_store.list_properties(self.vm_root, path)
-}
-
-///|
-/// Read a ViewModel property by name or slash-separated path (e.g. `"child1/label"`).
-/// Read-only: never triggers events or mutates playback state.
-pub fn Player::vm_get(self : Player, path : String) -> VmValue? {
-  self.vm_store.get_value(self.vm_root, path)
-}
-
-///|
-/// Write a finite number at a slash-separated property path. Call `advance(0.0)`
-/// to apply pending bindings without advancing time.
-pub fn Player::vm_set_number(
-  self : Player,
-  path : String,
-  value : Double,
-) -> Unit raise {
-  self.vm_store.set_number(self.vm_root, path, value)
-}
-
-///|
-/// Update a string binding at the given path. A direct text-run override still
-/// takes precedence when the frame is drawn.
-pub fn Player::vm_set_string(
-  self : Player,
-  path : String,
-  value : String,
-) -> Unit raise {
-  self.vm_store.set_string(self.vm_root, path, value)
-}
-
-///|
-/// Write a boolean to a view-model property by path. Use `input` instead
-/// when addressing a state-machine input by index.
-pub fn Player::vm_set_boolean(
-  self : Player,
-  path : String,
-  value : Bool,
-) -> Unit raise {
-  self.vm_store.set_boolean(self.vm_root, path, value)
-}
-
-///|
-/// Write a packed `0xAARRGGBB` color. Use the high byte for opacity, including
-/// when setting a fully opaque color.
-pub fn Player::vm_set_color(
-  self : Player,
-  path : String,
-  argb : UInt32,
-) -> Unit raise {
-  self.vm_store.set_color(self.vm_root, path, argb)
-}
-
-///|
-/// Select an enum value by zero-based index. A negative index or one outside a
-/// known definition raises an error.
-pub fn Player::vm_set_enum(
-  self : Player,
-  path : String,
-  index : Int32,
-) -> Unit raise {
-  self.vm_store.set_enum_index(self.vm_root, path, index)
-}
-
-///|
-/// Select an enum member by exact name. Raises if the definition or member is
-/// missing, leaving the prior value intact.
-pub fn Player::vm_set_enum_name(
-  self : Player,
-  path : String,
-  name : String,
-) -> Unit raise {
-  self.vm_store.set_enum_name(self.vm_root, path, name)
-}
-
-///|
-/// Point an artboard property at another artboard of this file by index, or at
-/// `-1` to clear it. Any other index raises and leaves the value unchanged.
-/// Call `advance(0.0)` to apply pending bindings without advancing time.
-pub fn Player::vm_set_artboard(
-  self : Player,
-  path : String,
-  index : Int32,
-) -> Unit raise {
-  self.vm_store.set_artboard(self.vm_root, path, index, self.boards.length())
-}
-
-///|
-/// Select the image at file asset slot `index` for the image property at
-/// `path`, or clear it with `None`. The slot must be an image of this file;
-/// any other index, an unknown path or a property of another kind raises and
-/// leaves the value unchanged. Call `advance(0.0)` to apply pending bindings
-/// without advancing time.
-pub fn Player::vm_set_image(
-  self : Player,
-  path : String,
-  index : Int32?,
-) -> Unit raise {
-  self.vm_store.set_image(self.vm_root, path, index)
-}
-
-///|
-/// Fire a ViewModel trigger property by path. The underlying counter increments
-/// monotonically and is never reset by advance().
-pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
-  self.vm_store.fire_trigger(self.vm_root, path)
-}
-
-///|
-fn collect_nested_vm_roots(
-  nested : Array[NestedInstance],
-  roots : Array[Int32],
-) -> Unit {
-  for inst in nested {
+/// Why: marking uses the union of these roots. Reclamation visits dead slots
+/// in id order, independently of the order in which scenes were traversed.
+fn Scene::collect_vm_roots(self : Scene, roots : Array[Int32]) -> Unit {
+  self.text_styles.collect_vm_roots(roots)
+  collect_held_vm_roots(self.held_vms, roots)
+  for list in self.lists {
+    for item in list.num_to_list_items {
+      if item.inst_id >= 0 {
+        roots.push(item.inst_id)
+      }
+    }
+  }
+  self.each_child((inst, is_row) => {
     if inst.vm_inst_id >= 0 {
       roots.push(inst.vm_inst_id)
     }
-    if inst.local_active_vm is Some(rt) && rt.inst_id >= 0 {
-      roots.push(rt.inst_id)
-    }
-    for rt in inst.local_global_vms {
-      if rt.inst_id >= 0 {
+    if !is_row {
+      if inst.local_active_vm is Some(rt) && rt.inst_id >= 0 {
         roots.push(rt.inst_id)
       }
+      for rt in inst.local_global_vms {
+        if rt.inst_id >= 0 {
+          roots.push(rt.inst_id)
+        }
+      }
     }
-    collect_held_vm_roots(inst.held_vms, roots)
-    collect_nested_vm_roots(inst.nested, roots)
-    collect_list_vm_roots(inst.lists, roots)
-  }
+    inst.scene.collect_vm_roots(roots)
+  })
 }
 
 ///|
 fn Player::vm_gc_roots(self : Player) -> Array[Int32] {
   let roots = self.vm_context()
-  collect_held_vm_roots(self.held_vms, roots)
-  collect_nested_vm_roots(self.nested, roots)
-  collect_list_vm_roots(self.lists, roots)
-  self.text_styles.collect_vm_roots(roots)
-  collect_text_styles_tree_roots(self.nested, self.lists, roots)
+  self.scene.collect_vm_roots(roots)
   roots
-}
-
-///|
-/// Return the number of items in a ViewModel list property addressed by a
-/// slash-separated path (e.g. `"menu"` or `"child/items"`), or `None` when the
-/// path does not resolve to a list property. Read-only: never mutates playback
-/// state or triggers transitions.
-pub fn Player::vm_list_length(self : Player, path : String) -> Int32? {
-  self.vm_store.list_length(self.vm_root, path)
-}
-
-///|
-/// Instantiate a file-declared ViewModel (`model`) and insert it into the list
-/// at `path` at zero-based position `index` (`0 <= index <= length`). When
-/// `instance` is empty, uses the model's default template or a blank instance
-/// if the model declares no templates; otherwise instantiates the named
-/// template. Returns `false` for out-of-range `index` without modifying the
-/// list or advancing its change sequence; raises for an unknown/non-list `path`,
-/// unknown `model` or `instance`, or when the list row limit (1024) or active
-/// ViewModel instance limit (512) is exceeded. Call `advance(0.0)` to evaluate
-/// pending transitions and bindings.
-pub fn Player::vm_list_insert(
-  self : Player,
-  path : String,
-  index : Int32,
-  model : String,
-  instance~ : String = "",
-) -> Bool raise {
-  let roots = self.vm_gc_roots()
-  self.vm_store.list_insert(self.vm_root, roots, path, index, model, instance)
-}
-
-///|
-/// Remove the item at zero-based `index` from the ViewModel list at `path` and
-/// reclaim ViewModel instances that become unreachable from active roots.
-/// Returns `false` for out-of-range `index` without modifying the list or
-/// advancing its change sequence; raises if `path` does not resolve to a list
-/// property. Call `advance(0.0)` to evaluate pending transitions and bindings.
-pub fn Player::vm_list_remove(
-  self : Player,
-  path : String,
-  index : Int32,
-) -> Bool raise {
-  let roots = self.vm_gc_roots()
-  self.vm_store.list_remove(self.vm_root, roots, path, index)
-}
-
-///|
-/// Swap the items at zero-based indices `first` and `second` in the ViewModel
-/// list at `path`, preserving row identities and updating `List Index` symbols.
-/// Returns `false` when either index is out of range without modifying the list
-/// or advancing its change sequence; raises if `path` does not resolve to a list
-/// property. Call `advance(0.0)` to evaluate pending transitions and bindings.
-pub fn Player::vm_list_swap(
-  self : Player,
-  path : String,
-  first : Int32,
-  second : Int32,
-) -> Bool raise {
-  self.vm_store.list_swap(self.vm_root, path, first, second)
 }
 
 ///|
@@ -1670,7 +1104,7 @@ pub fn Player::reset_view_model(
     assets=self.vm_store.assets,
   )
   let next = if blank {
-    store.instantiate_blank(self.board.view_model_id)
+    store.build_instance(self.board.view_model_id, None)
   } else if name != "" {
     let id = store.instantiate_named(self.board.view_model_id, name)
     guard id >= 0 else { fail("unknown view model instance: " + name) }
@@ -1690,37 +1124,22 @@ pub fn Player::reset_view_model(
   self.vm_store = store
   self.vm_root = next
   self.vm_globals = next_globals
-  self.applied_once.clear()
-  self.bind_sync.clear()
-  self.frame.reset_bindings()
-  self.vm_listener_consumed.val = 0UL
-  for cur in self.cursors {
-    cur.vm_consumed.clear()
-    cur.forget_durations()
-    cur.restart_eases()
-  }
   // Why: local duration bindings keep their progress across a host rebind.
   let kept : Map[Int32, KeptDurations] = Map([])
-  for inst in self.nested {
-    inst.keep_durations(kept)
-    inst.release_view_models(self.nested_budget, parent_frame=Some(self.frame))
-  }
-  self.text_styles.release()
-  self.frame.styled_runs.clear()
-  release_component_lists_view_models(self.lists, self.nested_budget)
-  self.held_vms.clear()
+  self.scene.release_view_models(self.mounts, keep=kept)
+  self.scene.held_vms.clear()
   self.focus.reveal_target = None
   self.focus.reveal_frames = 0
-  for s in self.scrolls {
+  for s in self.scene.scrolls {
     s.pooled_rows.clear()
   }
   let ctx = self.vm_context()
-  self.apply_bindings(ctx)
+  self.scene.frame.apply_bindings(self.board, self.vm_store, ctx)
   ignore(self.sync_lists())
-  for inst in self.nested {
+  for inst in self.scene.nested {
     inst.restore_durations(self.vm_store, kept)
   }
-  self.frame.update_text_paths(self.board.media)
+  self.scene.frame.update_text_paths(self.board.media)
   self.rebuild_focus_tree()
   self.sync_focus_state()
 }
@@ -1734,14 +1153,8 @@ pub fn Player::component_value(
   property : Int32,
   path~ : String = "",
 ) -> @rive.RivValue? {
-  if path == "" {
-    find_component_prop(self.frame, name, property)
-  } else {
-    match resolve_nested_path(self.frame, self.nested, path) {
-      Some((_, inst)) => find_component_prop(inst.frame, name, property)
-      None => None
-    }
-  }
+  guard self.scene.frame_at(path) is Some(frame) else { return None }
+  find_component_prop(frame, name, property)
 }
 
 ///|
@@ -1757,87 +1170,10 @@ pub fn Player::component_prop_json(
 }
 
 ///|
-fn Player::apply_bindings(
-  self : Player,
-  ctx : Array[Int32],
-  defer_triggers~ : Bool = false,
-) -> Unit {
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    self.vm_store,
-    ctx,
-    self.applied_once,
-    self.bind_sync,
-    defer_triggers~,
-  )
-}
-
-///|
-fn Player::apply_joysticks(
-  self : Player,
-  ctx : Array[Int32],
-  refresh_remaps~ : Bool = true,
-) -> Unit {
-  apply_board_joysticks(
-    self.board,
-    self.frame,
-    self.nested,
-    self.nested_by_id,
-    self.scrolls,
-    self.scroll_bars,
-    self.lists,
-    self.lists_by_id,
-    self.vm_store,
-    ctx,
-    self.applied_once,
-    self.bind_sync,
-    refresh_remaps~,
-  )
-}
-
-///|
-fn Player::apply_joystick_bindings(
-  self : Player,
-  ctx : Array[Int32],
-  refresh_remaps~ : Bool = true,
-) -> Unit {
-  self.apply_joysticks(ctx, refresh_remaps~)
-  self.apply_bindings(ctx)
-}
-
-///|
-fn Player::evaluate_pose(
-  self : Player,
-  machine : Machine,
-  path : String,
-  scrubbing : Bool,
-  tick : Double?,
-  ctx : Array[Int32],
-  queue : EventQueue?,
-  pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-) -> Unit {
-  evaluate_machine_pose(
-    self.board,
-    self.frame,
-    machine,
-    self.cursors,
-    self.values,
-    self.nested,
-    path,
-    scrubbing,
-    tick,
-    Some(self.active_clips),
-    Some(self.active_frames),
-    Some(self.contributions),
-    self.vm_store,
-    ctx,
-    queue,
-    pending,
-    bubble_out,
-    held=self.held_events,
-  )
+fn LayerOutput::clear(self : LayerOutput) -> Unit {
+  self.clips.clear()
+  self.frames.clear()
+  self.contributions.clear()
 }
 
 ///|
@@ -1852,56 +1188,4 @@ fn Player::process_focus_pass(
   let rev = self.process_focus_reveals()
   let ev = self.process_focus_events()
   (pending || virt || drop || rev || ev, pending || virt || drop || ev)
-}
-
-///|
-fn Player::seek_children(
-  self : Player,
-  seconds : Double,
-  settle : Bool,
-  collapsed : Array[Bool],
-  ctx : Array[Int32],
-) -> Unit {
-  for inst in self.nested {
-    inst.seek(self.frame, seconds, settle, collapsed, self.vm_store, ctx)
-  }
-  seek_component_lists(
-    self.frame,
-    self.lists,
-    seconds,
-    settle,
-    collapsed,
-    self.vm_store,
-    ctx,
-  )
-}
-
-///|
-fn Player::settle_lists(
-  self : Player,
-  collapsed : Array[Bool],
-  machine : Machine?,
-  ctx : Array[Int32],
-  queue : EventQueue?,
-  pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-) -> Unit {
-  ignore(
-    run_children(
-      self.board,
-      self.frame,
-      machine,
-      self.values,
-      self.nested,
-      self.lists,
-      "",
-      SettleListsOnly,
-      collapsed,
-      self.vm_store,
-      ctx,
-      queue,
-      pending,
-      bubble_out,
-    ),
-  )
 }

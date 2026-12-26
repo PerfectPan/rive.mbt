@@ -1,8 +1,15 @@
 ///|
 priv struct Frame {
   objects : Array[@rive.RivObject]
+  /// Authored parent links are immutable and shared by every instance.
+  parents : Array[Int32]
   children : Array[Array[Int32]]
+  index : ComponentIndex
   pose : Map[(Int32, Int32), @rive.RivValue]
+  /// Seek preserves bound values while rebuilding the pose. A replacement
+  /// model starts with no matching source or previous target.
+  applied_once : Set[Int32]
+  bind_sync : Map[Int32, BindSync]
   text_overrides : Map[Int32, String]
   /// Values captured by `Once` binds on string templates, keyed by the board
   /// binding, the template and the bind's slot in it.
@@ -17,14 +24,14 @@ priv struct Frame {
   triggers : TriggerChanges
   constraints : Array[ConstraintStep]
   bone_ids : Array[Int32]
-  has_solo : Bool
   node_slices : NodeSlices
   /// The vertices of each `ListPath (619)` of this artboard instance, resolved
   /// from its bound list. Drawing, hit testing, measurement and layout read
   /// the same table.
   list_paths : Map[Int32, ListPathState]
   list_path_limit : Int32
-  clip_sources : Set[Int32]
+  /// None on a frame without the import-time index.
+  clip_sources : Set[Int32]?
   text_targets : TextPathTargets
   text_paths : Map[Int32, DirectTextPath]
   bound_dimensions : Set[(Int32, Int32)]
@@ -35,30 +42,127 @@ priv struct Frame {
 }
 
 ///|
+fn component_parents(objects : Array[@rive.RivObject]) -> Array[Int32] {
+  objects.map(obj => int_field(obj, 5, 0))
+}
+
+///|
+/// Component links are fixed at import. Style values and the Solo's
+/// selected child are read from each instance's current pose.
+priv struct ComponentIndex {
+  has_layout : Bool
+  solo_options : Map[Int32, Array[Int32]]
+  styles : Array[Int32]
+  participants : Map[Int32, Int32]
+}
+
+///|
+fn index_components(
+  objects : Array[@rive.RivObject],
+  children : Array[Array[Int32]],
+  warnings : Set[String],
+) -> ComponentIndex {
+  let participants : Map[Int32, Int32] = Map([])
+  let styles = Array::make(objects.length(), -1)
+  let solo_options : Map[Int32, Array[Int32]] = Map([])
+  let mut has_layout = false
+  for i, obj in objects {
+    // An explicit style always wins, including when it follows its host.
+    let explicit = int_field(obj, 494, -1)
+    if objects.get(explicit) is Some({ kind: 420, .. }) {
+      styles[i] = explicit
+    }
+    if i == 0 {
+      continue
+    }
+    match obj.kind {
+      147 => {
+        solo_options[i] = children[i].filter(id => {
+          !is_solo_property_child(objects[id].kind)
+        })
+        continue
+      }
+      420 => {
+        let host = int_field(obj, 5, 0)
+        if styles.get(host) is Some(-1) {
+          styles[host] = i
+        }
+        continue
+      }
+      559 if int_field(obj, 5, 0) == 0 || (int_field(obj, 129, 0) & 256) != 0 =>
+        has_layout = true
+      409 | 451 | 452 | 1066 => has_layout = true
+      _ => continue
+    }
+    guard obj.kind == 1066 else { continue }
+    let parent = int_field(obj, 5, 0)
+    guard parent > 0 &&
+      objects.get(parent) is Some(host) &&
+      is_participant_host_kind(host.kind) &&
+      !participants.contains(parent) else {
+      warnings.insert("LayoutParticipant")
+      continue
+    }
+    participants[parent] = i
+    let bad_props = uint_prop_exceeds(obj, 596, 1U) ||
+      uint_prop_exceeds(obj, 1046, 9U) ||
+      [655, 656].any(key => uint_prop_exceeds(obj, key, 2U)) ||
+      [607, 608, 627, 628, 629, 630].any(key => uint_prop_exceeds(obj, key, 3U)) ||
+      [500, 501, 502, 503, 1057, 1058, 1066, 1067].any(key => {
+        has_non_finite_prop(obj, key)
+      })
+    if bad_props {
+      warnings.insert("LayoutParticipant")
+    }
+  }
+  for i in 1..<objects.length() {
+    guard objects[i].kind == 1068 else { continue }
+    let parent = int_field(objects[i], 5, 0)
+    guard parent > 0 &&
+      objects.get(parent) is Some(host) &&
+      (is_layout_provider_kind(host.kind) || participants.contains(parent)) else {
+      warnings.insert("GridItemPlacement")
+      continue
+    }
+  }
+  { has_layout, solo_options, styles, participants, }
+}
+
+///|
 fn Frame::new(
   objects : Array[@rive.RivObject],
   children : Array[Array[Int32]],
+  parents? : Array[Int32],
+  index? : ComponentIndex,
   constraints~ : Array[ConstraintStep] = [],
   bone_ids~ : Array[Int32] = [],
-  has_solo~ : Bool = false,
-  node_slices~ : NodeSlices = NodeSlices::new(),
+  node_slices~ : NodeSlices = Default::default(),
   list_path_limit~ : Int32 = MAX_VM_LIST_ITEMS,
-  clip_sources~ : Set[Int32] = Set([]),
-  text_targets~ : TextPathTargets = TextPathTargets::new(),
+  clip_sources? : Set[Int32],
+  text_targets~ : TextPathTargets = Default::default(),
   file_minor~ : Int32 = 0,
 ) -> Frame {
   {
     objects,
+    parents: match parents {
+      Some(ids) => ids
+      None => component_parents(objects)
+    },
     children,
+    index: match index {
+      Some(index) => index
+      None => index_components(objects, children, Set([]))
+    },
     pose: {},
+    applied_once: Set([]),
+    bind_sync: Map([]),
     text_overrides: {},
     template_once: {},
     styled_runs: {},
     eases: Map([]),
-    triggers: TriggerChanges::new(),
+    triggers: Default::default(),
     constraints,
     bone_ids,
-    has_solo,
     node_slices,
     list_paths: Map([]),
     list_path_limit,
@@ -78,12 +182,13 @@ fn Frame::instantiate(self : Frame) -> Frame {
   Frame::new(
     self.objects,
     self.children,
+    parents=self.parents,
+    index=self.index,
     constraints=self.constraints,
     bone_ids=self.bone_ids,
-    has_solo=self.has_solo,
     node_slices=self.node_slices,
     list_path_limit=self.list_path_limit,
-    clip_sources=self.clip_sources,
+    clip_sources?=self.clip_sources,
     text_targets=self.text_targets,
     file_minor=self.file_minor,
   )
@@ -92,6 +197,8 @@ fn Frame::instantiate(self : Frame) -> Frame {
 ///|
 /// A replacement model starts with no captured input or retained geometry.
 fn Frame::reset_bindings(self : Frame) -> Unit {
+  self.applied_once.clear()
+  self.bind_sync.clear()
   self.template_once.clear()
   self.list_paths.clear()
   self.measured_paths.clear()
@@ -179,4 +286,18 @@ fn Frame::uint(f : Frame, id : Int32, key : Int32, fallback : UInt32) -> UInt32 
     Some(@rive.Uint(v)) => v
     _ => fallback
   }
+}
+
+///|
+fn Frame::named_component(self : Frame, name : String, kind : Int32) -> Int32? {
+  if name == "" {
+    return None
+  }
+  for id in 1..<self.objects.length() {
+    let obj = self.objects[id]
+    if obj.kind == kind && text(obj, 4) == name {
+      return Some(id)
+    }
+  }
+  None
 }

@@ -83,7 +83,7 @@ priv struct FireAction {
 }
 
 ///|
-/// Unified invocation payload passed to `execute_listener_action` so
+/// Unified invocation payload passed to `MachineContext::run` so
 /// `ListenerViewModelChange` (`ListenerInputValue` 453 / `inputValueIndex` 454)
 /// resolves pointer, keyboard, text, focus, and gamepad inputs through one path.
 priv enum InputSource {
@@ -98,20 +98,27 @@ priv enum InputSource {
 }
 
 ///|
-priv struct ListenerActionSpec {
+priv struct InputAction {
   kind : Int32
-  occurs : Int32
   input : Int32
   nested_input : Int32
   value : Double
-  event_id : Int32
-  bindable : BindableSpec?
-  input_value : UInt32
-  input_value_index : UInt32
-  focus_target : Int32
-  traversal_kind : Int32
-  align_target : Int32
-  preserve_offset : Bool
+}
+
+///|
+priv enum ListenerAction {
+  Input(InputAction)
+  Align(Int32, Bool)
+  Report(Int32)
+  ChangeModel(BindableSpec?, UInt32, UInt32)
+  Focus(Int32)
+  Request(PendingFocusKind)
+}
+
+///|
+priv struct TimedAction {
+  occurs : Int32
+  action : ListenerAction
 }
 
 ///|
@@ -131,7 +138,7 @@ priv struct ListenerDef {
   target : Int32
   phase : Int32
   triggers : Array[ListenerTrigger]
-  actions : Array[ListenerActionSpec]
+  actions : Array[ListenerAction]
 }
 
 ///|
@@ -144,15 +151,11 @@ priv struct EventRecord {
 /// advanced it. The host is told of them at once and the artboard hosting the
 /// machine hears them at once; the machine's own listeners read them in its
 /// next advance.
+#derive(Default)
 priv struct HeldEvents {
   events : Array[EventRecord]
   /// The clock step they were held in.
   mut step : UInt64
-}
-
-///|
-fn HeldEvents::new() -> HeldEvents {
-  { events: [], step: 0UL, }
 }
 
 ///|
@@ -182,6 +185,7 @@ fn EventQueue::push(self : EventQueue, ev : ReportedEvent) -> Unit {
 }
 
 ///|
+#derive(Default)
 priv struct PointerState {
   hovered : Set[Int32]
   pressed : Map[Int32, Set[Int32]]
@@ -192,17 +196,6 @@ priv struct PointerState {
   /// A drag on the artboard hosting this instance turns its pointers off
   /// until the drag ends (`StateMachineInstance::disablePointerEvents`).
   mut disabled : Bool
-}
-
-///|
-fn PointerState::new() -> PointerState {
-  {
-    hovered: Set([]),
-    pressed: Map([]),
-    target_prev_pos: Map([]),
-    groups: Map([]),
-    disabled: false,
-  }
 }
 
 ///|
@@ -232,13 +225,11 @@ fn extract_events(
   let infos : Array[EventInfo] = []
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if obj.kind != 128 && obj.kind != 131 && obj.kind != 407 {
-      continue
-    }
+    guard obj.kind is (128 | 131 | 407) else { continue }
     let props : Array[CustomPropSpec] = []
     for child_id in children[id] {
       let child = objects[child_id]
-      if child.kind == 127 || child.kind == 129 || child.kind == 130 {
+      if child.kind is (127 | 129 | 130) {
         props.push({ id: child_id, kind: child.kind, name: text(child, 4), })
       }
     }
@@ -334,17 +325,15 @@ fn build_reported_event(
 }
 
 ///|
-fn emit_event_id(
-  board : Board,
-  frame : Frame,
+fn EventPass::report(
+  self : EventPass,
   event_id : Int32,
-  source_path : String,
   delay : Double,
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
 ) -> Unit {
-  guard board.events.get(event_id) is Some(spec) else { return }
+  let { board, frame, source_path, local_pending, bubble_out, .. } = self
+  guard self.queue is Some(queue) && board.events.get(event_id) is Some(spec) else {
+    return
+  }
   let reported = build_reported_event(board, frame, spec, source_path, delay)
   queue.push(reported)
   let rec : EventRecord = { event_id: spec.id, }
@@ -385,9 +374,7 @@ fn release_held_events(
   guard flush || (store.ease_clock.live() && held.step != store.ease_clock.step) else {
     return
   }
-  for rec in held.events {
-    local_pending.push(rec)
-  }
+  local_pending.append(held.events)
   held.events.clear()
 }
 
@@ -418,38 +405,30 @@ fn fire_nested_trigger_component(
 fn apply_nested_input_action(
   frame : Frame,
   nested : Array[NestedInstance],
-  action : ListenerActionSpec,
+  action : InputAction,
 ) -> Bool {
   for inst in nested {
     for anim in inst.animations {
-      if anim.runtime is Machine(sm) {
-        for inp in anim.spec.inputs {
-          if inp.id != action.nested_input {
-            continue
-          }
-          guard sm.machine.inputs.get(inp.input_id) is Some(info) else {
-            return false
-          }
-          match (action.kind, inp.kind, info.kind) {
-            (115, 122, "trigger") => {
-              sm.values[inp.input_id] = 1.0
-              return true
-            }
-            (117, 123, "boolean") => {
-              let old = frame.num(inp.id, 238, 0.0)
-              let next = boolean_input_value(action, old)
-              frame.pose[(inp.id, 238)] = @rive.Flag(next != 0.0)
-              sm.values[inp.input_id] = next
-              return true
-            }
-            (118, 124, "number") => {
-              frame.pose[(inp.id, 239)] = @rive.Float32(action.value)
-              sm.values[inp.input_id] = action.value
-              return true
-            }
-            _ => return false
-          }
+      guard anim.runtime is Machine(sm) else { continue }
+      for inp in anim.spec.inputs {
+        guard inp.id == action.nested_input else { continue }
+        guard sm.machine.inputs.get(inp.input_id) is Some(info) else {
+          return false
         }
+        sm.values[inp.input_id] = match (action.kind, inp.kind, info.kind) {
+          (115, 122, "trigger") => 1.0
+          (117, 123, "boolean") => {
+            let next = boolean_input_value(action, frame.num(inp.id, 238, 0))
+            frame.pose[(inp.id, 238)] = @rive.Flag(next != 0)
+            next
+          }
+          (118, 124, "number") => {
+            frame.pose[(inp.id, 239)] = @rive.Float32(action.value)
+            action.value
+          }
+          _ => return false
+        }
+        return true
       }
     }
   }
@@ -457,14 +436,13 @@ fn apply_nested_input_action(
 }
 
 ///|
-fn boolean_input_value(action : ListenerActionSpec, old : Double) -> Double {
-  if action.value > 1.0 {
-    if old == 0.0 {
-      1.0
-    } else {
-      0.0
-    }
-  } else if action.value != 0.0 {
+fn boolean_input_value(action : InputAction, old : Double) -> Double {
+  let enabled = if action.value > 1.0 {
+    old == 0.0
+  } else {
+    action.value != 0.0
+  }
+  if enabled {
     1.0
   } else {
     0.0
@@ -472,151 +450,75 @@ fn boolean_input_value(action : ListenerActionSpec, old : Double) -> Double {
 }
 
 ///|
-fn execute_listener_action(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
-  action : ListenerActionSpec,
-  store : VmStore,
-  vm_context : Array[Int32],
-  pointer_pos : Point?,
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-  invocation~ : ListenerInvocation = InvNone,
-  input_source~ : InputSource = SrcNone,
+fn MachineContext::run(
+  self : MachineContext,
+  action : ListenerAction,
+  source : InputSource,
   world_overrides? : Map[Int32, Matrix],
 ) -> Bool {
-  match action.kind {
-    126 => {
-      let source = match input_source {
-        SrcNone =>
-          match pointer_pos {
-            Some(p) => SrcPointer(p, p)
-            None => SrcNone
-          }
-        s => s
-      }
+  guard self.events.queue is Some(queue) else { return false }
+  let { instance, events, .. } = self
+  let frame = events.frame
+  match action {
+    Align(target, preserve) =>
       apply_listener_align_target(
-        frame,
-        action.align_target,
-        action.preserve_offset,
+        frame, target, preserve, source, world_overrides,
+      )
+    Report(id) => {
+      events.report(id, 0.0)
+      true
+    }
+    ChangeModel(Some(b), value, index) =>
+      execute_vm_listener_change(
+        b,
+        value,
+        self.store,
+        self.vm_context,
+        index,
         source,
-        world_overrides,
       )
-    }
-    168 => {
-      emit_event_id(
-        board,
-        frame,
-        action.event_id,
-        source_path,
-        0.0,
-        queue,
-        local_pending,
-        bubble_out,
-      )
+    ChangeModel(None, _, _) => false
+    Focus(target) => {
+      let focus = queue.focus
+      guard focus.node_by_target.get((focus.active_scope, target)) is Some(id) else {
+        return false
+      }
+      focus.request_focus(id)
       true
     }
-    487 =>
-      match action.bindable {
-        Some(b) => {
-          let source = match input_source {
-            SrcNone =>
-              match invocation {
-                InvKey(is_down) => SrcKey(is_down)
-                InvText(text) => SrcText(text)
-                InvFocus(is_focus) => SrcFocus(is_focus)
-                InvNone =>
-                  match pointer_pos {
-                    Some(p) => SrcPointer(p, p)
-                    None => SrcNone
-                  }
-              }
-            s => s
-          }
-          execute_vm_listener_change(
-            b,
-            action.input_value,
-            store,
-            vm_context,
-            pointer_pos,
-            input_value_index=action.input_value_index,
-            source~,
-          )
-        }
-        None => false
-      }
-    652 =>
-      match
-        queue.focus.node_by_target.get(
-          (queue.focus.active_scope, action.focus_target),
-        ) {
-        Some(nid) => {
-          queue.focus.request_focus(nid)
-          true
-        }
-        None => false
-      }
-    672 => {
-      queue.focus.request_pending(Traverse(action.traversal_kind))
+    Request(request) => {
+      queue.focus.request_pending(request)
       true
     }
-    1037 => {
-      queue.focus.request_pending(ClearFocus)
+    Input(change) => {
+      if change.nested_input >= 0 {
+        return apply_nested_input_action(frame, events.nested, change)
+      }
+      let index = change.input
+      guard instance.machine.inputs.get(index) is Some(info) else {
+        return false
+      }
+      instance.values[index] = match (change.kind, info.kind) {
+        (115, "trigger") => 1.0
+        (117, "boolean") => boolean_input_value(change, instance.values[index])
+        (118, "number") => change.value
+        _ => return false
+      }
       true
     }
-    115 | 117 | 118 =>
-      if action.nested_input >= 0 {
-        apply_nested_input_action(frame, nested, action)
-      } else {
-        guard machine.inputs.get(action.input) is Some(info) else {
-          return false
-        }
-        match (action.kind, info.kind) {
-          (115, "trigger") => {
-            values[action.input] = 1.0
-            true
-          }
-          (117, "boolean") => {
-            values[action.input] = boolean_input_value(
-              action,
-              values[action.input],
-            )
-            true
-          }
-          (118, "number") => {
-            values[action.input] = action.value
-            true
-          }
-          _ => false
-        }
-      }
-    _ => false
   }
 }
 
 ///|
-fn execute_fire_actions(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
+fn MachineContext::fire(
+  self : MachineContext,
   occurs : Int32,
   fire_actions : Array[FireAction],
-  listener_actions : Array[ListenerActionSpec],
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-  held~ : HeldEvents,
+  listener_actions : Array[TimedAction],
 ) -> Unit {
+  let { events, store, vm_context, .. } = self
+  guard events.queue is Some(queue) else { return }
+  let held = self.instance.held_events
   // Why: in a new frame a state's or a transition's actions are the machine's
   // own advance. Upstream applies a machine's events before that, so what
   // they report reaches the machine's own listeners in the next frame, while
@@ -630,20 +532,9 @@ fn execute_fire_actions(
     store.state_reports = true
   }
   for fa in fire_actions {
-    if fa.occurs != occurs {
-      continue
-    }
+    guard fa.occurs == occurs else { continue }
     if fa.kind == 169 {
-      emit_event_id(
-        board,
-        frame,
-        fa.event_id,
-        source_path,
-        0.0,
-        queue,
-        local_pending,
-        bubble_out,
-      )
+      events.report(fa.event_id, 0.0)
     } else if fa.kind == 614 && !fa.vm_path.is_empty() {
       let fa_flags = if fa.vm_path_relative { 16 } else { 0 }
       if store.resolve_bind_path(vm_context, fa.vm_path, fa_flags)
@@ -652,22 +543,9 @@ fn execute_fire_actions(
       }
     }
   }
-  let ctx = ListenerContext::new(
-    board,
-    frame,
-    machine,
-    values,
-    nested,
-    source_path,
-    store,
-    vm_context,
-    queue,
-    local_pending~,
-    bubble_out~,
-  )
   for act in listener_actions {
     if act.occurs == occurs {
-      ignore(ctx.run(act, None))
+      ignore(self.run(act.action, SrcNone))
     }
   }
   if advance {
@@ -709,21 +587,16 @@ fn closest_callback_index(
 
 ///|
 /// Matches `LinearAnimation::reportKeyedCallbacks` + `KeyedProperty::reportKeyedCallbacks`.
-fn report_callbacks_range(
-  board : Board,
-  frame : Frame,
-  nested : Array[NestedInstance],
-  source_path : String,
+fn EventPass::report_range(
+  self : EventPass,
   span : ClipSpan,
   tracks : Array[@rive.CallbackTrack],
   seconds_from : Float,
   seconds_to : Float,
   forward : Bool,
   from_pong : Bool,
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
 ) -> Unit {
+  let { frame, nested, .. } = self
   if tracks.is_empty() || seconds_from == seconds_to {
     return
   }
@@ -759,16 +632,7 @@ fn report_callbacks_range(
       let kf_sec = Float::from_int(track.frames[idx]) / span.fps
       let delay = (seconds_to - kf_sec).to_double()
       if track.property == 395 {
-        emit_event_id(
-          board,
-          frame,
-          track.target,
-          source_path,
-          delay,
-          queue,
-          local_pending,
-          bubble_out,
-        )
+        self.report(track.target, delay)
       } else if track.property == 401 {
         ignore(fire_nested_trigger_component(nested, track.target))
       } else if track.property == 869 {
@@ -789,20 +653,15 @@ fn report_callbacks_range(
 ///|
 /// Advance a `ClipClock` by `dt` seconds and report crossed callback keyframes,
 /// mirroring `LinearAnimationInstance::advance`.
-fn advance_clip_clock_callbacks(
+fn EventPass::advance_clip(
+  self : EventPass,
   clock : ClipClock,
-  board : Board,
-  frame : Frame,
-  nested : Array[NestedInstance],
-  source_path : String,
   clip_index : Int32,
   dt : Double,
   speed_mult : Double,
-  queue : EventQueue?,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
   nested_simple~ : Bool = false,
 ) -> Unit {
+  let board = self.board
   guard board.clips.get(clip_index) is Some(clip) &&
     ClipSpan::of(clip) is Some(span) else {
     return
@@ -819,11 +678,8 @@ fn advance_clip_clock_callbacks(
   let step = Float::from_double(dt) * multiplier * speed
   let tracks = board.callbacks.get(clip_index).unwrap_or([])
   clock.advance(span, clip.loop_mode, step, forward, fn(from, to, reflected) {
-    if queue is Some(q) && !tracks.is_empty() {
-      report_callbacks_range(
-        board, frame, nested, source_path, span, tracks, from, to, forward, reflected,
-        q, local_pending, bubble_out,
-      )
+    if self.queue is Some(_) && !tracks.is_empty() {
+      self.report_range(span, tracks, from, to, forward, reflected)
     }
   })
 }
@@ -835,27 +691,14 @@ fn listener_matches_event(
   source_nested_id : Int32,
   board : Board,
 ) -> Bool {
-  if listener.phase != 0 {
+  guard listener.phase == 0 else { return false }
+  if source_nested_id >= 0 {
+    guard listener.target == source_nested_id else { return false }
+  } else if listener.target > 0 && !board.events.contains(listener.target) {
+    // A self listener can target the artboard or an Event component.
     return false
   }
-  if source_nested_id >= 0 {
-    if listener.target != source_nested_id {
-      return false
-    }
-    // Disambiguate self events from nested events: self listener must target
-    // either the artboard (0) or an Event component itself.
-  } else if listener.target > 0 {
-    match board.frame.objects.get(listener.target) {
-      Some(obj) if obj.kind == 128 || obj.kind == 131 || obj.kind == 407 => ()
-      _ => return false
-    }
-  }
-  for tr in listener.triggers {
-    if tr.kind == 5 && tr.event_id == event_id {
-      return true
-    }
-  }
-  false
+  listener.triggers.any(tr => tr.kind == 5 && tr.event_id == event_id)
 }
 
 ///|
@@ -882,38 +725,35 @@ fn join_source_path(parent_path : String, segment : String) -> String {
 
 ///|
 // Pure-MoonBit 2D geometry hit-testing for pointer events across root and
-// nested artboards. Uses the exact transforms and outlines of `display_artboard`.
+// nested artboards. Uses the exact transforms and outlines of `Scene::draw`.
 fn flatten_contour(c : Contour) -> Array[Point] {
   let pts : Array[Point] = []
-  if c.segments.is_empty() {
-    return pts
-  }
-  let first = c.segments[0]
-  if first.length() < 2 {
-    return pts
-  }
-  let mut cur = pt(first[0], first[1])
-  pts.push(cur)
-  for i in 1..<c.segments.length() {
-    let seg = c.segments[i]
-    if seg.length() == 2 {
-      cur = pt(seg[0], seg[1])
-      pts.push(cur)
-    } else if seg.length() == 6 {
-      let c1 = pt(seg[0], seg[1])
-      let c2 = pt(seg[2], seg[3])
-      let p2 = pt(seg[4], seg[5])
-      // Why: slicing can stretch a short curve over the full artboard.
-      // Retain the existing minimum for small curves under a large transform.
-      let steps = cubic_segments(cur, c1, c2, p2, tolerance=0.0625).max(12)
-      for s in 1..<=steps {
-        pts.push(
-          eval_cubic_point(cur, c1, c2, p2, s.to_double() / steps.to_double()),
-        )
+  guard c.start() is Some(start) else { return pts }
+  pts.push(start)
+  ignore(
+    c.walk(start, (from, seg, to) => {
+      if seg.length() == 2 {
+        pts.push(to)
+      } else {
+        let c1 = pt(seg[0], seg[1])
+        let c2 = pt(seg[2], seg[3])
+        // Why: slicing can stretch a short curve over the full artboard.
+        let steps = cubic_segments(from, c1, c2, to, tolerance=0.0625).max(12)
+        for s in 1..<=steps {
+          pts.push(
+            eval_cubic_point(
+              from,
+              c1,
+              c2,
+              to,
+              s.to_double() / steps.to_double(),
+            ),
+          )
+        }
       }
-      cur = p2
-    }
-  }
+      true
+    }),
+  )
   pts
 }
 
@@ -947,12 +787,10 @@ fn point_in_contours(
       let a = pts[i]
       let b = pts[(i + 1) % n]
       if point_segment_dist_sq(p, a, b) <= 1.0e-9 {
-        if !primary {
-          return true
-        }
+        guard primary else { return true }
         // Why: edge tolerance cannot extend a primary shape outside its
         // bounds. The native renderer checks the bounds before the path.
-        let box = LocalAabb::new()
+        let box : LocalAabb = Default::default()
         for path in contours {
           expand_contour_precise_bounds(path, box)
         }
@@ -1038,39 +876,13 @@ fn point_in_stroke_contours(
 
 ///|
 fn point_in_masks(p : Point, masks : Array[ClipPath]) -> Bool {
-  for mask in masks {
-    if !point_in_contours(p, mask.paths, mask.evenodd) {
-      return false
-    }
-  }
-  true
+  masks.all(mask => point_in_contours(p, mask.paths, mask.evenodd))
 }
 
 ///|
-fn Frame::is_hidden_in_chain(f : Frame, id : Int32) -> Bool {
-  let mut at = id
-  let mut depth = 0
-  while at > 0 && depth < 128 {
-    if (f.int_prop(at, 129, 0) & 1) != 0 {
-      return true
-    }
-    at = int_field(f.objects[at], 5, 0)
-    depth += 1
-  }
-  false
-}
-
-///|
-fn Frame::hit_shape(
-  f : Frame,
-  id : Int32,
-  content_transform : Matrix,
-  inherited_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  world_pt : Point,
-  collapsed : Array[Bool],
-  path_sizes? : Map[Int32, (Double, Double)],
-) -> Bool {
+fn HitTest::hit_shape(self : HitTest, id : Int32) -> Bool {
+  let { frame: f, content_transform, overrides, collapsed, layout, .. } = self.setup
+  let world_pt = self.world_pt
   let (local_world, _) = f.world_with(id, identity(), overrides)
   let inv_world = local_world.invert_or_identity()
   let paths = f.outline(
@@ -1079,104 +891,40 @@ fn Frame::hit_shape(
     inv_world,
     overrides,
     collapsed,
-    path_sizes?,
+    path_sizes=layout.path_sizes,
   )
   guard !paths.is_empty() else { return false }
-  let masks = f.ancestor_masks(
-    id, content_transform, inherited_masks, overrides,
-  )
-  guard point_in_masks(world_pt, masks) else { return false }
+  guard point_in_masks(world_pt, self.masks(id)) else { return false }
   guard transform_point(content_transform.concat(local_world), world_pt)
     is Some(local_p) else {
     return false
   }
-  let mut cw_paths : Array[Contour]? = None
   let mut has_paint = false
-  for child in f.children[id] {
-    if is_collapsed(collapsed, child) {
-      continue
-    }
-    let kind = f.objects[child].kind
-    if kind == 20 || kind == 24 {
-      if kind == 20 && f.num(child, 40, 0) == 2 && cw_paths is None {
-        cw_paths = Some(
-          f.outline(
-            id,
-            identity(),
-            inv_world,
-            overrides,
-            collapsed,
-            path_sizes?,
-            clockwise_turn=false,
-            shape_inv=inv_world,
-          ),
-        )
-      }
-      if f.paint(
-          child,
-          id,
-          paths,
-          cw_paths?,
-          stroke_space=(local_world, content_transform),
-        )
-        is Some(paint) {
-        has_paint = true
-        let target_paths = match paint.paths {
-          Some(trimmed) => trimmed
-          None => paths
+  let hit = f.visit_shape_paints(
+    id,
+    paths,
+    inv_world,
+    overrides,
+    collapsed,
+    (local_world, content_transform),
+    paint => {
+      has_paint = true
+      let outline = paint.paths.unwrap_or(paths)
+      if paint.width > 0 {
+        let query = if paint.stroke_transform is Some(_) {
+          local_world.apply(local_p)
+        } else {
+          local_p
         }
-        if paint.width > 0.0 {
-          let query = match paint.stroke_transform {
-            Some(_) => local_world.apply(local_p)
-            None => local_p
-          }
-          if point_in_stroke_contours(query, target_paths, paint.width) {
-            return true
-          }
-        } else if point_in_contours(
-            local_p,
-            target_paths,
-            paint.evenodd,
-            primary=true,
-          ) {
-          return true
-        }
+        point_in_stroke_contours(query, outline, paint.width)
+      } else {
+        point_in_contours(local_p, outline, paint.evenodd, primary=true)
       }
-    }
-  }
-  // Invisible / paintless hitbox shapes still test their outline geometry.
-  if !has_paint {
-    return point_in_contours(local_p, paths, false, primary=true)
-  }
-  false
-}
-
-///|
-/// Hit-test a LayoutComponent (409) against its solved local bounds [0,0,w,h]
-/// and effective clip masks, matching `LayoutComponent::hitTestPoint`.
-fn Frame::hit_layout_box(
-  f : Frame,
-  id : Int32,
-  content_transform : Matrix,
-  inherited_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
-  world_pt : Point,
-) -> Bool {
-  let (bw, bh) = match layout.boxes.get(id) {
-    Some((_, _, w, h)) => (w, h)
-    None => (f.num(id, 7, 0.0), f.num(id, 8, 0.0))
-  }
-  if bw <= 0.0 || bh <= 0.0 {
-    return false
-  }
-  guard local_hit_point(
-      f, id, content_transform, inherited_masks, overrides, world_pt,
-    )
-    is Some(local_p) else {
-    return false
-  }
-  local_p.x >= 0.0 && local_p.x <= bw && local_p.y >= 0.0 && local_p.y <= bh
+    },
+    path_sizes=layout.path_sizes,
+  )
+  // Why: a shape without paint can still serve as an invisible hit area.
+  hit || (!has_paint && point_in_contours(local_p, paths, false, primary=true))
 }
 
 ///|
@@ -1186,7 +934,7 @@ fn text_hit_box(
   f : Frame,
   id : Int32,
   layout : LayoutSolution,
-  media~ : Media = empty_media(),
+  media~ : Media = Default::default(),
 ) -> (Double, Double) {
   match layout.text_slots.get(id) {
     Some((slot_w, slot_h, w_scale, h_scale)) => {
@@ -1218,34 +966,21 @@ fn text_hit_box(
 ///|
 /// Hit-test a Text (134) node against its resolved box (layout slot, authored
 /// fixed size, or estimated intrinsic bounds) and clip masks.
-fn Frame::hit_text(
-  f : Frame,
-  id : Int32,
-  content_transform : Matrix,
-  inherited_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
-  world_pt : Point,
-  media~ : Media = empty_media(),
-) -> Bool {
-  let (tw, th) = text_hit_box(f, id, layout, media~)
-  if tw <= 0.0 || th <= 0.0 {
+fn HitTest::hit_text(self : HitTest, id : Int32) -> Bool {
+  let { frame, layout, scene, .. } = self.setup
+  let (w, h) = text_hit_box(frame, id, layout, media=scene.media)
+  guard w > 0 &&
+    h > 0 &&
+    point_in_masks(self.world_pt, self.masks(id)) &&
+    self.node_space(id) is Some(p) else {
     return false
   }
-  guard local_hit_point(
-      f, id, content_transform, inherited_masks, overrides, world_pt,
-    )
-    is Some(local_p) else {
-    return false
-  }
-  let ox = f.num(id, 366, 0.0)
-  let oy = f.num(id, 367, 0.0)
-  let left = -tw * ox
-  let top = -th * oy
-  local_p.x >= left &&
-  local_p.x <= left + tw &&
-  local_p.y >= top &&
-  local_p.y <= top + th
+  p.in_box(
+    w,
+    h,
+    left=-w * frame.num(id, 366, 0),
+    top=-h * frame.num(id, 367, 0),
+  )
 }
 
 ///|
@@ -1297,137 +1032,56 @@ fn point_in_mesh(
 }
 
 ///|
-fn Frame::hit_image(
-  f : Frame,
-  id : Int32,
-  content_transform : Matrix,
-  inherited_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  media : Media,
-  world_pt : Point,
-  scale? : (Double, Double),
-) -> Bool {
+fn HitTest::hit_image(self : HitTest, id : Int32) -> Bool {
+  let { frame: f, content_transform, overrides, scene, layout, .. } = self.setup
+  let media = scene.media
   let asset_id = f.int_prop(id, 206, -1)
-  guard media.assets.get(asset_id) is Some(asset) && asset.info.image else {
+  guard media.assets.get(asset_id) is Some(asset) &&
+    asset.info.image &&
+    point_in_masks(self.world_pt, self.masks(id)) else {
     return false
   }
-  let masks = f.ancestor_masks(
-    id, content_transform, inherited_masks, overrides,
-  )
-  guard point_in_masks(world_pt, masks) else { return false }
-  match media.meshes.get(id) {
-    Some(plan) =>
-      match
-        f.image_mesh(id, plan, media, content_transform, overrides, scale?) {
-        Some((mesh, to_content)) => point_in_mesh(to_content, world_pt, mesh)
-        None => false
-      }
-    None => {
-      let w = asset.info.width
-      let h = asset.info.height
-      if w <= 0.0 || h <= 0.0 {
-        return false
-      }
-      let (local_world, _) = f.world_with(id, identity(), overrides)
-      guard transform_point(content_transform.concat(local_world), world_pt)
-        is Some(lp) else {
-        return false
-      }
-      let left = -w * f.num(id, 380, 0.5)
-      let top = -h * f.num(id, 381, 0.5)
-      lp.x >= left && lp.x <= left + w && lp.y >= top && lp.y <= top + h
+  if media.meshes.get(id) is Some(plan) {
+    guard f.image_mesh(
+        id,
+        plan,
+        media,
+        content_transform,
+        overrides,
+        scale?=layout.image_scales.get(id),
+      )
+      is Some((mesh, to_content)) else {
+      return false
     }
+    return point_in_mesh(to_content, self.world_pt, mesh)
   }
+  let { width: w, height: h, .. } = asset.info
+  guard w > 0 && h > 0 && self.node_space(id) is Some(p) else { return false }
+  p.in_box(w, h, left=-w * f.num(id, 380, 0.5), top=-h * f.num(id, 381, 0.5))
 }
 
 ///|
-fn capture_press_targets(machine : Machine?) -> Set[Int32] {
-  let targets : Set[Int32] = Set([])
-  if machine is Some(m) {
-    for listener in m.listener_defs {
-      if listener.phase == 1 &&
-        listener.target >= 0 &&
-        listener_has_type(listener, 2) {
-        targets.insert(listener.target)
-      }
-    }
-  }
-  targets
-}
-
-///|
-fn listener_matches_pointer(
-  listener : ListenerDef,
-  event_type : Int32,
-  button : Int32,
-  phase~ : Int32 = 0,
-) -> Bool {
-  guard listener.phase == phase else { return false }
-  for tr in listener.triggers {
-    if tr.kind != event_type {
-      continue
-    }
-    if !pointer_type_has_button(event_type) || tr.button == button {
-      return true
-    }
-  }
-  false
-}
-
-///|
-fn fire_pointer_listeners(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
+fn MachineContext::fire_pointer(
+  ctx : MachineContext,
   target : Int32,
   event_type : Int32,
   button : Int32,
-  store : VmStore,
-  vm_context : Array[Int32],
   pointer_pos : Point?,
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
   prev_pos? : Point,
   world_overrides? : Map[Int32, Matrix],
   phase~ : Int32 = 0,
 ) -> Bool {
-  let input_source = match pointer_pos {
-    Some(p) =>
-      match prev_pos {
-        Some(prev) => SrcPointer(p, prev)
-        None => SrcPointer(p, p)
-      }
+  let source = match pointer_pos {
+    Some(p) => SrcPointer(p, prev_pos.unwrap_or(p))
     None => SrcNone
   }
-  let ctx = ListenerContext::new(
-    board,
-    frame,
-    machine,
-    values,
-    nested,
-    source_path,
-    store,
-    vm_context,
-    queue,
-    local_pending~,
-    bubble_out~,
-  )
   let mut fired = false
-  for listener in machine.listener_defs {
+  for listener in ctx.instance.machine.listener_defs {
     if listener.target == target &&
-      listener_matches_pointer(listener, event_type, button, phase~) {
-      if ctx.run_actions(
-          listener.actions,
-          pointer_pos,
-          input_source~,
-          world_overrides?,
-        ) {
-        fired = true
-      }
+      listener.phase == phase &&
+      listener_has_type_button(listener, event_type, button) &&
+      ctx.run_actions(listener.actions, source~, world_overrides?) {
+      fired = true
     }
   }
   fired
@@ -1445,52 +1099,12 @@ fn Frame::hit_tests_kind(f : Frame, kind : Int32) -> Bool {
 }
 
 ///|
-fn hit_drawable_in_board(
-  board : Board,
-  frame : Frame,
-  id : Int32,
-  content_transform : Matrix,
-  masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
-  collapsed : Array[Bool],
-  world_pt : Point,
-) -> Bool {
-  match frame.objects[id].kind {
-    3 =>
-      frame.hit_shape(
-        id,
-        content_transform,
-        masks,
-        overrides,
-        world_pt,
-        collapsed,
-        path_sizes=layout.path_sizes,
-      )
-    409 =>
-      frame.hit_layout_box(
-        id, content_transform, masks, overrides, layout, world_pt,
-      )
-    134 =>
-      frame.hit_text(
-        id,
-        content_transform,
-        masks,
-        overrides,
-        layout,
-        world_pt,
-        media=board.media,
-      )
-    100 =>
-      frame.hit_image(
-        id,
-        content_transform,
-        masks,
-        overrides,
-        board.media,
-        world_pt,
-        scale?=layout.image_scales.get(id),
-      )
+fn HitTest::drawable(self : HitTest, id : Int32) -> Bool {
+  match self.setup.frame.objects[id].kind {
+    3 => self.hit_shape(id)
+    409 => self.box_hit(id)
+    134 => self.hit_text(id)
+    100 => self.hit_image(id)
     _ => false
   }
 }
@@ -1499,89 +1113,190 @@ fn hit_drawable_in_board(
 /// Collect matching ancestor targets for `id` in outer-to-inner order so
 /// capture-phase listeners run ancestors before descendants, deduplicating
 /// targets while preserving top-most hit order among equal depths.
-fn record_capture_ancestors(
-  f : Frame,
-  id : Int32,
-  capture_targets : Set[Int32],
-  seen : Set[Int32],
-  out : Array[(Int32, Int32, Int32)],
-) -> Unit {
-  let chain : Array[Int32] = []
-  let mut at = id
-  while at > 0 {
-    if capture_targets.contains(at) && (at == id || f.objects[at].kind != 409) {
-      chain.push(at)
-    }
-    at = int_field(f.objects[at], 5, 0)
-  }
-  for i = chain.length() - 1; i >= 0; i = i - 1 {
-    let tid = chain[i]
-    if !seen.contains(tid) {
-      seen.insert(tid)
-      out.push((scroll_node_depth(f.objects, tid), out.length(), tid))
+#locals(visit)
+fn Frame::hit_runs(frame : Frame, id : Int32, visit : (Int32) -> Unit) -> Unit {
+  guard frame.objects[id].kind == 134 else { return }
+  for child in frame.children[id] {
+    if frame.objects[child].kind == 135 {
+      visit(child)
     }
   }
 }
 
 ///|
-fn dispatch_pointer_artboard(
-  board : Board,
-  frame : Frame,
-  machine : Machine?,
-  values : Array[Double],
-  pointer_state : PointerState,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  parent_transform : Matrix,
-  parent_masks : Array[ClipPath],
-  is_root : Bool,
-  origin_override : (Double, Double)?,
-  source_path : String,
-  world_pt : Point,
-  action_kind : Int32,
+/// A press is captured ancestor-first. Stable depth sorting preserves the
+/// order of equally deep hits, up to the first opaque drawable.
+fn HitTest::capture_down(
+  self : HitTest,
+  ctx : MachineContext,
+  drawables : Array[Int32],
   button : Int32,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-  size_override? : (Double, Double),
-  scrolls~ : Array[ScrollState] = [],
-  scroll_bars~ : Array[ScrollBarState] = [],
-  scroll_clock~ : Double = 0.0,
-  text_inputs~ : Map[Int32, TextInputState] = Map([]),
-  hit_text_input_node~ : Ref[Int32] = Ref(-1),
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
-  layout_anim~ : LayoutAnimState? = None,
-  /// False inside the dragStart/dragEnd passes, which raise no further pass.
+  result : PointerResult,
+) -> Unit {
+  let targets = ctx.instance.machine.pointers.capture
+  guard !targets.is_empty() else { return }
+  let { frame, layout, collapsed, content_transform, overrides, scene, .. } = self.setup
+  let seen : Set[Int32] = Set([])
+  let ordered : Array[(Int32, Int32)] = []
+  fn record(id : Int32) -> Unit {
+    if targets.contains(id) && !seen.contains(id) {
+      seen.insert(id)
+      ordered.push((scroll_node_depth(frame.objects, id), id))
+    }
+  }
+  if targets.contains(0) && self.box_hit(0) {
+    record(0)
+  }
+  for id in drawables.rev_iter() {
+    if node_hidden_in_artboard(frame, layout, collapsed, id) {
+      continue
+    }
+    guard frame.hit_tests_kind(frame.objects[id].kind) && self.drawable(id) else {
+      continue
+    }
+    frame.pointer_targets(id, false, record)
+    frame.hit_runs(id, record)
+    if (frame.int_prop(id, 129, 0) & 8) != 0 {
+      break
+    }
+  }
+  guard !ordered.is_empty() else { return }
+  result.hit = true
+  let state = scene.pointer_state
+  let point = content_transform.invert_or_identity().apply(self.world_pt)
+  ordered.mut_view().stable_sort_by((a, b) => a.0.compare(b.0))
+  for (_, id) in ordered {
+    if ctx.fire_pointer(
+        id,
+        2,
+        button,
+        Some(point),
+        prev_pos?=state.target_prev_pos.get(id),
+        world_overrides=overrides,
+        phase=1,
+      ) {
+      result.fired = true
+    }
+  }
+  let held = state.pressed.get_or_init(button, () => Set([]))
+  for id in seen {
+    held.insert(id)
+  }
+}
+
+///|
+priv struct PointerDispatch {
+  world_pt : Point
+  action_kind : Int32
+  button : Int32
+  /// A mesh miss ends hover and blocks new contacts but keeps a drag alive.
+  missing : Bool
+  scroll_clock : Double
+  hit_text_input_node : Ref[Int32]
+}
+
+///|
+#derive(Default)
+priv struct PointerResult {
+  mut hit : Bool
+  mut fired : Bool
+  mut opaque_hit : Bool
+  events : Array[EventRecord]
+}
+
+///|
+/// Rows behind an opaque hit can still fire exits and report events.
+fn PointerResult::receive(
+  self : PointerResult,
+  child : PointerResult,
+  listener : MachineContext?,
+  host : Int32,
+  can_hit~ : Bool = true,
+) -> Unit {
+  if can_hit {
+    self.hit = self.hit || child.hit
+    self.opaque_hit = self.opaque_hit || child.opaque_hit
+  }
+  if listener is Some(ctx) && ctx.notify(child.events, host) {
+    self.fired = true
+  }
+  self.fired = self.fired || child.fired
+}
+
+///|
+/// Only a press counts as a hit. An existing selection can keep moving
+/// outside the field, unless an ancestor drag has disabled its group.
+fn HitTest::text_pointer(
+  self : HitTest,
+  id : Int32,
+  event : PointerDispatch,
+  focus : FocusManager,
+  result : PointerResult,
+) -> Bool {
+  let { frame, scene, .. } = self.setup
+  let disabled = scene.pointer_state.disabled
+  let state = scene.text_inputs.get(id)
+  match event.action_kind {
+    2 if event.button == 0 && !event.missing => {
+      guard self.text_input_position(id, drag=false) is Some((point, box)) else {
+        return false
+      }
+      result.hit = true
+      guard !disabled else { return true }
+      if state is Some(st) {
+        st.move_cursor_to_local(frame, id, point, box, false)
+        st.dragging = true
+        result.fired = true
+      }
+      if focus.node_by_target.get((focus.active_scope, id)) is Some(nid) {
+        event.hit_text_input_node.val = nid
+        focus.set_focus(nid)
+      }
+      true
+    }
+    4 => {
+      if !disabled &&
+        state is Some(st) &&
+        st.dragging &&
+        self.text_input_position(id, drag=true) is Some((point, box)) {
+        st.move_cursor_to_local(frame, id, point, box, true)
+        result.fired = true
+      }
+      false
+    }
+    1 | 3 => {
+      if state is Some(st) {
+        st.dragging = false
+      }
+      false
+    }
+    _ => false
+  }
+}
+
+///|
+fn InputScope::dispatch_pointer(
+  scope : InputScope,
+  event : PointerDispatch,
+  place : Placement,
+  parent_masks : Array[ClipPath],
+  /// A final hover refresh cannot start another drag pass on this board.
   synthetic~ : Bool = true,
-  /// A mesh miss ends hover and blocks new contacts, but keeps an existing drag alive.
-  missing~ : Bool = false,
-  /// Global text styles of this artboard instance, whose machines may listen
-  /// to the runs drawn with them.
-  text_styles~ : TextStyles? = None,
-) -> (Bool, Bool, Array[EventRecord], Bool) {
-  // Returns (any_hit, any_fired, bubble_events_to_parent, any_opaque).
-  let local_pending : Array[EventRecord] = []
-  let bubble_out : Array[EventRecord] = []
-  let setup = artboard_setup(
-    frame,
+) -> PointerResult {
+  let { store, queue, board, path: source_path, scene, .. } = scope
+  let { world_pt, action_kind, button, missing, scroll_clock, .. } = event
+  let {
+    pointer_state,
+    text_styles,
     nested,
     nested_by_id,
-    parent_transform,
-    is_root,
-    origin_override,
-    size_override,
-    board.media,
-    board.media,
-    scrolls,
-    scroll_bars,
     lists,
     lists_by_id,
-    parent_is_ltr,
-    layout_anim,
-  )
-  let scroll_hit = setup.scroll_hit(parent_masks, is_root, world_pt)
+    text_inputs,
+    ..
+  } = scene
+  let setup = scene.setup(place)
+  let hit_test = setup.hit_test(parent_masks, world_pt)
   let {
     frame,
     layout,
@@ -1591,8 +1306,15 @@ fn dispatch_pointer_artboard(
     h,
     bg_transform,
     content_transform,
+    ..
   } = setup
-  let effective_masks = scroll_hit.effective_masks
+  let result : PointerResult = Default::default()
+  let active = scope.scene.machines.get(0)
+  let machine = active.map(sm => sm.machine)
+  let listener = active.map(sm => {
+    scope.listener(sm, frame~, bubble_out=result.events)
+  })
+  let effective_masks = hit_test.effective_masks
   // Why: collapsing the artboard cancels every active gesture, including
   // scrolling and text selection. A miss on a group preserves a drag.
   let contents_collapsed = artboard_contents_collapsed(frame)
@@ -1601,163 +1323,29 @@ fn dispatch_pointer_artboard(
       st.dragging = false
     }
   }
-  let (scroll_changed, scroll_suppressed) = handle_scroll_pointer(
-    scroll_hit,
-    scrolls,
-    scroll_bars,
-    nested,
-    pointer_state,
-    collapsed,
-    if contents_collapsed {
-      1
-    } else {
-      action_kind
-    },
+  let effective_action = if contents_collapsed { 1 } else { action_kind }
+  let (scroll_changed, scroll_suppressed) = hit_test.handle_scroll_pointer(
+    effective_action,
     button,
     scroll_clock,
-    lists~,
-    lists_by_id~,
     missing~,
   )
-  let capture_targets = if action_kind == 2 {
-    capture_press_targets(machine)
-  } else {
-    Set([])
-  }
   let hits = PointerHitIndex::new(machine, action_kind)
-  let mut any_hit = false
-  let mut any_fired = scroll_changed
-  let mut any_opaque = false
+  result.fired = scroll_changed
 
   if action_kind == 2 {
     pointer_state.pressed.remove(button)
   }
   let drawables = frame.ordered_drawables(board.order)
-  // Capture-phase pointer down runs ancestor-first on this board (outermost
-  // scope before inner targets, respecting top-most opaque occlusion) before
-  // descending into nested artboards or list rows.
-  // Why: a capture listener off a nested mesh only sees the pointer leave,
-  // as under an opaque hit drawn above it.
-  if action_kind == 2 &&
-    !missing &&
-    !capture_targets.is_empty() &&
-    !contents_collapsed &&
-    machine is Some(m) {
-    let cap_seen : Set[Int32] = Set([])
-    let cap_ordered : Array[(Int32, Int32, Int32)] = []
-    let bg_p_cap = bg_transform.invert_or_identity().apply(world_pt)
-    let content_p_cap = content_transform.invert_or_identity().apply(world_pt)
-    if capture_targets.contains(0) &&
-      w > 0.0 &&
-      h > 0.0 &&
-      point_in_masks(world_pt, effective_masks) &&
-      bg_p_cap.x >= 0.0 &&
-      bg_p_cap.x <= w &&
-      bg_p_cap.y >= 0.0 &&
-      bg_p_cap.y <= h {
-      cap_seen.insert(0)
-      cap_ordered.push((0, 0, 0))
-    }
-    let mut cap_occluded = false
-    for i = drawables.length() - 1; i >= 0; i = i - 1 {
-      if cap_occluded {
-        break
-      }
-      let id = drawables[i]
-      if node_hidden_in_artboard(frame, layout, collapsed, id) {
-        continue
-      }
-      let kind = frame.objects[id].kind
-      if !frame.hit_tests_kind(kind) {
-        continue
-      }
-      let masks = frame.layout_masks(
-        id, content_transform, effective_masks, overrides, layout,
-      )
-      if hit_drawable_in_board(
-          board, frame, id, content_transform, masks, overrides, layout, collapsed,
-          world_pt,
-        ) {
-        record_capture_ancestors(
-          frame, id, capture_targets, cap_seen, cap_ordered,
-        )
-        if kind == 134 {
-          for child in frame.children[id] {
-            if frame.objects[child].kind == 135 &&
-              capture_targets.contains(child) &&
-              !cap_seen.contains(child) {
-              cap_seen.insert(child)
-              cap_ordered.push(
-                (
-                  scroll_node_depth(frame.objects, child),
-                  cap_ordered.length(),
-                  child,
-                ),
-              )
-            }
-          }
-        }
-        if (frame.int_prop(id, 129, 0) & 8) != 0 {
-          cap_occluded = true
-        }
-      }
-    }
-    cap_ordered.sort_by(fn(a, b) {
-      let c = a.0.compare(b.0)
-      if c != 0 {
-        c
-      } else {
-        a.1.compare(b.1)
-      }
-    })
-    for entry in cap_ordered {
-      let cap_id = entry.2
-      any_hit = true
-      if fire_pointer_listeners(
-          board,
-          frame,
-          m,
-          values,
-          nested,
-          source_path,
-          cap_id,
-          2,
-          button,
-          store,
-          vm_context,
-          Some(content_p_cap),
-          queue,
-          local_pending,
-          bubble_out,
-          prev_pos?=pointer_state.target_prev_pos.get(cap_id),
-          world_overrides=overrides,
-          phase=1,
-        ) {
-        any_fired = true
-      }
-    }
-    if !cap_seen.is_empty() {
-      let existing = match pointer_state.pressed.get(button) {
-        Some(s) => s
-        None => Set([])
-      }
-      for cap_id in cap_seen {
-        existing.insert(cap_id)
-      }
-      pointer_state.pressed[button] = existing
-    }
+  // A capture listener outside a nested mesh sees only the pointer leave.
+  if effective_action == 2 && !missing && listener is Some(ctx) {
+    hit_test.capture_down(ctx, drawables, button, result)
   }
   let hosted : Array[NestedInstance] = []
   let style_hits : Set[Int32] = Set([])
   let record_hit = fn(id : Int32, hit : Bool) -> Unit {
     hits.record(frame, id, hit)
-    if frame.objects[id].kind == 134 {
-      for child in frame.children[id] {
-        if frame.objects[child].kind == 135 {
-          hits.record(frame, child, hit, standalone=true)
-        }
-      }
-    }
+    frame.hit_runs(id, child => hits.record(frame, child, hit, standalone=true))
   }
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
@@ -1767,103 +1355,33 @@ fn dispatch_pointer_artboard(
       record_hit(id, false)
       continue
     }
-    let masks = frame.layout_masks(
-      id, content_transform, effective_masks, overrides, layout,
-    )
     if frame.hit_tests_kind(kind) {
-      let hit = action_kind != 1 &&
-        !contents_collapsed &&
-        hit_drawable_in_board(
-          board, frame, id, content_transform, masks, overrides, layout, collapsed,
-          world_pt,
-        )
+      let hit = effective_action != 1 && hit_test.drawable(id)
       if hit && !missing {
-        any_hit = true
+        result.hit = true
         if (frame.int_prop(id, 129, 0) & 8) != 0 {
-          any_opaque = true
+          result.opaque_hit = true
         }
       }
       record_hit(id, hit)
-      if hit &&
-        !missing &&
-        action_kind != 1 &&
-        kind == 134 &&
-        text_styles is Some(ts) &&
-        ts.listens {
+      if hit && !missing && kind == 134 && text_styles.listens {
         collect_text_run_hits(
           frame, id, content_transform, overrides, layout, world_pt, style_hits,
         )
       }
     } else if kind == 569 {
-      let mut ti_hit = false
-      if !contents_collapsed {
-        if action_kind == 2 && button == 0 && !missing {
-          if frame.hit_text_input(
-              id, content_transform, effective_masks, overrides, layout, world_pt,
-            )
-            is Some((local_p, bw, bh)) {
-            ti_hit = true
-            any_hit = true
-            // A drag on the artboard hosting this one turned its pointers off.
-            if !pointer_state.disabled {
-              if text_inputs.get(id) is Some(st) {
-                st.move_cursor_to_local(
-                  frame,
-                  id,
-                  local_p.x,
-                  local_p.y,
-                  false,
-                  bw,
-                  bh,
-                )
-                st.dragging = true
-                any_fired = true
-              }
-              if queue.focus.node_by_target.get((queue.focus.active_scope, id))
-                is Some(nid) {
-                hit_text_input_node.val = nid
-                queue.focus.set_focus(nid)
-              }
-            }
-          }
-        } else if action_kind == 4 {
-          if !pointer_state.disabled &&
-            text_inputs.get(id) is Some(st) &&
-            st.dragging {
-            if frame.text_input_world_to_local(
-                id, content_transform, overrides, layout, world_pt, true,
-              )
-              is Some((local_p, bw, bh)) {
-              st.move_cursor_to_local(
-                frame,
-                id,
-                local_p.x,
-                local_p.y,
-                true,
-                bw,
-                bh,
-              )
-              any_fired = true
-            }
-          }
-        } else if action_kind == 3 || action_kind == 1 {
-          if text_inputs.get(id) is Some(st) && st.dragging {
-            st.dragging = false
-          }
-        }
-      }
-      record_hit(id, ti_hit)
-    } else if kind == 92 || kind == 451 || kind == 452 {
+      let hit = !contents_collapsed &&
+        hit_test.text_pointer(id, event, queue.focus, result)
+      record_hit(id, hit)
+    } else if is_nested_host_kind(kind) {
       guard nested_by_id.get(id) is Some(idx) else { continue }
-      if !any_opaque {
+      if !result.opaque_hit {
         hosted.push(nested[idx])
       }
       let inst = nested[idx]
       let (nested_world, _) = frame.world_with(id, content_transform, overrides)
-      let child_masks = frame.ancestor_masks(
-        id, content_transform, masks, overrides,
-      )
-      let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
+      let child_masks = hit_test.masks(id)
+      let child = resolve_nested_host_transform(
         frame, id, inst, nested_world, layout,
       )
       // Why: a mesh moves what the artboard draws, not what clips it. The
@@ -1876,78 +1394,42 @@ fn dispatch_pointer_artboard(
           board.media,
           content_transform,
           overrides,
-          child_size,
-          child_origin,
+          child.size,
+          child.origin,
           world_pt,
         ) {
         Direct => (world_pt, false, child_masks)
         ThroughMesh(position~, inside~, ..) => {
           let outside = !inside || !point_in_masks(world_pt, child_masks)
-          (child_transform.apply(position), outside, [])
+          (child.transform.apply(position), outside, [])
         }
         // The undeformed position keeps a drag moving.
         Undrawn => (world_pt, true, [])
       }
       let child_path = join_source_path(source_path, nested_path_label(inst))
       // Why: children must still receive an exit to clear their hover.
-      let child_action = if contents_collapsed && action_kind != 1 {
-        1
-      } else {
-        action_kind
-      }
-      let child_button = if contents_collapsed && action_kind != 1 {
-        0
-      } else {
-        button
-      }
-      let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_instance(
+      let response = scope.dispatch_child(
         inst,
-        store,
-        vm_context,
-        queue,
-        child_transform,
+        child,
         nested_masks,
-        child_origin,
         child_path,
-        pointer,
-        child_action,
-        child_button,
-        child_size,
-        scroll_clock,
-        hit_text_input_node,
-        missing=missing || miss,
+        {
+          ..event,
+          world_pt: pointer,
+          missing: missing || miss,
+          action_kind: effective_action,
+          button: if contents_collapsed && action_kind != 1 {
+            0
+          } else {
+            button
+          },
+        },
       )
-      if c_hit {
-        any_hit = true
-      }
-      record_hit(id, c_hit && !contents_collapsed)
-      if c_fired {
-        any_fired = true
-      }
-      if c_opaque {
-        any_opaque = true
-      }
-      if !c_bubble.is_empty() && machine is Some(m) {
-        let ctx = ListenerContext::new(
-          board,
-          frame,
-          m,
-          values,
-          nested,
-          source_path,
-          store,
-          vm_context,
-          queue,
-          local_pending~,
-          bubble_out~,
-        )
-        if ctx.notify(c_bubble, inst.spec.id) {
-          any_fired = true
-        }
-      }
+      record_hit(id, response.hit && !contents_collapsed)
+      result.receive(response, listener, inst.spec.id)
     } else if kind == 559 {
       guard lists_by_id.get(id) is Some(lidx) else { continue }
-      if !any_opaque {
+      if !result.opaque_hit {
         for row in lists[lidx].rows {
           if row is Some(item) {
             hosted.push(item.inst)
@@ -1961,14 +1443,7 @@ fn dispatch_pointer_artboard(
       }
       let mut list_hit = false
       let (list_world, _) = frame.world_with(id, content_transform, overrides)
-      let list_masks = frame.ancestor_masks(
-        id, content_transform, masks, overrides,
-      )
-      let list_label = if list_state.spec.name != "" {
-        list_state.spec.name
-      } else {
-        "list#" + id.to_string()
-      }
+      let list_masks = hit_test.masks(id)
       let order = ordered_list_row_indices(list_state, Some(store))
       let mut running_can_hit = true
       for k = order.length() - 1; k >= 0; k = k - 1 {
@@ -1978,67 +1453,27 @@ fn dispatch_pointer_artboard(
           continue
         }
         let inst = row.inst
-        let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+        let child = resolve_list_row_transform(
           id, row_idx, inst, list_world, layout,
         )
-        let row_path = join_source_path(
-          source_path,
-          list_label + "[" + row_idx.to_string() + "]",
-        )
-        let effective_action = if running_can_hit && !contents_collapsed {
-          action_kind
-        } else {
-          1
-        }
+        let row_path = list_row_source_path(source_path, list_state, row_idx)
         if !running_can_hit && action_kind == 3 {
-          inst.pointer_state.pressed.remove(button)
+          inst.scene.pointer_state.pressed.remove(button)
         }
-        let (c_hit, c_fired, c_bubble, c_opaque) = dispatch_pointer_instance(
-          inst,
-          store,
-          vm_context,
-          queue,
-          child_transform,
-          list_masks,
-          None,
-          row_path,
-          world_pt,
-          effective_action,
-          button,
-          child_size,
-          scroll_clock,
-          hit_text_input_node,
-          parent_is_ltr=row_ltr,
-          missing~,
+        let row_event = if running_can_hit && !contents_collapsed {
+          event
+        } else {
+          { ..event, action_kind: 1, }
+        }
+        let response = scope.dispatch_child(
+          inst, child, list_masks, row_path, row_event,
         )
-        if running_can_hit && c_hit {
-          any_hit = true
+        result.receive(response, listener, id, can_hit=running_can_hit)
+        if running_can_hit && response.hit {
           list_hit = true
         }
-        if c_fired {
-          any_fired = true
-        }
-        if running_can_hit && c_opaque {
-          any_opaque = true
+        if response.opaque_hit {
           running_can_hit = false
-        }
-        if !c_bubble.is_empty() && machine is Some(m) {
-          let ctx = ListenerContext::new(
-            board,
-            frame,
-            m,
-            values,
-            nested,
-            source_path,
-            store,
-            vm_context,
-            queue,
-            local_pending~,
-            bubble_out~,
-          )
-          if ctx.notify(c_bubble, id) {
-            any_fired = true
-          }
         }
       }
       record_hit(id, list_hit)
@@ -2046,67 +1481,46 @@ fn dispatch_pointer_artboard(
   }
 
   // Check artboard bounds for target 0 listeners and nested bounds hits.
-  let mut inside = false
-  let bg_p_opt = match invert_matrix(bg_transform) {
-    Some(inv) => Some(inv.apply(world_pt))
-    None => None
+  let inside = effective_action != 1 &&
+    w > 0 &&
+    h > 0 &&
+    point_in_masks(world_pt, effective_masks) &&
+    invert_matrix(bg_transform) is Some(bg_inv) &&
+    bg_inv.apply(world_pt).in_box(w, h)
+  if inside && !missing {
+    result.hit = true
   }
-  if action_kind != 1 &&
-    !contents_collapsed &&
-    w > 0.0 &&
-    h > 0.0 &&
-    point_in_masks(world_pt, effective_masks) {
-    if bg_p_opt is Some(bg_p) &&
-      bg_p.x >= 0.0 &&
-      bg_p.x <= w &&
-      bg_p.y >= 0.0 &&
-      bg_p.y <= h {
-      inside = true
-      if !missing {
-        any_hit = true
-      }
-    }
-  }
-
-  let content_p_opt = match invert_matrix(content_transform) {
-    Some(inv) => Some(inv.apply(world_pt))
-    None => None
-  }
+  let content_p_opt = invert_matrix(content_transform).map(inv => {
+    inv.apply(world_pt)
+  })
   // Style machines listening to runs draw with their Text, so they take this
   // event here, before the artboard's own listeners.
-  if text_styles is Some(ts) && ts.listens && content_p_opt is Some(style_p) {
-    let style_action = if contents_collapsed && action_kind != 1 {
-      1
-    } else {
-      action_kind
-    }
-    if ts.dispatch_pointer(
-        style_hits, style_p, style_action, button, overrides, vm_context, store,
-        queue, source_path, bubble_out,
+  if text_styles.listens && content_p_opt is Some(style_p) {
+    if text_styles.dispatch_pointer(
+        style_hits,
+        style_p,
+        effective_action,
+        button,
+        overrides,
+        scope,
+        result.events,
       ) {
-      any_fired = true
+      result.fired = true
     }
   }
-  if machine is Some(m) && content_p_opt is Some(content_p) {
+  if listener is Some(ctx) && content_p_opt is Some(content_p) {
     hits.record(frame, 0, inside, standalone=true)
     let mut starts = 0
     let mut ended = false
     let expand_pass = fn(kind : Int32, drag_button : Int32) -> Unit {
-      if !synthetic {
-        return
-      }
+      guard synthetic else { return }
       if kind == 9 {
         if starts >= MAX_DRAG_START_PASSES {
           return
         }
         if starts == 0 {
           for inst in hosted {
-            set_pointer_groups_tree(
-              inst.pointer_state,
-              inst.nested,
-              false,
-              lists=inst.lists,
-            )
+            inst.scene.set_pointer_groups(false)
           }
         }
         starts += 1
@@ -2115,163 +1529,60 @@ fn dispatch_pointer_artboard(
           return
         }
         ended = true
-        set_pointer_groups_tree(pointer_state, nested, true, lists~)
+        scene.set_pointer_groups(true)
       }
       // Why: all drag phases use this event's geometry. Re-enter only the
       // listener pass so a second start cannot move the scroll or text caret.
       if dispatch_pointer_groups(
-          board,
-          frame,
-          m,
-          values,
-          nested,
+          { ..ctx, events: { ..ctx.events, local_pending: [], }, },
           pointer_state,
-          source_path,
           hits.motion,
           content_p,
           kind,
           drag_button,
-          None,
           false,
           contents_collapsed,
           overrides,
-          store,
-          vm_context,
-          queue,
-          [],
-          bubble_out,
           fn(_, _) { () },
           missing~,
         ) {
-        any_fired = true
+        result.fired = true
       }
       if kind == 10 {
         // A final move refreshes the hover of re-enabled descendants.
-        let (pass_hit, pass_fired, pass_bubble, _) = dispatch_pointer_artboard(
-          board,
-          frame,
-          machine,
-          values,
-          pointer_state,
-          nested,
-          nested_by_id,
-          parent_transform,
+        let refreshed = { ..scope, scene: { ..scene, frame, }, }
+        let pass = refreshed.dispatch_pointer(
+          { ..event, action_kind: 4, button: 0, },
+          place,
           parent_masks,
-          is_root,
-          origin_override,
-          source_path,
-          world_pt,
-          4,
-          0,
-          store,
-          vm_context,
-          queue,
-          size_override?,
-          scrolls~,
-          scroll_bars~,
-          scroll_clock~,
-          text_inputs~,
-          hit_text_input_node~,
-          lists~,
-          lists_by_id~,
-          parent_is_ltr~,
-          layout_anim~,
           synthetic=false,
-          text_styles~,
-          missing~,
         )
-        any_hit = any_hit || pass_hit
-        any_fired = any_fired || pass_fired
-        bubble_out.append(pass_bubble)
+        result.hit = result.hit || pass.hit
+        result.fired = result.fired || pass.fired
+        result.events.append(pass.events)
       }
     }
-    // Presses are tracked per button: a click needs the same button down
-    // and up, and another button's release never ends a held press.
-    let pressed : Set[Int32]? = match action_kind {
-      2 => {
-        if !pointer_state.disabled && !missing {
-          let held = match pointer_state.pressed.get(button) {
-            Some(existing) => existing
-            None => Set([])
-          }
-          for cur in hits.regular.hovered {
-            held.insert(cur)
-          }
-          pointer_state.pressed[button] = held
-        }
-        None
+    if action_kind == 2 && !pointer_state.disabled && !missing {
+      let held = pointer_state.pressed.get_or_init(button, () => Set([]))
+      for target in hits.regular.hovered {
+        held.insert(target)
       }
-      3 =>
-        match pointer_state.pressed.get(button) {
-          Some(held) => {
-            pointer_state.pressed.remove(button)
-            Some(held)
-          }
-          None => None
-        }
-      // A pointer that left is forgotten, press included.
-      1 => {
-        pointer_state.pressed.clear()
-        None
-      }
-      _ => None
     }
     if dispatch_pointer_groups(
-        board,
-        frame,
-        m,
-        values,
-        nested,
+        ctx,
         pointer_state,
-        source_path,
         hits.regular,
         content_p,
         action_kind,
         button,
-        pressed,
         scroll_suppressed,
         contents_collapsed,
         overrides,
-        store,
-        vm_context,
-        queue,
-        local_pending,
-        bubble_out,
         expand_pass,
         missing~,
       ) {
-      any_fired = true
+      result.fired = true
     }
   }
-  (any_hit, any_fired, bubble_out, any_opaque)
-}
-
-///|
-/// Resolve a slash-separated nested artboard path (e.g. `"CircleOuter/CircleInner"`).
-fn resolve_nested_path(
-  root_frame : Frame,
-  root_nested : Array[NestedInstance],
-  path : String,
-) -> (Frame, NestedInstance)? {
-  if path == "" {
-    return None
-  }
-  let mut cur_frame = root_frame
-  let mut cur_list = root_nested
-  let mut found : (Frame, NestedInstance)? = None
-  for part_view in path.split("/") {
-    let segment = part_view.to_owned()
-    let mut matched : NestedInstance? = None
-    for inst in cur_list {
-      if inst.name == segment {
-        matched = Some(inst)
-        break
-      }
-    }
-    guard matched is Some(inst) else { return None }
-    found = Some((cur_frame, inst))
-    cur_frame = inst.frame
-    cur_list = inst.nested
-  }
-  found
+  result
 }

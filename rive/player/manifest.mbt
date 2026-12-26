@@ -16,13 +16,9 @@ const MAX_MANIFEST_TOTAL_SEGS : Int32 = 1_000_000
 
 ///|
 /// File-level `ManifestAsset (642)` name paths, resolved once at load.
+#derive(Default)
 priv struct Manifest {
   paths : Map[Int32, Array[String]]
-}
-
-///|
-fn empty_manifest() -> Manifest {
-  { paths: Map([]), }
 }
 
 ///|
@@ -112,69 +108,55 @@ fn ManifestDecoder::section_end(self : ManifestDecoder, len : Int32) -> Int32? {
 }
 
 ///|
-fn ManifestDecoder::names_section(self : ManifestDecoder, end : Int32) -> Bool {
-  guard self.varuint(end) is Some(count) else { return false }
-  // Every entry is at least an ID byte and a length byte.
-  if count > (end - self.pos).to_uint64() / 2UL ||
-    count > (MAX_MANIFEST_NAMES - self.name_count).to_uint64() {
+fn ManifestDecoder::table(
+  self : ManifestDecoder,
+  end : Int32,
+  names~ : Bool,
+) -> Bool {
+  let left = if names {
+    MAX_MANIFEST_NAMES - self.name_count
+  } else {
+    MAX_MANIFEST_PATHS - self.path_count
+  }
+  // Why: even an empty entry consumes one id byte and one length byte.
+  guard self.varuint(end) is Some(count) &&
+    count <= (end - self.pos).to_uint64() / 2UL &&
+    count <= left.to_uint64() else {
     return false
   }
-  let n = count.to_int()
-  for _ in 0..<n {
-    guard self.varuint(end) is Some(id) else { return false }
-    guard self.varuint(end) is Some(len) else { return false }
-    if id > 0x7FFF_FFFFUL || len > (end - self.pos).to_uint64() {
+  for _ in 0..<count.to_int() {
+    guard self.varuint(end) is Some(id) &&
+      self.varuint(end) is Some(len) &&
+      id <= 0x7fff_ffffUL &&
+      len <= (end - self.pos).to_uint64() else {
       return false
     }
-    let str_end = self.pos + len.to_int()
-    let name = @utf8.decode(self.data[self.pos:str_end]) catch {
-      _ => return false
-    }
-    self.pos = str_end
-    self.names[id.to_int()] = name
-  }
-  self.name_count += n
-  self.pos == end
-}
-
-///|
-fn ManifestDecoder::paths_section(self : ManifestDecoder, end : Int32) -> Bool {
-  guard self.varuint(end) is Some(count) else { return false }
-  if count > (end - self.pos).to_uint64() / 2UL ||
-    count > (MAX_MANIFEST_PATHS - self.path_count).to_uint64() {
-    return false
-  }
-  let n = count.to_int()
-  for _ in 0..<n {
-    guard self.varuint(end) is Some(id) else { return false }
-    guard self.varuint(end) is Some(len) else { return false }
-    if id > 0x7FFF_FFFFUL || len > (end - self.pos).to_uint64() {
-      return false
-    }
-    let seg_count = len.to_int()
     let start = self.pos
-    // Every segment is read here so a later failure still leaves the section
-    // framing exact; depth and name lookups are deferred to `finish`.
-    for _ in 0..<seg_count {
-      guard self.varuint(end) is Some(_) else { return false }
-    }
-    self.path_count += 1
-    // Why: an empty path or one deeper than any resolvable model can never
-    // bind. It is still recorded so a later duplicate ID does not revive an
-    // earlier valid entry, and it costs no segment budget.
-    if seg_count == 0 || seg_count > MAX_MANIFEST_PATH_SEGS {
+    let n = len.to_int()
+    if names {
+      let name = @utf8.decode(self.data[start:start + n]) catch {
+        _ => return false
+      }
+      self.pos += n
+      self.names[id.to_int()] = name
+      self.name_count += 1
+    } else {
+      // Why: an invalid path still shadows an earlier entry with this id.
+      for _ in 0..<n {
+        guard self.varuint(end) is Some(_) else { return false }
+      }
+      self.path_count += 1
+      let retained = n > 0 && n <= MAX_MANIFEST_PATH_SEGS
+      if retained {
+        if n > MAX_MANIFEST_TOTAL_SEGS - self.segment_count {
+          return false
+        }
+        self.segment_count += n
+      }
       self.pending.push(id.to_int())
-      self.pending.push(0)
-      self.pending.push(-1)
-      continue
+      self.pending.push(start)
+      self.pending.push(if retained { self.pos } else { -1 })
     }
-    if seg_count > MAX_MANIFEST_TOTAL_SEGS - self.segment_count {
-      return false
-    }
-    self.segment_count += seg_count
-    self.pending.push(id.to_int())
-    self.pending.push(start)
-    self.pending.push(self.pos)
   }
   self.pos == end
 }
@@ -230,23 +212,18 @@ fn ManifestDecoder::finish(self : ManifestDecoder) -> Manifest {
 fn decode_manifest(bytes : Bytes) -> Manifest {
   let len = bytes.length()
   if len == 0 {
-    return empty_manifest()
+    return Default::default()
   }
   let d = ManifestDecoder::new(bytes)
   while d.pos < len {
-    guard d.varuint(len) is Some(section) else { return empty_manifest() }
-    guard d.section_end(len) is Some(end) else { return empty_manifest() }
-    let ok = if section == 0UL {
-      d.names_section(end)
-    } else if section == 1UL {
-      d.paths_section(end)
+    guard d.varuint(len) is Some(section) else { return Default::default() }
+    guard d.section_end(len) is Some(end) else { return Default::default() }
+    if section is (0UL | 1UL) {
+      guard d.table(end, names=section == 0UL) else {
+        return Default::default()
+      }
     } else {
-      // Watermark (2) and sections from a newer exporter.
       d.pos = end
-      true
-    }
-    if !ok {
-      return empty_manifest()
     }
   }
   d.finish()

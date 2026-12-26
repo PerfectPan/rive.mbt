@@ -1,41 +1,29 @@
 ///|
-/// Backboard scroll physics record in file order: 523 ScrollPhysics,
-/// 524 ClampedScrollPhysics, 525 ElasticScrollPhysics. Addressed by
-/// `ScrollConstraint::physicsId` (726).
-priv struct ScrollPhysicsSpec {
-  kind : Int32
-  friction : Double
-  speed_multiplier : Double
-  elastic_factor : Double
-}
-
-///|
 fn is_scroll_physics_kind(kind : Int32) -> Bool {
-  kind == 523 || kind == 524 || kind == 525
+  kind is (523 | 524 | 525)
 }
 
 ///|
-fn scroll_physics_spec(obj : @rive.RivObject) -> ScrollPhysicsSpec {
-  let raw_friction = number(obj.props.get(728), 8.0)
-  let raw_speed_mul = number(obj.props.get(729), 1.0)
-  let raw_elastic = number(obj.props.get(730), 0.66)
-  {
-    kind: obj.kind,
-    friction: if raw_friction.is_finite() && raw_friction > 0.0 {
-      raw_friction
+/// Preserve slots for unsupported base records (523). Warn only if a
+/// constraint actually references one of them.
+fn scroll_physics_spec(obj : @rive.RivObject) -> ScrollPhysicsKind {
+  fn positive(id : Int32, fallback : Double) -> Double {
+    let value = number(obj.props.get(id), fallback)
+    if value > 0 {
+      value
     } else {
-      8.0
-    },
-    speed_multiplier: if raw_speed_mul.is_finite() {
-      raw_speed_mul
-    } else {
-      1.0
-    },
-    elastic_factor: if raw_elastic.is_finite() && raw_elastic > 0.0 {
-      raw_elastic
-    } else {
-      0.66
-    },
+      fallback
+    }
+  }
+  match obj.kind {
+    524 => PhysicsClamped
+    525 =>
+      PhysicsElastic(
+        positive(728, 8.0),
+        number(obj.props.get(729), 1.0),
+        positive(730, 0.66),
+      )
+    _ => PhysicsNone
   }
 }
 
@@ -92,9 +80,7 @@ fn clamp_axis_range(
   range_min : Double,
   range_max : Double,
 ) -> Double {
-  if !value.is_finite() {
-    return 0.0
-  }
+  guard value.is_finite() else { return 0.0 }
   let mut v = value
   if range_min.is_finite() && v < range_min {
     v = range_min
@@ -112,9 +98,7 @@ fn ElasticAxisHelper::clamp(
   range_max : Double,
   value : Double,
 ) -> Double {
-  if !value.is_finite() {
-    return 0.0
-  }
+  guard value.is_finite() else { return 0.0 }
   if range_min.is_finite() && value < range_min {
     range_min - @math.pow(-(value - range_min), self.elastic_factor)
   } else if range_max.is_finite() && value > range_max {
@@ -290,7 +274,6 @@ fn ElasticAxisHelper::advance(
 /// deterministic simulation clock (`scroll_clock`) instead of wall-clock time.
 priv struct ScrollPhysicsRuntime {
   kind : ScrollPhysicsKind
-  mut is_running : Bool
   mut last_time : Double
   mut speed_x : Double
   mut speed_y : Double
@@ -298,15 +281,12 @@ priv struct ScrollPhysicsRuntime {
   mut accel_y : Double
   mut helper_x : ElasticAxisHelper?
   mut helper_y : ElasticAxisHelper?
-  mut clamped_x : Double
-  mut clamped_y : Double
 }
 
 ///|
 fn ScrollPhysicsRuntime::new(kind : ScrollPhysicsKind) -> ScrollPhysicsRuntime {
   {
     kind,
-    is_running: false,
     last_time: 0.0,
     speed_x: 0.0,
     speed_y: 0.0,
@@ -314,35 +294,13 @@ fn ScrollPhysicsRuntime::new(kind : ScrollPhysicsKind) -> ScrollPhysicsRuntime {
     accel_y: 0.0,
     helper_x: None,
     helper_y: None,
-    clamped_x: 0.0,
-    clamped_y: 0.0,
-  }
-}
-
-///|
-fn ScrollPhysicsRuntime::has_physics(self : ScrollPhysicsRuntime) -> Bool {
-  !(self.kind is PhysicsNone)
-}
-
-///|
-fn ScrollPhysicsRuntime::enabled(self : ScrollPhysicsRuntime) -> Bool {
-  match self.kind {
-    PhysicsElastic(_, _, _) =>
-      self.helper_x is Some(_) || self.helper_y is Some(_)
-    PhysicsClamped => self.is_running
-    PhysicsNone => false
   }
 }
 
 ///|
 fn ScrollPhysicsRuntime::running(self : ScrollPhysicsRuntime) -> Bool {
-  match self.kind {
-    PhysicsElastic(_, _, _) =>
-      (self.helper_x is Some(hx) && hx.is_running) ||
-      (self.helper_y is Some(hy) && hy.is_running)
-    PhysicsClamped => self.is_running
-    PhysicsNone => false
-  }
+  (self.helper_x is Some(hx) && hx.is_running) ||
+  (self.helper_y is Some(hy) && hy.is_running)
 }
 
 ///|
@@ -357,11 +315,9 @@ fn ScrollPhysicsRuntime::reset(
   now : Double,
 ) -> Unit {
   self.last_time = now
-  self.speed_x = 0.0
-  self.speed_y = 0.0
+  self.clear_velocity()
   self.accel_x = 0.0
   self.accel_y = 0.0
-  self.is_running = false
   self.helper_x = None
   self.helper_y = None
 }
@@ -420,36 +376,6 @@ fn ScrollPhysicsRuntime::accumulate(
 }
 
 ///|
-fn ScrollPhysicsRuntime::clamp(
-  self : ScrollPhysicsRuntime,
-  min_x : Double,
-  min_y : Double,
-  max_x : Double,
-  max_y : Double,
-  val_x : Double,
-  val_y : Double,
-) -> (Double, Double) {
-  match self.kind {
-    PhysicsElastic(_, _, _) => {
-      let cx = match self.helper_x {
-        Some(hx) => hx.clamp(min_x, max_x, val_x)
-        None => 0.0
-      }
-      let cy = match self.helper_y {
-        Some(hy) => hy.clamp(min_y, max_y, val_y)
-        None => 0.0
-      }
-      (cx, cy)
-    }
-    PhysicsClamped | PhysicsNone =>
-      (
-        clamp_axis_range(val_x, min_x, max_x),
-        clamp_axis_range(val_y, min_y, max_y),
-      )
-  }
-}
-
-///|
 fn ScrollPhysicsRuntime::shift(
   self : ScrollPhysicsRuntime,
   dx : Double,
@@ -464,82 +390,12 @@ fn ScrollPhysicsRuntime::shift(
 }
 
 ///|
-fn ScrollPhysicsRuntime::run(
+fn ScrollPhysicsRuntime::target(
   self : ScrollPhysicsRuntime,
-  min_x : Double,
-  min_y : Double,
-  max_x : Double,
-  max_y : Double,
-  val_x : Double,
-  val_y : Double,
-  snaps_x : Array[Double],
-  snaps_y : Array[Double],
-  content_w~ : Double = 0.0,
-  content_h~ : Double = 0.0,
-) -> Unit {
-  match self.kind {
-    PhysicsNone => ()
-    PhysicsClamped => {
-      self.is_running = true
-      self.clamped_x = clamp_axis_range(val_x, min_x, max_x)
-      self.clamped_y = clamp_axis_range(val_y, min_y, max_y)
-    }
-    PhysicsElastic(_, _, _) => {
-      self.is_running = true
-      if self.helper_x is Some(hx) {
-        hx.run(
-          self.accel_x,
-          min_x,
-          max_x,
-          val_x,
-          snaps_x,
-          content_size=content_w,
-        )
-      }
-      if self.helper_y is Some(hy) {
-        hy.run(
-          self.accel_y,
-          min_y,
-          max_y,
-          val_y,
-          snaps_y,
-          content_size=content_h,
-        )
-      }
-    }
-  }
-}
-
-///|
-fn ScrollPhysicsRuntime::has_target_x(self : ScrollPhysicsRuntime) -> Bool {
-  match self.kind {
-    PhysicsElastic(_, _, _) => self.helper_x is Some(_)
-    PhysicsClamped | PhysicsNone => false
-  }
-}
-
-///|
-fn ScrollPhysicsRuntime::has_target_y(self : ScrollPhysicsRuntime) -> Bool {
-  match self.kind {
-    PhysicsElastic(_, _, _) => self.helper_y is Some(_)
-    PhysicsClamped | PhysicsNone => false
-  }
-}
-
-///|
-fn ScrollPhysicsRuntime::target_x(self : ScrollPhysicsRuntime) -> Double {
-  match self.helper_x {
-    Some(hx) => hx.target
-    None => 0.0
-  }
-}
-
-///|
-fn ScrollPhysicsRuntime::target_y(self : ScrollPhysicsRuntime) -> Double {
-  match self.helper_y {
-    Some(hy) => hy.target
-    None => 0.0
-  }
+  horizontal~ : Bool,
+) -> Double? {
+  let helper = if horizontal { self.helper_x } else { self.helper_y }
+  helper.map(axis => axis.target)
 }
 
 ///|
@@ -556,36 +412,44 @@ fn ScrollPhysicsRuntime::scroll_to_position(
   horizontal : Bool,
   vertical : Bool,
 ) -> Unit {
-  match self.kind {
-    PhysicsElastic(friction, speed_mul, elastic_factor) => {
-      self.speed_x = 0.0
-      self.speed_y = 0.0
-      self.accel_x = 0.0
-      self.accel_y = 0.0
-      if horizontal {
-        let hx = match self.helper_x {
-          Some(existing) => existing
-          None => ElasticAxisHelper::new(friction, speed_mul, elastic_factor)
-        }
-        hx.scroll_to(cur_x, target_x, min_x, max_x)
-        self.helper_x = Some(hx)
-      } else {
-        self.helper_x = None
-      }
-      if vertical {
-        let hy = match self.helper_y {
-          Some(existing) => existing
-          None => ElasticAxisHelper::new(friction, speed_mul, elastic_factor)
-        }
-        hy.scroll_to(cur_y, target_y, min_y, max_y)
-        self.helper_y = Some(hy)
-      } else {
-        self.helper_y = None
-      }
-      self.is_running = horizontal || vertical
-    }
-    PhysicsClamped | PhysicsNone => ()
+  guard self.kind is PhysicsElastic(friction, speed_mul, elastic_factor) else {
+    return
   }
+  self.clear_velocity()
+  self.accel_x = 0.0
+  self.accel_y = 0.0
+  fn move_axis(
+    enabled : Bool,
+    axis : ElasticAxisHelper?,
+    start : Double,
+    target : Double,
+    lo : Double,
+    hi : Double,
+  ) -> ElasticAxisHelper? {
+    guard enabled else { return None }
+    let helper = match axis {
+      Some(existing) => existing
+      None => ElasticAxisHelper::new(friction, speed_mul, elastic_factor)
+    }
+    helper.scroll_to(start, target, lo, hi)
+    Some(helper)
+  }
+  self.helper_x = move_axis(
+    horizontal,
+    self.helper_x,
+    cur_x,
+    target_x,
+    min_x,
+    max_x,
+  )
+  self.helper_y = move_axis(
+    vertical,
+    self.helper_y,
+    cur_y,
+    target_y,
+    min_y,
+    max_y,
+  )
 }
 
 ///|
@@ -594,43 +458,21 @@ fn ScrollPhysicsRuntime::advance(
   dt : Double,
   now : Double,
 ) -> (Double, Double) {
-  match self.kind {
-    PhysicsNone => (0.0, 0.0)
-    PhysicsClamped => {
-      self.is_running = false
-      self.speed_x = 0.0
-      self.speed_y = 0.0
-      (self.clamped_x, self.clamped_y)
-    }
-    PhysicsElastic(_, _, _) => {
-      let prev_x = match self.helper_x {
-        Some(hx) => hx.current
-        None => 0.0
-      }
-      let prev_y = match self.helper_y {
-        Some(hy) => hy.current
-        None => 0.0
-      }
-      let adv_x = match self.helper_x {
-        Some(hx) => hx.advance(dt)
-        None => 0.0
-      }
-      let adv_y = match self.helper_y {
-        Some(hy) => hy.advance(dt)
-        None => 0.0
-      }
-      if dt > 0.0 && dt.is_finite() {
-        let sx = (adv_x - prev_x) / dt
-        let sy = (adv_y - prev_y) / dt
-        self.speed_x = if sx.is_finite() { sx } else { 0.0 }
-        self.speed_y = if sy.is_finite() { sy } else { 0.0 }
-      }
-      let run_x = self.helper_x is Some(hx) && hx.is_running
-      let run_y = self.helper_y is Some(hy) && hy.is_running
-      if !run_x && !run_y {
-        self.reset(now)
-      }
-      (adv_x, adv_y)
-    }
+  fn step(axis : ElasticAxisHelper?) -> (Double, Double) {
+    guard axis is Some(helper) else { return (0, 0) }
+    let prev = helper.current
+    (prev, helper.advance(dt))
   }
+  let (prev_x, adv_x) = step(self.helper_x)
+  let (prev_y, adv_y) = step(self.helper_y)
+  if dt > 0.0 && dt.is_finite() {
+    let sx = (adv_x - prev_x) / dt
+    let sy = (adv_y - prev_y) / dt
+    self.speed_x = if sx.is_finite() { sx } else { 0.0 }
+    self.speed_y = if sy.is_finite() { sy } else { 0.0 }
+  }
+  if !self.running() {
+    self.reset(now)
+  }
+  (adv_x, adv_y)
 }

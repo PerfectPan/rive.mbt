@@ -35,22 +35,22 @@ pub struct SemanticNode {
 }
 
 ///|
-priv enum SemanticPathSeg {
-  NestedHost(Int32)
-  /// Include the focus scope to invalidate old keys on replacement.
-  SwappedHost(Int32, Int32)
-  ListRow(Int32, Int32)
+/// Paths exist only while taking or dispatching one fresh snapshot. A
+/// public key keeps the row identity or replacement scope, never its index.
+priv struct SemanticMount {
+  inst : NestedInstance
+  row : (ComponentListState, Int32)?
 }
 
 ///|
+#derive(Default)
 priv struct RawSemanticNode {
   key : String
   is_boundary : Bool
   hidden : Bool
   focus_scope_id : Int32
   owner_id : Int32
-  sd_id : Int32
-  host_path : Array[SemanticPathSeg]
+  host_path : Array[SemanticMount]
   role : Int32
   label : String
   state_flags : UInt32
@@ -66,84 +66,56 @@ priv struct RawSemanticNode {
 ///|
 /// Mirrors `rive::isInteractiveRole`. `textField (6)` requires an explicit label.
 fn is_interactive_semantic_role(role : Int32) -> Bool {
-  match role {
-    1 | 2 | 3 | 4 | 5 | 11 | 12 | 17 => true
-    _ => false
-  }
+  role is (1 | 2 | 3 | 4 | 5 | 11 | 12 | 17)
 }
 
 ///|
-fn char_utf16_len(ch : Char) -> Int32 {
-  if ch.to_int() > 0xFFFF {
-    2
-  } else {
-    1
-  }
+priv struct SemanticLabel {
+  out : StringBuilder
+  mut units : Int32
+  mut truncated : Bool
 }
 
 ///|
-/// Append full Unicode scalar values without exceeding `MAX_SEMANTIC_LABEL_LEN`
-/// UTF-16 code units. Sets `truncated` on the first code point that does not
-/// fit so later segments cannot skip past it or scan huge tails.
-fn append_bounded_codepoints(
-  out : StringBuilder,
-  wrote : Ref[Int32],
-  truncated : Ref[Bool],
+fn SemanticLabel::new() -> SemanticLabel {
+  { out: StringBuilder(), units: 0, truncated: false, }
+}
+
+///|
+/// Why: inferred runs concatenate verbatim. Derived labels separate fragments
+/// with one space and collapse ASCII whitespace. Stop on the first scalar that
+/// does not fit, counting its leading space and both UTF-16 units together.
+fn SemanticLabel::append(
+  self : SemanticLabel,
   input : String,
+  normalize~ : Bool,
 ) -> Unit {
-  if truncated.val || input.is_empty() {
+  if self.truncated || input.is_empty() {
     return
   }
-  if wrote.val + input.length() <= MAX_SEMANTIC_LABEL_LEN {
-    out.write_string(input)
-    wrote.val += input.length()
+  if !normalize && input.length() <= MAX_SEMANTIC_LABEL_LEN - self.units {
+    self.out.write_string(input)
+    self.units += input.length()
     return
   }
+  let mut space = normalize && self.units > 0
   for ch in input {
-    let u = char_utf16_len(ch)
-    if wrote.val + u > MAX_SEMANTIC_LABEL_LEN {
-      truncated.val = true
-      break
-    }
-    out.write_char(ch)
-    wrote.val += u
-  }
-}
-
-///|
-/// Append whitespace-normalized full Unicode scalar values in a single pass,
-/// stopping at the first code point that would exceed `MAX_SEMANTIC_LABEL_LEN`.
-fn append_normalized_label(
-  out : StringBuilder,
-  wrote : Ref[Int32],
-  pending_space : Ref[Bool],
-  truncated : Ref[Bool],
-  input : String,
-) -> Unit {
-  if truncated.val || input.is_empty() {
-    return
-  }
-  for ch in input {
-    let cp = ch.to_int()
-    if cp <= 32 {
-      if wrote.val > 0 {
-        pending_space.val = true
-      }
+    if normalize && ch.to_int() <= 32 {
+      space = self.units > 0
       continue
     }
-    let need_space = if pending_space.val { 1 } else { 0 }
-    let u = char_utf16_len(ch)
-    if wrote.val + need_space + u > MAX_SEMANTIC_LABEL_LEN {
-      truncated.val = true
+    let width = if ch.to_int() > 0xFFFF { 2 } else { 1 }
+    let next = self.units + width + (if space { 1 } else { 0 })
+    if next > MAX_SEMANTIC_LABEL_LEN {
+      self.truncated = true
       break
     }
-    if pending_space.val {
-      out.write_char(' ')
-      wrote.val += 1
-      pending_space.val = false
+    if space {
+      self.out.write_char(' ')
+      space = false
     }
-    out.write_char(ch)
-    wrote.val += u
+    self.out.write_char(ch)
+    self.units = next
   }
 }
 
@@ -151,12 +123,9 @@ fn append_normalized_label(
 /// Trim leading/trailing ASCII control & space characters and collapse internal
 /// runs to a single space, matching `normalizeLabel` in `semantic_manager.cpp`.
 fn normalize_semantic_label(input : String) -> String {
-  let out = StringBuilder()
-  let wrote : Ref[Int32] = Ref(0)
-  let pending_space : Ref[Bool] = Ref(false)
-  let truncated : Ref[Bool] = Ref(false)
-  append_normalized_label(out, wrote, pending_space, truncated, input)
-  out.to_string()
+  let label = SemanticLabel::new()
+  label.append(input, normalize=true)
+  label.out.to_string()
 }
 
 ///|
@@ -181,17 +150,19 @@ fn read_pose_or_prop_uint(f : Frame, id : Int32, key : Int32) -> UInt32? {
 }
 
 ///|
-fn apply_bit_overrides(
-  f : Frame,
+fn Frame::semantic_bits(
+  self : Frame,
   id : Int32,
   initial : UInt32,
-  bits : Array[(Int32, UInt32)],
+  first : Int32,
+  bits : Array[Int32],
 ) -> UInt32 {
   let mut flags = initial
-  for entry in bits {
-    match read_pose_or_prop_bool(f, id, entry.0) {
-      Some(true) => flags = flags | entry.1
-      Some(false) => flags = flags & entry.1.lnot()
+  for bit in bits {
+    let mask = 1U << bit
+    match read_pose_or_prop_bool(self, id, first + bit) {
+      Some(true) => flags = flags | mask
+      Some(false) => flags = flags & mask.lnot()
       None => ()
     }
   }
@@ -205,191 +176,72 @@ fn resolve_semantic_trait_flags(
   owner_id : Int32,
 ) -> UInt32 {
   let mut flags = f.uint(sd_id, 987, 0U)
-  if owner_id >= 0 && owner_id < f.children.length() {
-    for child in f.children[owner_id] {
-      if f.objects[child].kind == 653 {
-        flags = flags | 64U
-        break
-      }
-    }
+  if f.children.get(owner_id) is Some(children) &&
+    children.any(child => f.objects[child].kind == 653) {
+    flags = flags | 64U
   }
-  apply_bit_overrides(f, sd_id, flags, [
-    (989, 1U),
-    (990, 2U),
-    (991, 4U),
-    (992, 8U),
-    (993, 16U),
-    (994, 32U),
-    (995, 64U),
-  ])
+  f.semantic_bits(sd_id, flags, 989, [0, 1, 2, 3, 4, 5, 6])
 }
 
 ///|
 fn resolve_semantic_state_flags(f : Frame, sd_id : Int32) -> UInt32 {
-  let mut flags = apply_bit_overrides(f, sd_id, f.uint(sd_id, 988, 0U), [
-    (996, 1U),
-    (997, 2U),
-    (1000, 16U),
-    (1001, 32U),
-    (1002, 64U),
-    (1003, 128U),
-    (1004, 256U),
-    (1005, 512U),
-    (1006, 1024U),
-    (1007, 2048U),
-    (1008, 4096U),
-    (1009, 8192U),
+  // Checked occupies two bits. The other overrides follow their bit offsets.
+  let flags = f.semantic_bits(sd_id, f.uint(sd_id, 988, 0U), 996, [
+    0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
   ])
-  if read_pose_or_prop_uint(f, sd_id, 998) is Some(checked) {
-    flags = (flags & 12U.lnot()) | ((checked & 3U) << 2)
+  match read_pose_or_prop_uint(f, sd_id, 998) {
+    Some(checked) => (flags & 12U.lnot()) | ((checked & 3U) << 2)
+    None => flags
   }
-  flags
 }
 
 ///|
 fn infer_text_semantic_label(f : Frame, text_id : Int32) -> String {
-  if text_id < 0 ||
-    text_id >= f.objects.length() ||
-    f.objects[text_id].kind != 134 {
-    return ""
-  }
-  let buf = StringBuilder()
-  let wrote : Ref[Int32] = Ref(0)
-  let truncated : Ref[Bool] = Ref(false)
+  guard f.objects.get(text_id) is Some({ kind: 134, .. }) else { return "" }
+  let label = SemanticLabel::new()
   for child in f.children[text_id] {
-    if truncated.val {
+    if label.truncated {
       break
     }
     if f.objects[child].kind == 135 {
-      append_bounded_codepoints(buf, wrote, truncated, f.str(child, 268, ""))
+      label.append(f.str(child, 268, ""), normalize=false)
     }
   }
-  buf.to_string()
+  label.out.to_string()
 }
 
 ///|
-fn format_semantic_key(
-  host_path : Array[SemanticPathSeg],
-  sd_id : Int32,
-) -> String {
-  if host_path.is_empty() {
-    return sd_id.to_string()
-  }
-  let buf = StringBuilder()
-  for seg in host_path {
-    match seg {
-      NestedHost(hid) => buf.write_string(hid.to_string())
-      SwappedHost(hid, scope) | ListRow(hid, scope) => {
-        buf.write_string(hid.to_string())
-        buf.write_char(':')
-        buf.write_string(scope.to_string())
-      }
-    }
-    buf.write_char('/')
-  }
-  buf.write_string(sd_id.to_string())
-  buf.to_string()
-}
-
-///|
-fn attach_semantic_child(
-  arena : Array[RawSemanticNode],
-  roots : Array[Int32],
-  parent_idx : Int32,
-  child_idx : Int32,
-) -> Unit {
-  if parent_idx >= 0 {
-    arena[parent_idx].children.push(child_idx)
-  } else {
-    roots.push(child_idx)
-  }
-}
-
-///|
-fn closest_semantic_parent(
-  first_sd_by_owner : Map[Int32, Int32],
-  frame : Frame,
-  start_id : Int32,
-  fallback : Int32,
-) -> Int32 {
-  let mut cur = start_id
-  let mut hops = 0
-  while cur > 0 && hops < 128 {
-    if first_sd_by_owner.get(cur) is Some(found) {
-      return found
-    }
-    cur = int_field(frame.objects[cur], 5, 0)
-    hops += 1
-  }
-  fallback
-}
-
-///|
-fn collect_semantic_artboard(
-  board : Board,
-  frame : Frame,
-  machines : Array[Machine],
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
+fn Scene::collect_semantics(
+  self : Scene,
   focus : FocusManager,
-  scope_id : Int32,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  parent_transform : Matrix,
-  is_root : Bool,
-  origin_override : (Double, Double)?,
-  size_override : (Double, Double)?,
-  host_path : Array[SemanticPathSeg],
+  place : Placement,
+  host_path : Array[SemanticMount],
+  prefix : String,
   parent_semantic_idx : Int32,
-  depth : Int32,
   arena : Array[RawSemanticNode],
   roots : Array[Int32],
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
-  layout_anim~ : LayoutAnimState? = None,
 ) -> Unit {
-  if depth > MAX_SEMANTIC_DEPTH || arena.length() >= MAX_SEMANTIC_NODES {
+  if host_path.length() > MAX_SEMANTIC_DEPTH ||
+    arena.length() >= MAX_SEMANTIC_NODES {
     return
   }
-  let geom = SemanticGeometry::new(
-    board,
-    frame,
-    scrolls,
-    scroll_bars,
-    nested,
-    nested_by_id,
-    parent_transform,
-    is_root,
-    origin_override,
-    size_override,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    layout_anim~,
-  )
+  let { frame, is_root, machines, scope_id, .. } = self
+  let setup = self.setup(place)
+  let geom = SemanticGeometry::new(setup)
+  fn attach(parent : Int32, idx : Int32) -> Unit {
+    let siblings = if parent >= 0 { arena[parent].children } else { roots }
+    siblings.push(idx)
+  }
   let effective_parent = if !is_root {
     let b_idx = arena.length()
     arena.push({
-      key: "",
+      ..(Default::default() : RawSemanticNode),
       is_boundary: true,
-      hidden: false,
       focus_scope_id: scope_id,
-      owner_id: 0,
-      sd_id: -1,
-      host_path: host_path.copy(),
-      role: 0,
-      label: "",
-      state_flags: 0U,
-      trait_flags: 0U,
-      value: "",
-      hint: "",
-      heading_level: 0U,
+      host_path,
       bounds: geom.boundary_bounds(),
-      actions: [],
-      children: [],
     })
-    attach_semantic_child(arena, roots, parent_semantic_idx, b_idx)
+    attach(parent_semantic_idx, b_idx)
     b_idx
   } else {
     parent_semantic_idx
@@ -398,24 +250,21 @@ fn collect_semantic_artboard(
   // Pass 1: create nodes for every SemanticData so parent lookups succeed even
   // when a parent's SemanticData appears at a higher slot than its children.
   let first_sd_by_owner : Map[Int32, Int32] = Map([])
-  let local_nodes : Array[Int32] = []
+  let local_start = arena.length()
   for sd_id in 1..<frame.objects.length() {
-    if frame.objects[sd_id].kind != 668 {
-      continue
-    }
+    guard frame.objects[sd_id].kind == 668 else { continue }
     if arena.length() >= MAX_SEMANTIC_NODES {
       break
     }
-    let owner_id = int_field(frame.objects[sd_id], 5, 0)
+    let owner_id = frame.parents[sd_id]
     let trait_flags = resolve_semantic_trait_flags(frame, sd_id, owner_id)
     let mut state_flags = resolve_semantic_state_flags(frame, sd_id)
-    if is_first_semantic_data_of_owner(frame, owner_id, sd_id) {
-      if focus.node_by_target.get((scope_id, owner_id)) is Some(nid) {
-        state_flags = if focus.nodes[nid].has_focus {
-          state_flags | 128U
-        } else {
-          state_flags & 128U.lnot()
-        }
+    let first = is_first_semantic_data_of_owner(frame, owner_id, sd_id)
+    if first && focus.node_by_target.get((scope_id, owner_id)) is Some(nid) {
+      state_flags = if focus.nodes[nid].has_focus {
+        state_flags | 128U
+      } else {
+        state_flags & 128U.lnot()
       }
     }
     let mut role = frame.uint(sd_id, 982, 0U).reinterpret_as_int()
@@ -433,28 +282,23 @@ fn collect_semantic_artboard(
         label = inferred
       }
     }
-    let hidden = geom.is_hidden(sd_id) ||
-      geom.is_hidden(owner_id) ||
+    let hidden = setup.hidden_for_focus(sd_id) ||
+      setup.hidden_for_focus(owner_id) ||
       (state_flags & 256U) != 0U
-    let bounds = if hidden {
-      empty_semantic_bounds()
-    } else {
-      geom.bounds(owner_id)
-    }
-    let actions = if hidden {
+    let bounds = if hidden { Default::default() } else { geom.bounds(owner_id) }
+    let actions = if hidden || !first {
       []
     } else {
-      collect_semantic_actions(frame, owner_id, sd_id, machines)
+      collect_semantic_actions(owner_id, machines)
     }
     let idx = arena.length()
     arena.push({
-      key: format_semantic_key(host_path, sd_id),
+      key: prefix + sd_id.to_string(),
       is_boundary: false,
       hidden,
       focus_scope_id: scope_id,
       owner_id,
-      sd_id,
-      host_path: host_path.copy(),
+      host_path,
       role,
       label,
       state_flags,
@@ -469,152 +313,71 @@ fn collect_semantic_artboard(
     if !first_sd_by_owner.contains(owner_id) {
       first_sd_by_owner[owner_id] = idx
     }
-    local_nodes.push(idx)
   }
 
   // Pass 2: link each SemanticData to the closest ancestor SemanticData strictly
   // above its owner; sibling SemanticData on one component share that parent.
-  for idx in local_nodes {
-    let owner_id = arena[idx].owner_id
-    let mut parent_idx = effective_parent
-    if owner_id > 0 {
-      let mut cur = int_field(frame.objects[owner_id], 5, 0)
-      let mut hops = 0
-      while cur >= 0 && hops < 128 {
-        if first_sd_by_owner.get(cur) is Some(found) {
-          parent_idx = found
-          break
-        }
-        if cur == 0 {
-          break
-        }
-        cur = int_field(frame.objects[cur], 5, 0)
-        hops += 1
+  fn parent_for(start : Int32, include_board : Bool) -> Int32 {
+    let mut cur = start
+    for _ in 0..<128 {
+      if cur < 0 || (cur == 0 && !include_board) {
+        break
       }
+      if first_sd_by_owner.get(cur) is Some(found) {
+        return found
+      }
+      if cur == 0 {
+        break
+      }
+      cur = frame.parents[cur]
     }
-    attach_semantic_child(arena, roots, parent_idx, idx)
+    effective_parent
+  }
+  for idx in local_start..<arena.length() {
+    let owner = arena[idx].owner_id
+    let parent = if owner > 0 {
+      parent_for(frame.parents[owner], true)
+    } else {
+      effective_parent
+    }
+    attach(parent, idx)
   }
 
   // Pass 3: descend into visible nested artboards, attaching each boundary under
   // the closest SemanticData at or above the host (stopping before the Artboard,
   // matching `SemanticData::findClosestSemanticNode`).
-  for inst in nested {
-    if arena.length() >= MAX_SEMANTIC_NODES {
-      break
-    }
-    let host_id = inst.spec.id
-    if geom.is_hidden(host_id) {
-      continue
-    }
-    let host_parent = closest_semantic_parent(
-      first_sd_by_owner, frame, host_id, effective_parent,
-    )
-    let (nested_world, _) = frame.world_with(
-      host_id,
-      geom.content_transform,
-      geom.overrides,
-    )
-    let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
-      frame,
-      host_id,
-      inst,
-      nested_world,
-      geom.layout,
-    )
-    let child_machines = instance_machines(inst)
-    host_path.push(
-      if inst.bound {
-        SwappedHost(host_id, inst.focus_scope_id)
-      } else {
-        NestedHost(host_id)
-      },
-    )
-    collect_semantic_artboard(
-      inst.board,
-      inst.frame,
-      child_machines,
-      inst.scrolls,
-      inst.scroll_bars,
-      focus,
-      inst.focus_scope_id,
-      inst.nested,
-      inst.nested_by_id,
-      child_transform,
-      false,
-      child_origin,
-      child_size,
-      host_path,
-      host_parent,
-      depth + 1,
-      arena,
-      roots,
-      lists=inst.lists,
-      lists_by_id=inst.lists_by_id,
-      layout_anim=inst.active_layout_anim(),
-    )
-    ignore(host_path.pop())
+  if arena.length() >= MAX_SEMANTIC_NODES {
+    return
   }
-  for list_state in lists {
-    if arena.length() >= MAX_SEMANTIC_NODES {
-      break
+  fn parent_at(id : Int32) -> Int32? {
+    if setup.hidden_for_focus(id) {
+      None
+    } else {
+      Some(parent_for(id, false))
     }
-    let host_id = list_state.spec.id
-    if geom.is_hidden(host_id) {
-      continue
-    }
-    let host_parent = closest_semantic_parent(
-      first_sd_by_owner, frame, host_id, effective_parent,
-    )
-    let (list_world, _) = frame.world_with(
-      host_id,
-      geom.content_transform,
-      geom.overrides,
-    )
-    for row_idx, row_opt in list_state.rows {
-      if arena.length() >= MAX_SEMANTIC_NODES {
-        break
+  }
+  ignore(
+    setup.visit_placements(frame, parent_at, (parent, inst, child, row) => {
+      let host = prefix + inst.spec.id.to_string()
+      let path = if row is Some(_) {
+        host + ":" + inst.list_row_key.to_string()
+      } else if inst.bound {
+        host + ":" + inst.scene.scope_id.to_string()
+      } else {
+        host
       }
-      guard row_opt is Some(row) else { continue }
-      if geom.layout.list_row_hidden.contains((host_id, row_idx)) {
-        continue
-      }
-      let inst = row.inst
-      let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
-        host_id,
-        row_idx,
-        inst,
-        list_world,
-        geom.layout,
-      )
-      let child_machines = instance_machines(inst)
-      host_path.push(ListRow(host_id, row.row_key))
-      collect_semantic_artboard(
-        inst.board,
-        inst.frame,
-        child_machines,
-        inst.scrolls,
-        inst.scroll_bars,
+      inst.scene.collect_semantics(
         focus,
-        inst.focus_scope_id,
-        inst.nested,
-        inst.nested_by_id,
-        child_transform,
-        false,
-        None,
-        child_size,
-        host_path,
-        host_parent,
-        depth + 1,
+        child,
+        [..host_path, { inst, row, }],
+        path + "/",
+        parent,
         arena,
         roots,
-        lists=inst.lists,
-        lists_by_id=inst.lists_by_id,
-        parent_is_ltr=row_ltr,
-        layout_anim=inst.active_layout_anim(),
       )
-      ignore(host_path.pop())
-    }
-  }
+      arena.length() >= MAX_SEMANTIC_NODES
+    }),
+  )
 }
 
 ///|
@@ -629,91 +392,25 @@ fn sort_semantic_children(
     return
   }
   if indices.length() > 1 {
-    let keyed : Array[(Int32, Int32)] = []
-    for pos, idx in indices {
-      keyed.push((idx, pos))
-    }
-    keyed.sort_by(fn(a, b) {
-      let ba = arena[a.0].bounds
-      let bb = arena[b.0].bounds
-      if ba.valid != bb.valid {
-        return if ba.valid { -1 } else { 1 }
+    indices
+    .mut_view()
+    .stable_sort_by((a, b) => {
+      let left = arena[a].bounds
+      let right = arena[b].bounds
+      if left.valid != right.valid {
+        return if left.valid { -1 } else { 1 }
       }
-      if ba.valid {
-        if ba.min_y < bb.min_y {
-          return -1
-        }
-        if ba.min_y > bb.min_y {
-          return 1
-        }
-        if ba.min_x < bb.min_x {
-          return -1
-        }
-        if ba.min_x > bb.min_x {
-          return 1
-        }
+      guard left.valid else { return 0 }
+      if left.min_y != right.min_y {
+        return left.min_y.compare(right.min_y)
       }
-      a.1.compare(b.1)
+      left.min_x.compare(right.min_x)
     })
-    for i, item in keyed {
-      indices[i] = item.0
-    }
   }
   for idx in indices {
     if !arena[idx].hidden {
       sort_semantic_children(arena, arena[idx].children, depth + 1)
     }
-  }
-}
-
-///|
-fn collect_labels_from_subtree(
-  arena : Array[RawSemanticNode],
-  idx : Int32,
-  text_buf : StringBuilder,
-  text_len : Ref[Int32],
-  pending_space : Ref[Bool],
-  text_truncated : Ref[Bool],
-  image_out : Ref[String],
-  absorbed : Array[Int32],
-  depth : Int32,
-) -> Unit {
-  if depth > MAX_SEMANTIC_DEPTH {
-    return
-  }
-  let node = arena[idx]
-  if node.hidden || is_interactive_semantic_role(node.role) {
-    return
-  }
-  absorbed.push(idx)
-  if node.role == 7 && node.label != "" {
-    if !text_truncated.val {
-      if text_len.val > 0 {
-        pending_space.val = true
-      }
-      append_normalized_label(
-        text_buf,
-        text_len,
-        pending_space,
-        text_truncated,
-        node.label,
-      )
-    }
-  } else if node.role == 8 && node.label != "" && image_out.val == "" {
-    image_out.val = node.label
-  }
-  for child in node.children {
-    collect_labels_from_subtree(
-      arena,
-      child,
-      text_buf,
-      text_len,
-      pending_space,
-      text_truncated,
-      image_out,
-      absorbed,
-      depth + 1,
-    )
   }
 }
 
@@ -733,28 +430,34 @@ fn derive_labels_visit(
     return
   }
   if is_interactive_semantic_role(node.role) && node.label == "" {
-    let text_buf = StringBuilder()
-    let text_len : Ref[Int32] = Ref(0)
-    let pending_space : Ref[Bool] = Ref(false)
-    let text_truncated : Ref[Bool] = Ref(false)
-    let image_out : Ref[String] = Ref("")
+    let text = SemanticLabel::new()
+    let mut image = ""
     let absorbed : Array[Int32] = []
-    for child in node.children {
-      collect_labels_from_subtree(
-        arena,
-        child,
-        text_buf,
-        text_len,
-        pending_space,
-        text_truncated,
-        image_out,
-        absorbed,
-        depth + 1,
-      )
+    fn collect(i : Int32, level : Int32) -> Unit {
+      if level > MAX_SEMANTIC_DEPTH {
+        return
+      }
+      let child = arena[i]
+      if child.hidden || is_interactive_semantic_role(child.role) {
+        return
+      }
+      absorbed.push(i)
+      if child.role == 7 {
+        text.append(child.label, normalize=true)
+      } else if child.role == 8 && image.is_empty() {
+        image = child.label
+      }
+      for j in child.children {
+        collect(j, level + 1)
+      }
     }
-    let mut derived = text_buf.to_string()
-    if derived == "" && image_out.val != "" {
-      derived = normalize_semantic_label(image_out.val)
+    for child in node.children {
+      collect(child, depth + 1)
+    }
+    let derived = if text.out.is_empty() {
+      normalize_semantic_label(image)
+    } else {
+      text.out.to_string()
     }
     if derived != "" {
       derived_labels[idx] = derived
@@ -771,118 +474,20 @@ fn derive_labels_visit(
 }
 
 ///|
-fn flatten_semantic_node(
-  arena : Array[RawSemanticNode],
-  idx : Int32,
-  parent_key : String,
-  derived_labels : Map[Int32, String],
-  excluded : Set[Int32],
-  out : Array[SemanticNode],
-  by_key : Map[String, Int32],
-  depth : Int32,
-) -> Unit {
-  if depth > MAX_SEMANTIC_DEPTH {
-    return
-  }
-  let node = arena[idx]
-  if node.hidden {
-    return
-  }
-  if excluded.contains(idx) || node.is_boundary {
-    for child in node.children {
-      flatten_semantic_node(
-        arena,
-        child,
-        parent_key,
-        derived_labels,
-        excluded,
-        out,
-        by_key,
-        depth + 1,
-      )
-    }
-    return
-  }
-  let label = match derived_labels.get(idx) {
-    Some(s) => s
-    None => node.label
-  }
-  let b = node.bounds
-  let sf = node.state_flags
-  by_key[node.key] = idx
-  out.push({
-    key: node.key,
-    parent_key,
-    label,
-    role: node.role,
-    selected: (sf & 2U) != 0U,
-    expanded: (sf & 1U) != 0U,
-    state_flags: sf,
-    trait_flags: node.trait_flags,
-    value: node.value,
-    hint: node.hint,
-    heading_level: node.heading_level,
-    x: b.min_x,
-    y: b.min_y,
-    width: if b.valid {
-      b.max_x - b.min_x
-    } else {
-      0.0
-    },
-    height: if b.valid {
-      b.max_y - b.min_y
-    } else {
-      0.0
-    },
-    actions: node.actions.copy(),
-  })
-  for child in node.children {
-    flatten_semantic_node(
-      arena,
-      child,
-      node.key,
-      derived_labels,
-      excluded,
-      out,
-      by_key,
-      depth + 1,
-    )
-  }
-}
-
-///|
-fn Player::build_semantic_snapshot(
+fn Player::visit_semantics(
   self : Player,
-) -> (Array[RawSemanticNode], Array[SemanticNode], Map[String, Int32]) {
+  visit : (RawSemanticNode, String, String) -> Unit,
+) -> Unit {
   let arena : Array[RawSemanticNode] = []
   let roots : Array[Int32] = []
-  let root_machines : Array[Machine] = match self.machine {
-    Some(m) => [m]
-    None => []
-  }
-  let host_path : Array[SemanticPathSeg] = []
-  collect_semantic_artboard(
-    self.board,
-    self.frame,
-    root_machines,
-    self.scrolls,
-    self.scroll_bars,
+  self.scene.collect_semantics(
     self.focus,
-    0,
-    self.nested,
-    self.nested_by_id,
-    identity(),
-    true,
-    None,
-    None,
-    host_path,
+    Placement::root(),
+    [],
+    "",
     -1,
-    0,
     arena,
     roots,
-    lists=self.lists,
-    lists_by_id=self.lists_by_id,
-    layout_anim=self.active_layout_anim(),
   )
   sort_semantic_children(arena, roots, 0)
   let derived_labels : Map[Int32, String] = Map([])
@@ -890,20 +495,63 @@ fn Player::build_semantic_snapshot(
   for r in roots {
     derive_labels_visit(arena, r, derived_labels, excluded, 0)
   }
-  let flat : Array[SemanticNode] = []
-  let by_key : Map[String, Int32] = Map([])
-  for r in roots {
-    flatten_semantic_node(
-      arena, r, "", derived_labels, excluded, flat, by_key, 0,
-    )
+  fn flatten(idx : Int32, parent : String, depth : Int32) -> Unit {
+    if depth > MAX_SEMANTIC_DEPTH {
+      return
+    }
+    let node = arena[idx]
+    if node.hidden {
+      return
+    }
+    let next = if node.is_boundary || excluded.contains(idx) {
+      parent
+    } else {
+      visit(node, parent, derived_labels.get(idx).unwrap_or(node.label))
+      node.key
+    }
+    for child in node.children {
+      flatten(child, next, depth + 1)
+    }
   }
-  (arena, flat, by_key)
+  for r in roots {
+    flatten(r, "", 0)
+  }
 }
 
 ///|
 /// Enumerate currently visible semantic nodes in reading order without mutating
 /// playback state, clocks or queued events.
 pub fn Player::semantic_nodes(self : Player) -> Array[SemanticNode] {
-  let (_, flat, _) = self.build_semantic_snapshot()
-  flat
+  let nodes : Array[SemanticNode] = []
+  self.visit_semantics((node, parent_key, label) => {
+    let b = node.bounds
+    let sf = node.state_flags
+    nodes.push({
+      key: node.key,
+      parent_key,
+      label,
+      role: node.role,
+      selected: (sf & 2U) != 0U,
+      expanded: (sf & 1U) != 0U,
+      state_flags: sf,
+      trait_flags: node.trait_flags,
+      value: node.value,
+      hint: node.hint,
+      heading_level: node.heading_level,
+      x: b.min_x,
+      y: b.min_y,
+      width: if b.valid {
+        b.max_x - b.min_x
+      } else {
+        0.0
+      },
+      height: if b.valid {
+        b.max_y - b.min_y
+      } else {
+        0.0
+      },
+      actions: node.actions.copy(),
+    })
+  })
+  nodes
 }

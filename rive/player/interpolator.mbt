@@ -58,28 +58,29 @@ const EASE_KEYFRAME : Int32 = 1
 const EASE_CONDITION : Int32 = 2
 
 ///|
-/// No interpolator has taken a value yet.
-const EASE_NONE : Int32 = 0
+/// The old tween keeps moving the new one's starting point until one lands.
+/// Layout samples before advancing time. Converter values sample after.
+priv struct InterruptedTween[T] {
+  from : T
+  to : T
+  mut elapsed : Double
+}
 
 ///|
-const EASE_NUMBER : Int32 = 1
+#derive(Eq)
+priv enum EaseKind {
+  Numeric
+  PackedColor
+}
 
 ///|
-const EASE_COLOR : Int32 = 2
-
-///|
-/// State of one `DataConverterInterpolator` (534) as a single binding uses it,
-/// mirroring `InterpolatorAdvancer`. `a` is the tween and `b` the one smoothing
-/// from an `a` that was interrupted.
+/// One binding's state for one DataConverterInterpolator (534).
 priv struct EaseState {
-  mut kind : Int32
-  mut a_from : DataVal
-  mut a_to : DataVal
-  mut a_elapsed : Double
-  mut b_from : DataVal
-  mut b_to : DataVal
-  mut b_elapsed : Double
-  mut smoothing : Bool
+  kind : EaseKind
+  mut from : DataVal
+  mut to : DataVal
+  mut elapsed : Double
+  mut previous : InterruptedTween[DataVal]?
   mut current : DataVal
   /// Time advances so far, up to 2; the first two take a value without easing.
   mut count : Int32
@@ -103,6 +104,7 @@ priv struct EaseState {
 /// so two items using one converter keep separate clocks, and a group that leads
 /// back to itself gets a node per level until the path check cuts it. The
 /// converters a converter's binds use hold theirs under negative keys.
+#derive(Default)
 priv struct EaseNode {
   /// The interpolator at this place, once it has taken a value.
   mut leaf : EaseState?
@@ -193,14 +195,7 @@ priv struct KeyEases {
 
 ///|
 fn EaseNode::child(self : EaseNode, key : Int32) -> EaseNode {
-  match self.items.get(key) {
-    Some(node) => node
-    None => {
-      let node : EaseNode = { leaf: None, items: Map([]), }
-      self.items[key] = node
-      node
-    }
-  }
+  self.items.get_or_init(key, () => Default::default())
 }
 
 ///|
@@ -223,10 +218,8 @@ fn ease_same(a : DataVal, b : DataVal) -> Bool {
 }
 
 ///|
-/// Whether the tween of this interpolator has not reached its target. One that
-/// took no value yet has none to reach.
 fn EaseState::in_flight(self : EaseState) -> Bool {
-  self.kind != EASE_NONE && !ease_same(self.to_of(self.smoothing), self.current)
+  !ease_same(self.to, self.current)
 }
 
 ///|
@@ -282,28 +275,6 @@ fn ease_fraction(
 }
 
 ///|
-fn EaseState::to_of(self : EaseState, on_b : Bool) -> DataVal {
-  if on_b {
-    self.b_to
-  } else {
-    self.a_to
-  }
-}
-
-///|
-fn EaseState::set_elapsed(
-  self : EaseState,
-  on_b : Bool,
-  elapsed : Double,
-) -> Unit {
-  if on_b {
-    self.b_elapsed = elapsed
-  } else {
-    self.a_elapsed = elapsed
-  }
-}
-
-///|
 /// One step of the tween in flight, `InterpolatorAdvancer::advanceAnimationData`.
 /// Returns what `InterpolatorAdvancer::advance` then does: it marks its
 /// converter dirty whenever the step began with time still to cover, so the
@@ -311,53 +282,29 @@ fn EaseState::set_elapsed(
 /// below the time already covered marks nothing, and its landed value waits
 /// for the next change to reach the target.
 fn EaseState::advance(self : EaseState, step : Double) -> Bool {
-  // A landed tween has nothing to advance until it gets a new target.
-  let mut on_b = self.smoothing
-  if step == 0.0 || ease_same(self.to_of(on_b), self.current) {
+  if step == 0.0 || ease_same(self.to, self.current) {
     return false
   }
-  let marks = (if on_b { self.b_elapsed } else { self.a_elapsed }) <
-    self.duration
+  let marks = self.elapsed < self.duration
   let dt = ease_f32(step)
-  if self.smoothing {
-    // B starts where A's own tween is, and keeps following it until A lands.
-    let f = ease_fraction(self.a_elapsed, self.duration, self.curve)
-    self.b_from = ease_mix(self.a_from, self.a_to, f)
+  if self.previous is Some(previous) {
+    let f = ease_fraction(previous.elapsed, self.duration, self.curve)
+    self.from = ease_mix(previous.from, previous.to, f)
     if f == 1.0 {
-      // B now lives in A. Advancing B instead would leave A one frame behind.
-      self.a_from = self.b_from
-      self.a_to = self.b_to
-      self.a_elapsed = self.b_elapsed
-      self.smoothing = false
-      on_b = false
+      self.previous = None
     } else {
-      self.a_elapsed = ease_f32(self.a_elapsed + dt)
+      previous.elapsed = ease_f32(previous.elapsed + dt)
     }
   }
-  let mut elapsed = if on_b { self.b_elapsed } else { self.a_elapsed }
-  if elapsed >= self.duration {
-    self.current = self.to_of(on_b)
-    if self.smoothing {
-      self.smoothing = false
-      self.a_from = self.b_from
-      self.a_to = self.b_to
-      self.a_elapsed = 0.0
-    }
-    elapsed = 0.0
+  if self.elapsed >= self.duration {
+    self.current = self.to
+    self.previous = None
+    self.elapsed = 0.0
   } else {
-    elapsed = ease_f32(elapsed + dt)
-    let f = ease_fraction(elapsed, self.duration, self.curve)
-    self.current = ease_mix(
-      if on_b {
-        self.b_from
-      } else {
-        self.a_from
-      },
-      self.to_of(on_b),
-      f,
-    )
+    self.elapsed = ease_f32(self.elapsed + dt)
+    let f = ease_fraction(self.elapsed, self.duration, self.curve)
+    self.current = ease_mix(self.from, self.to, f)
   }
-  self.set_elapsed(on_b, elapsed)
   marks
 }
 
@@ -365,53 +312,42 @@ fn EaseState::advance(self : EaseState, step : Double) -> Bool {
 /// Give the interpolator its input, `InterpolatorAdvancer::updateValues`. A new
 /// target restarts the tween, or smooths from one still in flight.
 fn EaseState::retarget(self : EaseState, input : DataVal) -> Unit {
-  let mut on_b = self.smoothing
-  if !ease_same(input, self.to_of(on_b)) {
-    let elapsed = if on_b { self.b_elapsed } else { self.a_elapsed }
-    // Only smooth from an animation that is still in flight. One that reached
-    // its target starts a fresh tween.
-    if elapsed != 0.0 && !ease_same(self.to_of(on_b), self.current) {
-      if self.smoothing {
-        self.a_from = self.b_from
-        self.a_to = self.b_to
-        self.a_elapsed = self.b_elapsed
-      }
-      self.smoothing = true
-    } else {
-      self.smoothing = false
-    }
-    on_b = self.smoothing
-    if on_b {
-      self.b_from = self.current
-      self.b_to = input
-    } else {
-      self.a_from = self.current
-      self.a_to = input
-    }
-    self.set_elapsed(on_b, 0.0)
+  if ease_same(input, self.to) {
+    return
   }
+  self.previous = if self.elapsed != 0.0 && !ease_same(self.to, self.current) {
+    Some({ from: self.from, to: self.to, elapsed: self.elapsed, })
+  } else {
+    None
+  }
+  self.from = self.current
+  self.to = input
+  self.elapsed = 0.0
 }
 
 ///|
 /// `InterpolatorAdvancer::resetValues`: the first run takes the value as it is.
 fn EaseState::snap(self : EaseState, input : DataVal) -> Unit {
-  if self.smoothing {
-    self.b_from = input
-    self.b_to = input
-  } else {
-    self.a_from = input
-    self.a_to = input
-  }
+  self.from = input
+  self.to = input
   self.current = input
 }
 
 ///|
-/// `InterpolatorAdvancer::resetToStart`.
+/// Why: resetting during smoothing shows the latest input immediately.
+/// Restore the interrupted tween at time zero so a zero-duration advance
+/// can still land on its original target.
 fn EaseState::reset_to_start(self : EaseState, input : DataVal) -> Unit {
-  self.snap(input)
-  self.smoothing = false
-  self.a_elapsed = 0.0
-  self.b_elapsed = 0.0
+  match self.previous {
+    Some(previous) => {
+      self.current = input
+      self.from = previous.from
+      self.to = previous.to
+      self.previous = None
+    }
+    None => self.snap(input)
+  }
+  self.elapsed = 0.0
 }
 
 ///|
@@ -448,7 +384,7 @@ fn ease_site(
   guard table.get(key) is Some(site) && site.source == source else {
     let fresh : EaseSite = {
       source,
-      root: { leaf: None, items: Map([]), },
+      root: Default::default(),
       active_tweens: 0,
       dirtied: false,
       writing: false,
@@ -500,19 +436,17 @@ fn ease_sweep(
     return
   }
   let clock = store.ease_clock
-  if !clock.live() {
-    return
-  }
+  guard clock.live() else { return }
   for b in bindables {
     // A trigger and a list bindable run no converter.
     if b.kind == 503 ||
       b.kind == 590 ||
-      !converter_eases(store, b.to_target_conv) {
+      !converter_eases(store, b.to_target.converter_id) {
       continue
     }
     let key = bindable_ease_key(b.site)
     match
-      store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
+      store.resolve_bind_path(context, b.to_target.path, b.to_target.flags) {
       None => ease_forget(table, key)
       Some((inst_id, prop_idx)) =>
         ignore(
@@ -621,11 +555,12 @@ fn apply_interpolator(
   let ease = scope.ease.unwrap()
   let clock = ease.clock
   // Only a number or a color can be eased; anything else passes through.
-  let input_kind = match input {
-    Number(_) => EASE_NUMBER
-    Color(_) => EASE_COLOR
+  let input_kind : EaseKind = match input {
+    Number(_) => Numeric
+    Color(_) => PackedColor
     _ => return input
   }
+  let fresh = ease.node.leaf is None
   let st = match ease.node.leaf {
     Some(s) => s
     None =>
@@ -634,14 +569,11 @@ fn apply_interpolator(
         return input
       } else {
         let s : EaseState = {
-          kind: EASE_NONE,
-          a_from: Empty,
-          a_to: Empty,
-          a_elapsed: 0.0,
-          b_from: Empty,
-          b_to: Empty,
-          b_elapsed: 0.0,
-          smoothing: false,
+          kind: input_kind,
+          from: Empty,
+          to: Empty,
+          elapsed: 0.0,
+          previous: None,
           current: Empty,
           count: 0,
           // Why: a state made in a frame with time has had that frame's
@@ -657,10 +589,6 @@ fn apply_interpolator(
         ease.node.leaf = Some(s)
         s
       }
-  }
-  let fresh = st.kind == EASE_NONE
-  if fresh {
-    st.kind = input_kind
   }
   // A source keeps its type; a value of another one is not this state's.
   if st.kind != input_kind {

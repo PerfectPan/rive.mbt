@@ -18,19 +18,19 @@ test "retargeting a moving layout uses the previous path as its new origin" {
   step_anim_entry(entry, 0.0)
   assert_eq(entry.current.w, 108.75)
   let snapped = { ..start, w: 120.0, }
-  retarget_anim_entry(entry, snapped, default_layout_interp_config(), true)
+  retarget_anim_entry(entry, snapped, Default::default(), true)
   step_anim_entry(entry, 1.0)
-  assert_true(entry.current.eq(snapped))
-  assert_false(entry.is_smoothing)
+  assert_true(entry.current == snapped)
+  assert_true(entry.previous is None)
 }
 
 ///|
 test "mounted rows have independent layout state and reset drops the old slot" {
-  let first = LayoutAnimState::new()
-  let peer = LayoutAnimState::new()
+  let first : LayoutAnimState = Default::default()
+  let peer : LayoutAnimState = Default::default()
   let slot : LayoutRect = { x: 20.0, y: 15.0, w: 100.0, h: 50.0, }
   first.host_slot = Some(
-    make_snapped_anim_entry(slot, default_layout_interp_config(), false),
+    make_snapped_anim_entry(slot, Default::default(), false),
   )
   first.target_size = Some((80.0, 50.0))
   first.initialized = true

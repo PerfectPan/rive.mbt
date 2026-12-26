@@ -84,14 +84,9 @@ fn dash_contours(
   if total_len <= TRIM_EPS {
     return []
   }
-  let mut has_valid = false
-  for d in dashes {
-    if dash_normalized_length(d.0, d.1, total_len, false) > TRIM_EPS {
-      has_valid = true
-      break
-    }
-  }
-  if !has_valid {
+  guard dashes.any(d => {
+    dash_normalized_length(d.0, d.1, total_len, false) > TRIM_EPS
+  }) else {
     return []
   }
   let single_closed = measured.length() == 1 && measured[0].closed
@@ -101,12 +96,10 @@ fn dash_contours(
   )
   let mut dashed = 0.0
   let mut draw = true
-  let mut dash_index = 0
   let mut steps = 0
   let n_dashes = dashes.length()
   while dashed < total_len - TRIM_EPS && steps < MAX_DASH_SEGMENTS {
-    let d = dashes[dash_index % n_dashes]
-    dash_index += 1
+    let d = dashes[steps % n_dashes]
     steps += 1
     let mut dash_len = dash_normalized_length(d.0, d.1, total_len, false)
     if dash_len > total_len {

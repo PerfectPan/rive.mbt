@@ -20,7 +20,7 @@ fn feather_shape() -> Array[@rive.RivObject] {
 
 ///|
 fn feather_draw_at(f : Frame, placement : Matrix) -> Draw {
-  f.draw_with(1, placement, 1, [], false, {}, f.compute_collapsed()).unwrap()
+  static_draw(f, 1, placement~, root=false, collapsed=f.compute_collapsed()).unwrap()
 }
 
 ///|
@@ -99,7 +99,7 @@ test "glyph, background and decoration preserve shared offsets across draws" {
   let style = f.resolve_text_style(2, 1)
   f.styled_runs[1] = [{ text: "Hi", style, key: 2, run_id: 14, }]
   fn inspect(placement : Matrix) -> Array[Double] {
-    let text = f.text_draw_with(1, placement, 1, [], true, {}).unwrap().text.unwrap()
+    let text = static_draw(f, 1, placement~).unwrap().text.unwrap()
     let entry = text.styles[0]
     let glyph = entry.paints[0].feather.unwrap()
     [
@@ -130,18 +130,9 @@ test "text input glyphs, cursor and selected range use the same world offset" {
       assert_true(state.handle_key(f, 1, 65, 2, true, 0.0, system_modifier=2))
     }
     let out : Array[Draw] = []
-    f.text_input_draws(
-      1,
-      Some(state),
-      placement,
-      1,
-      [],
-      true,
-      {},
-      f.compute_collapsed(),
-      empty_layout_solution(),
-      out,
-    )
+    let setup = static_setup(f, placement~, collapsed=f.compute_collapsed())
+    setup.scene.text_inputs[1] = state
+    setup.draw_element(1, 1, [], { ..DisplayList::new(None), draws: out, })
     assert_eq(out.length(), 2)
     for item in out {
       let paints = match item.text {

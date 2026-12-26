@@ -1,10 +1,4 @@
 ///|
-priv enum ContourEdge {
-  Line(Point, Point)
-  Cubic(Point, Point, Point, Point)
-}
-
-///|
 fn matrix_det(m : Matrix) -> Double {
   m.a * m.d - m.b * m.c
 }
@@ -29,47 +23,33 @@ fn matrix_orientation(m : Matrix) -> Int32 {
 /// the exact same geometry with opposite winding. Works for straight, cubic,
 /// rounded, closed and open contours.
 fn reverse_contour(c : Contour) -> Contour {
-  let n = c.segments.length()
-  if n < 2 || c.segments[0].length() < 2 {
-    return c
+  guard c.segments.length() > 1 && c.start() is Some(start) else { return c }
+  let segments : Array[Array[Double]] = []
+  let end = c
+    .walk(start, (from, seg, _) => {
+      if seg.length() == 2 {
+        segments.push([from.x, from.y])
+      } else {
+        segments.push([seg[2], seg[3], seg[0], seg[1], from.x, from.y])
+      }
+      true
+    })
+    .unwrap_or(start)
+  let last = if c.closed && (end.x != start.x || end.y != start.y) {
+    segments.push([end.x, end.y])
+    start
+  } else {
+    end
   }
-  let start = pt(c.segments[0][0], c.segments[0][1])
-  let mut cur = start
-  let edges : Array[ContourEdge] = []
-  for i in 1..<n {
-    let seg = c.segments[i]
-    if seg.length() == 2 {
-      let next = pt(seg[0], seg[1])
-      edges.push(Line(cur, next))
-      cur = next
-    } else if seg.length() == 6 {
-      let c1 = pt(seg[0], seg[1])
-      let c2 = pt(seg[2], seg[3])
-      let next = pt(seg[4], seg[5])
-      edges.push(Cubic(cur, c1, c2, next))
-      cur = next
-    }
-  }
-  if c.closed && (cur.x != start.x || cur.y != start.y) {
-    edges.push(Line(cur, start))
-  }
-  if edges.is_empty() {
-    return c
-  }
-  let last_pt = match edges[edges.length() - 1] {
-    Line(_, b) => b
-    Cubic(_, _, _, b) => b
-  }
-  let segments : Array[Array[Double]] = [[last_pt.x, last_pt.y]]
-  for i = edges.length() - 1; i >= 0; i = i - 1 {
-    match edges[i] {
-      Line(a, _) =>
-        if !(i == 0 && c.closed && a.x == last_pt.x && a.y == last_pt.y) {
-          segments.push([a.x, a.y])
-        }
-      Cubic(p0, c1, c2, _) =>
-        segments.push([c2.x, c2.y, c1.x, c1.y, p0.x, p0.y])
-    }
+  guard !segments.is_empty() else { return c }
+  let omit_line = c.closed &&
+    segments[0].length() == 2 &&
+    start.x == last.x &&
+    start.y == last.y
+  segments.push([last.x, last.y])
+  segments.rev_in_place()
+  if omit_line {
+    ignore(segments.pop())
   }
   { segments, closed: c.closed, }
 }

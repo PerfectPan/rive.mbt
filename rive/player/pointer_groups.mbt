@@ -1,6 +1,7 @@
 ///|
 /// Per-listener pointer gesture state, mirroring `rive::ListenerGroup` and its
 /// `_PointerData` for the single pointer the player tracks.
+#derive(Default)
 priv struct ListenerGroupState {
   mut is_hovered : Bool
   mut is_prev_hovered : Bool
@@ -11,19 +12,6 @@ priv struct ListenerGroupState {
   mut button : Int32
   mut prev_pos : Point
   mut is_consumed : Bool
-}
-
-///|
-fn ListenerGroupState::new() -> ListenerGroupState {
-  {
-    is_hovered: false,
-    is_prev_hovered: false,
-    has_dragged: false,
-    phase: 0,
-    button: 0,
-    prev_pos: pt(0.0, 0.0),
-    is_consumed: false,
-  }
 }
 
 ///|
@@ -50,32 +38,19 @@ fn ListenerGroupState::release(self : ListenerGroupState) -> Unit {
 /// Listener input types that hit-test the pointer against the listener's
 /// target (`kPointerHitListenerTypes`).
 fn is_pointer_listener_type(kind : Int32) -> Bool {
-  kind == 0 ||
-  kind == 1 ||
-  kind == 2 ||
-  kind == 3 ||
-  kind == 4 ||
-  kind == 6 ||
-  kind == 9 ||
-  kind == 10 ||
-  kind == 12
+  kind is (0 | 1 | 2 | 3 | 4 | 6 | 9 | 10 | 12)
 }
 
 ///|
 /// Listener input types whose trigger is bound to one pointer button
 /// (`listenerTypeHasButton`).
 fn pointer_type_has_button(kind : Int32) -> Bool {
-  kind == 2 || kind == 3 || kind == 6 || kind == 9 || kind == 10 || kind == 12
+  kind is (2 | 3 | 6 | 9 | 10 | 12)
 }
 
 ///|
 fn listener_has_pointer_triggers(listener : ListenerDef) -> Bool {
-  for tr in listener.triggers {
-    if is_pointer_listener_type(tr.kind) {
-      return true
-    }
-  }
-  false
+  listener.triggers.any(tr => is_pointer_listener_type(tr.kind))
 }
 
 ///|
@@ -84,28 +59,15 @@ fn is_pointer_group_listener(listener : ListenerDef) -> Bool {
 }
 
 ///|
-fn listener_has_type(listener : ListenerDef, event_type : Int32) -> Bool {
-  for tr in listener.triggers {
-    if tr.kind == event_type {
-      return true
-    }
-  }
-  false
-}
-
-///|
 fn listener_has_type_button(
   listener : ListenerDef,
   event_type : Int32,
   button : Int32,
 ) -> Bool {
-  for tr in listener.triggers {
-    if tr.kind == event_type &&
-      (!pointer_type_has_button(event_type) || tr.button == button) {
-      return true
-    }
-  }
-  false
+  listener.triggers.any(tr => {
+    tr.kind == event_type &&
+    (!pointer_type_has_button(event_type) || tr.button == button)
+  })
 }
 
 ///|
@@ -114,6 +76,7 @@ fn listener_has_type_button(
 const MAX_DRAG_START_PASSES : Int32 = 64
 
 ///|
+#derive(Default)
 priv struct PointerListeners {
   indices : Array[Int32]
   mut watches_motion : Bool
@@ -122,15 +85,11 @@ priv struct PointerListeners {
 }
 
 ///|
+#derive(Default)
 priv struct PointerPass {
   order : Array[Int32]
   seen : Set[Int32]
   hovered : Set[Int32]
-}
-
-///|
-fn PointerPass::new() -> PointerPass {
-  { order: [], seen: Set([]), hovered: Set([]), }
 }
 
 ///|
@@ -175,48 +134,81 @@ priv struct PointerHitIndex {
 }
 
 ///|
-fn PointerHitIndex::new(machine : Machine?, action : Int32) -> PointerHitIndex {
-  let listeners : Map[Int32, PointerListeners] = Map([])
-  if machine is Some(m) {
-    for idx, listener in m.listener_defs {
-      if listener.target < 0 || !is_pointer_group_listener(listener) {
-        continue
-      }
-      let group = match listeners.get(listener.target) {
-        Some(g) => g
-        None => {
-          let g : PointerListeners = {
-            indices: [],
-            watches_motion: false,
-            watches_down: false,
-            watches_up: false,
-          }
-          listeners[listener.target] = g
-          g
+/// Listener indices become stable after the board drops ineligible
+/// targetless listeners. Only the plan is shared, never a press or hover.
+#derive(Default)
+priv struct PointerPlan {
+  targets : Map[Int32, PointerListeners]
+  capture : Set[Int32]
+  groups : Array[Int32]
+  style : Array[Int32]
+}
+
+///|
+fn Machine::index_pointers(self : Machine) -> Unit {
+  let plan = self.pointers
+  for idx, listener in self.listener_defs {
+    let target = listener.target
+    if listener.phase == 1 && target >= 0 && listener_has_trigger(listener, 2) {
+      plan.capture.insert(target)
+    }
+    guard is_pointer_group_listener(listener) else { continue }
+    plan.groups.push(idx)
+    if target < 0 {
+      plan.style.push(idx)
+      continue
+    }
+    let group = plan.targets.get_or_init(target, () => Default::default())
+    group.indices.push(idx)
+    for trigger in listener.triggers {
+      match trigger.kind {
+        0 | 1 | 4 | 12 => group.watches_motion = true
+        2 => group.watches_down = true
+        3 => group.watches_up = true
+        6 => {
+          group.watches_down = true
+          group.watches_up = true
         }
-      }
-      group.indices.push(idx)
-      for trigger in listener.triggers {
-        match trigger.kind {
-          0 | 1 | 4 | 12 => group.watches_motion = true
-          2 => group.watches_down = true
-          3 => group.watches_up = true
-          6 => {
-            group.watches_down = true
-            group.watches_up = true
-          }
-          _ => ()
-        }
+        _ => ()
       }
     }
   }
-  let motion = PointerPass::new()
-  let regular = if action == 2 || action == 3 {
-    PointerPass::new()
-  } else {
-    motion
+}
+
+///|
+fn PointerHitIndex::new(machine : Machine?, action : Int32) -> PointerHitIndex {
+  let listeners = match machine {
+    Some(m) => m.pointers.targets
+    None => Map([])
   }
+  let motion : PointerPass = Default::default()
+  let regular = if action is (2 | 3) { Default::default() } else { motion }
   { listeners, regular, motion, action, }
+}
+
+///|
+/// Overflowing children cannot extend a layout's hit region. The artboard
+/// and individual text runs register their own standalone hits.
+#locals(visit)
+fn Frame::pointer_targets(
+  frame : Frame,
+  id : Int32,
+  standalone : Bool,
+  visit : (Int32) -> Unit,
+) -> Unit {
+  let mut at = id
+  while true {
+    if at == id || frame.objects[at].kind != 409 {
+      visit(at)
+    }
+    if standalone || at == 0 {
+      break
+    }
+    at = frame.parents[at]
+    if at <= 0 {
+      break
+    }
+  }
 }
 
 ///|
@@ -235,25 +227,15 @@ fn PointerHitIndex::record(
   let targets : Array[Int32] = []
   let mut motion = false
   let mut direct = false
-  let mut at = id
-  while true {
-    // Why: overflowing children cannot extend a layout's own hit region.
-    if (at == id || frame.objects[at].kind != 409) &&
-      self.listeners.get(at) is Some(group) {
+  frame.pointer_targets(id, standalone, at => {
+    if self.listeners.get(at) is Some(group) {
       targets.push(at)
       motion = motion || group.watches_motion
       direct = direct ||
         (self.action == 2 && group.watches_down) ||
         (self.action == 3 && group.watches_up)
     }
-    if standalone || at == 0 {
-      break
-    }
-    at = int_field(frame.objects[at], 5, 0)
-    if at <= 0 {
-      break
-    }
-  }
+  })
   if motion {
     self.motion.add(targets, self.listeners, hit)
   }
@@ -267,14 +249,7 @@ fn PointerState::group_state(
   self : PointerState,
   group_idx : Int32,
 ) -> ListenerGroupState {
-  match self.groups.get(group_idx) {
-    Some(st) => st
-    None => {
-      let st = ListenerGroupState::new()
-      self.groups[group_idx] = st
-      st
-    }
-  }
+  self.groups.get_or_init(group_idx, () => Default::default())
 }
 
 ///|
@@ -307,8 +282,7 @@ fn ListenerGroupState::cancel(self : ListenerGroupState) -> Bool {
 fn artboard_contents_collapsed(f : Frame) -> Bool {
   let sx = f.num(0, 16, 1.0)
   let sy = f.num(0, 17, 1.0)
-  let det = sx * sy
-  !det.is_finite() || det.abs() < 1.0e-12
+  !pointer_invertible(sx * sy)
 }
 
 ///|
@@ -332,37 +306,13 @@ fn PointerState::disable_groups(self : PointerState) -> Unit {
 /// Turn the pointers of one artboard instance and everything nested in it on
 /// or off (`HitNestedArtboard::enablePointerEvents`, reached through the
 /// nested state machines of a drag's host).
-fn set_pointer_groups_tree(
-  pointer_state : PointerState,
-  nested : Array[NestedInstance],
-  enabled : Bool,
-  lists~ : Array[ComponentListState] = [],
-) -> Unit {
+fn Scene::set_pointer_groups(self : Scene, enabled : Bool) -> Unit {
   if enabled {
-    pointer_state.enable_groups()
+    self.pointer_state.enable_groups()
   } else {
-    pointer_state.disable_groups()
+    self.pointer_state.disable_groups()
   }
-  for inst in nested {
-    set_pointer_groups_tree(
-      inst.pointer_state,
-      inst.nested,
-      enabled,
-      lists=inst.lists,
-    )
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        set_pointer_groups_tree(
-          row.inst.pointer_state,
-          row.inst.nested,
-          enabled,
-          lists=row.inst.lists,
-        )
-      }
-    }
-  }
+  self.each_child((inst, _) => inst.scene.set_pointer_groups(enabled))
 }
 
 ///|
@@ -371,9 +321,7 @@ fn set_pointer_groups_tree(
 fn PointerState::sync_hovered(self : PointerState, machine : Machine) -> Unit {
   self.hovered.clear()
   for idx, listener in machine.listener_defs {
-    if !listener_has_pointer_triggers(listener) {
-      continue
-    }
+    guard listener_has_pointer_triggers(listener) else { continue }
     if self.groups.get(idx) is Some(st) && st.is_hovered {
       self.hovered.insert(listener.target)
       self.target_prev_pos[listener.target] = st.prev_pos
@@ -387,7 +335,7 @@ fn PointerState::sync_hovered(self : PointerState, machine : Machine) -> Unit {
 /// listener dispatch for the runtime-only dragStart (9) and dragEnd (10)
 /// events a drag start or end raises.
 fn process_group_pointer_event(
-  ctx : ListenerContext,
+  ctx : MachineContext,
   listener : ListenerDef,
   state : ListenerGroupState,
   content_p : Point,
@@ -427,23 +375,19 @@ fn process_group_pointer_event(
     state.has_dragged = false
     synthetic_pass(10, drag_button)
   }
-  let mut should_perform = false
-  if hover_change {
-    if is_group_hovered && listener_has_type(listener, 0) {
-      should_perform = true
-    } else if !is_group_hovered && listener_has_type(listener, 1) {
-      should_perform = true
-    }
-  }
-  if state.phase == 2 &&
-    allow_click &&
-    listener_has_type_button(listener, 6, state.button) {
-    should_perform = true
-  } else if is_group_hovered &&
-    listener_has_type_button(listener, action_kind, button) {
-    should_perform = true
-  }
-  // Why: a pressed drag listener keeps receiving moves outside its bounds.
+  let mut should_perform = (
+      hover_change &&
+      listener_has_trigger(listener, if is_group_hovered { 0 } else { 1 })
+    ) ||
+    (
+      state.phase == 2 &&
+      allow_click &&
+      listener_has_type_button(listener, 6, state.button)
+    ) ||
+    (
+      is_group_hovered &&
+      listener_has_type_button(listener, action_kind, button)
+    )
   if state.phase == 1 &&
     listener_has_type_button(listener, 12, state.button) &&
     action_kind == 4 {
@@ -454,11 +398,9 @@ fn process_group_pointer_event(
     }
   }
   if should_perform {
-    let input_source = SrcPointer(content_p, state.prev_pos)
     if ctx.run_actions(
         listener.actions,
-        Some(content_p),
-        input_source~,
+        source=SrcPointer(content_p, state.prev_pos),
         world_overrides=overrides,
       ) {
       fired = true
@@ -472,43 +414,29 @@ fn process_group_pointer_event(
 ///|
 /// Dispatch the eligible listeners of one artboard using its current hit results.
 fn dispatch_pointer_groups(
-  board : Board,
-  frame : Frame,
-  machine : Machine,
-  values : Array[Double],
-  nested : Array[NestedInstance],
+  ctx : MachineContext,
   pointer_state : PointerState,
-  source_path : String,
   pass : PointerPass,
   content_p : Point,
   action_kind : Int32,
   button : Int32,
-  pressed : Set[Int32]?,
   suppress_click : Bool,
   /// The artboard's own transform is degenerate (`contentsCollapsed`).
   collapsed : Bool,
   overrides : Map[Int32, Matrix],
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
   synthetic_pass : (Int32, Int32) -> Unit,
   missing~ : Bool = false,
 ) -> Bool {
-  let ctx = ListenerContext::new(
-    board,
-    frame,
-    machine,
-    values,
-    nested,
-    source_path,
-    store,
-    vm_context,
-    queue,
-    local_pending~,
-    bubble_out~,
-  )
+  let machine = ctx.instance.machine
+  // A click needs the same button down and up. Leaving cancels all presses.
+  let pressed = match action_kind {
+    3 => pointer_state.pressed.remove_and_get(button)
+    1 => {
+      pointer_state.pressed.clear()
+      None
+    }
+    _ => None
+  }
   let mut any_fired = false
   // A drag on the artboard hosting this one turned its pointers off: the
   // groups keep the hover they last reported and none of them is processed
@@ -519,10 +447,8 @@ fn dispatch_pointer_groups(
   if !frozen {
     // Why: a drag action can re-enter dispatch. Prepare every group
     // before invoking the first one to preserve pending exits.
-    for idx, listener in machine.listener_defs {
-      if !is_pointer_group_listener(listener) {
-        continue
-      }
+    for idx in machine.pointers.groups {
+      let listener = machine.listener_defs[idx]
       let st = pointer_state.group_state(idx)
       st.reset()
       if collapsed {
@@ -542,10 +468,8 @@ fn dispatch_pointer_groups(
         st.is_hovered = false
       }
       let allow_click = !suppress_click &&
-        (match pressed {
-          Some(held) => held.contains(listener.target)
-          None => false
-        })
+        pressed is Some(held) &&
+        held.contains(listener.target)
       if process_group_pointer_event(
           ctx, listener, st, content_p, action_kind, button, allow_click, overrides,
           synthetic_pass,

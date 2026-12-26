@@ -27,15 +27,11 @@ priv enum MeshPlan {
 
 ///|
 /// File assets and mesh plans shared by every instance of an artboard.
+#derive(Default)
 priv struct Media {
   assets : Array[FileAsset]
   /// Usable plans keyed by their host component.
   meshes : Map[Int32, MeshPlan]
-}
-
-///|
-fn empty_media() -> Media {
-  { assets: [], meshes: Map([]), }
 }
 
 ///|
@@ -125,7 +121,7 @@ fn image_asset_size(asset : FileAsset) -> (Double, Double)? {
 /// The component an NSlicer deforms: a node-mode NestedArtboard, or an Image
 /// whose asset has a size to slice.
 fn slicer_host(f : Frame, assets : Array[FileAsset], slicer : Int32) -> Int32? {
-  let host = int_field(f.objects[slicer], 5, 0)
+  let host = f.parents[slicer]
   guard f.objects.get(host) is Some(obj) else { return None }
   // Why: Leaf (451) and Layout (452) nested artboards cannot host a mesh.
   if obj.kind == 92 {
@@ -178,9 +174,7 @@ fn mesh_plans(
       }
       continue
     }
-    if obj.kind != 109 {
-      continue
-    }
+    guard obj.kind == 109 else { continue }
     let mesh = obj
     let host = int_field(mesh, 5, 0)
     guard host > 0 &&
@@ -392,28 +386,16 @@ fn Frame::sliced_mesh(
 ///|
 /// Resolve one Image node in original draw order. A node whose asset is
 /// missing or of another kind draws nothing, as in rive-runtime.
-fn Frame::image_draw(
-  f : Frame,
-  id : Int32,
-  offset : Matrix,
-  board_alpha : Double,
-  inherited_masks : Array[ClipPath],
-  is_root : Bool,
-  media : Media,
-  overrides : Map[Int32, Matrix],
-  scale? : (Double, Double),
-) -> Draw? {
-  let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
-  let opacity = own_alpha * board_alpha
+fn DrawContext::image_draw(self : DrawContext) -> Draw? {
+  let { id, local_world, offset, setup, .. } = self
+  let { frame: f, overrides, scene, layout, .. } = setup
+  let media = scene.media
   let asset_id = f.int_prop(id, 206, -1)
-  if opacity <= 0.0 {
-    return None
-  }
   guard media.assets.get(asset_id) is Some(asset) && asset.info.image else {
     return None
   }
   let image = f.objects[id]
-  let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
+  let masks = self.masks()
   let (mesh, transform) = match media.meshes.get(id) {
     Some(plan) => {
       guard f.image_mesh(
@@ -422,7 +404,7 @@ fn Frame::image_draw(
           media,
           offset,
           overrides,
-          scale?,
+          scale?=layout.image_scales.get(id),
           world=local_world,
         )
         is Some((drawn, placed)) else {
@@ -430,29 +412,19 @@ fn Frame::image_draw(
       }
       (Some(drawn), placed)
     }
-    None => (None, offset.concat(local_world))
+    None => (None, self.transform)
   }
-  let out_id = if is_root { id } else { -1 }
-  Some({
-    masks,
-    id: out_id,
-    transform,
-    opacity,
-    paths: [],
-    paints: [],
-    text: None,
-    image: Some({
-      asset: asset_id,
-      width: asset.info.width,
-      height: asset.info.height,
-      origin_x: f.num(id, 380, 0.5),
-      origin_y: f.num(id, 381, 0.5),
-      blend: f.num(id, 23, 3).to_int(),
-      filter: sampler(int_field(image, 1076, 0), asset.filter),
-      wrap_x: sampler(int_field(image, 1077, 0), asset.wrap_x),
-      wrap_y: sampler(int_field(image, 1078, 0), asset.wrap_y),
-      mesh,
-    }),
-    surface: None,
-  })
+  let image : ImageDraw = {
+    asset: asset_id,
+    width: asset.info.width,
+    height: asset.info.height,
+    origin_x: f.num(id, 380, 0.5),
+    origin_y: f.num(id, 381, 0.5),
+    blend: f.num(id, 23, 3).to_int(),
+    filter: sampler(int_field(image, 1076, 0), asset.filter),
+    wrap_x: sampler(int_field(image, 1077, 0), asset.wrap_x),
+    wrap_y: sampler(int_field(image, 1078, 0), asset.wrap_y),
+    mesh,
+  }
+  Some(self.command(masks, image~, transform~))
 }

@@ -24,12 +24,7 @@ fn HostInput::allows_text_edit(self : HostInput) -> Bool {
 
 ///|
 fn listener_has_trigger(listener : ListenerDef, kind : Int32) -> Bool {
-  for tr in listener.triggers {
-    if tr.kind == kind {
-      return true
-    }
-  }
-  false
+  listener.triggers.any(tr => tr.kind == kind)
 }
 
 ///|
@@ -39,24 +34,16 @@ fn machine_has_listener_trigger(
   kind : Int32,
   capture_only : Bool,
 ) -> Bool {
-  for def in machine.listener_defs {
-    let phase_ok = if capture_only {
-      def.phase == 1
-    } else {
-      def.phase == 0 || def.phase == 1
-    }
-    if def.target == target_id && phase_ok && listener_has_trigger(def, kind) {
-      return true
-    }
-  }
-  false
+  machine.listener_defs.any(def => {
+    def.target == target_id &&
+    (def.phase == 1 || (!capture_only && def.phase == 0)) &&
+    listener_has_trigger(def, kind)
+  })
 }
 
 ///|
 fn is_text_input_object(frame : Frame, target_id : Int32) -> Bool {
-  target_id >= 0 &&
-  target_id < frame.objects.length() &&
-  frame.objects[target_id].kind == 569
+  frame.objects.get(target_id) is Some({ kind: 569, .. })
 }
 
 ///|
@@ -70,21 +57,6 @@ fn machine_opted_in(
     Text(_) => machine_has_listener_trigger(machine, target_id, 8, false)
     Gamepad(_) => false
   }
-}
-
-///|
-fn instance_opted_in(
-  inst : NestedInstance,
-  target_id : Int32,
-  input : HostInput,
-) -> Bool {
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) &&
-      machine_opted_in(sm.machine, target_id, input) {
-      return true
-    }
-  }
-  false
 }
 
 ///|
@@ -114,8 +86,8 @@ fn run_local_edit(
 }
 
 ///|
-fn ListenerContext::deliver(
-  self : ListenerContext,
+fn MachineContext::deliver(
+  self : MachineContext,
   target_id : Int32,
   phase : Int32,
   input : HostInput,
@@ -123,13 +95,11 @@ fn ListenerContext::deliver(
   let mut claimed = false
   let mut ran = false
   let target_is_text_input = input is Key(_) &&
-    is_text_input_object(self.frame, target_id)
+    is_text_input_object(self.events.frame, target_id)
   // Peers on the same FocusData all observe the input. A claim only stops
   // bubbling to ancestors; it never short-circuits the remaining peers.
-  for def in self.machine.listener_defs {
-    if def.target != target_id {
-      continue
-    }
+  for def in self.instance.machine.listener_defs {
+    guard def.target == target_id else { continue }
     match input {
       Key(k) => {
         if def.phase != phase || !listener_has_trigger(def, 15) {
@@ -142,8 +112,7 @@ fn ListenerContext::deliver(
           k.is_down,
           k.repeat,
         )
-        if met &&
-          self.run_actions(def.actions, None, invocation=InvKey(k.is_down)) {
+        if met && self.run_actions(def.actions, source=SrcKey(k.is_down)) {
           ran = true
         }
         if phase == 1 {
@@ -161,13 +130,13 @@ fn ListenerContext::deliver(
       Text(text) =>
         if def.phase == phase &&
           listener_has_trigger(def, 8) &&
-          self.run_actions(def.actions, None, invocation=InvText(text)) {
+          self.run_actions(def.actions, source=SrcText(text)) {
           ran = true
         }
       Gamepad(source) =>
         if def.phase == phase &&
           gamepad_listener_constraints_met(def, source) &&
-          self.run_actions(def.actions, None, input_source=source) {
+          self.run_actions(def.actions, source~) {
           ran = true
         }
     }
@@ -179,62 +148,6 @@ fn ListenerContext::deliver(
 }
 
 ///|
-fn Player::dispatch_input_to_scope(
-  self : Player,
-  node : FocusNode,
-  phase : Int32,
-  input : HostInput,
-  vm_ctx : Array[Int32],
-) -> (Bool, Bool) {
-  guard find_scope_instance(
-      self.nested,
-      "",
-      vm_ctx,
-      node.scope_id,
-      self.vm_store,
-      lists=self.lists,
-    )
-    is Some((inst, my_path, child_ctx)) else {
-    return (false, false)
-  }
-  let prev = self.events.enter_focus(node.scope_id)
-  let mut any_claimed = false
-  let mut any_ran = false
-  if phase == 0 &&
-    input.allows_text_edit() &&
-    is_text_input_object(inst.frame, node.target_id) &&
-    instance_opted_in(inst, node.target_id, input) &&
-    run_local_edit(input, inst.frame, inst.text_inputs, node.target_id) {
-    any_claimed = true
-    any_ran = true
-  }
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      let ctx = ListenerContext::new(
-        inst.board,
-        inst.frame,
-        sm.machine,
-        sm.values,
-        inst.nested,
-        my_path,
-        self.vm_store,
-        child_ctx,
-        self.events,
-      )
-      let (claimed, ran) = ctx.deliver(node.target_id, phase, input)
-      if claimed {
-        any_claimed = true
-      }
-      if ran {
-        any_ran = true
-      }
-    }
-  }
-  self.events.restore_focus(prev)
-  (any_claimed, any_ran)
-}
-
-///|
 fn Player::dispatch_node_input_with(
   self : Player,
   node : FocusNode,
@@ -242,35 +155,27 @@ fn Player::dispatch_node_input_with(
   input : HostInput,
   vm_ctx : Array[Int32],
 ) -> (Bool, Bool) {
-  if node.scope_id == 0 {
-    match self.machine {
-      Some(m) => {
-        let prev = self.events.enter_focus(0)
-        let edited = phase == 0 &&
-          input.allows_text_edit() &&
-          is_text_input_object(self.frame, node.target_id) &&
-          machine_opted_in(m, node.target_id, input) &&
-          run_local_edit(input, self.frame, self.text_inputs, node.target_id)
-        let ctx = ListenerContext::new(
-          self.board,
-          self.frame,
-          m,
-          self.values,
-          self.nested,
-          "",
-          self.vm_store,
-          vm_ctx,
-          self.events,
-        )
-        let (claimed, ran) = ctx.deliver(node.target_id, phase, input)
-        self.events.restore_focus(prev)
-        (edited || claimed, edited || ran)
-      }
-      None => (false, false)
-    }
-  } else {
-    self.dispatch_input_to_scope(node, phase, input, vm_ctx)
+  guard self.input_scope(node.scope_id, vm_ctx) is Some(scope) else {
+    return (false, false)
   }
+  let prev = self.events.enter_focus(node.scope_id)
+  let scene = scope.scene
+  let edited = phase == 0 &&
+    input.allows_text_edit() &&
+    is_text_input_object(scene.frame, node.target_id) &&
+    scene.machines.any(sm => machine_opted_in(sm.machine, node.target_id, input)) &&
+    run_local_edit(input, scene.frame, scene.text_inputs, node.target_id)
+  let mut any_claimed = edited
+  let mut any_ran = edited
+  for sm in scene.machines {
+    let (claimed, ran) = scope
+      .listener(sm)
+      .deliver(node.target_id, phase, input)
+    any_claimed = any_claimed || claimed
+    any_ran = any_ran || ran
+  }
+  self.events.restore_focus(prev)
+  (any_claimed, any_ran)
 }
 
 ///|
@@ -334,4 +239,52 @@ fn apply_focus_text_input(
       st.on_blur()
     }
   }
+}
+
+///|
+/// Why: repeats and releases of a captured key stay on the original path.
+/// Unclaimed keys only tick for work that ran. Committed text also drains
+/// queued focus work but never initiates a pending reveal by itself.
+fn Player::dispatch_focused(self : Player, input : HostInput) -> Bool {
+  guard !self.in_tick && !self.focus.nodes.is_empty() else { return false }
+  self.sync_focus_state()
+  let dropped = self.focus.drop_focus_if_target_hidden()
+  let mut ran = dropped || !self.focus.queued_events.is_empty()
+  let mut boundary = -1
+  if input is Key(k) {
+    let index = self.focus.find_captured_press(k.key)
+    if index >= 0 {
+      if !k.is_down || k.repeat {
+        let target = self.focus.captured_presses[index].target
+        boundary = self.focus.node_by_target.get(target).unwrap_or(-1)
+      }
+      if !k.is_down || !k.repeat {
+        ignore(self.focus.captured_presses.remove(index))
+      }
+    }
+  }
+  let (owner, captured) = self.capture_input(boundary, input)
+  ran = ran || captured
+  if owner >= 0 && input is Key(k) && k.is_down && !k.repeat {
+    self.focus.record_captured_press(k.key, owner)
+  }
+  let mut claimed = owner >= 0 || boundary >= 0
+  let mut cur = self.focus.primary
+  while !claimed && cur >= 0 {
+    let (accepted, changed) = self.dispatch_node_input_at(cur, 0, input)
+    ran = ran || changed
+    claimed = accepted
+    if !claimed {
+      cur = self.focus.nodes[cur].parent
+    }
+  }
+  let tick = if !claimed && input is Key(_) {
+    ran
+  } else {
+    self.focus_tick_needed(ran, include_reveals=input is Key(_))
+  }
+  if tick {
+    self.tick(0)
+  }
+  claimed
 }

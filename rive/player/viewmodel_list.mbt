@@ -166,35 +166,25 @@ fn VmStore::reclaim_unreachable(self : VmStore, roots : Array[Int32]) -> Unit {
   }
   let reachable = Array::make(count, false)
   let stack : Array[Int32] = []
-  for root in roots {
-    if root >= 0 &&
-      root < count &&
-      self.instances[root].live &&
-      !reachable[root] {
-      reachable[root] = true
-      stack.push(root)
+  fn mark(id : Int32) -> Unit {
+    if id >= 0 && id < count && self.instances[id].live && !reachable[id] {
+      reachable[id] = true
+      stack.push(id)
     }
+  }
+  for root in roots {
+    mark(root)
   }
   while stack.pop() is Some(id) {
     let inst = self.instances[id]
     for cell in inst.cells {
-      if cell.kind == "viewModel" && cell.ref_inst >= 0 && cell.ref_inst < count {
-        let target = cell.ref_inst
-        if self.instances[target].live && !reachable[target] {
-          reachable[target] = true
-          stack.push(target)
-        }
-      } else if cell.kind == "list" {
-        for item in cell.list_items {
-          let target = item.inst_id
-          if target >= 0 &&
-            target < count &&
-            self.instances[target].live &&
-            !reachable[target] {
-            reachable[target] = true
-            stack.push(target)
+      match cell.kind {
+        "viewModel" => mark(cell.ref_inst)
+        "list" =>
+          for item in cell.list_items {
+            mark(item.inst_id)
           }
-        }
+        _ => ()
       }
     }
   }
@@ -215,26 +205,15 @@ fn VmStore::reclaim_unreachable(self : VmStore, roots : Array[Int32]) -> Unit {
 }
 
 ///|
-fn VmStore::find_model_id(self : VmStore, name : String) -> Int32 {
-  for i, model in self.catalog.models {
-    if model.name == name {
-      return i
-    }
-  }
-  -1
-}
-
-///|
-fn VmStore::resolve_list_cell(
-  self : VmStore,
-  root_inst_id : Int32,
+fn Player::resolve_list_cell(
+  self : Player,
   path : String,
 ) -> (Int32, Int32, Int32, VmCell) raise {
-  guard self.resolve_name_path_with_depth(root_inst_id, path)
+  guard self.vm_store.resolve_name_path_with_depth(self.vm_root, path)
     is Some((inst_id, prop_idx, depth)) else {
     fail("unknown view model property: " + path)
   }
-  let cell = self.instances[inst_id].cells[prop_idx]
+  let cell = self.vm_store.instances[inst_id].cells[prop_idx]
   guard cell.kind == "list" else {
     fail("view model property is not a list: " + path)
   }
@@ -249,26 +228,25 @@ fn VmStore::list_items_at(
   inst_id : Int32,
   prop_idx : Int32,
 ) -> Array[VmListItem] {
-  match self.get_inst(inst_id) {
-    Some(inst) =>
-      match inst.cells.get(prop_idx) {
-        Some(cell) if cell.kind == "list" => cell.list_items.copy()
-        _ => []
-      }
-    None => []
+  guard self.get_inst(inst_id) is Some(inst) &&
+    inst.cells.get(prop_idx) is Some(cell) &&
+    cell.kind == "list" else {
+    return []
   }
+  cell.list_items.copy()
 }
 
 ///|
-fn VmStore::list_length(
-  self : VmStore,
-  root_inst_id : Int32,
-  path : String,
-) -> Int32? {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+/// Return the number of items in a ViewModel list property addressed by a
+/// slash-separated path (e.g. `"menu"` or `"child/items"`), or `None` when the
+/// path does not resolve to a list property. Read-only: never mutates playback
+/// state or triggers transitions.
+pub fn Player::vm_list_length(self : Player, path : String) -> Int32? {
+  guard self.vm_store.resolve_name_path(self.vm_root, path)
+    is Some((inst_id, prop_idx)) else {
     return None
   }
-  let cell = self.instances[inst_id].cells[prop_idx]
+  let cell = self.vm_store.instances[inst_id].cells[prop_idx]
   if cell.kind == "list" {
     Some(cell.list_items.length())
   } else {
@@ -277,32 +255,37 @@ fn VmStore::list_length(
 }
 
 ///|
-fn VmStore::list_insert(
-  self : VmStore,
-  root_inst_id : Int32,
-  roots : Array[Int32],
+/// Instantiate a file-declared ViewModel (`model`) and insert it into the list
+/// at `path` at zero-based position `index` (`0 <= index <= length`). When
+/// `instance` is empty, uses the model's default template or a blank instance
+/// if the model declares no templates; otherwise instantiates the named
+/// template. Returns `false` for out-of-range `index` without modifying the
+/// list or advancing its change sequence; raises for an unknown/non-list `path`,
+/// unknown `model` or `instance`, or when the list row limit (1024) or active
+/// ViewModel instance limit (512) is exceeded. Call `advance(0.0)` to evaluate
+/// pending transitions and bindings.
+pub fn Player::vm_list_insert(
+  self : Player,
   path : String,
   index : Int32,
-  model_name : String,
-  instance_name : String,
+  model : String,
+  instance~ : String = "",
 ) -> Bool raise {
-  let (inst_id, prop_idx, list_depth, cell) = self.resolve_list_cell(
-    root_inst_id, path,
-  )
-  let vm_id = self.find_model_id(model_name)
-  guard vm_id >= 0 else { fail("unknown view model: " + model_name) }
-  let model = self.catalog.models[vm_id]
-  let mut tmpl_idx = -1
-  if instance_name != "" {
-    for i, tmpl in model.instances {
-      if tmpl.name == instance_name {
-        tmpl_idx = i
-        break
-      }
+  let store = self.vm_store
+  let (inst_id, prop_idx, list_depth, cell) = self.resolve_list_cell(path)
+  guard store.catalog.models.search_by(m => m.name == model) is Some(vm_id) else {
+    fail("unknown view model: " + model)
+  }
+  let templates = store.catalog.models[vm_id].instances
+  let template = if instance != "" {
+    guard templates.search_by(inst => inst.name == instance) is Some(index) else {
+      fail("unknown view model instance: " + instance)
     }
-    guard tmpl_idx >= 0 else {
-      fail("unknown view model instance: " + instance_name)
-    }
+    Some(index)
+  } else if templates.is_empty() {
+    None
+  } else {
+    Some(0)
   }
   if index < 0 || index > cell.list_items.length() {
     return false
@@ -314,83 +297,86 @@ fn VmStore::list_insert(
   guard start_depth <= MAX_VM_DEPTH else {
     fail("view model nesting depth exceeded")
   }
-  if self.live_count >= MAX_VM_INSTANCES {
-    self.reclaim_unreachable(roots)
+  if store.live_count >= MAX_VM_INSTANCES {
+    store.reclaim_unreachable(self.vm_gc_roots())
   }
   // Why: enforce depth, instance and list caps strictly so a failed insertion
   // never publishes a half-built instance, bumps change_seq or leaks slots.
-  let limits : InstLimits = { strict: true, error: "", }
-  let heights : Map[Int32, Int32] = Map([])
-  let new_inst = if instance_name != "" || !model.instances.is_empty() {
-    let tmpl = if instance_name != "" { tmpl_idx } else { 0 }
-    let memo : Map[(Int32, Int32), Int32] = Map([])
-    self.instantiate_template_inner(
-      vm_id, tmpl, start_depth, memo, heights, limits,
-    )
-  } else {
-    self.instantiate_blank_inner(vm_id, start_depth, [], heights, limits)
-  }
-  if new_inst < 0 || limits.error != "" {
-    self.reclaim_unreachable(roots)
+  let build = { ..(Default::default() : InstanceBuild), strict: true, }
+  let new_inst = store.build_instance(
+    vm_id,
+    template,
+    depth=start_depth,
+    build~,
+  )
+  if new_inst < 0 {
+    store.reclaim_unreachable(self.vm_gc_roots())
     fail(
-      if limits.error != "" {
-        limits.error
-      } else {
+      if build.error == "" {
         "view model instance limit exceeded"
+      } else {
+        build.error
       },
     )
   }
   cell.list_items.insert(index, {
-    item_id: self.alloc_list_item_id(),
+    item_id: store.alloc_list_item_id(),
     inst_id: new_inst,
   })
-  self.sync_list_indices(inst_id, prop_idx, index, true)
-  self.cell_changed(cell)
+  store.sync_list_indices(inst_id, prop_idx, index, true)
+  store.cell_changed(cell)
   true
 }
 
 ///|
-fn VmStore::list_remove(
-  self : VmStore,
-  root_inst_id : Int32,
-  roots : Array[Int32],
+/// Remove the item at zero-based `index` from the ViewModel list at `path` and
+/// reclaim ViewModel instances that become unreachable from active roots.
+/// Returns `false` for out-of-range `index` without modifying the list or
+/// advancing its change sequence; raises if `path` does not resolve to a list
+/// property. Call `advance(0.0)` to evaluate pending transitions and bindings.
+pub fn Player::vm_list_remove(
+  self : Player,
   path : String,
   index : Int32,
 ) -> Bool raise {
-  let (inst_id, prop_idx, _, cell) = self.resolve_list_cell(root_inst_id, path)
+  let store = self.vm_store
+  let (inst_id, prop_idx, _, cell) = self.resolve_list_cell(path)
   if index < 0 || index >= cell.list_items.length() {
     return false
   }
+  let roots = self.vm_gc_roots()
   let removed = cell.list_items.remove(index)
-  self.sync_list_indices(inst_id, prop_idx, index, true)
-  self.sync_removed_instance_last_index(inst_id, prop_idx, removed.inst_id)
-  self.cell_changed(cell)
-  self.reclaim_unreachable(roots)
+  store.sync_list_indices(inst_id, prop_idx, index, true)
+  store.sync_removed_instance_last_index(inst_id, prop_idx, removed.inst_id)
+  store.cell_changed(cell)
+  store.reclaim_unreachable(roots)
   true
 }
 
 ///|
-fn VmStore::list_swap(
-  self : VmStore,
-  root_inst_id : Int32,
+/// Swap the items at zero-based indices `first` and `second` in the ViewModel
+/// list at `path`, preserving row identities and updating `List Index` symbols.
+/// Returns `false` when either index is out of range without modifying the list
+/// or advancing its change sequence; raises if `path` does not resolve to a list
+/// property. Call `advance(0.0)` to evaluate pending transitions and bindings.
+pub fn Player::vm_list_swap(
+  self : Player,
   path : String,
   first : Int32,
   second : Int32,
 ) -> Bool raise {
-  let (inst_id, prop_idx, _, cell) = self.resolve_list_cell(root_inst_id, path)
+  let store = self.vm_store
+  let (inst_id, prop_idx, _, cell) = self.resolve_list_cell(path)
   let len = cell.list_items.length()
   if first < 0 || first >= len || second < 0 || second >= len {
     return false
   }
   if first != second {
-    let tmp = cell.list_items[first]
-    cell.list_items[first] = cell.list_items[second]
-    cell.list_items[second] = tmp
-    let start = if first < second { first } else { second }
-    self.sync_list_indices(inst_id, prop_idx, start, true)
+    cell.list_items.swap(first, second)
+    store.sync_list_indices(inst_id, prop_idx, first.min(second), true)
   }
   // Why: upstream ViewModelInstanceList::swap always signals propertyValueChanged
   // for any in-bounds pair, including swap(i, i).
-  self.cell_changed(cell)
+  store.cell_changed(cell)
   true
 }

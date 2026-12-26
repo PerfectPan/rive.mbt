@@ -42,18 +42,18 @@ test "semantic focus requires an exposed key and an eligible FocusData sibling" 
     ]),
   ).play()
   guard p.semantic_nodes() is [button, caption] else { fail("missing nodes") }
-  p.frame.pose[(6, 983)] = @rive.Text("")
+  p.scene.frame.pose[(6, 983)] = @rive.Text("")
   assert_eq(p.semantic_nodes().map(n => n.label), ["Caption"])
   assert_false(p.focus_semantic(caption.key))
-  p.frame.pose[(6, 1004)] = @rive.Flag(true)
+  p.scene.frame.pose[(6, 1004)] = @rive.Flag(true)
   assert_true(p.semantic_nodes().is_empty())
   assert_false(p.focus_semantic(button.key))
   assert_false(p.has_focus())
-  p.frame.pose[(6, 1004)] = @rive.Flag(false)
-  p.frame.pose[(5, 953)] = @rive.Flag(false)
+  p.scene.frame.pose[(6, 1004)] = @rive.Flag(false)
+  p.scene.frame.pose[(5, 953)] = @rive.Flag(false)
   assert_false(p.focus_semantic(button.key))
   assert_false(p.has_focus())
-  p.frame.pose[(5, 953)] = @rive.Flag(true)
+  p.scene.frame.pose[(5, 953)] = @rive.Flag(true)
   assert_true(p.focus_semantic(button.key))
   assert_eq(p.semantic_nodes()[0].state_flags & 128U, 128U)
 }
@@ -103,8 +103,8 @@ test "semantic_nodes report authored value, hint and heading level and never der
   assert_eq(inner.parent_key, parent.key)
 
   // Pose text keeps its whitespace, Unicode and newlines exactly.
-  p.frame.pose[(11, 984)] = @rive.Text("  花🌙  50 %  ")
-  p.frame.pose[(11, 985)] = @rive.Text("装饰\n音量  ")
+  p.scene.frame.pose[(11, 984)] = @rive.Text("  花🌙  50 %  ")
+  p.scene.frame.pose[(11, 985)] = @rive.Text("装饰\n音量  ")
   guard by_label("Dawn") is [exact] else { fail("missing Dawn") }
   assert_eq(
     (exact.value, exact.hint),
@@ -157,38 +157,11 @@ test "sort_semantic_children orders by top-to-bottom left-to-right and preserves
     min_x : Double,
     min_y : Double,
   ) -> RawSemanticNode {
+    let max_x = if valid { min_x + 10 } else { min_x }
+    let max_y = if valid { min_y + 10 } else { min_y }
     {
-      key,
-      is_boundary: false,
-      hidden: false,
-      focus_scope_id: 0,
-      owner_id: 0,
-      sd_id: 1,
-      host_path: [],
-      role: 7,
-      label: key,
-      state_flags: 0U,
-      trait_flags: 0U,
-      value: "",
-      hint: "",
-      heading_level: 0U,
-      bounds: {
-        valid,
-        min_x,
-        min_y,
-        max_x: if valid {
-          min_x + 10.0
-        } else {
-          min_x
-        },
-        max_y: if valid {
-          min_y + 10.0
-        } else {
-          min_y
-        },
-      },
-      actions: [],
-      children: [],
+      ..semantic_node(key, 7, key, []),
+      bounds: { valid, min_x, min_y, max_x, max_y, },
     }
   }
   let arena = [
@@ -327,23 +300,5 @@ fn semantic_node(
   label : String,
   children : Array[Int32],
 ) -> RawSemanticNode {
-  {
-    key,
-    is_boundary: false,
-    hidden: false,
-    focus_scope_id: 0,
-    owner_id: 0,
-    sd_id: 1,
-    host_path: [],
-    role,
-    label,
-    state_flags: 0U,
-    trait_flags: 0U,
-    value: "",
-    hint: "",
-    heading_level: 0U,
-    bounds: empty_semantic_bounds(),
-    actions: [],
-    children,
-  }
+  { ..(Default::default() : RawSemanticNode), key, role, label, children, }
 }

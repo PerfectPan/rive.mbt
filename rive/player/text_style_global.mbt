@@ -40,67 +40,31 @@ priv struct TextStyleInfo {
   paint_id : Int32
   /// The default state machine has listeners, binds or a state beyond
   /// Entry, Any and Exit. Runs then get an instance of the style each.
-  mut has_machine : Bool
+  has_machine : Bool
   /// The default state machine has pointer listeners with no target.
-  mut listens : Bool
+  listens : Bool
 }
 
 ///|
-fn empty_text_style_info() -> TextStyleInfo {
-  { paint_id: -1, has_machine: false, listens: false, }
-}
-
-///|
-/// Return the component ID of the first TextStylePaint (137) or TextStyle (573)
-/// in `board`, or `-1` when the artboard is not a text style.
-fn first_text_style_paint_id(board : Board) -> Int32 {
-  for id in 1..<board.frame.objects.length() {
-    if is_text_style_kind(board.frame.objects[id].kind) {
-      return id
-    }
+fn analyze_text_style(paint_id : Int32, machine : Machine?) -> TextStyleInfo {
+  guard paint_id > 0 && machine is Some(m) && m.unsupported.is_empty() else {
+    return { paint_id, has_machine: false, listens: false, }
   }
-  -1
-}
-
-///|
-fn analyze_text_style(board : Board) -> TextStyleInfo {
-  let info : TextStyleInfo = {
-    paint_id: first_text_style_paint_id(board),
-    has_machine: false,
-    listens: false,
-  }
-  if info.paint_id < 0 {
-    return info
-  }
-  guard board.machines.get(board.info.default_machine) is Some(m) else {
-    return info
-  }
-  if m.unsupported != "" {
-    return info
-  }
-  if !m.listener_defs.is_empty() {
-    info.has_machine = true
-  }
-  for def in m.listener_defs {
-    if def.target < 0 && listener_has_pointer_triggers(def) {
-      info.listens = true
-    }
-  }
-  for layer in m.layers {
-    for state in layer.states {
-      if state.kind != 62 && state.kind != 63 && state.kind != 64 {
-        info.has_machine = true
-      }
-      for arc in state.edges {
-        if !arc.vm_conditions.is_empty() ||
+  let listens = m.listener_defs.any(def => {
+    def.target < 0 && listener_has_pointer_triggers(def)
+  })
+  let has_machine = !m.listener_defs.is_empty() ||
+    m.layers.any(layer => {
+      layer.states.any(state => {
+        !(state.kind is (62 | 63 | 64)) ||
+        state.edges.any(arc => {
+          !arc.vm_conditions.is_empty() ||
           !arc.fire_actions.is_empty() ||
-          !arc.actions.is_empty() {
-          info.has_machine = true
-        }
-      }
-    }
-  }
-  info
+          !arc.actions.is_empty()
+        })
+      })
+    })
+  { paint_id, has_machine, listens, }
 }
 
 ///|
@@ -114,6 +78,7 @@ fn is_text_style_board(boards : Array[Board], idx : Int32) -> Bool {
 /// instance and its default state machine. A handle owns one, or one is made
 /// for runs. Nothing in it is shared with another player or the source artboard.
 priv struct StyleInstance {
+  board : Board
   board_idx : Int32
   frame : Frame
   /// The style's own view model instance; -1 reads the host's data directly.
@@ -123,9 +88,7 @@ priv struct StyleInstance {
   owns_vm : Bool
   /// The list item between the style's view model and the host's data.
   item_inst_id : Int32
-  applied_once : Set[Int32]
-  bind_sync : Map[Int32, BindSync]
-  machine : NestedMachineState?
+  machine : MachineInstance?
   pointer : PointerState
 }
 
@@ -142,17 +105,7 @@ fn StyleInstance::new(
 ) -> StyleInstance {
   let board = boards[board_idx]
   let machine = match board.machines.get(board.info.default_machine) {
-    Some(m) if m.unsupported == "" => {
-      let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
-      Some({
-        machine: m,
-        cursors: m.layers.map(layer => Cursor::new(layer, eases~)),
-        values: m.inputs.map(input => input.initial),
-        vm_listener_consumed: Ref(0UL),
-        synced_inputs: Map([]),
-        held_events: HeldEvents::new(),
-      })
-    }
+    Some(m) if m.unsupported == "" => Some(m.instantiate())
     _ => None
   }
   let mut owns_vm = false
@@ -167,15 +120,14 @@ fn StyleInstance::new(
     vm_inst_id
   }
   {
+    board,
     board_idx,
     frame: board.frame.instantiate(),
     vm_inst_id: own_vm,
     owns_vm,
     item_inst_id,
-    applied_once: Set([]),
-    bind_sync: Map([]),
     machine,
-    pointer: PointerState::new(),
+    pointer: Default::default(),
   }
 }
 
@@ -205,18 +157,10 @@ fn StyleInstance::context(
 ///|
 fn StyleInstance::apply_bindings(
   self : StyleInstance,
-  boards : Array[Board],
   store : VmStore,
   host_ctx : Array[Int32],
 ) -> Unit {
-  apply_board_bindings(
-    boards[self.board_idx],
-    self.frame,
-    store,
-    self.context(store, host_ctx),
-    self.applied_once,
-    self.bind_sync,
-  )
+  self.frame.apply_bindings(self.board, store, self.context(store, host_ctx))
 }
 
 ///|
@@ -224,51 +168,23 @@ fn StyleInstance::apply_bindings(
 /// it unblocked follow in the same tick (`advanceAndApply`).
 fn StyleInstance::advance(
   self : StyleInstance,
-  boards : Array[Board],
   store : VmStore,
   host_ctx : Array[Int32],
   queue : EventQueue?,
   dt : Double,
   source_path : String,
-) -> Array[EventRecord] {
-  let bubble_out : Array[EventRecord] = []
-  guard self.machine is Some(sm) else { return bubble_out }
-  let board = boards[self.board_idx]
+) -> Unit {
+  guard self.machine is Some(sm) else { return }
+  let board = self.board
   let ctx = self.context(store, host_ctx)
-  let local_pending : Array[EventRecord] = []
-  fn evaluate_step(delta : Double) -> Unit {
-    evaluate_nested_machine(
-      board,
-      self.frame,
-      sm,
-      [],
-      source_path,
-      Some(delta),
-      false,
-      store,
-      ctx,
-      queue,
-      local_pending,
-      bubble_out,
-    )
+  let step = EventPass::new(board, self.frame, [], source_path, queue).machine(
+    sm, store, ctx,
+  )
+  step.advance_hosted(dt)
+  for _ in 0..<MAX_SETTLE_PASSES {
+    guard step.can_transition() else { break }
+    step.advance_hosted(0.0)
   }
-  evaluate_step(dt)
-  let mut pass = 0
-  while pass < MAX_SETTLE_PASSES &&
-        machine_can_transition(
-          board,
-          self.frame,
-          sm.machine,
-          sm.cursors,
-          sm.values,
-          board.clips,
-          store,
-          ctx,
-        ) {
-    evaluate_step(0.0)
-    pass += 1
-  }
-  bubble_out
 }
 
 ///|
@@ -283,17 +199,29 @@ fn StyleInstance::collect_vm_roots(
 
 ///|
 /// A TextStyleGlobal (1101) of the host board and the style artboard it draws.
-priv struct TextStyleGlobalSlot {
-  handle_id : Int32
-  /// The Text the handle is a child of. Only its runs may draw the handle.
+priv struct StyleHandle {
+  id : Int32
   text_id : Int32
   authored_board : Int32
-  /// The artboard instanced; None until one resolves.
+  /// The handle's child 437 ViewModelInstance defines its exposed values.
+  child : NestedVmSpec?
+}
+
+///|
+/// Targets in first-use order. A Text's first list binding takes precedence
+/// over its runs. Run bindings are tried in file order until one resolves.
+#derive(Default)
+priv struct TextStylePlan {
+  handles : Array[StyleHandle]
+  texts : Map[Int32, ComponentBindSpec?]
+  run_binds : Map[Int32, Array[ComponentBindSpec]]
+}
+
+///|
+priv struct TextStyleGlobalSlot {
+  handle : StyleHandle
   mut instance : StyleInstance?
-  /// The handle's child 437 ViewModelInstance: the exposed values of the
-  /// authored style, kept in step with the host.
   mut local_vm : NestedVmRuntime?
-  local_vm_spec : NestedVmSpec?
 }
 
 ///|
@@ -332,43 +260,17 @@ priv struct OnDemandStyle {
 ///|
 /// The global text styles of one artboard instance: the player's board, a
 /// nested artboard or a list row.
+#derive(Default)
 priv struct TextStyles {
   boards : Array[Board]
   /// Board indices from this instance up to the root. A binding cannot select
   /// one of them as a style (`ArtboardReferencer::findArtboard`).
   ancestors : Array[Int32]
-  handles : Array[TextStyleGlobalSlot]
+  plan : TextStylePlan
+  handles : Map[Int32, TextStyleGlobalSlot]
   on_demand : Array[OnDemandStyle]
-  /// Texts to resolve: those with a handle, a list source or a bound run.
-  texts : Array[Int32]
-  /// Text (134) and its binding to a list (property 932).
-  list_binds : Array[(Int32, ComponentBindSpec)]
-  /// Run (135), its Text and the binding of its styleId (272).
-  run_binds : Array[(Int32, Int32, ComponentBindSpec)]
-  /// A dropped instance left a view model instance for the caller to reclaim.
-  mut dropped_vm : Bool
   /// Some instance has pointer listeners that watch the runs drawn with it.
   mut listens : Bool
-}
-
-///|
-fn empty_text_styles() -> TextStyles {
-  {
-    boards: [],
-    ancestors: [],
-    handles: [],
-    on_demand: [],
-    texts: [],
-    list_binds: [],
-    run_binds: [],
-    dropped_vm: false,
-    listens: false,
-  }
-}
-
-///|
-fn is_text_style_global_parent_kind(kind : Int32) -> Bool {
-  kind == 134 || kind == 569
 }
 
 ///|
@@ -391,63 +293,69 @@ fn extract_text_style_global_vm(
 }
 
 ///|
+/// The plan is shared by every mount. Only the slots created below own live
+/// state, so swapping a row or rebinding one player cannot affect another.
+fn Board::plan_styles(
+  self : Board,
+  boards : Array[Board],
+  warnings : Array[String],
+) -> TextStylePlan? {
+  let objects = self.frame.objects
+  let plan : TextStylePlan = Default::default()
+  for id in 1..<objects.length() {
+    guard objects[id].kind == 1101 else { continue }
+    let authored_board = int_field(objects[id], 493, -1)
+    let over_limit = plan.handles.length() >= MAX_TEXT_STYLE_HANDLES
+    if over_limit || !is_text_style_board(boards, authored_board) {
+      warnings.push("TextStyleGlobal")
+    }
+    if over_limit {
+      continue
+    }
+    let text_id = self.frame.parents[id]
+    plan.handles.push({
+      id,
+      text_id,
+      authored_board,
+      child: extract_text_style_global_vm(objects, self.frame.children, id),
+    })
+    plan.texts[text_id] = None
+  }
+  for bind in self.bindings {
+    guard objects.get(bind.target) is Some(target) else { continue }
+    match (bind.property, target.kind) {
+      (932, 134) =>
+        if !(plan.texts.get(bind.target) is Some(Some(_))) {
+          plan.texts[bind.target] = Some(bind)
+        }
+      (272, 135) => {
+        plan.run_binds.get_or_init(bind.target, () => []).push(bind)
+        ignore(
+          plan.texts.get_or_init(self.frame.parents[bind.target], () => None),
+        )
+      }
+      _ => ()
+    }
+  }
+  if plan.texts.is_empty() {
+    None
+  } else {
+    Some(plan)
+  }
+}
+
+///|
 fn TextStyles::new(
   boards : Array[Board],
   ancestors~ : Array[Int32] = [],
   board~ : Board,
 ) -> TextStyles {
-  let objs = board.frame.objects
-  let handles : Array[TextStyleGlobalSlot] = []
-  let texts : Array[Int32] = []
-  let list_binds : Array[(Int32, ComponentBindSpec)] = []
-  let run_binds : Array[(Int32, Int32, ComponentBindSpec)] = []
-  let add_text = fn(text_id : Int32) -> Unit {
-    if !texts.contains(text_id) {
-      texts.push(text_id)
-    }
+  guard board.style_plan is Some(plan) else { return Default::default() }
+  let handles : Map[Int32, TextStyleGlobalSlot] = Map([])
+  for handle in plan.handles {
+    handles[handle.id] = { handle, instance: None, local_vm: None, }
   }
-  for id in 1..<objs.length() {
-    if objs[id].kind == 1101 && handles.length() < MAX_TEXT_STYLE_HANDLES {
-      handles.push({
-        handle_id: id,
-        text_id: int_field(objs[id], 5, 0),
-        authored_board: int_field(objs[id], 493, -1),
-        instance: None,
-        local_vm: None,
-        local_vm_spec: extract_text_style_global_vm(
-          objs,
-          board.frame.children,
-          id,
-        ),
-      })
-      add_text(int_field(objs[id], 5, 0))
-    }
-  }
-  for bind in board.bindings {
-    guard objs.get(bind.target) is Some(target) else { continue }
-    if bind.property == 932 && target.kind == 134 {
-      list_binds.push((bind.target, bind))
-      add_text(bind.target)
-    } else if bind.property == 272 && target.kind == 135 {
-      let text_id = int_field(target, 5, 0)
-      run_binds.push((bind.target, text_id, bind))
-      add_text(text_id)
-    }
-  }
-  if handles.is_empty() && list_binds.is_empty() && run_binds.is_empty() {
-    return empty_text_styles()
-  }
-  {
-    boards,
-    ancestors,
-    handles,
-    on_demand: [],
-    texts,
-    list_binds,
-    run_binds,
-    dropped_vm: false,
-    listens: false,
-  }
+  { boards, ancestors, plan, handles, on_demand: [], listens: false, }
 }
 
 ///|
@@ -473,8 +381,8 @@ fn TextStyleGlobalSlot::requested_board(
   self : TextStyleGlobalSlot,
   host_frame : Frame,
 ) -> Int32 {
-  guard host_frame.pose.get((self.handle_id, 493)) is Some(raw) else {
-    return self.authored_board
+  guard host_frame.pose.get((self.handle.id, 493)) is Some(raw) else {
+    return self.handle.authored_board
   }
   if raw is @rive.Uint(0xFFFF_FFFFU) {
     return -1
@@ -499,24 +407,18 @@ fn TextStyles::resolve(
   if self.boards.is_empty() {
     return false
   }
-  let mut dropped = self.dropped_vm
-  self.dropped_vm = false
-  if !self.on_demand.is_empty() {
-    let kept : Array[OnDemandStyle] = []
-    for od in self.on_demand {
-      if od.used {
-        kept.push(od)
-      } else if od.values_inst >= 0 ||
-        (od.instance.owns_vm && od.instance.vm_inst_id >= 0) {
-        dropped = true
-      }
+  let mut dropped = false
+  self.on_demand.retain(od => {
+    if !od.used &&
+      (
+        od.values_inst >= 0 ||
+        (od.instance.owns_vm && od.instance.vm_inst_id >= 0)
+      ) {
+      dropped = true
     }
-    self.on_demand.clear()
-    for od in kept {
-      self.on_demand.push(od)
-    }
-  }
-  for slot in self.handles {
+    od.used
+  })
+  for _, slot in self.handles {
     if slot.resolve(self.boards, self.ancestors, host_frame, store) {
       dropped = true
     }
@@ -533,7 +435,7 @@ fn TextStyleGlobalSlot::resolve(
   host_frame : Frame,
   store : VmStore,
 ) -> Bool {
-  if self.local_vm_spec is Some(spec) {
+  if self.handle.child is Some(spec) {
     match self.local_vm {
       Some(rt) => sync_nested_vm_from_parent(rt, host_frame, store)
       None =>
@@ -545,7 +447,7 @@ fn TextStyleGlobalSlot::resolve(
   if requested == -1 {
     // Why: the cleared value is the property set to no artboard. A run cannot
     // shape without a paint, so it reverts to the authored style instead.
-    target = self.authored_board
+    target = self.handle.authored_board
   } else if is_text_style_board(boards, requested) &&
     !ancestors.contains(requested) {
     target = requested
@@ -553,7 +455,7 @@ fn TextStyleGlobalSlot::resolve(
     // Why: onAddedClean instances the authored style before the first binding
     // runs, so a binding naming no text style keeps it. Later ones keep the
     // current style instead (TextStyleGlobal::updateArtboard).
-    target = self.authored_board
+    target = self.handle.authored_board
   }
   if !is_text_style_board(boards, target) {
     target = -1
@@ -581,21 +483,13 @@ fn TextStyleGlobalSlot::resolve(
 
 ///|
 fn TextStyles::refresh_listens(self : TextStyles) -> Unit {
-  let mut listens = false
-  for slot in self.handles {
-    if slot.instance is Some(inst) &&
-      self.boards[inst.board_idx].style_info.listens &&
-      inst.machine is Some(_) {
-      listens = true
-    }
+  fn listens(inst : StyleInstance) -> Bool {
+    inst.board.style_info.listens && inst.machine is Some(_)
   }
-  for od in self.on_demand {
-    if self.boards[od.instance.board_idx].style_info.listens &&
-      od.instance.machine is Some(_) {
-      listens = true
-    }
-  }
-  self.listens = listens
+  self.listens = self.handles
+    .values()
+    .any(slot => slot.instance is Some(inst) && listens(inst)) ||
+    self.on_demand.any(od => listens(od.instance))
 }
 
 ///|
@@ -605,12 +499,11 @@ fn TextStyles::release(self : TextStyles) -> Unit {
   if self.boards.is_empty() {
     return
   }
-  for slot in self.handles {
+  for _, slot in self.handles {
     slot.instance = None
     slot.local_vm = None
   }
   self.on_demand.clear()
-  self.dropped_vm = false
   self.listens = false
 }
 
@@ -622,7 +515,7 @@ fn TextStyles::collect_vm_roots(
   if self.boards.is_empty() {
     return
   }
-  for slot in self.handles {
+  for _, slot in self.handles {
     if slot.instance is Some(inst) {
       inst.collect_vm_roots(roots)
     }
@@ -666,45 +559,35 @@ fn TextStyles::evaluate(
   if self.boards.is_empty() {
     return
   }
-  for slot in self.handles {
+  for _, slot in self.handles {
     if slot.instance is Some(inst) {
-      inst.apply_bindings(self.boards, store, host_ctx)
+      inst.apply_bindings(store, host_ctx)
     }
   }
   // Why: the handles' bindings just ran, so their inputs are current before
   // an instance that follows them applies its own (`updateHostedDataBinds`).
   for od in self.on_demand {
     od.sync_inputs(store)
-    od.instance.apply_bindings(self.boards, store, host_ctx)
+    od.instance.apply_bindings(store, host_ctx)
     od.used = false
   }
   let pending : Array[(Int32, Array[PendingRun])] = []
-  for text_id in self.texts {
-    if self.resolve_runs(text_id, host_frame, host_ctx, store) is Some(runs) {
+  for text_id, list in self.plan.texts {
+    if self.resolve_runs(text_id, list, host_frame, host_ctx, store)
+      is Some(runs) {
       pending.push((text_id, runs))
     } else {
       host_frame.styled_runs.remove(text_id)
     }
   }
   if tick is Some(dt) {
-    for slot in self.handles {
+    for _, slot in self.handles {
       if slot.instance is Some(inst) {
-        ignore(
-          inst.advance(self.boards, store, host_ctx, queue, dt, source_path),
-        )
+        inst.advance(store, host_ctx, queue, dt, source_path)
       }
     }
     for od in self.on_demand {
-      ignore(
-        od.instance.advance(
-          self.boards,
-          store,
-          host_ctx,
-          queue,
-          dt,
-          source_path,
-        ),
-      )
+      od.instance.advance(store, host_ctx, queue, dt, source_path)
     }
   }
   for (text_id, runs) in pending {
@@ -724,24 +607,6 @@ fn TextStyles::evaluate(
 }
 
 ///|
-fn TextStyles::instance_draw(
-  self : TextStyles,
-  inst : StyleInstance,
-  key : Int32,
-  host_ctx : Array[Int32],
-  store : VmStore,
-) -> TextStyleDraw? {
-  let paint_id = self.boards[inst.board_idx].style_info.paint_id
-  if paint_id <= 0 {
-    return None
-  }
-  inst.apply_bindings(self.boards, store, host_ctx)
-  // Why: the paint lives under the style artboard, not a Text: its shape
-  // paints keep their own blend mode, so the owner is the artboard.
-  Some({ ..inst.frame.resolve_text_style(paint_id, 0), id: key, })
-}
-
-///|
 /// The paint values of the style a run's key names.
 fn TextStyles::style_draw(
   self : TextStyles,
@@ -751,29 +616,27 @@ fn TextStyles::style_draw(
   host_ctx : Array[Int32],
   store : VmStore,
 ) -> TextStyleDraw? {
-  if key > 0 {
-    if host_frame.objects.get(key) is Some(obj) && is_text_style_kind(obj.kind) {
-      return Some(host_frame.resolve_text_style(key, text_id))
-    }
-    for slot in self.handles {
-      if slot.handle_id == key && slot.instance is Some(inst) {
-        return self.instance_draw(inst, key, host_ctx, store)
-      }
-    }
-    return None
+  if key > 0 &&
+    host_frame.objects.get(key) is Some(obj) &&
+    is_text_style_kind(obj.kind) {
+    return Some(host_frame.resolve_text_style(key, text_id))
   }
-  if key <= -2 {
-    let index = on_demand_index(key)
-    if index < self.on_demand.length() {
-      return self.instance_draw(
-        self.on_demand[index].instance,
-        key,
-        host_ctx,
-        store,
-      )
+  let inst = if key <= -2 {
+    guard self.on_demand.get(on_demand_index(key)) is Some(od) else {
+      return None
     }
+    od.instance
+  } else {
+    guard self.handles.get(key) is Some({ instance: Some(inst), .. }) else {
+      return None
+    }
+    inst
   }
-  None
+  let paint_id = inst.board.style_info.paint_id
+  guard paint_id > 0 else { return None }
+  inst.apply_bindings(store, host_ctx)
+  // The paint belongs to its style artboard and inherits its blend mode.
+  Some({ ..inst.frame.resolve_text_style(paint_id, 0), id: key, })
 }
 
 ///|
@@ -884,13 +747,11 @@ fn TextStyles::style_for(
   let has_machine = self.boards[board_value].style_info.has_machine
   // The handle on this Text showing that style.
   let mut handle_vm = -1
-  for slot in self.handles {
-    if slot.text_id == text_id &&
+  for _, slot in self.handles {
+    if slot.handle.text_id == text_id &&
       slot.instance is Some(inst) &&
       inst.board_idx == board_value {
-      if !has_machine {
-        return slot.handle_id
-      }
+      guard has_machine else { return slot.handle.id }
       handle_vm = inst.vm_inst_id
       break
     }
@@ -946,10 +807,9 @@ fn TextStyles::first_style_key(
   text_id : Int32,
   f : Frame,
 ) -> Int32 {
-  for child in f.children[text_id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      return child
-    }
+  let first = first_text_style_child(f, text_id)
+  if first >= 0 {
+    return first
   }
   for child in f.children[text_id] {
     if f.objects[child].kind == 1101 && self.handle_key(child) > 0 {
@@ -962,12 +822,11 @@ fn TextStyles::first_style_key(
 ///|
 /// A handle's key when it draws a style, else 0.
 fn TextStyles::handle_key(self : TextStyles, handle_id : Int32) -> Int32 {
-  for slot in self.handles {
-    if slot.handle_id == handle_id {
-      return if slot.instance is Some(_) { handle_id } else { 0 }
-    }
+  if self.handles.get(handle_id) is Some({ instance: Some(_), .. }) {
+    handle_id
+  } else {
+    0
   }
-  0
 }
 
 ///|
@@ -1040,13 +899,7 @@ fn TextStyles::list_runs(
   f : Frame,
   text_id : Int32,
 ) -> Array[PendingRun]? {
-  guard store.resolve_bind_path(host_ctx, bind.source_path, bind.flags)
-    is Some((inst_id, prop_idx)) else {
-    return None
-  }
-  guard store.get_inst(inst_id) is Some(list_inst) &&
-    list_inst.cells.get(prop_idx) is Some(cell) &&
-    cell.present &&
+  guard bind.source.resolve(store, host_ctx) is Some((_, _, cell)) &&
     cell.kind == "list" else {
     return None
   }
@@ -1061,9 +914,7 @@ fn TextStyles::list_runs(
     let mut global : VmCell? = None
     let mut name : VmCell? = None
     for prop in item_inst.cells {
-      if !prop.present {
-        continue
-      }
+      guard prop.present else { continue }
       if prop.symbol_type == SYMBOL_TEXT_CONTENT && prop.kind == "string" {
         content = prop.text
       } else if prop.symbol_type == SYMBOL_GLOBAL_TEXT_STYLE &&
@@ -1088,20 +939,17 @@ fn TextStyles::list_runs(
 fn TextStyles::resolve_runs(
   self : TextStyles,
   text_id : Int32,
+  list : ComponentBindSpec?,
   host_frame : Frame,
   host_ctx : Array[Int32],
   store : VmStore,
 ) -> Array[PendingRun]? {
-  for (bound_text, bind) in self.list_binds {
-    if bound_text == text_id {
-      return self.list_runs(bind, host_ctx, store, host_frame, text_id)
-    }
+  if list is Some(bind) {
+    return self.list_runs(bind, host_ctx, store, host_frame, text_id)
   }
   let runs : Array[PendingRun] = []
   for child in host_frame.children[text_id] {
-    if host_frame.objects[child].kind != 135 {
-      continue
-    }
+    guard host_frame.objects[child].kind == 135 else { continue }
     runs.push({
       text: host_frame.str(child, 268, ""),
       key: self.run_key(child, text_id, host_frame, host_ctx, store),
@@ -1128,19 +976,21 @@ fn TextStyles::run_key(
   host_ctx : Array[Int32],
   store : VmStore,
 ) -> Int32 {
-  for (bound_run, _, bind) in self.run_binds {
-    if bound_run != run_id {
-      continue
-    }
-    if store.resolve_bind_path(host_ctx, bind.source_path, bind.flags)
-      is Some((inst_id, prop_idx)) &&
-      store.get_inst(inst_id) is Some(inst) &&
-      inst.cells.get(prop_idx) is Some(cell) &&
-      cell.present &&
-      cell.kind == "artboard" {
-      let value = cell.number
-      if value >= 0.0 && value <= 2147483647.0 {
-        let key = self.style_for(text_id, value.to_int(), run_id, -1, store)
+  if self.plan.run_binds.get(run_id) is Some(binds) {
+    for bind in binds {
+      guard bind.source.resolve(store, host_ctx) is Some((_, _, cell)) else {
+        continue
+      }
+      if cell.kind == "artboard" &&
+        cell.number >= 0.0 &&
+        cell.number <= 2147483647.0 {
+        let key = self.style_for(
+          text_id,
+          cell.number.to_int(),
+          run_id,
+          -1,
+          store,
+        )
         if key != -1 {
           return key
         }
@@ -1163,168 +1013,9 @@ fn TextStyles::run_key(
 }
 
 ///|
-fn resolve_text_styles_inst(inst : NestedInstance, store : VmStore) -> Bool {
-  let mut dropped = inst.text_styles.resolve(inst.frame, store)
-  if resolve_text_styles_tree(inst.nested, inst.lists, store) {
-    dropped = true
-  }
-  dropped
-}
-
-///|
-/// Phase 1 over every artboard instance below the root. Returns true when a
-/// view model instance was dropped anywhere.
-fn resolve_text_styles_tree(
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
-  store : VmStore,
-) -> Bool {
-  let mut dropped = false
-  for inst in nested {
-    if resolve_text_styles_inst(inst, store) {
-      dropped = true
-    }
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) && resolve_text_styles_inst(row.inst, store) {
-        dropped = true
-      }
-    }
-  }
-  dropped
-}
-
-///|
-fn evaluate_text_styles_inst(
-  inst : NestedInstance,
-  parent_ctx : Array[Int32],
-  store : VmStore,
-  queue : EventQueue?,
-  tick : Double?,
-  path : String,
-) -> Unit {
-  let child_ctx = inst.effective_vm_context(store, parent_ctx)
-  inst.text_styles.evaluate(inst.frame, child_ctx, store, queue, tick, path)
-  evaluate_text_styles_tree(
-    inst.nested,
-    inst.lists,
-    child_ctx,
-    store,
-    queue,
-    tick,
-    path,
-  )
-}
-
-///|
-/// Phase 2 over every artboard instance below the root, each with the view
-/// model context of its host.
-fn evaluate_text_styles_tree(
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
-  parent_ctx : Array[Int32],
-  store : VmStore,
-  queue : EventQueue?,
-  tick : Double?,
-  parent_path : String,
-) -> Unit {
-  for inst in nested {
-    evaluate_text_styles_inst(
-      inst,
-      parent_ctx,
-      store,
-      queue,
-      tick,
-      join_source_path(parent_path, nested_path_label(inst)),
-    )
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        evaluate_text_styles_inst(
-          row.inst,
-          parent_ctx,
-          store,
-          queue,
-          tick,
-          parent_path,
-        )
-      }
-    }
-  }
-}
-
-///|
-fn inst_uses_text_styles(inst : NestedInstance) -> Bool {
-  !inst.text_styles.boards.is_empty() ||
-  tree_uses_text_styles(inst.nested, inst.lists)
-}
-
-///|
-/// Whether any artboard instance below the root owns global text styles.
-fn tree_uses_text_styles(
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
-) -> Bool {
-  for inst in nested {
-    if inst_uses_text_styles(inst) {
-      return true
-    }
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) && inst_uses_text_styles(row.inst) {
-        return true
-      }
-    }
-  }
-  false
-}
-
-///|
-fn collect_text_styles_tree_roots(
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
-  roots : Array[Int32],
-) -> Unit {
-  for inst in nested {
-    inst.text_styles.collect_vm_roots(roots)
-    collect_text_styles_tree_roots(inst.nested, inst.lists, roots)
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        row.inst.text_styles.collect_vm_roots(roots)
-        collect_text_styles_tree_roots(row.inst.nested, row.inst.lists, roots)
-      }
-    }
-  }
-}
-
-///|
-/// Validate the authored TextStyleGlobal (1101) references of every artboard
-/// when the file loads, so a handle that names no text style, or itself, is
-/// reported once rather than silently drawing nothing.
-fn validate_text_style_globals(
-  boards : Array[Board],
-  extra_warnings : Array[Array[String]],
-) -> Unit {
-  let count = boards.length()
-  for i in 0..<count {
-    let objs = boards[i].frame.objects
-    let mut seen = 0
-    for id in 1..<objs.length() {
-      if objs[id].kind != 1101 {
-        continue
-      }
-      seen += 1
-      let target = int_field(objs[id], 493, -1)
-      if seen > MAX_TEXT_STYLE_HANDLES || !is_text_style_board(boards, target) {
-        extra_warnings[i].push("TextStyleGlobal")
-      }
-    }
-  }
+fn Scene::uses_text_styles(self : Scene) -> Bool {
+  !self.text_styles.boards.is_empty() ||
+  self.any_child(inst => inst.scene.uses_text_styles())
 }
 
 ///|
@@ -1403,87 +1094,6 @@ fn collect_text_run_hits(
 }
 
 ///|
-/// Run the listeners of one style machine that have no target. They take the
-/// runs drawn with the style as one target, so hovering stays while the pointer
-/// moves between them. Returns true when a listener ran.
-fn TextStyles::dispatch_style_pointer(
-  self : TextStyles,
-  inst : StyleInstance,
-  hovered : Bool,
-  content_p : Point,
-  action_kind : Int32,
-  button : Int32,
-  overrides : Map[Int32, Matrix],
-  host_ctx : Array[Int32],
-  store : VmStore,
-  queue : EventQueue,
-  source_path : String,
-  bubble_out : Array[EventRecord],
-) -> Bool {
-  guard inst.machine is Some(sm) &&
-    self.boards[inst.board_idx].style_info.listens else {
-    return false
-  }
-  let pass = PointerPass::new()
-  for idx, def in sm.machine.listener_defs {
-    if def.phase == 0 && def.target < 0 && listener_has_pointer_triggers(def) {
-      pass.order.push(idx)
-    }
-  }
-  if pass.order.is_empty() {
-    return false
-  }
-  if hovered {
-    pass.hovered.insert(-1)
-  }
-  // Presses are tracked like the artboard's: a click needs the same button
-  // down and up over the runs.
-  let pressed : Set[Int32]? = match action_kind {
-    2 => {
-      inst.pointer.pressed[button] = pass.hovered
-      None
-    }
-    3 =>
-      match inst.pointer.pressed.get(button) {
-        Some(held) => {
-          inst.pointer.pressed.remove(button)
-          Some(held)
-        }
-        None => None
-      }
-    1 => {
-      inst.pointer.pressed.clear()
-      None
-    }
-    _ => None
-  }
-  let local_pending : Array[EventRecord] = []
-  dispatch_pointer_groups(
-    self.boards[inst.board_idx],
-    inst.frame,
-    sm.machine,
-    sm.values,
-    [],
-    inst.pointer,
-    source_path,
-    pass,
-    content_p,
-    action_kind,
-    button,
-    pressed,
-    false,
-    false,
-    overrides,
-    store,
-    inst.context(store, host_ctx),
-    queue,
-    local_pending,
-    bubble_out,
-    fn(_, _) { () },
-  )
-}
-
-///|
 /// Deliver a pointer event to every style machine that listens to runs, with
 /// the keys of the instances whose runs are under the pointer. Returns true
 /// when a listener ran, which the caller settles with a zero-length tick.
@@ -1494,25 +1104,51 @@ fn TextStyles::dispatch_pointer(
   action_kind : Int32,
   button : Int32,
   overrides : Map[Int32, Matrix],
-  host_ctx : Array[Int32],
-  store : VmStore,
-  queue : EventQueue,
-  source_path : String,
+  scope : InputScope,
   bubble_out : Array[EventRecord],
 ) -> Bool {
-  if !self.listens {
-    return false
-  }
+  let { context: host_ctx, store, queue, path: source_path, .. } = scope
   fn dispatch_one(inst : StyleInstance, hovered : Bool) -> Bool {
-    self.dispatch_style_pointer(
-      inst, hovered, content_p, action_kind, button, overrides, host_ctx, store,
-      queue, source_path, bubble_out,
+    guard inst.machine is Some(sm) && inst.board.style_info.listens else {
+      return false
+    }
+    let order = sm.machine.pointers.style
+    if order.is_empty() {
+      return false
+    }
+    // Targetless style listeners see every run drawn by this instance as one target.
+    let pass : PointerPass = { order, seen: Set([]), hovered: Set([]), }
+    if hovered {
+      pass.hovered.insert(-1)
+    }
+    if action_kind == 2 {
+      inst.pointer.pressed[button] = pass.hovered
+    }
+    let ctx = EventPass::new(
+      inst.board,
+      inst.frame,
+      [],
+      source_path,
+      Some(queue),
+      bubble_out~,
+    ).machine(sm, store, inst.context(store, host_ctx))
+    dispatch_pointer_groups(
+      ctx,
+      inst.pointer,
+      pass,
+      content_p,
+      action_kind,
+      button,
+      false,
+      false,
+      overrides,
+      fn(_, _) { () },
     )
   }
   let mut fired = false
-  for slot in self.handles {
+  for _, slot in self.handles {
     if slot.instance is Some(inst) &&
-      dispatch_one(inst, hit_keys.contains(slot.handle_id)) {
+      dispatch_one(inst, hit_keys.contains(slot.handle.id)) {
       fired = true
     }
   }

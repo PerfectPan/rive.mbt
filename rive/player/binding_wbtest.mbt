@@ -7,7 +7,8 @@ fn operation_converter_value(
   is_main : Bool,
 ) -> Double raise {
   let store = VmStore::new(extract_vm_catalog([{ kind, props: Map([]), }]))
-  match convert_bind_val(store, [], 0, Number(50.0), flags, is_main~) {
+  let source : BindSource = { converter_id: 0, flags, path: [], }
+  match source.convert(store, [], Number(50.0), is_main~) {
     Number(v) => v
     _ => fail("expected Number DataVal")
   }

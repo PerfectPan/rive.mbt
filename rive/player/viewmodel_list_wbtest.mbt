@@ -176,78 +176,43 @@ test "atomic insert rejects partial budget exhaustion, depth overflow, and prese
 
 ///|
 test "shared DAG height memoization handles high-fanout same-depth and mixed-depth reuse" {
-  // Build a 16-level 4-way shared chain (L1..L16: 4^15 paths, 16 unique instances!)
-  // plus a mixed-depth diamond (MixA -> [B, Wrap -> B], where B -> Leaf:
-  // short path length 2, longest path length 3).
-  // Models:
-  //   0: Root { rows: list }
-  //   1..16: L1..L16 { items: list } (each Li template points 4x to L(i+1), L16 has leaf `v`)
-  //   17: Leaf { v: number }
-  //   18: B { leaf: Leaf } (height 1)
-  //   19: Wrap { b: B } (height 2)
-  //   20: MixA { direct: B, wrapped: Wrap } (direct visits B first at depth+1, wrapped reuses B at depth+2 => height 3!)
-  let objects : Array[@rive.RivObject] = [
-    ..rig_vm_model("Root", [(434, "rows")], instance="D"),
-    rig_obj(441, [(554, Uint(0U))]),
-  ]
-  for i in 1..<=16 {
-    objects.push(rig_obj(435, [(557, Text("L" + i.to_string()))]))
-    if i < 16 {
-      objects.push(rig_obj(434, [(557, Text("items"))]))
-      objects.push(
-        rig_obj(437, [(4, Text("D")), (566, Uint(i.reinterpret_as_uint()))]),
-      )
-      objects.push(rig_obj(441, [(554, Uint(0U))]))
-      for _ in 0..<4 {
-        objects.push(
-          rig_obj(427, [
-            (549, Uint((i + 1).reinterpret_as_uint())),
-            (550, Uint(0U)),
-          ]),
-        )
-      }
-    } else {
-      objects.push(rig_obj(431, [(557, Text("v"))]))
-      objects.push(
-        rig_obj(437, [(4, Text("D")), (566, Uint(i.reinterpret_as_uint()))]),
-      )
-      objects.push(rig_vm_number(0U, 5.0))
+  // Each list in the 16-level chain refers to the same child four times.
+  let objects = rig_vm_model("Root", [(434, "rows")], instance="D")
+  objects.push(rig_obj(441, [(554, Uint(0U))]))
+  for i in 1..<16 {
+    let id = i.reinterpret_as_uint()
+    objects.append(
+      rig_vm_model("L" + i.to_string(), [(434, "items")], vm=id, instance="D"),
+    )
+    objects.push(rig_obj(441, [(554, Uint(0U))]))
+    for _ in 0..<4 {
+      objects.push(rig_obj(427, [(549, Uint(id + 1U)), (550, Uint(0U))]))
     }
   }
-  // 17: Leaf
-  objects.push(rig_obj(435, [(557, Text("Leaf"))]))
-  objects.push(rig_obj(431, [(557, Text("v"))]))
-  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(17U))]))
-  objects.push(rig_vm_number(0U, 9.0))
-  // 18: B { leaf: Leaf }
-  objects.push(rig_obj(435, [(557, Text("B"))]))
-  objects.push(rig_obj(436, [(557, Text("leaf")), (565, Uint(17U))]))
-  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(18U))]))
-  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
-  // 19: Wrap { b: B }
-  objects.push(rig_obj(435, [(557, Text("Wrap"))]))
-  objects.push(rig_obj(436, [(557, Text("b")), (565, Uint(18U))]))
-  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(19U))]))
-  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
-  // 20: MixA { direct: B, wrapped: Wrap }
-  objects.push(rig_obj(435, [(557, Text("MixA"))]))
-  objects.push(rig_obj(436, [(557, Text("direct")), (565, Uint(18U))]))
-  objects.push(rig_obj(436, [(557, Text("wrapped")), (565, Uint(19U))]))
-  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(20U))]))
-  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
-  objects.push(rig_obj(444, [(554, Uint(1U)), (577, Uint(0U))]))
-  // 21: OuterWrap { m: MixA } (height 4)
-  objects.push(rig_obj(435, [(557, Text("OuterWrap"))]))
-  objects.push(rig_obj(436, [(557, Text("m")), (565, Uint(20U))]))
-  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(21U))]))
-  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
-  // 22: Outer { short: MixA, deep: OuterWrap } (reuses MixA at depth+1 and depth+2)
-  objects.push(rig_obj(435, [(557, Text("Outer"))]))
-  objects.push(rig_obj(436, [(557, Text("short")), (565, Uint(20U))]))
-  objects.push(rig_obj(436, [(557, Text("deep")), (565, Uint(21U))]))
-  objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(22U))]))
-  objects.push(rig_obj(444, [(554, Uint(0U)), (577, Uint(0U))]))
-  objects.push(rig_obj(444, [(554, Uint(1U)), (577, Uint(0U))]))
+  for (id, name, value) in [(16U, "L16", 5.0), (17U, "Leaf", 9.0)] {
+    objects.append(rig_vm_model(name, [(431, "v")], vm=id, instance="D"))
+    objects.push(rig_vm_number(0U, value))
+  }
+  // Why: the deeper path must reuse B or MixA *after* the direct one.
+  for
+    (id, name, links) in [
+      (18U, "B", [("leaf", 17U)]),
+      (19U, "Wrap", [("b", 18U)]),
+      (20U, "MixA", [("direct", 18U), ("wrapped", 19U)]),
+      (21U, "OuterWrap", [("m", 20U)]),
+      (22U, "Outer", [("short", 20U), ("deep", 21U)]),
+    ] {
+    objects.push(rig_obj(435, [(557, Text(name))]))
+    for (prop, target) in links {
+      objects.push(rig_obj(436, [(557, Text(prop)), (565, Uint(target))]))
+    }
+    objects.push(rig_obj(437, [(4, Text("D")), (566, Uint(id))]))
+    for i in 0..<links.length() {
+      objects.push(
+        rig_obj(444, [(554, Uint(i.reinterpret_as_uint())), (577, Uint(0U))]),
+      )
+    }
+  }
   objects.push(rig_board(100.0, 100.0, name="DagBoard", vm=0U))
 
   let movie = load(invalid_encode(objects))

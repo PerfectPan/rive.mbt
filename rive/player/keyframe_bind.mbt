@@ -1,9 +1,7 @@
 ///|
 priv struct KeyFrameBindSpec {
   kf_kind : Int32
-  flags : Int32
-  converter_id : Int32
-  source_path : Array[Int32]
+  source : BindSource
 }
 
 ///|
@@ -32,7 +30,7 @@ fn keyframe_value_prop_key(kind : Int32) -> Int32 {
 fn extract_clip_key_binds(
   objects : Array[@rive.RivObject],
   track_sources : Array[Array[Int32]],
-  manifest~ : Manifest = empty_manifest(),
+  manifest~ : Manifest = Default::default(),
 ) -> ClipKeyBinds {
   let binds : Map[(Int32, Int32), KeyFrameBindSpec] = Map([])
   let mut has_unsupported = false
@@ -52,19 +50,16 @@ fn extract_clip_key_binds(
           break
         }
         let prop = int_field(obj, 586, -1)
-        let flags = int_field(obj, 587, 0)
-        let converter_id = int_field(obj, 660, -1)
-        let source_path = data_bind_source_path(obj, flags)
-        let to_target = (flags & 1) == 0 || (flags & 2) != 0
+        let source = BindSource::read(obj)
         if expected_prop >= 0 &&
           prop == expected_prop &&
-          is_valid_bind_source_path(manifest, source_path, flags) &&
-          to_target {
+          is_valid_bind_source_path(manifest, source.path, source.flags) &&
+          source.writes_target() {
           // First valid bind on a keyframe wins, matching LinearAnimation::addKeyFrameBind.
           if !binds.contains((ti, ki)) {
-            binds[(ti, ki)] = { kf_kind, flags, converter_id, source_path, }
-            if converter_id >= 0 {
-              converter_ids.push(converter_id)
+            binds[(ti, ki)] = { kf_kind, source, }
+            if source.converter_id >= 0 {
+              converter_ids.push(source.converter_id)
             }
           }
         } else {
@@ -122,37 +117,34 @@ fn eval_keyframe_bind(
   key~ : Int32,
   eases~ : KeyEases? = None,
 ) -> @rive.RivValue {
-  if vm_context.is_empty() || spec.source_path.is_empty() {
+  if vm_context.is_empty() || spec.source.path.is_empty() {
     return fallback
   }
-  guard store.resolve_bind_path(vm_context, spec.source_path, spec.flags)
-    is Some((inst_id, prop_idx)) else {
+  guard spec.source.resolve(store, vm_context)
+    is Some((inst_id, prop_idx, cell)) else {
     if eases is Some(k) {
       k.forget(track, key)
     }
     return fallback
   }
-  let cell = store.instances[inst_id].cells[prop_idx]
   let raw = read_cell_data_val(cell, inst_id, prop_idx)
   let scope : ConverterScope? = match eases {
     Some(k) =>
       key_ease_scope(
         store,
         k,
-        spec.converter_id,
+        spec.source.converter_id,
         track,
         key,
         (inst_id, prop_idx),
       )
     None => None
   }
-  let converted = apply_converter(
+  let converted = spec.source.convert(
     store,
     vm_context,
-    spec.converter_id,
     raw,
-    spec.flags,
-    0,
+    is_main=true,
     scope~,
   )
   match (spec.kf_kind, converted) {

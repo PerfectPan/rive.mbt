@@ -56,7 +56,7 @@ test "text modifiers report animated groups, eased ranges and the characters of 
   ])
 
   fn modifiers_of(f : Frame) -> TextModifiersDraw raise {
-    guard f.text_draw_with(1, identity(), 1.0, [], true, {}) is Some(draw) &&
+    guard static_draw(f, 1) is Some(draw) &&
       draw.text is Some(td) &&
       td.modifiers is Some(modifiers) else {
       fail("expected text modifiers")
@@ -137,7 +137,7 @@ test "text modifiers report animated groups, eased ranges and the characters of 
   f.pose[(6, 335)] = @rive.Uint(0U)
   f.pose[(10, 335)] = @rive.Uint(0U)
   f.pose[(13, 335)] = @rive.Uint(0U)
-  guard f.text_draw_with(1, identity(), 1.0, [], true, {}) is Some(draw) &&
+  guard static_draw(f, 1) is Some(draw) &&
     draw.text is Some(td) &&
     td.modifiers is Some(left) else {
     fail("expected the follow-path group")
@@ -204,8 +204,7 @@ test "a variation-only group keeps ordered targets separate from style coordinat
     ),
   ])
   fn targets() -> Array[(String, Double)] raise {
-    guard board.frame.text_draw_with(1, identity(), 1.0, [], true, {}, media~)
-      is Some(draw) &&
+    guard static_draw(board.frame, 1, media~) is Some(draw) &&
       draw.text is Some(text) &&
       text.modifiers is Some({ groups: [group], .. }) &&
       group.variations is Some(axes) else {

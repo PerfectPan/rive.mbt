@@ -15,21 +15,9 @@ pub fn Movie::vector_geometry(
       frame.pose[(i, 18)] = @rive.Float32(1.0)
     }
   }
-  let draws : Array[Draw] = []
-  display_artboard(
-    frame,
-    [],
-    Map([]),
-    identity(),
-    1.0,
-    [],
-    true,
-    None,
-    draws,
-    [],
-    order=b.order,
-  )
-  draws.filter(d => {
+  let display = DisplayList::new(None)
+  frame.static_scene(order=b.order).draw(display)
+  display.draws.filter(d => {
     d.id >= 0 && d.text is None && d.image is None && d.surface is None
   })
 }

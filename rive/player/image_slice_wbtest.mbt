@@ -221,8 +221,10 @@ test "a slice without geometry for a pose draws nothing and takes no hits" {
   assert_eq(empty.triangles, [])
   for f in [hidden, slice_frame(0.0, 1.0, []), slice_frame(1.0e-310, 1.0, [])] {
     let media = slice_media(f, Set([]))
-    assert_false(f.hit_image(1, identity(), [], {}, media, pt(2.0, 2.0)))
-    match f.image_draw(1, identity(), 1.0, [], true, media, {}) {
+    assert_false(
+      static_setup(f, media~).hit_test([], pt(2.0, 2.0)).hit_image(1),
+    )
+    match static_draw(f, 1, media~) {
       None => ()
       Some(draw) => assert_eq(draw.image.unwrap().mesh.unwrap().triangles, [])
     }
@@ -390,7 +392,7 @@ test "a participating Image slices by its fitted scale and keeps its own origin"
   }
   let placed = fn(f : Frame) -> (MeshDraw, Matrix) raise {
     let media = slice_media(f, Set([]))
-    let sol = f.solve_layout(200.0, 100.0, [], Map([]), media~)
+    let sol = f.static_scene(media~).layout((200.0, 100.0), [], true)
     let plan = media.meshes.get(3).unwrap()
     guard f.image_mesh(
         3,

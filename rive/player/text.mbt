@@ -134,9 +134,7 @@ fn extract_font_assets(
   let list : Array[FontAssetData] = []
   let by_index : Map[Int32, FontAssetData] = Map([])
   for index, asset in assets {
-    if asset.kind != 141 {
-      continue
-    }
+    guard asset.kind == 141 else { continue }
     let info : FontAssetInfo = {
       index,
       asset_id: asset.info.asset_id,
@@ -182,12 +180,10 @@ fn is_text_style_ref_kind(kind : Int32) -> Bool {
 ///|
 /// The first local text style among a Text's direct children, or -1.
 fn first_text_style_child(f : Frame, text_id : Int32) -> Int32 {
-  for child in f.children[text_id] {
-    if is_text_style_kind(f.objects[child].kind) {
-      return child
-    }
-  }
-  -1
+  f.children[text_id]
+  .iter()
+  .find_first(id => is_text_style_kind(f.objects[id].kind))
+  .unwrap_or(-1)
 }
 
 ///|
@@ -378,19 +374,17 @@ fn split_runs_into_paragraphs(
   let mut scalars = 0
   let mut breaks = 0
 
-  fn flush_buf(
-    buf : Array[Char],
-    cur_segs : Array[TextSegmentDraw],
-    style_idx : Int32,
-    run_id : Int32,
-  ) -> Unit {
-    if !buf.is_empty() {
-      cur_segs.push({ text: String::from_array(buf), style: style_idx, run_id, })
-      buf.clear()
-    }
-  }
-
   for (run_id, style_idx, content) in runs {
+    fn flush() -> Unit {
+      if !buf.is_empty() {
+        cur_segs.push({
+          text: String::from_array(buf),
+          style: style_idx,
+          run_id,
+        })
+        buf.clear()
+      }
+    }
     let run_start = scalars
     let chars = content.to_array()
     let len = chars.length()
@@ -398,27 +392,25 @@ fn split_runs_into_paragraphs(
     while i < len {
       let ch = chars[i]
       if is_text_line_break(ch) {
-        flush_buf(buf, cur_segs, style_idx, run_id)
+        flush()
         cur_lines.push({ segments: cur_segs, })
         line_breaks.push(breaks)
         cur_segs = []
         // A CRLF is one break of two separators.
-        let width = if ch == '\r' && i + 1 < len && chars[i + 1] == '\n' {
+        let width = if ch == '\r' && chars.get(i + 1) is Some('\n') {
           2
         } else {
           1
         }
         scalars += width
         breaks += width
-        if ch == '\u{2028}' {
-          i += 1
-        } else {
+        i += width
+        if ch != '\u{2028}' {
           paragraphs.push({
             direction: detect_direction(cur_lines),
             lines: cur_lines,
           })
           cur_lines = []
-          i += width
         }
       } else {
         buf.push(ch)
@@ -426,7 +418,7 @@ fn split_runs_into_paragraphs(
         i += 1
       }
     }
-    flush_buf(buf, cur_segs, style_idx, run_id)
+    flush()
     run_spans.push((run_start, scalars))
   }
   cur_lines.push({ segments: cur_segs, })
@@ -448,102 +440,71 @@ fn Frame::text_trim(f : Frame, id : Int32) -> (Int32, Int32) {
 ///|
 /// Build a Draw command for a Text (134) node, preserving transforms, opacity,
 /// nesting and ClippingShape masks.
-fn Frame::text_draw_with(
-  f : Frame,
-  id : Int32,
-  offset : Matrix,
-  parent_alpha : Double,
-  inherited_masks : Array[ClipPath],
-  is_root : Bool,
-  overrides : Map[Int32, Matrix],
-  layout_slot? : (Double, Double, Int32, Int32),
-  path_sizes? : Map[Int32, (Double, Double)],
-  media~ : Media = empty_media(),
-  fonts~ : Map[Int32, SfntFont?] = Map([]),
-) -> Draw? {
-  let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
-  let opacity = own_alpha * parent_alpha
-  if opacity <= 0.0 {
-    return None
+fn DrawContext::text_draw(self : DrawContext) -> Draw? {
+  let { setup, id, local_world, offset, .. } = self
+  let { frame: f, scene, overrides, layout, .. } = setup
+  let media = scene.media
+  let fonts = layout.font_tables
+  let layout_slot = layout.text_slots.get(id)
+  let run_entries : Array[(Int32, Int32, String)] = []
+  let pending : Map[Int32, TextStyleDraw?] = Map([])
+  let drawn : Set[Int32] = Set([])
+  fn add_run(
+    run_id : Int32,
+    key : Int32,
+    content : String,
+    style : TextStyleDraw?,
+  ) -> Unit {
+    if !content.is_empty() {
+      drawn.insert(key)
+    }
+    pending[key] = style
+    run_entries.push((run_id, key, content))
   }
-  let transform = offset.concat(local_world)
-  let styles : Array[TextStyleDraw] = []
-  let style_slot : Map[Int32, Int32] = Map([])
-  let run_style_ids : Array[(Int32, Int32, String)] = []
-  let used_style_ids : Set[Int32] = Set([])
-  let drawn_style_ids : Set[Int32] = Set([])
-  let mut has_any_text = false
-  let mut has_any_paint = false
-
-  let style_draws : Map[Int32, TextStyleDraw] = Map([])
   if f.styled_runs.get(id) is Some(styled) {
     for run in styled {
-      if !run.text.is_empty() {
-        has_any_text = true
-        drawn_style_ids.insert(run.key)
-      }
-      used_style_ids.insert(run.key)
-      style_draws[run.key] = run.style
-      run_style_ids.push((run.run_id, run.key, run.text))
+      add_run(run.run_id, run.key, run.text, Some(run.style))
     }
   } else {
-    for (child, resolved_style_id) in f.text_run_styles(id) {
-      let content = f.str(child, 268, "")
-      if resolved_style_id < 0 {
-        continue
+    for (child, key) in f.text_run_styles(id) {
+      if key >= 0 {
+        add_run(child, key, f.str(child, 268, ""), None)
       }
-      if !content.is_empty() {
-        has_any_text = true
-        drawn_style_ids.insert(resolved_style_id)
-      }
-      used_style_ids.insert(resolved_style_id)
-      run_style_ids.push((child, resolved_style_id, content))
     }
   }
-
-  if !has_any_text || used_style_ids.is_empty() {
+  if drawn.is_empty() {
     return None
   }
 
-  // Why: Text::draw paints direct child styles' backgrounds and decorations in
-  // style child order before any non-child (global) styles, regardless of the
-  // order runs reference them.
-  let ordered_style_ids : Array[Int32] = []
-  for child in f.children[id] {
-    if used_style_ids.contains(child) && !style_slot.contains(child) {
-      style_slot[child] = ordered_style_ids.length()
-      ordered_style_ids.push(child)
+  let styles : Array[TextStyleDraw] = []
+  let slots : Map[Int32, Int32] = Map([])
+  let mut has_paint = false
+  fn add_style(key : Int32, style : TextStyleDraw?) -> Unit {
+    let resolved = match style {
+      Some(draw) => draw
+      None => f.resolve_text_style(key, id)
     }
-  }
-  for (_, sid, _) in run_style_ids {
-    if !style_slot.contains(sid) {
-      style_slot[sid] = ordered_style_ids.length()
-      ordered_style_ids.push(sid)
+    if drawn.contains(key) && text_style_draws(resolved) {
+      has_paint = true
     }
-  }
-  for sid in ordered_style_ids {
-    let resolved = match style_draws.get(sid) {
-      Some(style) => style
-      None => f.resolve_text_style(sid, id)
-    }
-    if drawn_style_ids.contains(sid) && text_style_draws(resolved) {
-      has_any_paint = true
-    }
+    slots[key] = styles.length()
     styles.push(resolved.project_feathers(offset))
   }
 
-  if !has_any_paint || styles.is_empty() {
-    return None
-  }
-
-  let run_entries : Array[(Int32, Int32, String)] = []
-  for (run_id, sid, content) in run_style_ids {
-    if style_slot.get(sid) is Some(slot) {
-      run_entries.push((run_id, slot, content))
+  // Why: backgrounds and decorations paint in child order. The remaining
+  // styles keep the insertion order of their first run, even for global keys.
+  for child in f.children[id] {
+    if pending.remove_and_get(child) is Some(style) {
+      add_style(child, style)
     }
   }
+  for key, style in pending {
+    add_style(key, style)
+  }
+  guard has_paint else { return None }
+  run_entries.map_in_place(entry => (entry.0, slots[entry.1], entry.2))
 
-  let masks = f.ancestor_masks(id, offset, inherited_masks, overrides)
+  let masks = self.masks()
   let (paragraphs, scalars) = split_runs_into_paragraphs(run_entries)
   let modifiers = f.text_modifiers(
     id,
@@ -551,14 +512,14 @@ fn Frame::text_draw_with(
     scalars,
     local_world,
     overrides,
-    path_sizes?,
+    path_sizes=layout.path_sizes,
   )
   if modifiers is Some(groups) {
     let varied = groups.varied_axes()
     if !varied.is_empty() {
-      for i, style in styles {
-        styles[i] = style.with_axis_defaults(varied, media, fonts)
-      }
+      styles.map_in_place(style => {
+        style.with_axis_defaults(varied, media, fonts)
+      })
     }
   }
   let authored_sizing = f.num(id, 284, 0.0).to_int()
@@ -606,64 +567,29 @@ fn Frame::text_draw_with(
     paragraphs,
     modifiers,
   }
-  let out_id = if is_root { id } else { -1 }
-  Some({
-    id: out_id,
-    transform,
-    opacity,
-    paths: [],
-    paints: [],
-    masks,
-    image: None,
-    text: Some(text_draw),
-    surface: None,
-  })
+  Some(self.command(masks, text=text_draw))
 }
 
 ///|
-fn find_text_run_in_frame(f : Frame, name : String) -> Int32? {
-  if name.is_empty() {
-    return None
-  }
-  for id in 1..<f.objects.length() {
-    let obj = f.objects[id]
-    if obj.kind == 135 && text(obj, 4) == name {
-      return Some(id)
-    }
-  }
-  None
-}
-
-///|
-fn resolve_nested_frame(
-  root_frame : Frame,
-  root_nested : Array[NestedInstance],
+fn Scene::text_run_at(
+  self : Scene,
   path : Array[String],
-) -> Frame? {
-  let mut cur_frame = root_frame
-  let mut cur_nested = root_nested
+  name : String,
+) -> (Frame, Int32)? {
+  // Text paths are already segmented. Slashes within a name are literal.
+  let mut scene = self
   for segment in path {
-    let mut found : NestedInstance? = None
-    for inst in cur_nested {
-      if text(cur_frame.objects[inst.spec.id], 4) == segment {
-        found = Some(inst)
-        break
-      }
-    }
-    guard found is Some(inst) else { return None }
-    cur_frame = inst.frame
-    cur_nested = inst.nested
+    guard scene.child_named(segment) is Some(inst) else { return None }
+    scene = inst.scene
   }
-  Some(cur_frame)
+  let frame = scene.frame
+  frame.named_component(name, 135).map(id => (frame, id))
 }
 
 ///|
 /// Return the embedded font bytes for a global FileAsset index, if present.
 pub fn Movie::font_bytes(self : Movie, index : Int32) -> Bytes? {
-  match self.font_assets.get(index) {
-    Some(entry) => entry.bytes
-    None => None
-  }
+  self.font_assets.get(index).bind(entry => entry.bytes)
 }
 
 ///|
@@ -674,10 +600,9 @@ pub fn Player::text_run(
   name : String,
   path~ : Array[String] = [],
 ) -> String? {
-  guard resolve_nested_frame(self.frame, self.nested, path) is Some(frame) else {
+  guard self.scene.text_run_at(path, name) is Some((frame, run_id)) else {
     return None
   }
-  guard find_text_run_in_frame(frame, name) is Some(run_id) else { return None }
   Some(frame.str(run_id, 268, ""))
 }
 
@@ -691,10 +616,7 @@ pub fn Player::set_text_run(
   value : String,
   path~ : Array[String] = [],
 ) -> Bool {
-  guard resolve_nested_frame(self.frame, self.nested, path) is Some(frame) else {
-    return false
-  }
-  guard find_text_run_in_frame(frame, name) is Some(run_id) else {
+  guard self.scene.text_run_at(path, name) is Some((frame, run_id)) else {
     return false
   }
   frame.text_overrides[run_id] = value
@@ -709,18 +631,18 @@ pub fn Player::set_text_run_by_id(
   id : Int32,
   value : String,
 ) -> Bool {
-  guard self.frame.objects.get(id) is Some(obj) && obj.kind == 135 else {
+  guard self.scene.frame.objects.get(id) is Some(obj) && obj.kind == 135 else {
     return false
   }
-  self.frame.text_overrides[id] = value
+  self.scene.frame.text_overrides[id] = value
   true
 }
 
 ///|
 /// Read an existing TextValueRun (135) on the root artboard by component ID.
 pub fn Player::text_run_by_id(self : Player, id : Int32) -> String? {
-  guard self.frame.objects.get(id) is Some(obj) && obj.kind == 135 else {
+  guard self.scene.frame.objects.get(id) is Some(obj) && obj.kind == 135 else {
     return None
   }
-  Some(self.frame.str(id, 268, ""))
+  Some(self.scene.frame.str(id, 268, ""))
 }

@@ -115,7 +115,6 @@ test "zero-sized virtual grid tracks are finite" {
     [0.0, 0.0],
     0.0,
     0.0,
-    2,
   )
   assert_eq(starts.length(), 3)
   assert_eq(total, 0.0)
@@ -135,7 +134,6 @@ test "scroll providers are direct children even when a group contains a particip
   ]
   let frame = rig_frame(objs)
   let collapsed = frame.compute_collapsed()
-  let out : Array[Int32] = []
-  collect_direct_scroll_children(frame, 1, collapsed, out)
+  let out = frame.scroll_children(1, collapsed)
   assert_eq(out, [2, 7])
 }

@@ -82,7 +82,7 @@ fn NestedInstance::apply_remap(
     clip.duration_seconds() * state.time,
   )
   let frame = seconds * clip.fps.to_double()
-  self.frame.apply_clip(
+  self.scene.frame.apply_clip(
     clip,
     if clip.quantize {
       frame.floor()
@@ -94,7 +94,7 @@ fn NestedInstance::apply_remap(
     store~,
     vm_context~,
     eases=Some(
-      self.frame.key_eases(nested_ease_site(spec.id, remap=true), index),
+      self.scene.frame.key_eases(nested_ease_site(spec.id, remap=true), index),
     ),
     remap=state,
   )
@@ -150,15 +150,12 @@ fn NestedInstance::replay_from(
       Remap(state) =>
         self.apply_remap(parent_frame, anim.spec, state, store, vm_context)
       Simple(simple) =>
-        apply_nested_simple_pose(
-          self.board,
-          self.frame,
+        self.apply_simple_pose(
           parent_frame,
           anim.spec,
           simple,
-          self.board.clips[simple.clip_index],
-          store~,
-          vm_context~,
+          store,
+          vm_context,
         )
       Machine(_) | Inactive => ()
     }
@@ -191,9 +188,7 @@ fn settle_joystick_remaps(
         replayed = true
       }
     }
-    if !replayed {
-      break
-    }
+    guard replayed else { break }
   }
 }
 
@@ -231,17 +226,20 @@ fn NestedInstance::settle_remap_chain(
     repeat = true
     applied = true
   }
-  if !applied {
-    return false
-  }
+  guard applied else { return false }
   if !self.board.joysticks.is_empty() {
-    self.apply_joysticks(store, vm_context, refresh_remaps=false)
+    self.scene.apply_joysticks(
+      self.board,
+      store,
+      vm_context,
+      refresh_remaps=false,
+    )
   }
-  let collapsed = self.frame.compute_collapsed()
-  for child in self.nested {
+  let collapsed = self.scene.frame.compute_collapsed()
+  for child in self.scene.nested {
     if !is_collapsed(collapsed, child.spec.id) &&
       child.settle_remap_chain(
-        self.frame,
+        self.scene.frame,
         self.board.joystick_remaps,
         settle,
         store,

@@ -51,9 +51,7 @@ fn extract_joysticks(
   let mut apply_before_update = true
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if obj.kind != 148 {
-      continue
-    }
+    guard obj.kind == 148 else { continue }
     let raw_x_id = int_field(obj, 301, -1)
     let raw_y_id = int_field(obj, 302, -1)
     let x_clip = if raw_x_id >= 0 && raw_x_id < clips.length() {
@@ -129,49 +127,20 @@ fn joystick_axis_frame(
 ///|
 /// Mirror `Joystick::update`: derive `(x, y)` in `[-1, 1]` from the resolved
 /// `handleSource` world translation mapped into the joystick's local bounds.
-fn update_joystick_from_handle(
-  frame : Frame,
-  media : Media,
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
+fn Scene::update_joystick_from_handle(
+  self : Scene,
   spec : JoystickSpec,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
 ) -> Unit {
+  let frame = self.frame
   if spec.handle_source <= 0 || spec.handle_source >= frame.objects.length() {
     return
   }
-  let w_board = frame.num(0, 7, 0.0)
-  let h_board = frame.num(0, 8, 0.0)
   let collapsed = frame.compute_collapsed()
-  let layout = frame.solve_layout(
-    w_board,
-    h_board,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media~,
-    lists~,
-    lists_by_id~,
-    scroll=scrolls,
-    scroll_bars~,
-  )
+  let layout = self.layout(frame.dimensions(None), collapsed, true)
   let (_, overrides) = frame.solve_geometry(layout, collapsed)
   let pos_x = frame.num(spec.id, 303, 0.0)
   let pos_y = frame.num(spec.id, 304, 0.0)
-  if !pos_x.is_finite() || !pos_y.is_finite() {
-    return
-  }
-  let parent = int_field(frame.objects[spec.id], 5, 0)
-  let parent_world = if parent > 0 &&
-    parent < frame.objects.length() &&
-    is_transform_component_kind(frame.objects[parent].kind) {
-    world_of(frame, parent, overrides)
-  } else {
-    identity()
-  }
+  let parent_world = frame.transform_parent(spec.id, Some(overrides))
   let world = parent_world.concat({ ..identity(), x: pos_x, y: pos_y, })
   guard invert_matrix(world) is Some(inv) else { return }
   let handle_world = world_of(frame, spec.handle_source, overrides)
@@ -183,21 +152,10 @@ fn update_joystick_from_handle(
   let height = frame.num(spec.id, 306, 100.0)
   let origin_x = frame.num(spec.id, 307, 0.5)
   let origin_y = frame.num(spec.id, 308, 0.5)
-  if !origin_x.is_finite() || !origin_y.is_finite() {
-    return
-  }
   let left = -width * origin_x
   let top = -height * origin_y
-  let fx = if !width.is_finite() || width == 0.0 {
-    0.0
-  } else {
-    (pos.x - left) * 2.0 / width - 1.0
-  }
-  let fy = if !height.is_finite() || height == 0.0 {
-    0.0
-  } else {
-    (pos.y - top) * 2.0 / height - 1.0
-  }
+  let fx = if width == 0.0 { 0.0 } else { (pos.x - left) * 2.0 / width - 1.0 }
+  let fy = if height == 0.0 { 0.0 } else { (pos.y - top) * 2.0 / height - 1.0 }
   if fx.is_finite() {
     frame.pose[(spec.id, 299)] = @rive.Float32(fx)
   }
@@ -268,13 +226,33 @@ fn apply_single_joystick(
 /// Snapshot current `(x, y)` axis values of every joystick on `board` so a
 /// post-settle pass can detect whether bindings or nested events changed any
 /// joystick and avoid re-applying partial-mix nested remaps redundantly.
-fn snapshot_joystick_axes(
+priv struct JoystickSample {
+  sequence : UInt64
+  axes : Array[(Double, Double)]
+}
+
+///|
+/// Why: after children advance, a write to the model or either axis may
+/// require a second application. A seek leaves the pre-key remap values alone.
+fn Scene::sample_joysticks(
+  self : Scene,
   board : Board,
-  frame : Frame,
-) -> Array[(Double, Double)] {
-  board.joysticks.map(spec => {
-    (frame.num(spec.id, 299, 0.0), frame.num(spec.id, 300, 0.0))
+  store : VmStore,
+  context : Array[Int32],
+  sequence : UInt64,
+  stage~ : Bool,
+) -> JoystickSample? {
+  self.apply_joysticks(board, store, context, refresh_remaps=false)
+  if stage {
+    stage_nested_remaps(self.nested, self.frame, ids=board.joystick_remaps)
+  }
+  if board.joysticks.is_empty() {
+    return None
+  }
+  let axes = board.joysticks.map(spec => {
+    (self.frame.num(spec.id, 299, 0), self.frame.num(spec.id, 300, 0))
   })
+  Some({ sequence, axes, })
 }
 
 ///|
@@ -301,48 +279,23 @@ fn joystick_axes_changed(
 /// `Artboard::updatePass` ordering: handle-free joysticks apply directly, while
 /// boards with a `handleSource` joystick refresh transforms and bindings before
 /// applying each handle-driven joystick.
-fn apply_board_joysticks(
+fn Scene::apply_joysticks(
+  self : Scene,
   board : Board,
-  frame : Frame,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
   store : VmStore,
   vm_context : Array[Int32],
-  applied_once : Set[Int32],
-  bind_sync : Map[Int32, BindSync],
   refresh_remaps~ : Bool = true,
 ) -> Unit {
   if board.joysticks.is_empty() {
     return
   }
-  if board.joysticks_before_update {
-    for spec in board.joysticks {
-      apply_single_joystick(board, frame, spec, store, vm_context)
+  let { frame, nested, .. } = self
+  for spec in board.joysticks {
+    if !board.joysticks_before_update && spec.handle_source >= 0 {
+      frame.apply_bindings(board, store, vm_context)
+      self.update_joystick_from_handle(spec)
     }
-  } else {
-    for spec in board.joysticks {
-      if spec.handle_source >= 0 {
-        apply_board_bindings(
-          board, frame, store, vm_context, applied_once, bind_sync,
-        )
-        update_joystick_from_handle(
-          frame,
-          board.media,
-          lists,
-          lists_by_id,
-          spec,
-          nested,
-          nested_by_id,
-          scrolls,
-          scroll_bars,
-        )
-      }
-      apply_single_joystick(board, frame, spec, store, vm_context)
-    }
+    apply_single_joystick(board, frame, spec, store, vm_context)
   }
   if refresh_remaps {
     settle_joystick_remaps(
@@ -356,24 +309,16 @@ fn apply_board_joysticks(
 }
 
 ///|
-fn restore_joystick_overrides(
-  frame : Frame,
-  overrides : Map[Int32, (Double, Double)],
-) -> Unit {
-  for id, pair in overrides {
-    frame.pose[(id, 299)] = @rive.Float32(pair.0)
-    frame.pose[(id, 300)] = @rive.Float32(pair.1)
-  }
+fn Frame::set_axes(self : Frame, id : Int32, x : Double, y : Double) -> Unit {
+  self.pose[(id, 299)] = @rive.Float32(x)
+  self.pose[(id, 300)] = @rive.Float32(y)
 }
 
 ///|
-fn has_joystick_id(board : Board, id : Int32) -> Bool {
-  for spec in board.joysticks {
-    if spec.id == id {
-      return true
-    }
+fn Scene::restore_joystick_overrides(self : Scene) -> Unit {
+  for id, point in self.joystick_overrides {
+    self.frame.set_axes(id, point.0, point.1)
   }
-  false
 }
 
 ///|
@@ -394,44 +339,45 @@ pub fn Player::set_joystick(
     !is_valid_joystick_axis(y) {
     return false
   }
-  if path == "" {
-    if !has_joystick_id(self.board, id) {
-      return false
-    }
-    self.joystick_overrides[id] = (x, y)
-    self.frame.pose[(id, 299)] = @rive.Float32(x)
-    self.frame.pose[(id, 300)] = @rive.Float32(y)
-    let ctx = self.vm_context()
-    self.apply_joysticks(ctx)
-    return true
-  }
-  let mut cur_nested = self.nested
-  let mut cur_ctx = self.vm_context()
-  let mut found : NestedInstance? = None
-  for part_view in path.split("/") {
-    let segment = part_view.to_owned()
-    if segment == "" {
-      return false
-    }
-    let mut matched : NestedInstance? = None
-    for inst in cur_nested {
-      if inst.name == segment {
-        matched = Some(inst)
-        break
+  let mut scene = self.scene
+  let mut board = self.board
+  let mut context = self.vm_context()
+  if path != "" {
+    for part in path.split("/") {
+      guard !part.is_empty() && scene.child_named(part.to_owned()) is Some(inst) else {
+        return false
       }
+      context = inst.effective_vm_context(self.vm_store, context)
+      scene = inst.scene
+      board = inst.board
     }
-    guard matched is Some(inst) else { return false }
-    cur_ctx = inst.effective_vm_context(self.vm_store, cur_ctx)
-    found = Some(inst)
-    cur_nested = inst.nested
   }
-  guard found is Some(inst) else { return false }
-  if !has_joystick_id(inst.board, id) {
-    return false
-  }
-  inst.joystick_overrides[id] = (x, y)
-  inst.frame.pose[(id, 299)] = @rive.Float32(x)
-  inst.frame.pose[(id, 300)] = @rive.Float32(y)
-  inst.apply_joysticks(self.vm_store, cur_ctx, refresh_remaps=true)
+  guard board.joysticks.any(spec => spec.id == id) else { return false }
+  scene.joystick_overrides[id] = (x, y)
+  scene.frame.set_axes(id, x, y)
+  scene.apply_joysticks(board, self.vm_store, context)
   true
+}
+
+///|
+fn Scene::finish_bindings(
+  self : Scene,
+  board : Board,
+  store : VmStore,
+  context : Array[Int32],
+  sampled : JoystickSample?,
+  refresh_remaps~ : Bool,
+) -> Unit {
+  self.frame.apply_bindings(board, store, context)
+  if board.joysticks.is_empty() {
+    return
+  }
+  if sampled is Some(previous) &&
+    board.joysticks_before_update &&
+    store.seq == previous.sequence &&
+    !joystick_axes_changed(board, self.frame, previous.axes) {
+    return
+  }
+  self.apply_joysticks(board, store, context, refresh_remaps~)
+  self.frame.apply_bindings(board, store, context)
 }

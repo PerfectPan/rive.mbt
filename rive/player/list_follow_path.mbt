@@ -114,15 +114,15 @@ fn Frame::solve_list_constraints(
       realized_indices.push(row_idx)
       let init_m = match layout.list_row_boxes.get((host_id, row_idx)) {
         Some((bx, by, bw, bh)) => {
-          let ox = row.inst.frame.num(0, 11, 0.0)
-          let oy = row.inst.frame.num(0, 12, 0.0)
+          let ox = row.inst.scene.frame.num(0, 11, 0.0)
+          let oy = row.inst.scene.frame.num(0, 12, 0.0)
           { ..identity(), x: bx + ox * bw, y: by + oy * bh, }
         }
         None =>
           {
             ..identity(),
-            x: row.inst.frame.num(0, 13, 0.0),
-            y: row.inst.frame.num(0, 14, 0.0),
+            x: row.inst.scene.frame.num(0, 13, 0.0),
+            y: row.inst.scene.frame.num(0, 14, 0.0),
           }
       }
       row_transforms.push(init_m)
@@ -160,7 +160,10 @@ fn Frame::solve_list_constraints(
       } else if is_path_kind(target_kind) {
         f.collect_path_contour(target, overrides, contours)
       }
-      let (measured, total_length) = measure_follow_contours(contours)
+      let (measured, total_length) = measure_contour_list(
+        contours,
+        wang=FOLLOW_TOLERANCE,
+      )
       let start_offset = distance_offset + distance
       let start_to_end = distance_end - distance
       let offset_step = if count <= 1 {

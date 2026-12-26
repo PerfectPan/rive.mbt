@@ -29,7 +29,7 @@ test "a non-artboard binding cannot clear a slot or select another board" {
       ),
     ).play()
     p.advance(0)
-    assert_eq(p.nested.map(i => i.board.info.name), ["First"])
+    assert_eq(p.scene.nested.map(i => i.board.info.name), ["First"])
     assert_eq(p.component_value("Slot", 197), Some(@rive.Uint(1U)))
   }
 }
@@ -52,8 +52,8 @@ test "a replacement can spend the outgoing subtree's budget, a failed one spends
     ),
   ).play()
   // Leave room for one more child without constructing thousands of siblings.
-  p.nested_budget.val = MAX_NESTED_INSTANCES_HARD - 1
-  let remaining = () => MAX_NESTED_INSTANCES_HARD - p.nested_budget.val
+  p.mounts.used = MAX_NESTED_INSTANCES_HARD - 1
+  let remaining = () => MAX_NESTED_INSTANCES_HARD - p.mounts.used
   for
     (index, expected, free) in [
       (2, "Full", 0),
@@ -63,12 +63,12 @@ test "a replacement can spend the outgoing subtree's budget, a failed one spends
     ] {
     p.vm_set_artboard("item", index)
     p.advance(0)
-    assert_eq(p.nested[0].board.info.name, expected)
+    assert_eq(p.scene.nested[0].board.info.name, expected)
     assert_eq(remaining(), free)
   }
   p.vm_set_artboard("item", -1)
   p.advance(0)
-  assert_true(p.nested.is_empty())
+  assert_true(p.scene.nested.is_empty())
   assert_eq(remaining(), 2)
 }
 
@@ -204,20 +204,20 @@ test "a list inside a slot releases only its rows and models when cleared" {
   let p = load(bytes).play()
   let live = p.vm_store.live_count
   let identity = () => {
-    p.lists[0].rows.map(row => row.map(r => r.inst.focus_scope_id))
+    p.scene.lists[0].rows.map(row => row.map(r => r.inst.scene.scope_id))
   }
   let before = identity()
   assert_true(before is [Some(_), Some(_)])
   for _ in 0..<4 {
     p.vm_set_artboard("item", 2)
     p.advance(0)
-    assert_eq(p.nested.length(), 1)
-    assert_true(p.nested[0].lists[0].rows is [Some(_), Some(_)])
-    assert_eq(p.nested_budget.val, 5)
+    assert_eq(p.scene.nested.length(), 1)
+    assert_true(p.scene.nested[0].scene.lists[0].rows is [Some(_), Some(_)])
+    assert_eq(p.mounts.used, 5)
     p.vm_set_artboard("item", -1)
     p.advance(0)
     assert_eq(identity(), before)
-    assert_eq(p.nested_budget.val, 2)
+    assert_eq(p.mounts.used, 2)
     assert_eq(p.vm_store.live_count, live)
   }
 }

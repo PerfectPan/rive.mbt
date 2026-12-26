@@ -3,12 +3,7 @@ fn rig_obj(
   kind : Int32,
   props : Array[(Int32, @rive.RivValue)],
 ) -> @rive.RivObject {
-  let map : Map[Int32, @rive.RivValue] = Map([])
-  for entry in props {
-    let (k, v) = entry
-    map[k] = v
-  }
-  { kind, props: map, }
+  { kind, props: Map(props), }
 }
 
 ///|
@@ -293,17 +288,14 @@ fn plain_frame(objects : Array[@rive.RivObject]) -> Frame {
 fn rig_frame(objects : Array[@rive.RivObject]) -> Frame {
   let children = frame_children(objects)
   let bone_ids : Array[Int32] = []
-  let mut has_solo = false
   for i in 1..<objects.length() {
     if objects[i].kind == 40 || objects[i].kind == 41 {
       bone_ids.push(i)
-    } else if objects[i].kind == 147 {
-      has_solo = true
     }
   }
   let warnings : Set[String] = Set([])
   let constraints = build_constraints(objects, children, warnings)
-  Frame::new(objects, children, constraints~, bone_ids~, has_solo~)
+  Frame::new(objects, children, constraints~, bone_ids~)
 }
 
 ///|
@@ -505,7 +497,7 @@ test "4-way skinning supports high-bit uint32 weights, default 255/1, cubic hand
   rig_near_pair(vs[2].outgoing.x, vs[2].outgoing.y, 50.0, 20.0, 1.0e-6)
 
   // Draw cancels Shape's (50, 40) transform so draw.transform * local_pt lands back at world (20, 5).
-  let draw = f.draw_with(5, identity(), 1.0, [], true, {}, []).unwrap()
+  let draw = static_draw(f, 5).unwrap()
   let start = draw.paths[0].segments[0]
   let world_start = draw.transform.apply(pt(start[0], start[1]))
   rig_near_pair(world_start.x, world_start.y, 20.0, 5.0, 1.0e-6)
@@ -688,9 +680,10 @@ test "2-bone IK solves both bend directions, clamps unreachable targets, handles
   rig_near_pair(tip.x, tip.y, 50.0, 0.0, 1.0e-5)
 
   // Skin runs after IK inside display(): vertex at bone 2 bind tip (70,0) lands at IK tip (50,0).
-  let draws : Array[Draw] = []
-  let bones : Array[Bone] = []
-  display_artboard(f, [], {}, identity(), 1.0, [], true, None, draws, bones)
+  let display = DisplayList::new(None)
+  f.static_scene().draw(display)
+  let draws = display.draws
+  let bones = display.bones
   assert_eq(draws.length(), 1)
   assert_eq(bones.length(), 2)
   // Bone debug overlay reflects solved IK positions: root (0,0)->(18,24), child (18,24)->(50,0).
@@ -925,20 +918,9 @@ test "display_artboard collects bone endpoints with artboard origin, hidden opac
     [],
   )
   assert_true(plain.frame.bone_ids.is_empty())
-  let plain_draws : Array[Draw] = []
-  let plain_bones : Array[Bone] = []
-  display_artboard(
-    plain.frame,
-    [],
-    {},
-    identity(),
-    1.0,
-    [],
-    true,
-    None,
-    plain_draws,
-    plain_bones,
-  )
+  let plain_display = DisplayList::new(None)
+  plain.frame.static_scene().draw(plain_display)
+  let plain_bones = plain_display.bones
   assert_eq(plain_bones.length(), 0)
 
   // Artboard with origin (0.5, 0.25) on 200x100 => offset (100, 25), visible root + hidden child.
@@ -960,20 +942,9 @@ test "display_artboard collects bone endpoints with artboard origin, hidden opac
     ],
     [],
   )
-  let draws : Array[Draw] = []
-  let bones : Array[Bone] = []
-  display_artboard(
-    with_origin.frame,
-    [],
-    {},
-    identity(),
-    1.0,
-    [],
-    true,
-    None,
-    draws,
-    bones,
-  )
+  let display = DisplayList::new(None)
+  with_origin.frame.static_scene().draw(display)
+  let bones = display.bones
   // Only the visible root bone is emitted; zero-opacity child bone is omitted.
   assert_eq(bones.length(), 1)
   rig_near_pair(bones[0].x, bones[0].y, 110.0, 20.0, 1.0e-6)
@@ -1007,4 +978,61 @@ fn rig_vm_model(
   }
   out.push(rig_obj(437, [(4, Text(instance)), (566, Uint(vm))]))
   out
+}
+
+///|
+fn rig_clip(name : String, duration~ : Int32 = 60) -> @rive.Clip {
+  {
+    artboard: 0,
+    name,
+    fps: 60,
+    duration,
+    loop_mode: 0,
+    speed: 1.0,
+    start_frame: 0,
+    end_frame: duration,
+    quantize: false,
+    tracks: [],
+  }
+}
+
+///|
+fn static_setup(
+  frame : Frame,
+  media~ : Media = Default::default(),
+  placement~ : Matrix = identity(),
+  root~ : Bool = true,
+  collapsed~ : Array[Bool] = [],
+) -> ArtboardSetup {
+  {
+    scene: { ..frame.static_scene(media~), is_root: root, },
+    frame,
+    layout: Default::default(),
+    overrides: {},
+    collapsed,
+    w: 0,
+    h: 0,
+    bg_transform: placement,
+    content_transform: placement,
+  }
+}
+
+///|
+fn static_draw(
+  frame : Frame,
+  id : Int32,
+  alpha~ : Double = 1,
+  placement~ : Matrix = identity(),
+  media~ : Media = Default::default(),
+  root~ : Bool = true,
+  collapsed~ : Array[Bool] = [],
+) -> Draw? {
+  let target = DisplayList::new(None)
+  static_setup(frame, media~, placement~, root~, collapsed~).draw_element(
+    id,
+    alpha,
+    [],
+    target,
+  )
+  target.draws.get(0)
 }

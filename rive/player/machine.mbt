@@ -18,19 +18,6 @@ priv struct Condition {
 }
 
 ///|
-/// A data bind on a transition's duration (`#158`). It is read per machine
-/// instance, so one transition can mix at different speeds in different
-/// players, nested artboards or list rows.
-priv struct DurationBind {
-  /// Index of this bind in its layer's cursors.
-  slot : Int32
-  once : Bool
-  flags : Int32
-  converter_id : Int32
-  source_path : Array[Int32]
-}
-
-///|
 /// The converter of one bound transition duration, as each state machine
 /// instance has a clone of its machine's binds: state of its own in the layer
 /// cursor, so the two directions of a toggle keep separate clocks and each
@@ -65,13 +52,18 @@ priv struct DurationInput {
 }
 
 ///|
-/// What a layer cursor knows about its bound durations, set aside by
-/// `Cursor::park_durations` while the instances they read are replaced.
-priv struct DurationState {
-  durations : Array[Double]
-  sources : Array[(Int32, Int32)]
-  eases : Array[DurationEase?]
-  reads : Array[DurationRead?]
+/// Per-cursor state of one bound transition duration. A rebind preserves
+/// the whole slot only when its source model survives the replacement.
+priv struct DurationSlot {
+  mut ms : Double
+  mut once_source : (Int32, Int32)
+  mut ease : DurationEase?
+  mut read : DurationRead?
+}
+
+///|
+fn DurationSlot::new() -> DurationSlot {
+  { ms: 0.0, once_source: (-1, -1), ease: None, read: None, }
 }
 
 ///|
@@ -91,7 +83,7 @@ priv struct Arc {
   to : Int32
   flags : Int32
   duration : Double
-  mut duration_bind : DurationBind?
+  mut duration_slot : Int32?
   exit_time : Double
   exit_source : Int32
   interpolator_id : Int32
@@ -100,7 +92,7 @@ priv struct Arc {
   vm_conditions : Array[VmConditionSpec]
   focus_conditions : Array[FocusConditionSpec]
   fire_actions : Array[FireAction]
-  actions : Array[ListenerActionSpec]
+  actions : Array[TimedAction]
 }
 
 ///|
@@ -115,7 +107,7 @@ priv struct State {
   sources : Array[BlendSource]
   edges : Array[Arc]
   fire_actions : Array[FireAction]
-  actions : Array[ListenerActionSpec]
+  actions : Array[TimedAction]
 }
 
 ///|
@@ -126,7 +118,7 @@ priv struct Layer {
   /// The duration binds of its transitions, in the order the file writes
   /// them. A bind's `slot` is its index here, so a frame reads the bound
   /// durations without walking every state and transition.
-  durations : Array[DurationBind]
+  durations : Array[BindSource]
 }
 
 ///|
@@ -150,15 +142,13 @@ priv struct Machine {
   mut unsupported : String
   listeners : Array[Listener]
   listener_defs : Array[ListenerDef]
+  pointers : PointerPlan
   mut event : Int32
-  mut target : Int32
   mut cur_listener : ListenerDef?
   mut cur_bindable : BindableSpec?
   mut cur_vm_cond : VmConditionSpec?
   mut cur_focus_cond : FocusConditionSpec?
-  mut cur_semantic_trigger : ListenerTrigger?
-  mut cur_key_trigger : ListenerTrigger?
-  mut cur_gamepad_trigger : ListenerTrigger?
+  mut cur_filter : ListenerTrigger?
   mut pending_bind_path : (Array[Int32], Bool)?
   mut last_component : Int32
   mut unsupported_listener : Bool
@@ -179,12 +169,7 @@ priv struct Machine {
 
 ///|
 fn Machine::new(obj : @rive.RivObject) -> Machine {
-  {
-    ..(Default::default() : Machine),
-    name: text(obj, 55),
-    event: -1,
-    target: -1,
-  }
+  { ..(Default::default() : Machine), name: text(obj, 55), event: -1, }
 }
 
 ///|
@@ -192,19 +177,8 @@ fn Machine::new(obj : @rive.RivObject) -> Machine {
 /// it. Elsewhere they have no hit area, so drop them and keep the warning a
 /// listener without target always produced.
 fn Machine::drop_targetless_listeners(m : Machine) -> Unit {
-  if !m.targetless_listener {
-    return
-  }
-  let kept : Array[ListenerDef] = []
-  for def in m.listener_defs {
-    if def.target >= 0 {
-      kept.push(def)
-    }
-  }
-  m.listener_defs.clear()
-  for def in kept {
-    m.listener_defs.push(def)
-  }
+  guard m.targetless_listener else { return }
+  m.listener_defs.retain(def => def.target >= 0)
   m.unsupported_listener = true
 }
 
@@ -240,18 +214,11 @@ fn Machine::clear_conditions(m : Machine) -> Unit {
 }
 
 ///|
-fn Machine::clear_triggers(m : Machine) -> Unit {
-  m.cur_semantic_trigger = None
-  m.cur_key_trigger = None
-  m.cur_gamepad_trigger = None
-}
-
-///|
 fn Machine::reset_flow(m : Machine) -> Unit {
   m.cur_listener = None
   m.cur_bindable = None
   m.clear_conditions()
-  m.clear_triggers()
+  m.cur_filter = None
 }
 
 ///|
@@ -271,25 +238,6 @@ fn listener_trigger(
     keys: [],
     semantic_actions: [],
     gamepads: [],
-  }
-}
-
-///|
-fn listener_action_base(kind : Int32, occurs : Int32) -> ListenerActionSpec {
-  {
-    kind,
-    occurs,
-    input: -1,
-    nested_input: -1,
-    value: 0.0,
-    event_id: -1,
-    bindable: None,
-    input_value: 0U,
-    input_value_index: 0U,
-    focus_target: -1,
-    traversal_kind: 0,
-    align_target: -1,
-    preserve_offset: false,
   }
 }
 
@@ -342,30 +290,317 @@ fn int_sentinel_field(
 }
 
 ///|
-fn attach_vm_comparator(m : Machine, comp : VmComparatorSpec) -> Unit {
-  if m.cur_vm_cond is Some(vc) {
-    if !vc.has_left {
-      vc.left = comp
-      vc.has_left = true
-    } else if !vc.has_right {
-      vc.right = comp
-      vc.has_right = true
+fn Machine::read_comparator(m : Machine, obj : @rive.RivObject) -> Unit {
+  let comp : VmComparatorSpec = match obj.kind {
+    479 => {
+      let binding = m.cur_bindable
+      m.cur_bindable = None
+      match binding {
+        Some(b) => PropertyViewModel(b)
+        None => Unsupported
+      }
+    }
+    484 => Literal(Number(number(obj.props.get(652), 0.0)))
+    481 => Literal(Boolean(number(obj.props.get(647), 0.0) != 0.0))
+    486 => Literal(Text(text(obj, 654)))
+    483 => Literal(Color(color_argb(obj.props.get(651))))
+    485 => Literal(EnumVal(int_field(obj, 653, 0), -1))
+    505 => Literal(Trigger(int_field(obj, 689, 0).reinterpret_as_uint()))
+    593 => SelfChanged
+    667 => {
+      let id = int_field(obj, 977, -1)
+      if m.cur_focus_cond is Some(fc) {
+        fc.target_id = id
+        return
+      }
+      PropertyComponent(id, int_field(obj, 978, 0))
+    }
+    496 => PropertyArtboard(int_field(obj, 677, 0))
+    602 => ValueAsset(uint_field(obj, 653, EMPTY_ASSET_ID))
+    _ => Unsupported
+  }
+  if m.cur_vm_cond is Some(vc) && vc.operands.length() < 2 {
+    vc.operands.push(comp)
+  }
+}
+
+///|
+fn Machine::take_path(
+  m : Machine,
+  obj : @rive.RivObject,
+  key : Int32,
+  fallback~ : Bool = true,
+) -> (Array[Int32], Bool) {
+  let path = prop_path_bytes(obj, key)
+  let pending = m.pending_bind_path
+  m.pending_bind_path = None
+  if fallback && path.is_empty() && pending is Some(pair) {
+    pair
+  } else {
+    (path, false)
+  }
+}
+
+///|
+fn Machine::read_listener(m : Machine, obj : @rive.RivObject) -> Unit {
+  let target = int_field(obj, 224, -1)
+  let phase = int_field(obj, 535, 0)
+  let flags = int_field(obj, 1137, 0)
+  m.cur_listener = None
+  m.cur_bindable = None
+  m.cur_filter = None
+  m.event = -1
+  let def : ListenerDef = { target, phase, triggers: [], actions: [], }
+  if obj.kind == 114 {
+    let event = int_field(obj, 225, 0)
+    let (vm_path, vm_path_relative) = m.take_path(
+      obj,
+      868,
+      fallback=event == 11,
+    )
+    if flags != 0 ||
+      !is_supported_listener_type(event) ||
+      !(phase == 0 || (phase == 1 && event == 2)) {
+      m.unsupported_listener = true
+      return
+    }
+    let tr = listener_trigger(
+      event,
+      event_id=int_field(obj, 399, -1),
+      vm_path~,
+      vm_path_relative~,
+    )
+    def.triggers.push(tr)
+    if event is (15 | 17) {
+      m.cur_filter = Some(tr)
+    }
+    if target >= 0 {
+      m.event = event
+    }
+  } else if flags != 0 || !(phase is (0 | 1)) {
+    m.unsupported_listener = true
+    return
+  }
+  if target < 0 {
+    m.targetless_listener = true
+  }
+  m.listener_defs.push(def)
+  m.cur_listener = Some(def)
+}
+
+///|
+fn Machine::read_trigger(m : Machine, obj : @rive.RivObject) -> Bool {
+  let kind = obj.kind
+  m.cur_filter = None
+  if kind == 669 {
+    m.cur_bindable = None
+  }
+  guard m.cur_listener is Some(def) else { return false }
+  if def.phase != 0 && kind is (659 | 660 | 669 | 973) {
+    return false
+  }
+  let tr = match kind {
+    659 => listener_trigger(5, event_id=int_field(obj, 962, -1))
+    660 => {
+      let (vm_path, vm_path_relative) = m.take_path(obj, 963)
+      listener_trigger(11, vm_path~, vm_path_relative~)
+    }
+    669 => {
+      guard int_field(obj, 965, 0) == 16 else { return false }
+      listener_trigger(16)
+    }
+    665 => listener_trigger(15)
+    973 => listener_trigger(17)
+    666 => {
+      guard int_field(obj, 965, 8) == 8 else { return false }
+      listener_trigger(8)
+    }
+    _ => {
+      let event = int_field(obj, 965, 0)
+      let (raw, valid) = if kind == 155 {
+        uint_field_strict(obj, 468, 0U)
+      } else {
+        (0U, true)
+      }
+      guard valid &&
+        raw <= 2U &&
+        is_supported_listener_type(event) &&
+        (def.phase == 0 || (def.phase == 1 && event == 2)) else {
+        return false
+      }
+      listener_trigger(event, button=raw.reinterpret_as_int())
     }
   }
+  def.triggers.push(tr)
+  if kind is (669 | 665 | 973) {
+    m.cur_filter = Some(tr)
+  }
+  true
+}
+
+///|
+/// Why: an empty filter accepts any input. Keep malformed entries inert and
+/// retain valid siblings, including a valid phase with an out-of-range key.
+fn Machine::read_filter(m : Machine, obj : @rive.RivObject) -> Unit {
+  guard m.cur_filter is Some(tr) else {
+    m.unsupported_listener = true
+    return
+  }
+  match (tr.kind, obj.kind) {
+    (16, 670) => {
+      let code = match obj.props.get(1010) {
+        None => 0
+        Some(@rive.Uint(v)) if v <= 2U => v.reinterpret_as_int()
+        _ => {
+          m.unsupported_listener = true
+          -1
+        }
+      }
+      if !tr.semantic_actions.contains(code) {
+        tr.semantic_actions.push(code)
+      }
+    }
+    (15, 664) => {
+      let (key_type, key_ok) = uint_field_strict(obj, 971, KEY_TYPE_WILDCARD)
+      let (phase, phase_ok) = uint_field_strict(obj, 972, 0U)
+      let (modifiers, mod_ok) = uint_field_strict(obj, 973, 0U)
+      guard key_ok && phase_ok && mod_ok else {
+        m.unsupported_listener = true
+        tr.keys.push({ key_type: 0U, key_phase: 0U, modifiers: 0xffff_ffffU, })
+        return
+      }
+      if (
+          key_type != KEY_TYPE_WILDCARD &&
+          (key_type == 0U || key_type > 0xffffU)
+        ) ||
+        phase > 7U ||
+        modifiers > 15U {
+        m.unsupported_listener = true
+      }
+      let key_phase = if phase > 7U { 0U } else { phase }
+      tr.keys.push({ key_type, key_phase, modifiers, })
+    }
+    (17, 974) => {
+      let (kind, kind_ok) = uint_field_strict(obj, 1021, 0U)
+      let (mapping, map_ok) = uint_field_strict(obj, 1018, 0U)
+      let (input_index, idx_ok) = uint_field_strict(obj, 1019, 0U)
+      let (phase, phase_ok) = uint_field_strict(obj, 1020, 1U)
+      guard kind_ok && map_ok && idx_ok && phase_ok else {
+        m.unsupported_listener = true
+        tr.gamepads.push({
+          kind: 0xffff_ffffU,
+          mapping: 0xffff_ffffU,
+          input_index: 0xffff_ffffU,
+          button_phase: 0U,
+        })
+        return
+      }
+      let max_index = match kind {
+        0U => if mapping == 0U { 16U } else { 31U }
+        1U => if mapping == 0U { 5U } else { 15U }
+        _ => 0xffff_ffffU
+      }
+      if kind > 3U || mapping > 1U || input_index > max_index || phase > 3U {
+        m.unsupported_listener = true
+      }
+      let button_phase = if phase > 3U { 0U } else { phase }
+      tr.gamepads.push({ kind, mapping, input_index, button_phase, })
+    }
+    _ => m.unsupported_listener = true
+  }
+}
+
+///|
+fn Machine::read_action(m : Machine, obj : @rive.RivObject) -> Unit {
+  let kind = obj.kind
+  let flags = int_field(obj, 980, 0)
+  let action : ListenerAction = match kind {
+    126 => Align(int_field(obj, 240, -1), number(obj.props.get(541), 0) != 0)
+    168 => Report(int_field(obj, 389, -1))
+    487 => {
+      let binding = m.cur_bindable
+      m.cur_bindable = None
+      let (raw, valid) = uint_field_strict(obj, 453, 0U)
+      let (index, valid_index) = uint_field_strict(obj, 454, 0U)
+      if binding is Some({ kind: 590, .. }) ||
+        !valid ||
+        !valid_index ||
+        raw > 11U ||
+        (raw is (8U | 9U | 10U) && index >= 64U) {
+        m.unsupported_listener = true
+      }
+      let input = if valid { raw } else { 0xffff_ffffU }
+      let slot = if valid_index { index } else { 0xffff_ffffU }
+      ChangeModel(binding, input, slot)
+    }
+    652 => Focus(int_field(obj, 952, -1))
+    672 => Request(Traverse(int_field(obj, 1011, 0)))
+    1037 => Request(ClearFocus)
+    _ =>
+      Input({
+        kind,
+        input: int_field(obj, 227, -1),
+        nested_input: int_field(obj, 400, -1),
+        value: match kind {
+          115 => 1.0
+          117 => number(obj.props.get(228), 1)
+          _ => number(obj.props.get(229), 0)
+        },
+      })
+  }
+  let parent = (flags >> 1) & 3
+  if parent is (1 | 2) {
+    guard m.layers.last() is Some(layer) && layer.states.last() is Some(state) else {
+      return
+    }
+    let timed = { occurs: flags & 1, action, }
+    if parent == 2 {
+      state.actions.push(timed)
+    } else if state.edges.last() is Some(edge) {
+      edge.actions.push(timed)
+    }
+    return
+  }
+  guard m.cur_listener is Some(def) else {
+    m.unsupported_listener = true
+    return
+  }
+  if action is Input(change) && change.nested_input < 0 {
+    let expected = match kind {
+      115 => "trigger"
+      117 => "boolean"
+      _ => "number"
+    }
+    guard m.inputs.get(change.input) is Some(input) && input.kind == expected else {
+      m.unsupported_listener = true
+      return
+    }
+    if m.event is (2 | 3 | 6) {
+      m.listeners.push({
+        target: def.target,
+        event: m.event,
+        input: change.input,
+        action: kind,
+        value: change.value,
+      })
+    }
+  }
+  def.actions.push(action)
 }
 
 ///|
 fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
   let kind = obj.kind
-  if kind != 643 && kind != 614 && kind != 114 && kind != 660 {
+  if !(kind is (643 | 614 | 114 | 660)) {
     m.pending_bind_path = None
   }
-  if is_bindable_property_kind(kind) {
-    let bindable = parse_bindable_spec(obj)
+  if parse_bindable_spec(obj) is Some(bindable) {
     bindable.site = m.bindable_sites
     m.bindable_sites += 1
     m.cur_bindable = Some(bindable)
-    m.cur_semantic_trigger = None
+    if m.cur_filter is Some({ kind: 16, .. }) {
+      m.cur_filter = None
+    }
     return
   }
   match kind {
@@ -418,7 +653,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         m.cur_bindable = None
       }
       m.clear_conditions()
-      m.clear_triggers()
+      m.cur_filter = None
     }
     75 | 77 => {
       let (_, state) = m.current_state("blend source without state")
@@ -485,13 +720,7 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
     }
     482 | 497 => {
       let (_, _, edge) = m.current_edge("condition without transition")
-      let vc : VmConditionSpec = {
-        op: int_field(obj, 650, 0),
-        left: Unsupported,
-        right: Unsupported,
-        has_left: false,
-        has_right: false,
-      }
+      let vc : VmConditionSpec = { op: int_field(obj, 650, 0), operands: [], }
       edge.vm_conditions.push(vc)
       m.cur_vm_cond = Some(vc)
       m.cur_focus_cond = None
@@ -508,53 +737,19 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       m.cur_vm_cond = None
       m.cur_bindable = None
     }
-    479 =>
-      match m.cur_bindable {
-        Some(b) => {
-          m.cur_bindable = None
-          attach_vm_comparator(m, PropertyViewModel(b))
-        }
-        None => attach_vm_comparator(m, Unsupported)
-      }
-    484 => attach_vm_comparator(m, ValueNumber(number(obj.props.get(652), 0.0)))
-    481 =>
-      attach_vm_comparator(
-        m,
-        ValueBoolean(number(obj.props.get(647), 0.0) != 0.0),
-      )
-    486 => attach_vm_comparator(m, ValueString(text(obj, 654)))
-    483 => {
-      let c : UInt32 = match obj.props.get(651) {
-        Some(@rive.Color(v)) => v
-        Some(@rive.Uint(v)) => v
-        _ => 0xFF000000U
-      }
-      attach_vm_comparator(m, ValueColor(c))
-    }
-    485 =>
-      attach_vm_comparator(
-        m,
-        ValueEnum(int_field(obj, 653, 0).reinterpret_as_uint()),
-      )
-    505 =>
-      attach_vm_comparator(
-        m,
-        ValueTrigger(int_field(obj, 689, 0).reinterpret_as_uint()),
-      )
-    593 => attach_vm_comparator(m, SelfChanged)
-    667 =>
-      if m.cur_focus_cond is Some(fc) {
-        fc.target_id = int_field(obj, 977, -1)
-      } else {
-        attach_vm_comparator(
-          m,
-          PropertyComponent(int_field(obj, 977, -1), int_field(obj, 978, 0)),
-        )
-      }
-    496 => attach_vm_comparator(m, PropertyArtboard(int_field(obj, 677, 0)))
-    602 =>
-      attach_vm_comparator(m, ValueAsset(uint_field(obj, 653, EMPTY_ASSET_ID)))
-    601 | 630 => attach_vm_comparator(m, Unsupported)
+    479
+    | 484
+    | 481
+    | 486
+    | 483
+    | 485
+    | 505
+    | 593
+    | 667
+    | 496
+    | 602
+    | 601
+    | 630 => m.read_comparator(obj)
     446 | 447 =>
       if m.cur_bindable is Some(b) {
         if b.kind == 590 &&
@@ -570,23 +765,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         state.edges.last() is Some(edge) {
         // Why: a plain DataBind carries no source path, so a transition's
         // bound duration stays at the property's default of zero.
-        let flags = int_field(obj, 587, 0)
-        let converter_id = int_field(obj, 660, -1)
-        let bind : DurationBind = {
-          slot: layer.durations.length(),
-          once: (flags & 4) != 0,
-          flags,
-          converter_id,
-          source_path: if kind == 447 {
-            data_bind_source_path(obj, flags)
-          } else {
-            []
-          },
-        }
-        edge.duration_bind = Some(bind)
+        let bind = BindSource::read(obj, read_path=kind == 447)
+        edge.duration_slot = Some(layer.durations.length())
         layer.durations.push(bind)
-        if converter_id >= 0 {
-          m.converter_ids.insert(converter_id)
+        if bind.converter_id >= 0 {
+          m.converter_ids.insert(bind.converter_id)
         }
       }
     643 => {
@@ -599,15 +782,11 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       }
     }
     169 | 614 => {
-      let mut vm_path = if kind == 614 { prop_path_bytes(obj, 871) } else { [] }
-      let mut vm_path_relative = false
-      if kind == 614 && vm_path.is_empty() {
-        if m.pending_bind_path is Some((p, is_rel)) {
-          vm_path = p
-          vm_path_relative = is_rel
-        }
+      let (vm_path, vm_path_relative) = if kind == 614 {
+        m.take_path(obj, 871)
+      } else {
+        ([], false)
       }
-      m.pending_bind_path = None
       let fa : FireAction = {
         kind,
         occurs: int_field(obj, 393, 0),
@@ -622,7 +801,9 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
       if kind == 614 && vm_path.is_empty() {
         m.has_fire_trigger = true
       }
-      m.cur_semantic_trigger = None
+      if m.cur_filter is Some({ kind: 16, .. }) {
+        m.cur_filter = None
+      }
       if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
         if m.last_component == 2 && state.edges.last() is Some(edge) {
           edge.fire_actions.push(fa)
@@ -631,413 +812,23 @@ fn Machine::read(m : Machine, obj : @rive.RivObject) -> Unit raise {
         }
       }
     }
-    114 => {
-      let ev = int_field(obj, 225, 0)
-      let tgt = int_field(obj, 224, -1)
-      let phase = int_field(obj, 535, 0)
-      let flags = int_field(obj, 1137, 0)
-      let event_id = int_field(obj, 399, -1)
-      let mut vm_path = prop_path_bytes(obj, 868)
-      let mut vm_path_relative = false
-      if ev == 11 && vm_path.is_empty() {
-        if m.pending_bind_path is Some((p, is_rel)) {
-          vm_path = p
-          vm_path_relative = is_rel
-        }
-      }
-      m.pending_bind_path = None
-      m.event = ev
-      m.target = tgt
-      m.cur_bindable = None
-      m.clear_triggers()
-      let phase_ok = phase == 0 || (phase == 1 && ev == 2 && flags == 0)
-      if !is_supported_listener_type(ev) || !phase_ok || flags != 0 {
-        m.unsupported_listener = true
-        m.event = -1
-        m.cur_listener = None
-      } else {
-        let tr = listener_trigger(ev, event_id~, vm_path~, vm_path_relative~)
-        let def : ListenerDef = {
-          target: tgt,
-          phase,
-          triggers: [tr],
-          actions: [],
-        }
-        m.listener_defs.push(def)
-        m.cur_listener = Some(def)
-        if tgt < 0 {
-          // A listener with no target: inert here unless a text style serves
-          // it its runs (see TextStyles). board_from drops it elsewhere. The
-          // direct-input summary lists targeted listeners only.
-          m.targetless_listener = true
-          m.event = -1
-        }
-        m.cur_key_trigger = if ev == 15 { Some(tr) } else { None }
-        m.cur_gamepad_trigger = if ev == 17 { Some(tr) } else { None }
-      }
-    }
-    654 => {
-      let tgt = int_field(obj, 224, -1)
-      let phase = int_field(obj, 535, 0)
-      let flags = int_field(obj, 1137, 0)
-      m.event = -1
-      m.target = tgt
-      m.cur_bindable = None
-      m.clear_triggers()
-      if (phase != 0 && phase != 1) || flags != 0 {
-        m.unsupported_listener = true
-        m.cur_listener = None
-      } else {
-        let def : ListenerDef = {
-          target: tgt,
-          phase,
-          triggers: [],
-          actions: [],
-        }
-        m.listener_defs.push(def)
-        m.cur_listener = Some(def)
-        if tgt < 0 {
-          // A listener with no target: inert here unless a text style serves
-          // it its runs (see TextStyles). board_from drops it elsewhere.
-          m.targetless_listener = true
-        }
-      }
-    }
-    658 | 155 | 659 | 660 => {
-      m.clear_triggers()
-      match m.cur_listener {
-        Some(def) =>
-          if def.phase != 0 && (kind == 659 || kind == 660) {
-            m.unsupported_listener = true
-          } else if kind == 659 {
-            def.triggers.push(
-              listener_trigger(5, event_id=int_field(obj, 962, -1)),
-            )
-          } else if kind == 660 {
-            let mut vm_path = prop_path_bytes(obj, 963)
-            let mut vm_path_relative = false
-            if vm_path.is_empty() {
-              if m.pending_bind_path is Some((p, is_rel)) {
-                vm_path = p
-                vm_path_relative = is_rel
-              }
-            }
-            m.pending_bind_path = None
-            let tr = listener_trigger(11, vm_path~, vm_path_relative~)
-            def.triggers.push(tr)
-          } else {
-            let ev = int_field(obj, 965, 0)
-            let (raw_btn, btn_ok) = if kind == 155 {
-              uint_field_strict(obj, 468, 0U)
-            } else {
-              (0U, true)
-            }
-            let button_ok = btn_ok && raw_btn <= 2U
-            let button = if button_ok {
-              raw_btn.reinterpret_as_int()
-            } else {
-              -1
-            }
-            let phase_ok = def.phase == 0 || (def.phase == 1 && ev == 2)
-            if is_supported_listener_type(ev) && phase_ok && button_ok {
-              def.triggers.push(listener_trigger(ev, button~))
-            } else {
-              m.unsupported_listener = true
-            }
-          }
-        None => m.unsupported_listener = true
-      }
-    }
-    669 => {
-      m.clear_triggers()
-      m.cur_bindable = None
-      match m.cur_listener {
-        Some(def) => {
-          let ev = int_field(obj, 965, 0)
-          if ev == 16 && def.phase == 0 {
-            let tr = listener_trigger(16)
-            def.triggers.push(tr)
-            m.cur_semantic_trigger = Some(tr)
-          } else {
-            m.unsupported_listener = true
-          }
-        }
-        None => m.unsupported_listener = true
-      }
-    }
-    670 =>
-      match m.cur_semantic_trigger {
-        Some(tr) =>
-          match obj.props.get(1010) {
-            None =>
-              if !tr.semantic_actions.contains(0) {
-                tr.semantic_actions.push(0)
-              }
-            Some(@rive.Uint(v)) if v <= 2U => {
-              let code = v.reinterpret_as_int()
-              if !tr.semantic_actions.contains(code) {
-                tr.semantic_actions.push(code)
-              }
-            }
-            _ => {
-              // Preserve non-empty constraint so unknown action types never
-              // degrade into wildcard matching.
-              if !tr.semantic_actions.contains(-1) {
-                tr.semantic_actions.push(-1)
-              }
-              m.unsupported_listener = true
-            }
-          }
-        None => m.unsupported_listener = true
-      }
-    665 => {
-      m.cur_semantic_trigger = None
-      m.cur_gamepad_trigger = None
-      match m.cur_listener {
-        Some(def) => {
-          let tr = listener_trigger(15)
-          def.triggers.push(tr)
-          m.cur_key_trigger = Some(tr)
-        }
-        None => {
-          m.unsupported_listener = true
-          m.cur_key_trigger = None
-        }
-      }
-    }
-    664 => {
-      let (key_type, key_ok) = uint_field_strict(obj, 971, KEY_TYPE_WILDCARD)
-      let (raw_phase, phase_ok) = uint_field_strict(obj, 972, 0U)
-      let (modifiers, mod_ok) = uint_field_strict(obj, 973, 0U)
-      let invalid_key = key_type != KEY_TYPE_WILDCARD &&
-        (key_type == 0U || key_type > 0xFFFFU)
-      let invalid_phase = raw_phase > 7U
-      let invalid_mod = modifiers > 15U
-      if !key_ok ||
-        !phase_ok ||
-        !mod_ok ||
-        invalid_key ||
-        invalid_phase ||
-        invalid_mod {
+    114 | 654 => m.read_listener(obj)
+    658 | 155 | 659 | 660 | 669 | 665 | 973 | 666 =>
+      if !m.read_trigger(obj) {
         m.unsupported_listener = true
       }
-      // Always retain the filter entry (never drop it to an empty wildcard
-      // list); out-of-range explicit values remain unmatchable while sibling
-      // valid filters on the same listener continue to work.
-      let spec : KeyboardInputSpec = if !key_ok || !phase_ok || !mod_ok {
-        { key_type: 0U, key_phase: 0U, modifiers: 0xFFFF_FFFFU, }
-      } else {
-        {
-          key_type,
-          key_phase: if invalid_phase {
-            0U
-          } else {
-            raw_phase
-          },
-          modifiers,
-        }
-      }
-      match m.cur_key_trigger {
-        Some(tr) => tr.keys.push(spec)
-        None => m.unsupported_listener = true
-      }
-    }
-    973 => {
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      match m.cur_listener {
-        Some(def) =>
-          if def.phase != 0 {
-            m.unsupported_listener = true
-            m.cur_gamepad_trigger = None
-          } else {
-            let tr = listener_trigger(17)
-            def.triggers.push(tr)
-            m.cur_gamepad_trigger = Some(tr)
-          }
-        None => {
-          m.unsupported_listener = true
-          m.cur_gamepad_trigger = None
-        }
-      }
-    }
-    974 => {
-      let (gp_kind, kind_ok) = uint_field_strict(obj, 1021, 0U)
-      let (mapping, map_ok) = uint_field_strict(obj, 1018, 0U)
-      let (input_index, idx_ok) = uint_field_strict(obj, 1019, 0U)
-      let (raw_phase, phase_ok) = uint_field_strict(obj, 1020, 1U)
-      let invalid_kind = gp_kind > 3U
-      let invalid_mapping = mapping > 1U
-      let invalid_phase = raw_phase > 3U
-      let invalid_index = if gp_kind == 0U {
-        let max_btn = if mapping == 0U { 16U } else { 31U }
-        input_index > max_btn
-      } else if gp_kind == 1U {
-        let max_axis = if mapping == 0U { 5U } else { 15U }
-        input_index > max_axis
-      } else {
-        false
-      }
-      if !kind_ok ||
-        !map_ok ||
-        !idx_ok ||
-        !phase_ok ||
-        invalid_kind ||
-        invalid_mapping ||
-        invalid_index ||
-        invalid_phase {
-        m.unsupported_listener = true
-      }
-      // Retain invalid filter entries as unmatchable specs instead of dropping
-      // them, so a bad filter never empties the list into an "any gamepad" wildcard.
-      let spec : GamepadInputSpec = if !kind_ok ||
-        !map_ok ||
-        !idx_ok ||
-        !phase_ok {
-        {
-          kind: 0xFFFF_FFFFU,
-          mapping: 0xFFFF_FFFFU,
-          input_index: 0xFFFF_FFFFU,
-          button_phase: 0U,
-        }
-      } else {
-        {
-          kind: gp_kind,
-          mapping,
-          input_index,
-          button_phase: if invalid_phase {
-            0U
-          } else {
-            raw_phase
-          },
-        }
-      }
-      match m.cur_gamepad_trigger {
-        Some(tr) => tr.gamepads.push(spec)
-        None => m.unsupported_listener = true
-      }
-    }
-    666 => {
-      m.clear_triggers()
-      match m.cur_listener {
-        Some(def) => {
-          let ev = int_field(obj, 965, 8)
-          if ev == 8 {
-            def.triggers.push(listener_trigger(8))
-          } else {
-            m.unsupported_listener = true
-          }
-        }
-        None => m.unsupported_listener = true
-      }
-    }
+    670 | 664 | 974 => m.read_filter(obj)
     115 | 117 | 118 | 126 | 168 | 487 | 652 | 672 | 1037 => {
-      m.cur_semantic_trigger = None
-      m.cur_key_trigger = None
-      let flags = int_field(obj, 980, 0)
-      let parent_kind = (flags >> 1) & 3
-      let occurs = flags & 1
-      let action : ListenerActionSpec = if kind == 126 {
-        {
-          ..listener_action_base(kind, occurs),
-          align_target: int_field(obj, 240, -1),
-          preserve_offset: number(obj.props.get(541), 0.0) != 0.0,
-        }
-      } else if kind == 168 {
-        {
-          ..listener_action_base(kind, occurs),
-          event_id: int_field(obj, 389, -1),
-        }
-      } else if kind == 487 {
-        let b = m.cur_bindable
-        m.cur_bindable = None
-        if b is Some(spec) && spec.kind == 590 {
-          m.unsupported_listener = true
-        }
-        let (raw_iv, iv_ok) = uint_field_strict(obj, 453, 0U)
-        let (raw_ivi, ivi_ok) = uint_field_strict(obj, 454, 0U)
-        let input_value = if iv_ok { raw_iv } else { 0xFFFF_FFFFU }
-        let input_value_index = if ivi_ok { raw_ivi } else { 0xFFFF_FFFFU }
-        if !iv_ok ||
-          !ivi_ok ||
-          input_value > 11U ||
-          (input_value is (8U | 9U | 10U) && input_value_index >= 64U) {
-          m.unsupported_listener = true
-        }
-        {
-          ..listener_action_base(kind, occurs),
-          bindable: b,
-          input_value,
-          input_value_index,
-        }
-      } else if kind == 652 {
-        {
-          ..listener_action_base(kind, occurs),
-          focus_target: int_field(obj, 952, -1),
-        }
-      } else if kind == 672 {
-        {
-          ..listener_action_base(kind, occurs),
-          traversal_kind: int_field(obj, 1011, 0),
-        }
-      } else if kind == 1037 {
-        listener_action_base(kind, occurs)
-      } else {
-        {
-          ..listener_action_base(kind, occurs),
-          input: int_field(obj, 227, -1),
-          nested_input: int_field(obj, 400, -1),
-          value: match kind {
-            115 => 1.0
-            117 => number(obj.props.get(228), 1)
-            _ => number(obj.props.get(229), 0)
-          },
-        }
+      // Why: a gamepad filter may continue after a listener action.
+      if m.cur_filter is Some(tr) && tr.kind != 17 {
+        m.cur_filter = None
       }
-      if parent_kind == 1 {
-        if m.layers.last() is Some(layer) &&
-          layer.states.last() is Some(state) &&
-          state.edges.last() is Some(edge) {
-          edge.actions.push(action)
-        }
-      } else if parent_kind == 2 {
-        if m.layers.last() is Some(layer) && layer.states.last() is Some(state) {
-          state.actions.push(action)
-        }
-      } else {
-        match m.cur_listener {
-          Some(def) =>
-            if kind is (126 | 168 | 487 | 652 | 672 | 1037) {
-              def.actions.push(action)
-            } else if action.nested_input >= 0 {
-              def.actions.push(action)
-            } else {
-              let expected = match kind {
-                115 => "trigger"
-                117 => "boolean"
-                _ => "number"
-              }
-              if m.inputs.get(action.input) is Some(inp) && inp.kind == expected {
-                def.actions.push(action)
-                if m.event is (2 | 3 | 6) {
-                  m.listeners.push({
-                    target: m.target,
-                    event: m.event,
-                    input: action.input,
-                    action: kind,
-                    value: action.value,
-                  })
-                }
-              } else {
-                m.unsupported_listener = true
-              }
-            }
-          None => m.unsupported_listener = true
-        }
-      }
+      m.read_action(obj)
     }
     646 => {
-      m.cur_semantic_trigger = None
+      if m.cur_filter is Some({ kind: 16, .. }) {
+        m.cur_filter = None
+      }
       m.unsupported_listener = true
     }
     _ =>
@@ -1062,9 +853,7 @@ fn Machine::resolve_interpolators(
   objects : Array[@rive.RivObject],
   artboard_interpolators : Map[Int32, @rive.Interpolator],
 ) -> Unit {
-  if !m.unsupported.is_empty() {
-    return
-  }
+  guard m.unsupported.is_empty() else { return }
   for layer in m.layers {
     for state in layer.states {
       for arc in state.edges {
@@ -1101,13 +890,13 @@ fn Machine::register_bindable(
   if b.kind == 503 || b.kind == 590 {
     return
   }
-  if b.to_target_conv >= 0 {
-    m.converter_ids.insert(b.to_target_conv)
+  if b.to_target.converter_id >= 0 {
+    m.converter_ids.insert(b.to_target.converter_id)
   }
   if b.site >= 0 &&
     !seen.contains(b.site) &&
-    b.to_target_conv >= 0 &&
-    !b.to_target_path.is_empty() {
+    b.to_target.converter_id >= 0 &&
+    !b.to_target.path.is_empty() {
     seen.insert(b.site)
     m.ease_bindables.push(b)
   }
@@ -1115,9 +904,7 @@ fn Machine::register_bindable(
 
 ///|
 fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
-  if !m.unsupported.is_empty() {
-    return
-  }
+  guard m.unsupported.is_empty() else { return }
   let seen : Set[Int32] = Set([])
   for layer in m.layers {
     if layer.entry < 0 {
@@ -1144,7 +931,7 @@ fn Machine::validate(m : Machine, nclips : Int32) -> Unit raise {
         // A condition of any state eases through its own converter, whether or
         // not that state is active; each state machine instance steps them all.
         for vc in arc.vm_conditions {
-          for comp in [vc.left, vc.right] {
+          for comp in vc.operands {
             if comp is PropertyViewModel(b) {
               m.register_bindable(b, seen)
             }
@@ -1226,17 +1013,9 @@ priv struct Cursor {
   mut reset_pose : Map[(Int32, Int32), @rive.RivValue]
   mut last_reset : Map[(Int32, Int32), @rive.RivValue]
   mut transition_reset : Map[(Int32, Int32), @rive.RivValue]
-  /// Resolved durations in milliseconds of this layer's bound transitions
-  /// and the source cell each was last read from, indexed by `DurationBind::slot`.
-  bound_durations : Array[Double]
-  bound_sources : Array[(Int32, Int32)]
-  /// The converter state of each bound duration, indexed by `DurationBind::slot`.
-  bound_eases : Array[DurationEase?]
-  /// What the reads of the clock step found in each bound duration's source
-  /// cell, and what the step before found there.
-  bound_reads : Array[DurationRead?]
-  /// What `park_durations` set aside, until `unpark_durations` takes it back.
-  mut parked : DurationState?
+  /// Indexed by the transition's slot in `Layer::durations`.
+  durations : Array[DurationSlot]
+  mut parked : Array[DurationSlot]?
   /// Time beyond the end of the selected state's clip left by its last
   /// `advance`, offered to the next state by `transition`. Cleared by every
   /// advance, as `StateMachineLayerInstance::advance` clears it per frame.
@@ -1253,6 +1032,60 @@ priv struct Cursor {
   /// its view model conditions among them. Every layer of the instance shares
   /// the table, as a state machine instance clones each bind once.
   eases : Map[(Int32, Int32, Int32, Int32), EaseSite]
+}
+
+///|
+priv struct MachineInstance {
+  machine : Machine
+  cursors : Array[Cursor]
+  values : Array[Double]
+  vm_listener_consumed : Ref[UInt64]
+  synced_inputs : Map[Int32, Double]
+  held_events : HeldEvents
+}
+
+///|
+/// Why: each machine owns a single set of interpolators shared by all its
+/// layers. A style machine without a host focus manager keeps per-layer focus.
+fn Machine::instantiate(
+  self : Machine,
+  focus? : FocusManager,
+  scope~ : Int32 = 0,
+) -> MachineInstance {
+  let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
+  let cursors = self.layers.map(layer => {
+    match focus {
+      Some(manager) => Cursor::new(layer, focus=manager, scope~, eases~)
+      None => Cursor::new(layer, eases~)
+    }
+  })
+  {
+    machine: self,
+    cursors,
+    values: self.inputs.map(input => input.initial),
+    vm_listener_consumed: Ref(0UL),
+    synced_inputs: Map([]),
+    held_events: Default::default(),
+  }
+}
+
+///|
+fn MachineInstance::clear_triggers(self : MachineInstance) -> Unit {
+  for i, input in self.machine.inputs {
+    if input.kind == "trigger" {
+      self.values[i] = 0.0
+    }
+  }
+}
+
+///|
+fn MachineInstance::reset_bindings(self : MachineInstance) -> Unit {
+  self.vm_listener_consumed.val = 0UL
+  for cur in self.cursors {
+    cur.vm_consumed.clear()
+    cur.forget_durations()
+    cur.restart_eases()
+  }
 }
 
 ///|
@@ -1286,10 +1119,7 @@ fn Cursor::new(
     reset_pose: Map([]),
     last_reset: Map([]),
     transition_reset: Map([]),
-    bound_durations: Array::makei(layer.durations.length(), fn(_) { 0.0 }),
-    bound_sources: Array::makei(layer.durations.length(), fn(_) { (-1, -1) }),
-    bound_eases: Array::makei(layer.durations.length(), fn(_) { None }),
-    bound_reads: Array::makei(layer.durations.length(), fn(_) { None }),
+    durations: layer.durations.map(_ => DurationSlot::new()),
     parked: None,
     spilled: 0.0,
     focus,
@@ -1330,7 +1160,7 @@ fn bound_duration_ms(value : Double) -> Double {
 ///
 /// `deferred` lists the cells that a sync from the host wrote into the local
 /// view models in this evaluation, with their change counters. Such a cell is
-/// read with the value of the frame before, as `Cursor::duration_input`
+/// read with the value of the frame before, as `DurationSlot::input`
 /// explains.
 fn Cursor::refresh_durations(
   c : Cursor,
@@ -1339,108 +1169,84 @@ fn Cursor::refresh_durations(
   context : Array[Int32],
   deferred~ : HostSyncs = [],
 ) -> Unit {
-  for bind in layer.durations {
-    let slot = bind.slot
-    guard slot < c.bound_durations.length() else { continue }
-    // Why: a bind toward the source only never writes its target property.
-    if (bind.flags & 1) == 1 && (bind.flags & 2) == 0 {
+  for slot, bind in layer.durations {
+    guard bind.writes_target() && c.durations.get(slot) is Some(state) else {
       continue
     }
-    guard store.resolve_bind_path(context, bind.source_path, bind.flags)
-      is Some((inst_id, prop_idx)) else {
+    guard bind.resolve(store, context) is Some((inst_id, prop_idx, cell)) else {
       // Why: upstream unbinds a bind whose source is gone, and its converter
       // starts over when a source resolves again.
-      c.bound_eases[slot] = None
-      c.bound_reads[slot] = None
+      state.ease = None
+      state.read = None
       continue
     }
-    if bind.once && c.bound_sources[slot] == (inst_id, prop_idx) {
-      continue
-    }
-    let cell = store.instances[inst_id].cells[prop_idx]
+    let once = (bind.flags & 4) != 0
     let source = (inst_id, prop_idx)
+    if once && state.once_source == source {
+      continue
+    }
     let found : DurationInput = {
       source,
       seq: cell.changed_seq,
       value: read_cell_data_val(cell, inst_id, prop_idx),
     }
-    let (input, seq) = c.duration_input(slot, found, store, deferred~)
-    if bind.converter_id < 0 {
-      // Only a number can be written to the duration property.
-      if input is Number(v) {
-        if bind.once {
-          c.bound_sources[slot] = (inst_id, prop_idx)
+    let (input, seq) = state.input(found, store, deferred~)
+    let converted = if bind.converter_id < 0 {
+      input
+    } else {
+      let clock = store.ease_clock
+      let (ease, first) = match state.ease {
+        Some(ease) if ease.source == source => (ease, ease.step != clock.step)
+        _ => {
+          // A bind reading a different cell starts over, as on a rebind.
+          let ease : DurationEase = {
+            source,
+            root: { leaf: None, items: Map([]), },
+            once: Map([]),
+            inputs: [],
+            seq: 0UL,
+            step: 0UL,
+          }
+          state.ease = Some(ease)
+          (ease, true)
         }
-        c.bound_durations[slot] = bound_duration_ms(v)
       }
-      continue
-    }
-    let kept : DurationEase? = match c.bound_eases[slot] {
-      Some(ease) if ease.source == source => Some(ease)
-      _ => None
-    }
-    let ease = match kept {
-      Some(ease) => ease
-      // Why: a bind that now reads another cell starts over, as on a rebind.
-      None => {
-        let fresh : DurationEase = {
-          source,
-          root: { leaf: None, items: Map([]), },
-          once: Map([]),
-          inputs: [],
-          seq: 0UL,
-          step: 0UL,
-        }
-        c.bound_eases[slot] = Some(fresh)
-        fresh
+      if !first && ease.seq == seq && bind_inputs_current(store, ease.inputs) {
+        continue
       }
-    }
-    let clock = store.ease_clock
-    let first = kept is None || ease.step != clock.step
-    if !first && ease.seq == seq && bind_inputs_current(store, ease.inputs) {
-      continue
-    }
-    let scope : ConverterScope = {
-      once: Some(ease.once),
-      site: slot,
-      budget: MAX_CONVERTER_WORK,
-      path: [],
-      inputs: Some([]),
-      ease: Some({
+      let scope = ConverterScope::new(slot, Some(ease.once), Some([]))
+      // A later read sees the stepped value without advancing the chain.
+      scope.ease = Some({
         node: ease.root,
         site: None,
         clock,
-        // Why: the first read of a step shows the value before its advance,
-        // as a bound keyframe does. A later one must not advance or read a
-        // bound duration again; it shows the stepped value, as a condition does.
         order: if first {
           EASE_KEYFRAME
         } else {
           EASE_CONDITION
         },
         to_source: false,
-      }),
-    }
-    let converted = convert_bind_val(
-      store,
-      context,
-      bind.converter_id,
-      input,
-      bind.flags,
-      is_main=(bind.flags & 1) == 0,
-      scope=Some(scope),
-    )
-    ease.inputs = scope.read_cells()
-    ease.seq = seq
-    if first {
-      ease.step = clock.step
+      })
+      let value = bind.convert(
+        store,
+        context,
+        input,
+        is_main=(bind.flags & 1) == 0,
+        scope=Some(scope),
+      )
+      ease.inputs = scope.read_cells()
+      ease.seq = seq
+      if first {
+        ease.step = clock.step
+      }
+      value
     }
     // Only a number can be written to the duration property.
     if converted is Number(v) {
-      if bind.once {
-        c.bound_sources[slot] = source
+      if once {
+        state.once_source = source
       }
-      c.bound_durations[slot] = bound_duration_ms(v)
+      state.ms = bound_duration_ms(v)
     }
   }
 }
@@ -1456,9 +1262,8 @@ fn Cursor::refresh_durations(
 /// one that read another cell last are taken as they are. The reads of one
 /// clock step share an answer, and a cell written again within the step is
 /// read anew.
-fn Cursor::duration_input(
-  c : Cursor,
-  slot : Int32,
+fn DurationSlot::input(
+  self : DurationSlot,
   found : DurationInput,
   store : VmStore,
   deferred~ : HostSyncs,
@@ -1466,27 +1271,23 @@ fn Cursor::duration_input(
   let step = store.ease_clock.step
   // Why: another cell can carry the same counter, an instance that was just
   // made among them, so the step alone does not tell that this is the read.
-  let read : DurationRead = match c.bound_reads[slot] {
+  let read : DurationRead = match self.read {
     Some(read) if read.step == step &&
       read.cell.source == found.source &&
       read.cell.seq == found.seq => read
     _ => {
-      let before = match c.bound_reads[slot] {
+      let before = match self.read {
         Some(last) if last.cell.source == found.source => Some(last.cell)
         _ => None
       }
       let fresh : DurationRead = { step, cell: found, before, }
-      c.bound_reads[slot] = Some(fresh)
+      self.read = Some(fresh)
       fresh
     }
   }
-  if deferred.exists(fn(sync) {
-      sync.cell == found.source && sync.seq == found.seq
-    }) {
-    match read.before {
-      Some(before) => (before.value, before.seq)
-      None => (found.value, found.seq)
-    }
+  if read.before is Some(before) &&
+    deferred.any(sync => sync.cell == found.source && sync.seq == found.seq) {
+    (before.value, before.seq)
   } else {
     (found.value, found.seq)
   }
@@ -1496,29 +1297,16 @@ fn Cursor::duration_input(
 /// A fresh store reuses instance IDs, so a `Once` bind would otherwise keep
 /// the value it took from another instance.
 fn Cursor::forget_durations(c : Cursor) -> Unit {
-  for i, _ in c.bound_durations {
-    c.bound_durations[i] = 0.0
-    c.bound_sources[i] = (-1, -1)
-    c.bound_eases[i] = None
-    c.bound_reads[i] = None
-  }
+  c.durations.map_in_place(_ => DurationSlot::new())
 }
 
 ///|
 /// Keep what this cursor knows about its bound durations for
 /// `unpark_durations`, and start over as on a first bind.
 fn Cursor::park_durations(c : Cursor) -> Unit {
-  if c.bound_durations.is_empty() {
-    return
-  }
-  let state : DurationState = {
-    durations: c.bound_durations.copy(),
-    sources: c.bound_sources.copy(),
-    eases: c.bound_eases.copy(),
-    reads: c.bound_reads.copy(),
-  }
+  guard !c.durations.is_empty() else { return }
+  c.parked = Some(c.durations.copy())
   c.forget_durations()
-  c.parked = Some(state)
 }
 
 ///|
@@ -1532,54 +1320,32 @@ fn Cursor::park_durations(c : Cursor) -> Unit {
 /// does, after the value the frame before had not read yet. A duration whose
 /// source was replaced outright, the host's own model or a list item's, is not
 /// in `remap` and starts over.
-fn Cursor::unpark_durations(
-  c : Cursor,
-  state : DurationState,
-  remap : Array[(Int32, Int32)],
-) -> Unit {
-  let moved = fn(inst : Int32) -> Int32 {
-    for pair in remap {
-      if pair.0 == inst {
-        return pair.1
-      }
+fn Cursor::unpark_durations(c : Cursor, remap : Array[(Int32, Int32)]) -> Unit {
+  guard c.parked is Some(slots) else { return }
+  c.parked = None
+  for i, slot in slots {
+    let inst = match (slot.read, slot.ease) {
+      (Some(read), _) => read.cell.source.0
+      (_, Some(ease)) => ease.source.0
+      _ => continue
     }
-    -1
-  }
-  for i, ease in state.eases {
-    let inst = match state.reads[i] {
-      Some(read) => read.cell.source.0
-      None =>
-        match ease {
-          Some(kept) => kept.source.0
-          None => -1
-        }
-    }
-    let to = moved(inst)
-    if to < 0 {
+    guard remap.iter().find_first(pair => pair.0 == inst) is Some((_, to)) &&
+      to >= 0 else {
       continue
     }
-    c.bound_durations[i] = state.durations[i]
-    c.bound_sources[i] = (to, state.sources[i].1)
-    match ease {
-      Some(kept) => {
-        kept.source = (to, kept.source.1)
-        // Change counters of the replaced store tell nothing here.
-        kept.inputs = []
-        c.bound_eases[i] = Some(kept)
-      }
-      None => ()
+    slot.once_source = (to, slot.once_source.1)
+    if slot.ease is Some(ease) {
+      ease.source = (to, ease.source.1)
+      // Change counters of the replaced store tell nothing here.
+      ease.inputs = []
     }
-    match state.reads[i] {
-      Some(read) => {
-        read.cell.source = (to, read.cell.source.1)
-        match read.before {
-          Some(before) => before.source = (to, before.source.1)
-          None => ()
-        }
-        c.bound_reads[i] = Some(read)
+    if slot.read is Some(read) {
+      read.cell.source = (to, read.cell.source.1)
+      if read.before is Some(before) {
+        before.source = (to, before.source.1)
       }
-      None => ()
     }
+    c.durations[i] = slot
   }
 }
 
@@ -1620,10 +1386,10 @@ fn mix_seconds(
 /// `resolvedDuration` in milliseconds: the value of this instance's data bind,
 /// or the authored duration.
 fn Cursor::duration_ms(c : Cursor, arc : Arc) -> Double {
-  match arc.duration_bind {
-    Some(bind) if bind.slot < c.bound_durations.length() =>
-      c.bound_durations[bind.slot]
-    _ => arc.duration
+  if arc.duration_slot is Some(idx) && c.durations.get(idx) is Some(slot) {
+    slot.ms
+  } else {
+    arc.duration
   }
 }
 
@@ -1752,18 +1518,18 @@ fn Cursor::crossed_exit_time(
 }
 
 ///|
-fn Cursor::next(
+/// Why: even a transition that cannot interrupt the current mix observes
+/// trigger changes. Check interruptibility only after the edge matches.
+fn Cursor::ready_transition(
   c : Cursor,
-  board : Board,
-  frame : Frame,
+  ctx : MachineContext,
   layer : Layer,
-  values : Array[Double],
-  state : State,
-  clips : Array[@rive.Clip],
-  store : VmStore,
-  vm_context : Array[Int32],
   used_triggers~ : Set[Int32] = Set([]),
 ) -> (Arc, Array[(Int32, Int32, UInt64)])? {
+  let { store, vm_context, events, instance, } = ctx
+  let { board, frame, .. } = events
+  let state = layer.states[c.selected]
+  let values = instance.values
   if c.trigger_step != store.ease_clock.step {
     c.trigger_step = store.ease_clock.step
     c.trigger_baseline = c.trigger_searched
@@ -1777,51 +1543,36 @@ fn Cursor::next(
       if (arc.flags & 1) != 0 || arc.to == c.selected {
         continue
       }
-      if (arc.flags & 4) != 0 && !c.crossed_exit_time(arc, state, clips) {
+      if (arc.flags & 4) != 0 && !c.crossed_exit_time(arc, state, board.clips) {
         continue
       }
       if !arc.conditions.iter().all(cond => cond.matches(values, used_triggers)) {
         continue
       }
-      let all_touched : Array[(Int32, Int32, UInt64)] = []
-      let mut vm_ok = true
-      for vc in arc.vm_conditions {
-        let (ok, touched) = eval_vm_condition(
-          vc,
-          board,
-          frame,
-          store,
-          vm_context,
-          c.vm_consumed,
-          eases=Some(c.eases),
-          trigger_baseline=c.trigger_baseline,
-        )
-        if !ok {
-          vm_ok = false
-          break
-        }
-        for t in touched {
-          all_touched.push(t)
-        }
-      }
-      let mut focus_ok = true
-      for fc in arc.focus_conditions {
-        if fc.target_id < 0 {
-          focus_ok = false
-          break
-        }
-        let focused = c.focus.has_focus_at(c.focus_scope, fc.target_id)
-        let matched = if fc.op == 0 { focused } else { !focused }
-        if !matched {
-          focus_ok = false
-          break
-        }
-      }
-      if !focus_ok {
+      let reads : TriggerReads = { consumed: c.vm_consumed, touched: [], }
+      guard arc.vm_conditions
+        .iter()
+        .all(vc => {
+          eval_vm_condition(
+            vc,
+            board,
+            frame,
+            store,
+            vm_context,
+            reads,
+            eases=Some(c.eases),
+            trigger_baseline=c.trigger_baseline,
+          )
+        }) else {
         continue
       }
-      if vm_ok {
-        return Some((arc, all_touched))
+      if arc.focus_conditions
+        .iter()
+        .all(fc => {
+          fc.target_id >= 0 &&
+          c.focus.has_focus_at(c.focus_scope, fc.target_id) == (fc.op == 0)
+        }) {
+        return if c.can_interrupt() { Some((arc, reads.touched)) } else { None }
       }
     }
   }
@@ -1918,12 +1669,11 @@ fn Cursor::can_interrupt(c : Cursor) -> Bool {
 fn Cursor::refresh_transition(
   c : Cursor,
   layer : Layer,
-  clips : Array[@rive.Clip],
-  store : VmStore,
-  context : Array[Int32],
-  deferred~ : HostSyncs = [],
+  ctx : MachineContext,
+  deferred : HostSyncs,
 ) -> Unit {
-  c.refresh_durations(layer, store, context, deferred~)
+  c.refresh_durations(layer, ctx.store, ctx.vm_context, deferred~)
+  let clips = ctx.events.board.clips
   c.duration = match c.active_transition {
     Some(arc) if c.previous >= 0 =>
       mix_seconds(
@@ -1938,34 +1688,16 @@ fn Cursor::refresh_transition(
 ///|
 fn Cursor::transition(
   c : Cursor,
-  board : Board,
-  frame : Frame,
+  ctx : MachineContext,
   layer : Layer,
-  values : Array[Double],
-  clips : Array[@rive.Clip],
-  store : VmStore,
-  vm_context : Array[Int32],
-  used_triggers~ : Set[Int32] = Set([]),
+  used_triggers : Set[Int32],
 ) -> (Int32, Arc)? {
+  guard c.ready_transition(ctx, layer, used_triggers~) is Some((arc, touched)) else {
+    return None
+  }
+  let clips = ctx.events.board.clips
   let old_selected = c.selected
   let state = layer.states[old_selected]
-  guard c.next(
-      board,
-      frame,
-      layer,
-      values,
-      state,
-      clips,
-      store,
-      vm_context,
-      used_triggers~,
-    )
-    is Some((arc, touched)) else {
-    return None
-  }
-  if !c.can_interrupt() {
-    return None
-  }
   for cond in arc.conditions {
     if cond.kind == 68 {
       used_triggers.insert(cond.input)

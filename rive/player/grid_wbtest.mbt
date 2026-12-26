@@ -64,7 +64,7 @@ test "grid handles gap, absolute child and display:none" {
     ]),
   ])
 
-  let sol = f.solve_layout(220.0, 110.0, [], Map([]))
+  let sol = f.static_scene().layout((220.0, 110.0), [], true)
   guard sol.boxes.get(7) is Some((ax, ay, aw, ah)) else {
     fail("missing Cell A")
   }
@@ -110,7 +110,7 @@ test "extreme untrusted grid placement stays bounded and emits LayoutGrid warnin
   inspect(warnings.contains("LayoutGrid"), content="true")
 
   let f = plain_frame(objects)
-  let sol = f.solve_layout(200.0, 100.0, [], Map([]))
+  let sol = f.static_scene().layout((200.0, 100.0), [], true)
   guard sol.boxes.get(4) is Some((cx, cy, cw, ch)) else { fail("missing Cell") }
   inspect(
     cx.is_finite() && cy.is_finite() && cw.is_finite() && ch.is_finite(),
@@ -145,7 +145,7 @@ test "grid placement cursor, negative implicit columns and RTL mirroring" {
     rig_item(1U, style=15U),
     rig_layout_style(14U, width_scale=1U, height_scale=1U),
   ])
-  let sol = f.solve_layout(200.0, 100.0, [], Map([]))
+  let sol = f.static_scene().layout((200.0, 100.0), [], true)
   guard sol.boxes.get(8) is Some((x1, y1, w1, h1)) else { fail("missing 8") }
   grid_near(x1, 0.0)
   grid_near(y1, 0.0)
@@ -164,7 +164,7 @@ test "grid placement cursor, negative implicit columns and RTL mirroring" {
 
   // RTL mirrors the entire grid horizontally: Item 1 (w=35 at logical x=0) -> x = 200 - 35 = 165.
   f.pose[(2, 599)] = @rive.Uint(2U)
-  let rtl = f.solve_layout(200.0, 100.0, [], Map([]))
+  let rtl = f.static_scene().layout((200.0, 100.0), [], true)
   guard rtl.boxes.get(8) is Some((rx1, _, rw1, _)) else {
     fail("missing rtl 8")
   }
@@ -198,7 +198,7 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
     rig_item(1U, style=8U),
     rig_layout_style(7U, width_scale=1U, height_scale=1U),
   ])
-  let s_lim = f_lim.solve_layout(200.0, 80.0, [], Map([]))
+  let s_lim = f_lim.static_scene().layout((200.0, 80.0), [], true)
   guard s_lim.boxes.get(5) is Some((_, _, w0, _)) else { fail("missing 5") }
   guard s_lim.boxes.get(7) is Some((x1, _, w1, _)) else { fail("missing 7") }
   grid_near(w0, 90.0)
@@ -217,7 +217,7 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
     rig_item(1U, style=8U),
     rig_layout_style(7U, width_scale=1U, height_scale=1U),
   ])
-  let s_fr = f_fr.solve_layout(200.0, 80.0, [], Map([]))
+  let s_fr = f_fr.static_scene().layout((200.0, 80.0), [], true)
   guard s_fr.boxes.get(5) is Some((_, _, fw0, _)) else { fail("missing 5") }
   guard s_fr.boxes.get(7) is Some((fx1, _, fw1, _)) else { fail("missing 7") }
   grid_near(fw0, 100.0)
@@ -239,7 +239,7 @@ test "grid track sizing: minmax growth, fr < 1, span-auto and warning bounds" {
     rig_item(1U, style=11U),
     rig_layout_style(10U, width_scale=1U, height_scale=1U),
   ])
-  let s_span = f_span.solve_layout(200.0, 160.0, [], Map([]))
+  let s_span = f_span.static_scene().layout((200.0, 160.0), [], true)
   guard s_span.boxes.get(10) is Some((_, sy, sw, _)) else { fail("missing 10") }
   grid_near(sy, 80.0)
   grid_near(sw, 60.0)

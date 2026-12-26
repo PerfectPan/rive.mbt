@@ -5,7 +5,7 @@ const EMPTY_ARTBOARD : UInt32 = 0xFFFF_FFFFU
 priv enum SwappedArtboard {
   Empty
   Unresolved
-  Named(Int32, Board)
+  Named(Int32)
 }
 
 ///|
@@ -28,64 +28,9 @@ fn swapped_artboard(
   }
   let index = raw.reinterpret_as_int()
   match boards.get(index) {
-    Some(board) if !ancestors.contains(index) => Named(index, board)
+    Some(_) if !ancestors.contains(index) => Named(index)
     _ => Unresolved
   }
-}
-
-///|
-fn Player::build_swapped_instance(
-  self : Player,
-  host_board : Board,
-  spec : NestedSpec,
-  index : Int32,
-  target : Board,
-  ancestors : Array[Int32],
-) -> NestedInstance? {
-  let chain = ancestors.copy()
-  chain.push(index)
-  guard mount_subtree(
-      self.boards,
-      target,
-      ancestors.length() - 1,
-      self.nested_budget,
-      self.focus,
-      self.next_scope,
-      ancestors=chain,
-    )
-    is Some((focus_scope_id, children, children_by_id)) else {
-    return None
-  }
-  let animations : Array[NestedAnimSpec] = []
-  if target.machines.get(0) is Some(m) && m.unsupported == "" {
-    animations.push({ id: -1, kind: StateMachine, animation_id: 0, inputs: [], })
-  }
-  // Why: only matching artboards borrow the local child. A different
-  // model must take its own defaults while retaining global overrides.
-  let host_vm_spec = match host_board.nested_vms.get(spec.id) {
-    Some(hs) =>
-      if hs.active is Some(child) && child.vm_id == target.view_model_id {
-        Some(hs)
-      } else {
-        Some({ ..hs, active: None, })
-      }
-    None => None
-  }
-  Some(
-    make_nested_instance(
-      { ..spec, artboard_id: index, animations, },
-      text(host_board.frame.objects[spec.id], 4),
-      target,
-      children,
-      children_by_id,
-      self.focus,
-      focus_scope_id,
-      host_vm_spec~,
-      data_bind_path_relative=host_board.nested_path_relative.contains(spec.id),
-      bound=true,
-      text_styles=TextStyles::new(self.boards, ancestors=chain, board=target),
-    ),
-  )
 }
 
 ///|
@@ -139,20 +84,18 @@ fn Player::sync_swapped_host(
   self : Player,
   host_board : Board,
   spec : NestedSpec,
-  frame : Frame,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
+  scene : Scene,
   path : String,
   parent_ctx : Array[Int32],
   ancestors : Array[Int32],
-  held : Map[Int32, HeldVms],
 ) -> Bool {
+  let { frame, nested, nested_by_id, held_vms: held, .. } = scene
   let shown = nested_by_id.get(spec.id).map(i => (i, nested[i]))
-  let named = swapped_artboard(frame, spec.id, self.boards, ancestors)
+  let named = swapped_artboard(frame, spec.id, self.mounts.boards, ancestors)
   match (named, shown) {
     (Unresolved, _) => return false
     (Empty, None) => return false
-    (Named(index, _), Some((_, current))) if current.bound &&
+    (Named(index), Some((_, current))) if current.bound &&
       current.spec.artboard_id == index => return false
     _ => ()
   }
@@ -162,14 +105,19 @@ fn Player::sync_swapped_host(
   }
   // Why: a full tree can still shrink. Credit the outgoing subtree before
   // building its replacement, and keep it live until that succeeds.
-  self.nested_budget.val -= released
+  self.mounts.used -= released
   let mounted : NestedInstance? = match named {
-    Named(index, target) =>
-      self.build_swapped_instance(host_board, spec, index, target, ancestors)
+    Named(index) =>
+      self.mounts.try_build(
+        { ..spec, artboard_id: index, },
+        Slot(host_board, bound=true),
+        ancestors.length() - 1,
+        ancestors,
+      )
     _ => None
   }
-  if mounted is None && named is Named(_, _) {
-    self.nested_budget.val += released
+  if mounted is None && named is Named(_) {
+    self.mounts.used += released
     return false
   }
   let kept = held.get_or_init(spec.id, () => { child: None, globals: [], })
@@ -241,18 +189,15 @@ fn Player::sync_swapped_host(
 fn Player::sync_swapped_hosts(
   self : Player,
   board : Board,
-  frame : Frame,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  lists : Array[ComponentListState],
+  scene : Scene,
   path : String,
   parent_ctx : Array[Int32],
   ancestors : Array[Int32],
-  held : Map[Int32, HeldVms],
 ) -> Bool {
+  let frame = scene.frame
   let mut changed = false
   // Why: a hidden local model still receives updates from its parent.
-  for entry in held.values() {
+  for entry in scene.held_vms.values() {
     if entry.child is Some(runtime) {
       sync_nested_vm_from_parent(runtime, frame, self.vm_store)
     }
@@ -261,61 +206,36 @@ fn Player::sync_swapped_hosts(
     }
   }
   for spec in board.swaps {
-    if self.sync_swapped_host(
-        board, spec, frame, nested, nested_by_id, path, parent_ctx, ancestors, held,
-      ) {
+    if self.sync_swapped_host(board, spec, scene, path, parent_ctx, ancestors) {
       changed = true
     }
   }
   fn visit(inst : NestedInstance, child_path : String) -> Unit {
     if inst.board.swaps.is_empty() &&
-      inst.nested.is_empty() &&
-      inst.lists.is_empty() {
+      inst.scene.nested.is_empty() &&
+      inst.scene.lists.is_empty() {
       return
     }
     ancestors.push(inst.spec.artboard_id)
     if self.sync_swapped_hosts(
         inst.board,
-        inst.frame,
-        inst.nested,
-        inst.nested_by_id,
-        inst.lists,
+        inst.scene,
         child_path,
         inst.effective_vm_context(self.vm_store, parent_ctx),
         ancestors,
-        inst.held_vms,
       ) {
       changed = true
     }
     ignore(ancestors.pop())
   }
-  for inst in nested {
-    visit(inst, join_source_path(path, nested_path_label(inst)))
-  }
-  for list in lists {
-    for row_idx, row in list.rows {
-      if row is Some(listed) {
-        visit(listed.inst, list_row_source_path(path, list, row_idx))
-      }
-    }
-  }
+  scene.each_child_path(path, visit)
   changed
 }
 
 ///|
 fn Player::sync_swaps(self : Player) -> Bool {
-  if !self.has_swaps {
-    return false
-  }
-  self.sync_swapped_hosts(
-    self.board,
-    self.frame,
-    self.nested,
-    self.nested_by_id,
-    self.lists,
-    "",
-    self.vm_context(),
-    [self.board_index],
-    self.held_vms,
-  )
+  guard self.has_swaps else { return false }
+  self.sync_swapped_hosts(self.board, self.scene, "", self.vm_context(), [
+    self.board_index,
+  ])
 }

@@ -54,42 +54,39 @@ test "component enum and color comparisons preserve type and alpha" {
     right : VmComparatorSpec,
     op : Int32,
   ) -> Bool {
-    let cond : VmConditionSpec = {
-      op,
-      left,
-      right,
-      has_left: true,
-      has_right: true,
-    }
+    let cond : VmConditionSpec = { op, operands: [left, right], }
     eval_vm_condition(
       cond,
       board,
       frame,
       store,
       [],
-      Map([]),
+      { consumed: Map([]), touched: [], },
       trigger_baseline=0UL,
-    ).0
+    )
   }
 
   let tint = PropertyComponent(1, 836)
   let mode = PropertyComponent(2, 872)
   for op in 0..<6 {
-    assert_eq(holds(tint, ValueColor(0xff1d1d1dU), op), op == 0)
-    assert_eq(holds(mode, ValueEnum(0xffffffffU), op), op == 0)
+    assert_eq(holds(tint, Literal(Color(0xff1d1d1dU)), op), op == 0)
+    assert_eq(
+      holds(mode, Literal(EnumVal(0xffffffffU.reinterpret_as_int(), -1)), op),
+      op == 0,
+    )
   }
   frame.pose[(1, 836)] = @rive.Color(0xff8040ffU)
   frame.pose[(2, 872)] = @rive.Uint(2U)
-  assert_true(holds(tint, ValueColor(0xff8040ffU), 0))
-  assert_false(holds(tint, ValueColor(0x008040ffU), 0))
-  assert_true(holds(mode, ValueEnum(1U), 1))
-  assert_false(holds(mode, ValueEnum(3U), 4))
-  let same = parse_bindable_spec(rig_obj(474, [(637, Uint(2U))]))
+  assert_true(holds(tint, Literal(Color(0xff8040ffU)), 0))
+  assert_false(holds(tint, Literal(Color(0x008040ffU)), 0))
+  assert_true(holds(mode, Literal(EnumVal(1U.reinterpret_as_int(), -1)), 1))
+  assert_false(holds(mode, Literal(EnumVal(3U.reinterpret_as_int(), -1)), 4))
+  let same = parse_bindable_spec(rig_obj(474, [(637, Uint(2U))])).unwrap()
   assert_true(holds(mode, PropertyViewModel(same), 0))
   assert_false(holds(mode, PropertyViewModel(same), 5))
   for op in 0..<6 {
-    assert_false(holds(tint, ValueNumber(4286595327.0), op))
-    assert_false(holds(mode, ValueNumber(2.0), op))
+    assert_false(holds(tint, Literal(Number(4286595327.0)), op))
+    assert_false(holds(mode, Literal(Number(2.0)), op))
   }
-  assert_true(holds(PropertyComponent(2, 873), ValueNumber(1.0), 4))
+  assert_true(holds(PropertyComponent(2, 873), Literal(Number(1.0)), 4))
 }

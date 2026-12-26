@@ -523,7 +523,7 @@ fn ease_play(file : Array[@rive.RivObject]) -> Player raise {
 
 ///|
 fn ease_play_x(player : Player) -> Double raise {
-  match player.frame.value(1, 13) {
+  match player.scene.frame.value(1, 13) {
     @rive.Float32(v) => v
     _ => fail("x is not a number")
   }
@@ -568,7 +568,7 @@ test "a read between an input change and the next frame leaves it to the frame" 
   for _ in 0..<2 {
     player.evaluate(None)
     assert_near(ease_play_x(player), 20.0 + 80.0 / 15.0, 1.0e-4)
-    let (moving, writing) = bind_ease_in_flight(player.frame, 0)
+    let (moving, writing) = bind_ease_in_flight(player.scene.frame, 0)
     assert_true(moving)
     assert_false(writing)
   }
@@ -597,7 +597,7 @@ test "a tween that lands because its duration shrank waits for the next change" 
   // applied, and the bind stays quiet.
   player.advance(0.125)
   assert_eq(ease_play_x(player), 60.0)
-  let (moving, writing) = bind_ease_in_flight(player.frame, 0)
+  let (moving, writing) = bind_ease_in_flight(player.scene.frame, 0)
   assert_false(moving)
   assert_false(writing)
   // The next change of the source applies at once, from the landed value.

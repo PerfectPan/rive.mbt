@@ -91,8 +91,8 @@ priv struct Board {
   has_nested_vm_writeback : Bool
   nested_path_relative : Set[Int32]
   info : BoardInfo
-  /// What this artboard is as a text style; not one unless it has a paint.
   style_info : TextStyleInfo
+  style_plan : TextStylePlan?
 }
 
 ///|
@@ -244,8 +244,8 @@ fn board_from(
   assets~ : Array[FileAsset] = [],
   vm_catalog~ : VmCatalog = empty_vm_catalog(),
   global_vm_ids~ : Array[Int32] = [],
-  manifest~ : Manifest = empty_manifest(),
-  physics~ : Array[ScrollPhysicsSpec] = [],
+  manifest~ : Manifest = Default::default(),
+  physics~ : Array[ScrollPhysicsKind] = [],
   file_minor~ : Int32 = 0,
 ) -> Board raise {
   let objects : Array[@rive.RivObject] = []
@@ -261,7 +261,6 @@ fn board_from(
   let warnings : Set[String] = Set([])
   let mut shape_count = 0
   let mut list_path_count = 0
-  let mut has_solo = false
   let mut components = true
   let mut reading_machine = false
   for obj in records {
@@ -284,50 +283,39 @@ fn board_from(
         pending_nested_path = None
         let target = objects.length() - 1
         let property = int_field(obj, 586, -1)
-        let flags = int_field(obj, 587, 0)
-        let converter_id = int_field(obj, 660, -1)
-        let source_path = data_bind_source_path(obj, flags)
-        let is_list_source_bind = objects.get(target) is Some(t) &&
-          t.kind == 559 &&
-          property == 800
-        let path_ok = is_valid_bind_source_path(manifest, source_path, flags)
-        if target >= 0 && property >= 0 && path_ok {
-          let bind : ComponentBindSpec = {
-            target,
-            property,
-            flags,
-            converter_id,
-            source_path,
-          }
-          if bind.targets_shape_length(objects) {
-            if bind.writes_source() {
-              length_binds.push(bind)
-            }
-          } else {
-            bindings.push(bind)
-          }
-          if bind.targets_list_path(objects) && bind.writes_target() {
-            if converter_id < 0 {
-              list_path_count += 1
-            } else {
-              warnings.insert("ListPath")
-            }
-          }
-          if converter_id >= 0 {
-            let conv_ok = if is_list_source_bind {
-              is_supported_list_converter(vm_catalog, converter_id, 0)
-            } else {
-              match vm_catalog.converters.get(converter_id) {
-                Some(c) => converter_supported(c)
-                _ => false
-              }
-            }
-            if !conv_ok {
-              warnings.insert("DataConverter")
-            }
+        let source = BindSource::read(obj)
+        guard target >= 0 &&
+          property >= 0 &&
+          is_valid_bind_source_path(manifest, source.path, source.flags) else {
+          warnings.insert("DataBind")
+          continue
+        }
+        let converter_id = source.converter_id
+        let bind : ComponentBindSpec = { target, property, source, }
+        if bind.targets_shape_length(objects) {
+          if bind.source.writes_source() {
+            length_binds.push(bind)
           }
         } else {
-          warnings.insert("DataBind")
+          bindings.push(bind)
+        }
+        if bind.targets_list_path(objects) && bind.source.writes_target() {
+          if converter_id < 0 {
+            list_path_count += 1
+          } else {
+            warnings.insert("ListPath")
+          }
+        }
+        if converter_id >= 0 {
+          let supported = if objects[target].kind == 559 && property == 800 {
+            is_supported_list_converter(vm_catalog, converter_id, 0)
+          } else {
+            vm_catalog.converters.get(converter_id) is Some(c) &&
+            converter_supported(c)
+          }
+          if !supported {
+            warnings.insert("DataConverter")
+          }
         }
         continue
       }
@@ -343,22 +331,19 @@ fn board_from(
       }
       objects.push(obj)
       let cur_id = objects.length() - 1
-      if is_nested_host_kind(obj.kind) {
-        if pending_nested_path is Some((p, is_rel)) {
-          nested_paths[cur_id] = p
-          if is_rel {
-            nested_path_relative.insert(cur_id)
-          }
+      if is_nested_host_kind(obj.kind) &&
+        pending_nested_path is Some((p, is_rel)) {
+        nested_paths[cur_id] = p
+        if is_rel {
+          nested_path_relative.insert(cur_id)
         }
       }
       pending_nested_path = None
       if @rive.parse_interpolator(obj) is Some(interp) {
-        artboard_interpolators[objects.length() - 1] = interp
+        artboard_interpolators[cur_id] = interp
       }
-      if obj.kind == 40 || obj.kind == 41 {
-        bone_ids.push(objects.length() - 1)
-      } else if obj.kind == 147 {
-        has_solo = true
+      if is_bone(obj.kind) {
+        bone_ids.push(cur_id)
       }
       if is_drawable_base_kind(obj.kind) {
         validate_drawable_blend(obj)
@@ -401,84 +386,56 @@ fn board_from(
   // Why: a shape can precede the bindings that supply its path. Read
   // lengths after those writes, before the next pass consumes them.
   bindings.append(length_binds)
-  let children : Array[Array[Int32]] = Array::makei(objects.length(), fn(_) {
-    []
-  })
+  let children : Array[Array[Int32]] = Array::makei(objects.length(), _ => [])
+  let parents = component_parents(objects)
   for i in 1..<objects.length() {
-    let parent = int_field(objects[i], 5, 0)
-    guard parent < objects.length() else { fail("missing parent component") }
-    if objects[i].kind == 42 {
-      let source = int_field(objects[i], 92, -1)
-      if !(source > 0 &&
+    let parent = parents[i]
+    guard objects.get(parent) is Some(owner) else {
+      fail("missing parent component")
+    }
+    let obj = objects[i]
+    let kind = obj.kind
+    let pk = owner.kind
+    if kind == 42 {
+      let source = int_field(obj, 92, -1)
+      if source > 0 &&
         objects.get(source) is Some(s) &&
-        is_clip_source_kind(s.kind)) {
-        warnings.insert("GroupClip")
-      } else {
+        is_clip_source_kind(s.kind) {
         clip_sources.insert(source)
+      } else {
+        warnings.insert("GroupClip")
       }
-      if int_field(objects[i], 93, 0) > 2 {
+      if int_field(obj, 93, 0) > 2 {
         warnings.insert("FillRule")
       }
-    } else if objects[i].kind == 20 && int_field(objects[i], 40, 0) > 2 {
+    } else if kind == 20 && int_field(obj, 40, 0) > 2 {
       warnings.insert("FillRule")
-    } else if objects[i].kind == 506 &&
-      objects[parent].kind != 24 &&
-      objects[parent].kind != 20 {
-      warnings.insert("DashPath")
-    } else if objects[i].kind == 507 && objects[parent].kind != 506 {
-      warnings.insert("Dash")
-    } else if objects[i].kind == 533 &&
-      !feather_supported(objects[i], objects[parent].kind) {
-      warnings.insert("Feather")
-    } else if objects[i].kind == 513 && objects[parent].kind != 409 {
-      warnings.insert("ForegroundLayoutDrawable")
-    } else if (
-        objects[i].kind == 571 ||
-        objects[i].kind == 572 ||
-        objects[i].kind == 574
-      ) &&
-      objects[parent].kind != 569 {
-      warnings.insert(@rive.type_name(objects[i].kind))
-    } else if objects[i].kind is (592 | 613 | 616) &&
-      objects[parent].kind is (128 | 131 | 407) {
-      // Why: event payloads expose only number, boolean and string fields.
-      warnings.insert(@rive.type_name(objects[i].kind))
-    } else if is_slice_part_kind(objects[i].kind) {
-      let pk = objects[parent].kind
-      let hosted = match objects[i].kind {
+    } else {
+      let valid = match kind {
+        506 => pk is (24 | 20)
+        507 => pk == 506
+        533 => feather_supported(obj, pk)
+        513 => pk == 409
+        571 | 572 | 574 => pk == 569
+        // Event payloads expose only number, boolean and string fields.
+        592 | 613 | 616 => !(pk is (128 | 131 | 407))
         493 => pk is (100 | 92)
-        _ => pk is (493 | 508)
+        491 | 494 | 495 => pk is (493 | 508)
+        1039 => pk == 409 || is_nested_host_kind(pk)
+        1058 => pk is (1 | 409)
+        1101 => pk is (134 | 569)
+        437 => is_nested_host_kind(pk) || pk == 1101
+        _ if nested_vm_prop_key(kind) >= 0 => {
+          let gp = parents[parent]
+          pk == 437 &&
+          gp > 0 &&
+          objects.get(gp) is Some(host) &&
+          (is_nested_host_kind(host.kind) || host.kind == 1101)
+        }
+        _ => true
       }
-      if !hosted {
-        warnings.insert(@rive.type_name(objects[i].kind))
-      }
-    } else if objects[i].kind == 1039 {
-      let pk = objects[parent].kind
-      if pk != 92 && pk != 409 && pk != 451 && pk != 452 {
-        warnings.insert("ComponentOrigin")
-      }
-    } else if objects[i].kind == 1058 {
-      let pk = objects[parent].kind
-      if pk != 1 && pk != 409 {
-        warnings.insert("GridTrack")
-      }
-    } else if objects[i].kind == 1101 {
-      if !is_text_style_global_parent_kind(objects[parent].kind) {
-        warnings.insert("TextStyleGlobal")
-      }
-    } else if objects[i].kind == 437 {
-      if !is_nested_host_kind(objects[parent].kind) &&
-        objects[parent].kind != 1101 {
-        warnings.insert("ViewModelInstance")
-      }
-    } else if is_supported_nested_vm_prop_kind(objects[i].kind) {
-      let gp = int_field(objects[parent], 5, 0)
-      let valid_parent = objects[parent].kind == 437 &&
-        gp > 0 &&
-        gp < objects.length() &&
-        (is_nested_host_kind(objects[gp].kind) || objects[gp].kind == 1101)
-      if !valid_parent {
-        warnings.insert(@rive.type_name(objects[i].kind))
+      if !valid {
+        warnings.insert(@rive.type_name(kind))
       }
     }
     children[parent].push(i)
@@ -490,7 +447,7 @@ fn board_from(
       guard at < objects.length() && depth < 96 && at != i else {
         fail("invalid component ancestry")
       }
-      at = int_field(objects[at], 5, 0)
+      at = parents[at]
       depth += 1
     }
   }
@@ -498,9 +455,9 @@ fn board_from(
   validate_text_glyph_effect_warnings(objects, children, warnings)
   let text_targets = index_text_modifiers(objects, children, warnings)
   validate_layout_warnings(objects, warnings)
-  validate_participant_warnings(objects, warnings)
+  let index = index_components(objects, children, warnings)
   let constraints = build_constraints(objects, children, warnings)
-  let scrolls = extract_scroll(objects, children, physics, warnings)
+  let scrolls = extract_scroll(objects, physics, warnings)
   let scroll_bars = extract_scroll_bars(objects, scrolls, warnings)
   for kb in clip_key_binds {
     if kb.has_unsupported {
@@ -523,9 +480,10 @@ fn board_from(
   let frame = Frame::new(
     objects,
     children,
+    parents~,
+    index~,
     constraints~,
     bone_ids~,
-    has_solo~,
     list_path_limit~,
     clip_sources~,
     text_targets~,
@@ -552,19 +510,16 @@ fn board_from(
   }
   // Components precede animations and state machines in a .riv stream, so by
   // the first machine record the whole board is known.
-  let mut is_text_style = false
-  for obj in objects {
-    if is_text_style_kind(obj.kind) {
-      is_text_style = true
-      break
-    }
-  }
+  let paint_id = objects
+    .search_by(obj => is_text_style_kind(obj.kind))
+    .unwrap_or(-1)
   for m in machines {
-    if !is_text_style {
+    if paint_id < 0 {
       m.drop_targetless_listeners()
     }
     m.resolve_interpolators(objects, artboard_interpolators)
     m.validate(clips.length())
+    m.index_pointers()
     for conv_id in m.converter_ids {
       match vm_catalog.converters.get(conv_id) {
         Some(c) if converter_supported(c) => ()
@@ -618,7 +573,7 @@ fn board_from(
     })
   }
   let meshes = mesh_plans(frame, assets, warnings)
-  let order = build_draw_order(objects, children, warnings)
+  let order = frame.build_draw_order(warnings)
   let (nested_vms, nested_vm_writeback_targets) = extract_nested_vms(
     objects, children, global_vm_ids, bindings,
   )
@@ -672,7 +627,7 @@ fn board_from(
     lists,
     events,
     bindings,
-    binds_to_source: bindings.exists(b => b.writes_source()),
+    binds_to_source: bindings.exists(b => b.source.writes_source()),
     view_model_id,
     global_vm_ids,
     manifest,
@@ -690,7 +645,8 @@ fn board_from(
     artboard_interpolators,
     has_layout_anim,
     info,
-    style_info: empty_text_style_info(),
+    style_info: analyze_text_style(paint_id, machines.get(info.default_machine)),
+    style_plan: None,
   }
 }
 
@@ -717,29 +673,21 @@ pub fn load(data : Bytes) -> Movie raise {
   let manifest = extract_manifest(source.objects)
   // Backboard scroll physics never claim an artboard slot. One that follows a
   // board belongs to the file, not to the board before it.
-  let physics : Array[ScrollPhysicsSpec] = []
-  for obj in source.objects {
-    if is_scroll_physics_kind(obj.kind) {
-      physics.push(scroll_physics_spec(obj))
-    }
-  }
+  let physics : Array[ScrollPhysicsKind] = []
   let groups : Array[Array[@rive.RivObject]] = []
-  let mut in_board = false
+  let mut current : Array[@rive.RivObject]? = None
   for obj in source.objects {
     if obj.kind == 1 {
-      groups.push([])
-      in_board = true
+      let records = [obj]
+      groups.push(records)
+      current = Some(records)
+    } else if is_scroll_physics_kind(obj.kind) {
+      physics.push(scroll_physics_spec(obj))
+      current = None
     } else if obj.kind is (435 | 438 | 498 | 157 | 176) ||
-      is_scroll_physics_kind(obj.kind) ||
       is_data_converter_kind(obj.kind) {
-      in_board = false
-      continue
-    }
-    // File assets and their contents belong to the file, not to an artboard,
-    // and never claim a component slot.
-    if in_board &&
-      groups.last() is Some(records) &&
-      !is_file_asset_record(obj.kind) {
+      current = None
+    } else if current is Some(records) && !is_file_asset_record(obj.kind) {
       records.push(obj)
     }
   }
@@ -796,31 +744,20 @@ pub fn load(data : Bytes) -> Movie raise {
     }
     boards.push(b)
   }
-  // What each artboard is as a text style is fixed once all of them exist.
-  for i in 0..<boards.length() {
-    boards[i] = { ..boards[i], style_info: analyze_text_style(boards[i]), }
-  }
   let (nested_flags, extra_warnings) = validate_nesting(boards)
   validate_list_override_boards(boards, extra_warnings)
-  validate_text_style_globals(boards, extra_warnings)
-  let mut any_nested_vm_writeback = false
-  let mut any_layout_anim = false
-  for b in boards {
-    if b.has_nested_vm_writeback {
-      any_nested_vm_writeback = true
-    }
-    if b.has_layout_anim {
-      any_layout_anim = true
-    }
-  }
+  let any_nested_vm_writeback = boards.any(b => b.has_nested_vm_writeback)
+  let any_layout_anim = boards.any(b => b.has_layout_anim)
   for i in 0..<boards.length() {
     let b = boards[i]
+    let style_plan = b.plan_styles(boards, extra_warnings[i])
     let merged : Set[String] = Set::from_array(b.info.warnings)
     for w in extra_warnings[i] {
       merged.insert(w)
     }
     boards[i] = {
       ..b,
+      style_plan,
       has_nested_vm_writeback: any_nested_vm_writeback,
       has_layout_anim: b.has_layout_anim ||
       (
@@ -849,13 +786,11 @@ pub fn load(data : Bytes) -> Movie raise {
 /// Raw in-band bytes for an image asset, or None for non-images, referenced
 /// assets or out-of-range indices.
 pub fn Movie::asset_bytes(self : Movie, index : Int32) -> Bytes? {
-  match self.boards.get(0) {
-    Some(board) =>
-      match board.media.assets.get(index) {
-        Some(asset) if asset.info.image && !asset.data.is_empty() =>
-          Some(asset.data)
-        _ => None
-      }
-    None => None
+  guard self.boards.get(0) is Some(board) &&
+    board.media.assets.get(index) is Some(asset) &&
+    asset.info.image &&
+    !asset.data.is_empty() else {
+    return None
   }
+  Some(asset.data)
 }

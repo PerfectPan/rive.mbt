@@ -1,13 +1,9 @@
 ///|
 fn invert_matrix(m : Matrix) -> Matrix? {
-  let det = m.a * m.d - m.b * m.c
-  if !det.is_finite() || det == 0.0 {
-    return None
-  }
+  let det = matrix_det(m)
+  guard det.is_finite() && det != 0.0 else { return None }
   let inv = 1.0 / det
-  if !inv.is_finite() {
-    return None
-  }
+  guard inv.is_finite() else { return None }
   Some({
     a: m.d * inv,
     b: -m.b * inv,
@@ -61,7 +57,7 @@ fn Frame::component_xy(f : Frame, id : Int32) -> Point {
   match f.objects[id].kind {
     41 => pt(f.num(id, 90, 0.0), f.num(id, 91, 0.0))
     40 => {
-      let parent = int_field(f.objects[id], 5, 0)
+      let parent = f.parents[id]
       let px = if parent > 0 &&
         f.objects.get(parent) is Some(p) &&
         is_bone(p.kind) {
@@ -80,23 +76,19 @@ fn world_of(f : Frame, id : Int32, worlds : Map[Int32, Matrix]) -> Matrix {
   if id <= 0 {
     return identity()
   }
-  match worlds.get(id) {
-    Some(m) => m
-    None => {
-      let mut m = identity()
-      let mut at = id
-      while at > 0 {
-        match worlds.get(at) {
-          Some(w) => return w.concat(m)
-          None => {
-            m = f.transform(at).concat(m)
-            at = int_field(f.objects[at], 5, 0)
-          }
-        }
-      }
-      m
+  if worlds.get(id) is Some(world) {
+    return world
+  }
+  let mut at = id
+  let mut m = identity()
+  while at > 0 {
+    m = f.transform(at).concat(m)
+    at = f.parents[at]
+    if at > 0 && worlds.get(at) is Some(parent) {
+      return parent.concat(m)
     }
   }
+  m
 }
 
 ///|
@@ -105,7 +97,7 @@ fn parent_world_of(
   id : Int32,
   worlds : Map[Int32, Matrix],
 ) -> Matrix {
-  let parent = int_field(f.objects[id], 5, 0)
+  let parent = f.parents[id]
   world_of(f, parent, worlds)
 }
 
@@ -134,235 +126,177 @@ fn apply_translation_constraint(
   target : Int32,
   worlds : Map[Int32, Matrix],
 ) -> Unit {
-  let world_a = world_of(f, owner, worlds)
-  let trans_a = pt(world_a.x, world_a.y)
-  let mut bx = trans_a.x
-  let mut by = trans_a.y
+  let world = world_of(f, owner, worlds)
+  let mut pos = pt(world.x, world.y)
   if target > 0 {
-    let dest_local = f.num(cid, 180, 0.0) == 1.0
-    let does_copy_x = f.num(cid, 189, 1.0) != 0.0
-    let does_copy_y = f.num(cid, 192, 1.0) != 0.0
-    let use_offset = f.num(cid, 188, 0.0) != 0.0
-    let local_a = if use_offset && (does_copy_x || does_copy_y) {
-      f.component_xy(owner)
-    } else {
-      pt(0.0, 0.0)
-    }
-    guard constraint_target_world(f, cid, target, worlds) is Some(tb) else {
+    guard constraint_target_world(f, cid, target, worlds) is Some(source) else {
       return
     }
-    bx = tb.x
-    by = tb.y
-    if !does_copy_x {
-      bx = if dest_local { 0.0 } else { trans_a.x }
-    } else {
-      bx = bx * f.num(cid, 182, 1.0)
-      if use_offset {
-        bx += local_a.x
+    let dest_local = f.num(cid, 180, 0) == 1
+    let offset = f.num(cid, 188, 0) != 0
+    let origin = if offset { f.component_xy(owner) } else { pt(0, 0) }
+    fn copy_axis(
+      key : Int32,
+      original : Double,
+      value : Double,
+      shift : Double,
+    ) -> Double {
+      if f.num(cid, key + 7, 1) == 0 {
+        return if dest_local { 0.0 } else { original }
+      }
+      let scaled = value * f.num(cid, key, 1)
+      if offset {
+        scaled + shift
+      } else {
+        scaled
       }
     }
-    if !does_copy_y {
-      by = if dest_local { 0.0 } else { trans_a.y }
-    } else {
-      by = by * f.num(cid, 185, 1.0)
-      if use_offset {
-        by += local_a.y
-      }
-    }
+    pos = pt(
+      copy_axis(182, world.x, source.x, origin.x),
+      copy_axis(185, world.y, source.y, origin.y),
+    )
     if dest_local {
-      let p = parent_world_of(f, owner, worlds).apply(pt(bx, by))
-      bx = p.x
-      by = p.y
+      pos = parent_world_of(f, owner, worlds).apply(pos)
     }
   }
-  let clamp_local = f.num(cid, 195, 0.0) == 1.0
+  let clamp_local = f.num(cid, 195, 0) == 1
   if clamp_local {
     guard invert_matrix(parent_world_of(f, owner, worlds)) is Some(inv) else {
       return
     }
-    let p = inv.apply(pt(bx, by))
-    bx = p.x
-    by = p.y
+    pos = inv.apply(pos)
   }
-  bx = clamp_axis(f, cid, bx, 183)
-  by = clamp_axis(f, cid, by, 186)
+  pos = pt(clamp_axis(f, cid, pos.x, 183), clamp_axis(f, cid, pos.y, 186))
   if clamp_local {
-    let p = parent_world_of(f, owner, worlds).apply(pt(bx, by))
-    bx = p.x
-    by = p.y
+    pos = parent_world_of(f, owner, worlds).apply(pos)
   }
-  let t = f.num(cid, 172, 1.0)
+  let t = f.num(cid, 172, 1)
   let ti = 1.0 - t
   worlds[owner] = {
-    ..world_a,
-    x: trans_a.x * ti + bx * t,
-    y: trans_a.y * ti + by * t,
+    ..world,
+    x: world.x * ti + pos.x * t,
+    y: world.y * ti + pos.y * t,
   }
 }
 
 ///|
-fn apply_scale_constraint(
-  f : Frame,
-  cid : Int32,
-  owner : Int32,
-  target : Int32,
-  worlds : Map[Int32, Matrix],
-) -> Unit {
-  let world_a = world_of(f, owner, worlds)
-  let comp_a = world_a.decompose()
-  let mut comp_b = comp_a
-  if target > 0 {
-    let dest_local = f.num(cid, 180, 0.0) == 1.0
-    let does_copy_x = f.num(cid, 189, 1.0) != 0.0
-    let does_copy_y = f.num(cid, 192, 1.0) != 0.0
-    let use_offset = f.num(cid, 188, 0.0) != 0.0
-    guard constraint_target_world(f, cid, target, worlds) is Some(tb) else {
-      return
-    }
-    let raw_b = tb.decompose()
-    let sx = if !does_copy_x {
-      if dest_local {
-        1.0
-      } else {
-        comp_a.scale_x
-      }
-    } else {
-      let s = raw_b.scale_x * f.num(cid, 182, 1.0)
-      if use_offset {
-        s * f.num(owner, 16, 1.0)
-      } else {
-        s
-      }
-    }
-    let sy = if !does_copy_y {
-      if dest_local {
-        1.0
-      } else {
-        comp_a.scale_y
-      }
-    } else {
-      let s = raw_b.scale_y * f.num(cid, 185, 1.0)
-      if use_offset {
-        s * f.num(owner, 17, 1.0)
-      } else {
-        s
-      }
-    }
-    comp_b = { ..raw_b, scale_x: sx, scale_y: sy, }
-    if dest_local {
-      let m = parent_world_of(f, owner, worlds).concat(
-        compose_decomposed(comp_b),
-      )
-      comp_b = m.decompose()
-    }
+fn clamp_rotation(f : Frame, cid : Int32, rotation : Double) -> Double {
+  let has_min = f.num(cid, 190, 0) != 0
+  let has_max = f.num(cid, 191, 0) != 0
+  guard has_min || has_max else { return rotation }
+  let min_v = f.num(cid, 183, 0)
+  let max_v = f.num(cid, 184, 0)
+  let center = match (has_min, has_max) {
+    (true, true) => (min_v + max_v) * 0.5
+    (false, true) => max_v
+    _ => min_v
   }
-  let clamp_local = f.num(cid, 195, 0.0) == 1.0
-  if clamp_local {
-    guard invert_matrix(parent_world_of(f, owner, worlds)) is Some(inv) else {
-      return
-    }
-    comp_b = inv.concat(compose_decomposed(comp_b)).decompose()
+  let two_pi = @math.PI * 2.0
+  let mut rot = rotation - center
+  rot -= two_pi * ((rot + @math.PI) / two_pi).floor()
+  rot += center
+  if has_max && rot > max_v {
+    rot = max_v
   }
-  let sx = clamp_axis(f, cid, comp_b.scale_x, 183)
-  let sy = clamp_axis(f, cid, comp_b.scale_y, 186)
-  comp_b = { ..comp_b, scale_x: sx, scale_y: sy, }
-  if clamp_local {
-    let m = parent_world_of(f, owner, worlds).concat(compose_decomposed(comp_b))
-    comp_b = m.decompose()
+  if has_min && rot < min_v {
+    rot = min_v
   }
-  let t = f.num(cid, 172, 1.0)
-  let ti = 1.0 - t
-  worlds[owner] = compose_decomposed({
-    ..comp_a,
-    scale_x: comp_a.scale_x * ti + comp_b.scale_x * t,
-    scale_y: comp_a.scale_y * ti + comp_b.scale_y * t,
-  })
+  rot
 }
 
 ///|
-fn apply_rotation_constraint(
+/// Why: scale and rotation both decompose after converting the target to
+/// world space and again on each side of a local clamp. Even adjacent inverse
+/// transforms cannot cancel here when the parent reflects or skews.
+fn ConstraintSpec::apply_scale_or_rotation(
+  self : ConstraintSpec,
   f : Frame,
-  cid : Int32,
   owner : Int32,
-  target : Int32,
   worlds : Map[Int32, Matrix],
 ) -> Unit {
-  let world_a = world_of(f, owner, worlds)
-  let comp_a = world_a.decompose()
-  let mut comp_b = comp_a
+  let { id: cid, target, .. } = self
+  let rotation = self.kind == 89
+  let original = world_of(f, owner, worlds).decompose()
+  let mut result = original
   if target > 0 {
-    let dest_local = f.num(cid, 180, 0.0) == 1.0
-    let does_copy = f.num(cid, 189, 1.0) != 0.0
-    let use_offset = f.num(cid, 188, 0.0) != 0.0
-    guard constraint_target_world(f, cid, target, worlds) is Some(tb) else {
+    guard constraint_target_world(f, cid, target, worlds) is Some(source) else {
       return
     }
-    let raw_b = tb.decompose()
-    let rot = if !does_copy {
-      if dest_local {
-        0.0
-      } else {
-        comp_a.rotation
+    let raw = source.decompose()
+    let dest_local = f.num(cid, 180, 0) == 1
+    let offset = f.num(cid, 188, 0) != 0
+    fn copy_axis(
+      key : Int32,
+      current : Double,
+      value : Double,
+      local_key : Int32,
+    ) -> Double {
+      if f.num(cid, key + 7, 1) == 0 {
+        return if !dest_local { current } else if rotation { 0.0 } else { 1.0 }
       }
-    } else {
-      let r = raw_b.rotation * f.num(cid, 182, 1.0)
-      if use_offset {
-        r + f.num(owner, 15, 0.0)
+      let scaled = value * f.num(cid, key, 1)
+      if !offset {
+        scaled
+      } else if rotation {
+        scaled + f.num(owner, local_key, 0)
       } else {
-        r
+        scaled * f.num(owner, local_key, 1)
       }
     }
-    comp_b = { ..raw_b, rotation: rot, }
+    result = if rotation {
+      { ..raw, rotation: copy_axis(182, original.rotation, raw.rotation, 15), }
+    } else {
+      {
+        ..raw,
+        scale_x: copy_axis(182, original.scale_x, raw.scale_x, 16),
+        scale_y: copy_axis(185, original.scale_y, raw.scale_y, 17),
+      }
+    }
     if dest_local {
-      let m = parent_world_of(f, owner, worlds).concat(
-        compose_decomposed(comp_b),
-      )
-      comp_b = m.decompose()
+      result = parent_world_of(f, owner, worlds)
+        .concat(compose_decomposed(result))
+        .decompose()
     }
   }
-  let clamp_local = f.num(cid, 195, 0.0) == 1.0
+  let clamp_local = f.num(cid, 195, 0) == 1
   if clamp_local {
     guard invert_matrix(parent_world_of(f, owner, worlds)) is Some(inv) else {
       return
     }
-    comp_b = inv.concat(compose_decomposed(comp_b)).decompose()
+    result = inv.concat(compose_decomposed(result)).decompose()
   }
-  let has_min = f.num(cid, 190, 0.0) != 0.0
-  let has_max = f.num(cid, 191, 0.0) != 0.0
-  if has_min || has_max {
-    let min_v = f.num(cid, 183, 0.0)
-    let max_v = f.num(cid, 184, 0.0)
-    let center = match (has_min, has_max) {
-      (true, true) => (min_v + max_v) * 0.5
-      (false, true) => max_v
-      _ => min_v
-    }
-    let two_pi = @math.PI * 2.0
-    let mut rot = comp_b.rotation - center
-    rot -= two_pi * ((rot + @math.PI) / two_pi).floor()
-    rot += center
-    if has_max && rot > max_v {
-      rot = max_v
-    }
-    if has_min && rot < min_v {
-      rot = min_v
-    }
-    comp_b = { ..comp_b, rotation: rot, }
-  }
-  if clamp_local {
-    let m = parent_world_of(f, owner, worlds).concat(compose_decomposed(comp_b))
-    comp_b = m.decompose()
-  }
-  let diff = shortest_diff(
-    comp_a.rotation % (@math.PI * 2.0),
-    comp_b.rotation % (@math.PI * 2.0),
-  )
-  let rot = if diff.is_finite() {
-    comp_a.rotation + diff * f.num(cid, 172, 1.0)
+  result = if rotation {
+    { ..result, rotation: clamp_rotation(f, cid, result.rotation), }
   } else {
-    comp_a.rotation
+    {
+      ..result,
+      scale_x: clamp_axis(f, cid, result.scale_x, 183),
+      scale_y: clamp_axis(f, cid, result.scale_y, 186),
+    }
   }
-  worlds[owner] = compose_rotation(comp_a, rot)
+  if clamp_local {
+    result = parent_world_of(f, owner, worlds)
+      .concat(compose_decomposed(result))
+      .decompose()
+  }
+  let t = f.num(cid, 172, 1)
+  worlds[owner] = if rotation {
+    let cycle = @math.PI * 2.0
+    let diff = shortest_diff(original.rotation % cycle, result.rotation % cycle)
+    let angle = if diff.is_finite() {
+      original.rotation + diff * t
+    } else {
+      original.rotation
+    }
+    compose_rotation(original, angle)
+  } else {
+    let ti = 1.0 - t
+    compose_decomposed({
+      ..original,
+      scale_x: original.scale_x * ti + result.scale_x * t,
+      scale_y: original.scale_y * ti + result.scale_y * t,
+    })
+  }
 }
 
 ///|
@@ -509,9 +443,7 @@ fn build_constraints(
   let mut valid_count = 0
   for id in 1..<n {
     let obj = objects[id]
-    if !is_supported_constraint(obj.kind) {
-      continue
-    }
+    guard is_supported_constraint(obj.kind) else { continue }
     let kind = obj.kind
     let warn_name = @rive.type_name(kind)
     let owner = int_field(obj, 5, 0)
@@ -578,18 +510,16 @@ fn build_constraints(
     for spec in by_owner[u] {
       if spec.kind == 81 {
         for b in spec.bones {
-          match bone_ik_tips.get(b) {
-            Some(tips) => if !tips.contains(u) { tips.push(u) }
-            None => bone_ik_tips[b] = [u]
+          let tips = bone_ik_tips.get_or_init(b, () => [])
+          if !tips.contains(u) {
+            tips.push(u)
           }
         }
       }
     }
   }
   for u in 1..<n {
-    if !is_node[u] {
-      continue
-    }
+    guard is_node[u] else { continue }
     let p = int_field(objects[u], 5, 0)
     if p > 0 && is_node[p] {
       add_dep_edge(dependents, indegree, p, u)
@@ -734,8 +664,7 @@ fn Frame::solve_constraints(
         83 => apply_transform_constraint(f, spec.id, owner, spec.target, worlds)
         87 =>
           apply_translation_constraint(f, spec.id, owner, spec.target, worlds)
-        88 => apply_scale_constraint(f, spec.id, owner, spec.target, worlds)
-        89 => apply_rotation_constraint(f, spec.id, owner, spec.target, worlds)
+        88 | 89 => spec.apply_scale_or_rotation(f, owner, worlds)
         165 =>
           apply_follow_path_constraint(
             f,

@@ -5,14 +5,8 @@ fn invalid_encode(
 ) -> Bytes {
   let buf = img_header(minor~)
   for obj in objects {
-    let keys = obj.props.keys().to_array()
-    keys.sort()
-    let fields : Array[(Int32, @rive.RivValue)] = []
-    for key in keys {
-      if obj.props.get(key) is Some(value) {
-        fields.push((key, value))
-      }
-    }
+    let fields = obj.props.to_array()
+    fields.sort_by_key(pair => pair.0)
     img_write_record(buf, obj.kind.reinterpret_as_uint(), fields)
   }
   Bytes::from_array(buf)

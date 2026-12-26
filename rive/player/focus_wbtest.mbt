@@ -9,27 +9,16 @@ fn make_test_node(
   tab_index~ : Int32 = 0,
 ) -> Int32 {
   let id = fm.nodes.length()
-  let node : FocusNode = {
-    scope_id: 0,
+  let node = {
+    ..(Default::default() : FocusNode),
     fd_id: target_id,
     target_id,
     parent,
-    children: [],
     can_focus,
     can_traverse,
     edge_behavior,
     tab_index,
-    has_focus: false,
     eligible: true,
-    has_bounds: false,
-    bounds_min_x: 0.0,
-    bounds_min_y: 0.0,
-    bounds_max_x: 0.0,
-    bounds_max_y: 0.0,
-    has_pos: false,
-    pos_x: 0.0,
-    pos_y: 0.0,
-    captures_input: false,
   }
   fm.nodes.push(node)
   fm.node_by_target[(0, target_id)] = id
@@ -50,15 +39,9 @@ fn set_test_bounds(
   max_x : Double,
   max_y : Double,
 ) -> Unit {
-  let n = fm.nodes[id]
-  n.has_bounds = true
-  n.bounds_min_x = min_x
-  n.bounds_min_y = min_y
-  n.bounds_max_x = max_x
-  n.bounds_max_y = max_y
-  n.has_pos = true
-  n.pos_x = (min_x + max_x) * 0.5
-  n.pos_y = (min_y + max_y) * 0.5
+  fm.nodes[id].location = Some(
+    FocusBox({ valid: true, min_x, min_y, max_x, max_y, }),
+  )
 }
 
 ///|

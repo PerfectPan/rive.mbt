@@ -11,18 +11,7 @@ test "joystick axis validation rejects non-finite and Float32-overflow values wh
   assert_false(is_valid_joystick_axis(-1.0 / 0.0))
   assert_false(is_valid_joystick_axis(0.0 / 0.0))
 
-  let clip : @rive.Clip = {
-    artboard: 0,
-    name: "x",
-    fps: 60,
-    duration: 60,
-    loop_mode: 0,
-    speed: 1.0,
-    start_frame: 0,
-    end_frame: 60,
-    quantize: false,
-    tracks: [],
-  }
+  let clip = rig_clip("x")
   assert_eq(joystick_axis_frame(clip, 0.0, false), Some(30.0))
   assert_eq(joystick_axis_frame(clip, 1.0, true), Some(0.0))
   assert_eq(joystick_axis_frame(clip, -1.0, true), Some(60.0))
@@ -70,31 +59,11 @@ test "extract_joysticks diagnoses invalid handleSourceId and handle update survi
 
   let frame = plain_frame(objects)
   // Singular parent leaves joystick 5 untouched (no NaN).
-  update_joystick_from_handle(
-    frame,
-    empty_media(),
-    [],
-    Map([]),
-    specs[1],
-    [],
-    Map([]),
-    [],
-    [],
-  )
+  frame.static_scene().update_joystick_from_handle(specs[1])
   assert_eq(frame.num(5, 299, 0.0), 0.0)
   assert_eq(frame.num(5, 300, 0.0), 0.0)
   // Zero width/height yields finite 0.0 instead of NaN.
-  update_joystick_from_handle(
-    frame,
-    empty_media(),
-    [],
-    Map([]),
-    specs[2],
-    [],
-    Map([]),
-    [],
-    [],
-  )
+  frame.static_scene().update_joystick_from_handle(specs[2])
   assert_eq(frame.num(6, 299, -1.0), 0.0)
   assert_eq(frame.num(6, 300, -1.0), 0.0)
 }
@@ -106,16 +75,8 @@ test "two players from one Movie keep joystick state isolated without mutating s
     rig_obj(3, [(4, Text("box")), (5, Uint(0U)), (13, Float32(10.0))]),
     rig_obj(148, [(5, Uint(0U)), (301, Uint(0U))]),
   ]
-  let clip : @rive.Clip = {
-    artboard: 0,
-    name: "moveX",
-    fps: 60,
-    duration: 60,
-    loop_mode: 0,
-    speed: 1.0,
-    start_frame: 0,
-    end_frame: 60,
-    quantize: false,
+  let clip = {
+    ..rig_clip("moveX"),
     tracks: [
       {
         target: 1,
@@ -155,8 +116,8 @@ test "two players from one Movie keep joystick state isolated without mutating s
   // Atomic rejection on extreme/invalid axis leaves p1 unchanged.
   assert_false(p1.set_joystick(2, -1.0, 1.7976931348623157e308))
   assert_eq(p1.component_value("box", 13), Some(@rive.Float32(300.0)))
-  assert_eq(p1.frame.num(2, 299, 0.0), 1.0)
-  assert_eq(p1.frame.num(2, 300, 0.0), 0.0)
+  assert_eq(p1.scene.frame.num(2, 299, 0.0), 1.0)
+  assert_eq(p1.scene.frame.num(2, 300, 0.0), 0.0)
 
   // seek preserves user joystick overrides and repeated picture() stays read-only.
   p1.seek(0.5)

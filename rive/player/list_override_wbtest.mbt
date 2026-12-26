@@ -63,7 +63,7 @@ fn mount_test_row(
     row_key,
     list_row_key=row_key,
   )
-  { row_key, item_id, item_inst_id: -1, board_id, inst, }
+  { item_id, item_inst_id: -1, board_id, inst, }
 }
 
 ///|
@@ -126,7 +126,8 @@ test "row size rules track the current pose, board mapping and hidden entries" {
     Some(mount_test_row(b3, 3, 3, 3, 3UL)),
   ]
   fn solve() -> LayoutSolution {
-    host_frame.solve_layout(400, 300, [], Map([]), lists~, lists_by_id~)
+    let scene = { ..host_frame.static_scene(), lists, lists_by_id, }
+    scene.layout((400, 300), [], true)
   }
 
   let sol1 = solve()
@@ -181,7 +182,7 @@ test "list paths handle negative offsets, collapsed targets and invalid data" {
   let list_state = lists[0]
   assert_eq(list_state.spec.follow_constraints.length(), 1)
   fn solve(collapsed : Array[Bool]) -> LayoutSolution {
-    let sol = empty_layout_solution()
+    let sol : LayoutSolution = Default::default()
     f.solve_list_constraints(sol, Map([]), collapsed, lists)
     sol
   }
@@ -268,15 +269,14 @@ test "build_list_row_instance rolls back budget and next_scope on nested build f
     ],
   }
   let boards = [bad_board]
-  let budget : Ref[Int32] = Ref(5)
-  let next_scope : Ref[Int32] = Ref(10)
-  let focus = FocusManager::new()
-  for _ in 0..<5 {
-    let res = build_list_row_instance(
-      boards, 1, 0, -1, 1, 0, budget, focus, next_scope,
-    )
+  let mounts = Mounts::new(boards, FocusManager::new())
+  mounts.used = 5
+  mounts.next_scope = 10
+  for i in 0..<5 {
+    let res = mounts.build_list_row_instance(1, 0, -1, 0)
     assert_true(res is None)
-    assert_eq(budget.val, 5)
-    assert_eq(next_scope.val, 10)
+    assert_eq(mounts.used, 5)
+    assert_eq(mounts.next_scope, 10)
+    assert_eq(mounts.next_row_key, i + 2)
   }
 }

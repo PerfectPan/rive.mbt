@@ -23,89 +23,51 @@ fn ScrollState::can_consume(
 }
 
 ///|
-/// Wheel detent path: clamped (except looping axes), no velocity accumulation,
-/// cancels any running fling/settle so the detent is not overwritten on the next advance.
+/// Why: only a pointer drag accumulates velocity, and only an elastic drag
+/// can pull beyond a finite content edge. Wheel deltas always clamp.
 fn ScrollState::scroll_by(
   self : ScrollState,
   f : Frame,
   sol : LayoutSolution,
   dx : Double,
   dy : Double,
+  drag_time? : Double,
 ) -> Bool {
   let mult = self.drag_multiplier(f)
   let sx = dx * mult
   let sy = dy * mult
   let prev_x = self.offset_x
   let prev_y = self.offset_y
-  self.apply_constrained_delta(f, sol, sx, sy)
-  self.sync_metrics_to_pose(f, sol)
-  self.offset_x != prev_x || self.offset_y != prev_y
-}
-
-///|
-fn ScrollState::apply_constrained_delta(
-  self : ScrollState,
-  f : Frame,
-  sol : LayoutSolution,
-  sx : Double,
-  sy : Double,
-) -> Unit {
-  let (max_x, max_y) = self.max_offsets(f, sol)
+  if drag_time is Some(now) {
+    self.physics.accumulate(sx, sy, now)
+  }
   if self.constrains_x(f) {
-    self.offset_x = if self.loops_x(f) {
-      self.offset_x + sx
-    } else {
-      clamp_scroll_offset(self.offset_x + sx, max_x)
-    }
+    self.offset_x += sx
   }
   if self.constrains_y(f) {
-    self.offset_y = if self.loops_y(f) {
-      self.offset_y + sy
-    } else {
-      clamp_scroll_offset(self.offset_y + sy, max_y)
-    }
+    self.offset_y += sy
   }
-}
-
-///|
-/// Pointer drag path matching `ScrollConstraint::dragView`: when physics is
-/// attached, accumulate velocity and write offset unclamped (elastic clamp
-/// damps the visual pull); without physics, clamp directly.
-fn ScrollState::drag_view(
-  self : ScrollState,
-  f : Frame,
-  sol : LayoutSolution,
-  dx : Double,
-  dy : Double,
-  now : Double,
-) -> Bool {
-  let mult = self.drag_multiplier(f)
-  let sx = dx * mult
-  let sy = dy * mult
-  let prev_x = self.offset_x
-  let prev_y = self.offset_y
-  if self.physics.has_physics() {
-    self.physics.accumulate(sx, sy, now)
-    if self.constrains_x(f) {
-      self.offset_x += sx
-    }
-    if self.constrains_y(f) {
-      self.offset_y += sy
-    }
-    if self.physics.kind is PhysicsClamped {
-      let (max_x, max_y) = self.max_offsets(f, sol)
-      if self.constrains_x(f) && !self.loops_x(f) {
-        self.offset_x = clamp_scroll_offset(self.offset_x, max_x)
-      }
-      if self.constrains_y(f) && !self.loops_y(f) {
-        self.offset_y = clamp_scroll_offset(self.offset_y, max_y)
-      }
-    }
-  } else {
-    self.apply_constrained_delta(f, sol, sx, sy)
+  if drag_time is None || !(self.physics.kind is PhysicsElastic(_, _, _)) {
+    let (max_x, max_y) = self.max_offsets(f, sol)
+    self.clamp_offsets(f, max_x, max_y)
   }
   self.sync_metrics_to_pose(f, sol)
   self.offset_x != prev_x || self.offset_y != prev_y
+}
+
+///|
+fn ScrollState::clamp_offsets(
+  self : ScrollState,
+  f : Frame,
+  max_x : Double,
+  max_y : Double,
+) -> Unit {
+  if self.constrains_x(f) && !self.loops_x(f) {
+    self.offset_x = clamp_scroll_offset(self.offset_x, max_x)
+  }
+  if self.constrains_y(f) && !self.loops_y(f) {
+    self.offset_y = clamp_scroll_offset(self.offset_y, max_y)
+  }
 }
 
 ///|
@@ -132,8 +94,7 @@ fn ScrollState::scroll_to_position(
   let ty = if cy && target_y.is_finite() { target_y } else { self.offset_y }
   match self.physics.kind {
     PhysicsElastic(_, _, _) => {
-      self.scrolling = false
-      self.idle_seconds = 0.0
+      self.stop_wheel()
       if (!cx || tx == self.offset_x) &&
         (!cy || ty == self.offset_y) &&
         !self.physics.running() {
@@ -155,8 +116,7 @@ fn ScrollState::scroll_to_position(
       false
     }
     PhysicsNone => {
-      self.scrolling = false
-      self.idle_seconds = 0.0
+      self.stop_wheel()
       let prev_x = self.offset_x
       let prev_y = self.offset_y
       self.physics.reset(now)
@@ -193,55 +153,66 @@ fn ScrollState::start_physics(
   f : Frame,
   sol : LayoutSolution,
   collapsed : Array[Bool],
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
+  scene : Scene,
 ) -> Unit {
   let (_, _, cw, ch, max_x, max_y) = self.extents(f, sol)
-  let (min_x, min_y) = self.min_offsets(f)
-  let (snaps_x, snaps_y) = self.collect_snap_points(
-    f,
-    sol,
-    collapsed,
-    lists~,
-    lists_by_id~,
-  )
-  if self.physics.has_physics() {
-    self.physics.run(
-      max_x,
-      max_y,
-      min_x,
-      min_y,
-      self.offset_x,
-      self.offset_y,
-      snaps_x,
-      snaps_y,
-      content_w=cw,
-      content_h=ch,
-    )
-    if self.physics.kind is PhysicsClamped {
-      if self.constrains_x(f) && !self.loops_x(f) {
-        self.offset_x = clamp_scroll_offset(self.offset_x, max_x)
-      }
-      if self.constrains_y(f) && !self.loops_y(f) {
-        self.offset_y = clamp_scroll_offset(self.offset_y, max_y)
-      }
-      if self.snap(f) {
-        ignore(self.snap_immediately(f, sol, collapsed, lists~, lists_by_id~))
-      }
-      self.physics.is_running = false
+  let (points_x, points_y) = self.collect_snap_points(f, sol, collapsed, scene)
+  // Why: only an elastic axis has work left for a later frame. A clamped
+  // release settles immediately, before snapping to its nearest child.
+  if self.physics.kind is PhysicsElastic(_, _, _) {
+    let (min_x, min_y) = self.min_offsets(f)
+    if self.physics.helper_x is Some(x) {
+      x.run(
+        self.physics.accel_x,
+        max_x,
+        min_x,
+        self.offset_x,
+        points_x,
+        content_size=cw,
+      )
     }
-  } else if self.snap(f) {
-    ignore(self.snap_immediately(f, sol, collapsed, lists~, lists_by_id~))
+    if self.physics.helper_y is Some(y) {
+      y.run(
+        self.physics.accel_y,
+        max_y,
+        min_y,
+        self.offset_y,
+        points_y,
+        content_size=ch,
+      )
+    }
+  } else {
+    if self.physics.kind is PhysicsClamped {
+      self.clamp_offsets(f, max_x, max_y)
+    }
+    let lx = self.loops_x(f)
+    let ly = self.loops_y(f)
+    if self.constrains_x(f) && (lx || max_x < 0.0) && !points_x.is_empty() {
+      self.offset_x = nearest_snap_offset(
+        self.offset_x,
+        max_x,
+        points_x,
+        content_size=cw,
+        loops=lx,
+      )
+    }
+    if self.constrains_y(f) && (ly || max_y < 0.0) && !points_y.is_empty() {
+      self.offset_y = nearest_snap_offset(
+        self.offset_y,
+        max_y,
+        points_y,
+        content_size=ch,
+        loops=ly,
+      )
+    }
   }
   self.sync_metrics_to_pose(f, sol)
 }
 
 ///|
 fn invert_linear_delta(m : Matrix, delta : Point) -> Point? {
-  let det = m.a * m.d - m.b * m.c
-  if !det.is_finite() || det.abs() < 1.0e-12 {
-    return None
-  }
+  let det = matrix_det(m)
+  guard pointer_invertible(det) else { return None }
   let inv = 1.0 / det
   Some(
     pt(
@@ -249,61 +220,6 @@ fn invert_linear_delta(m : Matrix, delta : Point) -> Point? {
       (-m.b * delta.x + m.a * delta.y) * inv,
     ),
   )
-}
-
-///|
-priv struct ScrollHit {
-  frame : Frame
-  bg_transform : Matrix
-  content_transform : Matrix
-  effective_masks : Array[ClipPath]
-  overrides : Map[Int32, Matrix]
-  layout : LayoutSolution
-  w : Double
-  h : Double
-  world_pt : Point
-}
-
-///|
-fn ScrollHit::box_hit(self : ScrollHit, box_id : Int32) -> Bool {
-  if box_id == 0 {
-    if self.w <= 0.0 ||
-      self.h <= 0.0 ||
-      !point_in_masks(self.world_pt, self.effective_masks) {
-      return false
-    }
-    let bg_p = self.bg_transform.invert_or_identity().apply(self.world_pt)
-    return bg_p.x >= 0.0 &&
-      bg_p.x <= self.w &&
-      bg_p.y >= 0.0 &&
-      bg_p.y <= self.h
-  }
-  let masks = self.frame.layout_masks(
-    box_id,
-    self.content_transform,
-    self.effective_masks,
-    self.overrides,
-    self.layout,
-  )
-  self.frame.hit_layout_box(
-    box_id,
-    self.content_transform,
-    masks,
-    self.overrides,
-    self.layout,
-    self.world_pt,
-  )
-}
-
-///|
-fn ScrollHit::node_space(self : ScrollHit, node_id : Int32) -> Point? {
-  let total = if node_id == 0 {
-    self.bg_transform
-  } else {
-    let (cw, _) = self.frame.world_with(node_id, identity(), self.overrides)
-    self.content_transform.concat(cw)
-  }
-  transform_point(total, self.world_pt)
 }
 
 ///|
@@ -319,115 +235,51 @@ fn world_delta_to_content_space(
 }
 
 ///|
-fn has_active_scroll_gesture_tree(
-  scrolls : Array[ScrollState],
-  nested : Array[NestedInstance],
-  lists~ : Array[ComponentListState] = [],
-) -> Bool {
-  for s in scrolls {
-    if s.scrolling {
-      return true
-    }
-  }
-  for inst in nested {
-    if has_active_scroll_gesture_tree(
-        inst.scrolls,
-        inst.nested,
-        lists=inst.lists,
-      ) {
-      return true
-    }
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) &&
-        has_active_scroll_gesture_tree(
-          row.inst.scrolls,
-          row.inst.nested,
-          lists=row.inst.lists,
-        ) {
-        return true
-      }
-    }
-  }
-  false
+fn Scene::has_active_gesture(self : Scene) -> Bool {
+  self.scrolls.any(s => s.scrolling) ||
+  self.any_child(inst => inst.scene.has_active_gesture())
 }
 
 ///|
-fn clear_scroll_gestures_except(
-  scrolls : Array[ScrollState],
-  nested : Array[NestedInstance],
-  keep_id : Int32,
-  lists~ : Array[ComponentListState] = [],
-) -> Unit {
-  for s in scrolls {
+fn Scene::clear_scroll_gestures(self : Scene, keep_id~ : Int32 = -1) -> Unit {
+  for s in self.scrolls {
     if s.spec.id != keep_id {
-      s.scrolling = false
-      s.idle_seconds = 0.0
+      s.stop_wheel()
     }
   }
-  for inst in nested {
-    clear_scroll_gestures_except(
-      inst.scrolls,
-      inst.nested,
-      -1,
-      lists=inst.lists,
-    )
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      clear_scroll_gestures_except(
-        row.inst.scrolls,
-        row.inst.nested,
-        -1,
-        lists=row.inst.lists,
-      )
-    }
-  }
+  self.each_child((inst, _) => inst.scene.clear_scroll_gestures())
 }
 
 ///|
-fn try_wheel_on_viewport(
-  hit : ScrollHit,
-  scrolls : Array[ScrollState],
-  nested : Array[NestedInstance],
+fn HitTest::try_wheel(
+  hit : HitTest,
   viewport_id : Int32,
-  collapsed : Array[Bool],
   world_delta : Point,
   now : Double,
-  lists~ : Array[ComponentListState] = [],
 ) -> Bool {
-  let frame = hit.frame
-  let layout = hit.layout
+  let { frame, scene, layout, collapsed, content_transform, overrides, .. } = hit.setup
   let mut tested_hit = false
-  let mut is_hit = false
-  for s in scrolls {
-    if s.spec.viewport != viewport_id {
-      continue
-    }
-    if !s.is_active_in_frame(frame, layout, collapsed) {
+  for s in scene.scrolls {
+    guard s.spec.viewport == viewport_id &&
+      s.is_active_in_frame(frame, layout, collapsed) else {
       continue
     }
     if !tested_hit {
+      guard hit.box_hit(viewport_id) else { return false }
       tested_hit = true
-      is_hit = hit.box_hit(viewport_id)
-    }
-    if !is_hit {
-      return false
     }
     guard world_delta_to_content_space(
         frame,
         s.spec.content,
-        hit.content_transform,
-        hit.overrides,
+        content_transform,
+        overrides,
         world_delta,
       )
       is Some(local_d) else {
       continue
     }
     if s.can_consume(frame, layout, local_d.x, local_d.y) {
-      clear_scroll_gestures_except(scrolls, nested, s.spec.id, lists~)
+      scene.clear_scroll_gestures(keep_id=s.spec.id)
       // A wheel detent cancels any running fling/settle rather than being
       // overwritten on the next advance (`ViewportDraggableProxy::scroll`).
       if s.physics.running() {
@@ -452,46 +304,18 @@ fn try_wheel_on_viewport(
 /// are tried in back-to-front draw order (`ordered_drawables`), matching
 /// upstream hit ordering so enclosing viewports receive diagonal deltas before
 /// inner views while single-axis deltas chain cleanly.
-fn dispatch_scroll_artboard(
-  board : Board,
-  frame : Frame,
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  parent_transform : Matrix,
+fn Scene::dispatch_scroll(
+  self : Scene,
+  place : Placement,
   parent_masks : Array[ClipPath],
-  is_root : Bool,
-  origin_override : (Double, Double)?,
   world_pt : Point,
   world_delta : Point,
   now : Double,
-  size_override? : (Double, Double),
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
-  layout_anim~ : LayoutAnimState? = None,
 ) -> Bool {
-  let setup = artboard_setup(
-    frame,
-    nested,
-    nested_by_id,
-    parent_transform,
-    is_root,
-    origin_override,
-    size_override,
-    board.media,
-    board.media,
-    scrolls,
-    scroll_bars,
-    lists,
-    lists_by_id,
-    parent_is_ltr,
-    layout_anim,
-  )
-  let hit = setup.scroll_hit(parent_masks, is_root, world_pt)
+  let { scrolls, nested, nested_by_id, lists, lists_by_id, .. } = self
+  let setup = self.setup(place)
+  let hit = setup.hit_test(parent_masks, world_pt)
   let { frame, layout, overrides, collapsed, content_transform, .. } = setup
-  let effective_masks = hit.effective_masks
 
   // 1. Keep routing to a latched scroll view in this board until it goes idle.
   for s in scrolls {
@@ -506,8 +330,7 @@ fn dispatch_scroll_artboard(
             world_delta,
           )
           is Some(local_d) else {
-          s.scrolling = false
-          s.idle_seconds = 0.0
+          s.stop_wheel()
           return false
         }
         if s.physics.running() {
@@ -517,49 +340,39 @@ fn dispatch_scroll_artboard(
         ignore(s.scroll_by(frame, layout, local_d.x, local_d.y))
         return true
       } else {
-        s.scrolling = false
-        s.idle_seconds = 0.0
+        s.stop_wheel()
       }
     }
   }
 
   fn scroll_child(inst : NestedInstance, latched : Bool) -> Bool {
     let id = inst.spec.id
-    let masks = frame.layout_masks(
-      id, content_transform, effective_masks, overrides, layout,
-    )
-    let child_masks = frame.ancestor_masks(
-      id, content_transform, masks, overrides,
-    )
+    let child_masks = hit.masks(id)
     // Why: a latched wheel gesture keeps its destination beyond the mesh
     // and parent clip. Only a new gesture needs a visible patch.
     if !latched && !point_in_masks(world_pt, child_masks) {
       return false
     }
     let (world, _) = frame.world_with(id, content_transform, overrides)
-    let (transform, origin, size) = resolve_nested_host_transform(
-      frame, id, inst, world, layout,
-    )
+    let child = resolve_nested_host_transform(frame, id, inst, world, layout)
     let (pointer, delta, inner_masks) = match
       frame.nested_pointer(
         id,
         inst,
-        board.media,
+        self.media,
         content_transform,
         overrides,
-        size,
-        origin,
+        child.size,
+        child.origin,
         world_pt,
         delta=world_delta,
       ) {
       Direct => (world_pt, world_delta, child_masks)
       ThroughMesh(position~, delta~, inside~) if inside || latched =>
-        (transform.apply(position), transform.apply_dir(delta), [])
+        (child.transform.apply(position), child.transform.apply_dir(delta), [])
       ThroughMesh(..) | Undrawn => return false
     }
-    dispatch_scroll_instance(
-      inst, transform, inner_masks, origin, size, pointer, delta, now,
-    )
+    inst.scene.dispatch_scroll(child, inner_masks, pointer, delta, now)
   }
 
   fn scroll_row(
@@ -569,20 +382,10 @@ fn dispatch_scroll_artboard(
     list_masks : Array[ClipPath],
     list_world : Matrix,
   ) -> Bool {
-    let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
+    let child = resolve_list_row_transform(
       id, row_idx, inst, list_world, layout,
     )
-    dispatch_scroll_instance(
-      inst,
-      child_transform,
-      list_masks,
-      None,
-      child_size,
-      world_pt,
-      world_delta,
-      now,
-      parent_is_ltr=row_ltr,
-    )
+    inst.scene.dispatch_scroll(child, list_masks, world_pt, world_delta, now)
   }
 
   // 2. If a nested artboard or list row holds an active latched gesture, route directly.
@@ -591,12 +394,7 @@ fn dispatch_scroll_artboard(
     if node_hidden_in_artboard(frame, layout, collapsed, id) {
       continue
     }
-    if has_active_scroll_gesture_tree(
-        inst.scrolls,
-        inst.nested,
-        lists=inst.lists,
-      ) &&
-      scroll_child(inst, true) {
+    if inst.scene.has_active_gesture() && scroll_child(inst, true) {
       return true
     }
   }
@@ -608,18 +406,9 @@ fn dispatch_scroll_artboard(
     for row_idx, row_opt in list_state.rows {
       guard row_opt is Some(row) else { continue }
       let inst = row.inst
-      if has_active_scroll_gesture_tree(
-          inst.scrolls,
-          inst.nested,
-          lists=inst.lists,
-        ) {
-        let masks = frame.layout_masks(
-          id, content_transform, effective_masks, overrides, layout,
-        )
+      if inst.scene.has_active_gesture() {
         let (list_world, _) = frame.world_with(id, content_transform, overrides)
-        let list_masks = frame.ancestor_masks(
-          id, content_transform, masks, overrides,
-        )
+        let list_masks = hit.masks(id)
         if scroll_row(id, row_idx, inst, list_masks, list_world) {
           return true
         }
@@ -632,7 +421,7 @@ fn dispatch_scroll_artboard(
   // (children are visited ahead of their enclosing LayoutComponent's proxy).
   // Visit list rows top-first (`ordered_list_row_indices` reversed) and clip
   // against ancestor layout masks so clipped or hidden rows cannot steal input.
-  let drawables = frame.ordered_drawables(board.order)
+  let drawables = frame.ordered_drawables(self.order)
   for i = drawables.length() - 1; i >= 0; i = i - 1 {
     let id = drawables[i]
     if node_hidden_in_artboard(frame, layout, collapsed, id) {
@@ -649,15 +438,8 @@ fn dispatch_scroll_artboard(
       if list_state.rows.is_empty() {
         continue
       }
-      let masks = frame.layout_masks(
-        id, content_transform, effective_masks, overrides, layout,
-      )
-      let list_masks = frame.ancestor_masks(
-        id, content_transform, masks, overrides,
-      )
-      if !point_in_masks(world_pt, list_masks) {
-        continue
-      }
+      let list_masks = hit.masks(id)
+      guard point_in_masks(world_pt, list_masks) else { continue }
       let (list_world, _) = frame.world_with(id, content_transform, overrides)
       let order = ordered_list_row_indices(list_state, None)
       for k = order.length() - 1; k >= 0; k = k - 1 {
@@ -676,33 +458,14 @@ fn dispatch_scroll_artboard(
   // 4. Fall back to scroll viewports owned directly by this artboard (root
   // viewport 0 first, then LayoutComponent viewports in draw order so
   // same-board enclosing viewports keep upstream diagonal/chaining behavior).
-  if try_wheel_on_viewport(
-      hit,
-      scrolls,
-      nested,
-      0,
-      collapsed,
-      world_delta,
-      now,
-      lists~,
-    ) {
+  if hit.try_wheel(0, world_delta, now) {
     return true
   }
   for id in drawables {
     if node_hidden_in_artboard(frame, layout, collapsed, id) {
       continue
     }
-    if frame.objects[id].kind == 409 &&
-      try_wheel_on_viewport(
-        hit,
-        scrolls,
-        nested,
-        id,
-        collapsed,
-        world_delta,
-        now,
-        lists~,
-      ) {
+    if frame.objects[id].kind == 409 && hit.try_wheel(id, world_delta, now) {
       return true
     }
   }
@@ -712,88 +475,43 @@ fn dispatch_scroll_artboard(
 ///|
 /// Clear pressed pointer state across this board and all nested artboards once
 /// a scroll drag crosses its threshold so releasing never fires a click.
-fn clear_pressed_tree(
-  pointer_state : PointerState,
-  nested : Array[NestedInstance],
-  lists~ : Array[ComponentListState] = [],
-) -> Unit {
-  pointer_state.pressed.clear()
-  for inst in nested {
-    clear_pressed_tree(inst.pointer_state, inst.nested, lists=inst.lists)
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      clear_pressed_tree(
-        row.inst.pointer_state,
-        row.inst.nested,
-        lists=row.inst.lists,
-      )
-    }
-  }
+fn Scene::clear_pressed(self : Scene) -> Unit {
+  self.pointer_state.pressed.clear()
+  self.each_child((inst, _) => inst.scene.clear_pressed())
 }
 
 ///|
 /// Advance wheel idle timers, running scroll physics, and paused-pointer
 /// velocity clearing on one artboard, matching `ScrollConstraint::advanceComponent`.
-fn advance_scroll_artboard(
-  frame : Frame,
-  media : Media,
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
+fn Scene::advance_scroll(
+  self : Scene,
   dt : Double,
   now : Double,
   new_frame : Bool,
-  size_override? : (Double, Double),
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
-  layout_anim~ : LayoutAnimState? = None,
+  size : (Double, Double)?,
+  ltr : Bool,
 ) -> Unit {
+  let { frame, scrolls, .. } = self
   for s in scrolls {
     s.adopt_pose_offsets(frame)
   }
   if !new_frame || !dt.is_finite() || dt < 0.0 {
     return
   }
-  let mut any_work = false
-  for s in scrolls {
-    if s.scrolling || s.dragging || s.scrollbar_dragging || s.physics.running() {
-      any_work = true
-      break
-    }
-  }
-  if !any_work {
-    return
-  }
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (frame.num(0, 7, 0), frame.num(0, 8, 0))
-  }
+  guard scrolls.any(s => s.scroll_active()) else { return }
   let collapsed = frame.compute_collapsed()
-  let layout = frame.solve_layout(
-    w,
-    h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media~,
-    scroll=scrolls,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
+  let layout = self.layout(
+    frame.dimensions(size),
+    collapsed,
+    ltr,
+    anim=self.active_layout_anim(),
   )
   for s in scrolls {
     let active = s.is_active_in_frame(frame, layout, collapsed)
     if !active {
       if s.scrolling {
         s.physics.reset(now)
-        s.scrolling = false
-        s.idle_seconds = 0.0
+        s.stop_wheel()
       }
       continue
     }
@@ -802,23 +520,14 @@ fn advance_scroll_artboard(
       if s.idle_seconds >= SCROLL_IDLE_SECONDS {
         if s.snap(frame) || s.is_overscrolled(frame, layout) {
           s.prime_physics(frame, now)
-          s.start_physics(frame, layout, collapsed, lists~, lists_by_id~)
+          s.start_physics(frame, layout, collapsed, self)
         }
-        s.scrolling = false
-        s.idle_seconds = 0.0
+        s.stop_wheel()
       }
     }
-    if s.physics.running() {
-      let (nx, ny) = s.physics.advance(dt, now)
-      if s.constrains_x(frame) && nx.is_finite() {
-        s.offset_x = nx
-      }
-      if s.constrains_y(frame) && ny.is_finite() {
-        s.offset_y = ny
-      }
-    }
+    s.advance_physics(frame, dt, now)
     let has_moved = s.offset_x != s.last_frame_x || s.offset_y != s.last_frame_y
-    if (s.scrollbar_dragging || s.dragging || s.scrolling) && !has_moved {
+    if (s.scrollbar_dragging || !(s.drag is Idle) || s.scrolling) && !has_moved {
       s.physics.clear_velocity()
     }
     s.last_frame_x = s.offset_x
@@ -826,360 +535,213 @@ fn advance_scroll_artboard(
     // Mirror `StateMachineInstance::advanceAndApply`'s second-pass
     // `advanceInternal(0.0f)` (without NewFrame): completes same-frame snap
     // landing when the velocity phase stops and applies overscroll braking.
-    if s.physics.running() {
-      let (nx, ny) = s.physics.advance(0.0, now)
-      if s.constrains_x(frame) && nx.is_finite() {
-        s.offset_x = nx
-      }
-      if s.constrains_y(frame) && ny.is_finite() {
-        s.offset_y = ny
-      }
-    }
+    s.advance_physics(frame, 0.0, now)
     s.sync_metrics_to_pose(frame, layout)
   }
 }
 
 ///|
 /// Advance scroll state across an artboard, its nested artboards, and list rows.
-fn advance_nested_scrolls(
-  parent_frame : Frame,
-  parent_media : Media,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  parent_scrolls : Array[ScrollState],
-  parent_bars : Array[ScrollBarState],
+fn Scene::advance_scrolls(
+  self : Scene,
   dt : Double,
   now : Double,
   new_frame : Bool,
-  size_override? : (Double, Double),
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
-  layout_anim~ : LayoutAnimState? = None,
+  size~ : (Double, Double)? = None,
+  ltr~ : Bool = true,
 ) -> Unit {
-  advance_scroll_artboard(
-    parent_frame,
-    parent_media,
-    parent_scrolls,
-    parent_bars,
-    nested,
-    nested_by_id,
-    dt,
-    now,
-    new_frame,
-    size_override?,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    layout_anim~,
-  )
-  // Why: a zero-length advance still reaches running physics (see
-  // ElasticAxisHelper::advance), so nested boards are visited for dt == 0 too.
-  if (nested.is_empty() && lists.is_empty()) ||
+  self.advance_scroll(dt, now, new_frame, size, ltr)
+  // Why: a zero-length advance still reaches running physics. Solve again
+  // after advancing this board so children see the new offsets.
+  if (self.nested.is_empty() && self.lists.is_empty()) ||
     !new_frame ||
     !dt.is_finite() ||
-    dt < 0.0 {
+    dt < 0 {
     return
   }
-  let (w, h) = match size_override {
-    Some(sz) => sz
-    None => (parent_frame.num(0, 7, 0), parent_frame.num(0, 8, 0))
-  }
-  let collapsed = parent_frame.compute_collapsed()
-  let layout = parent_frame.solve_layout(
-    w,
-    h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media=parent_media,
-    scroll=parent_scrolls,
-    scroll_bars=parent_bars,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
+  let frame = self.frame
+  let collapsed = frame.compute_collapsed()
+  let layout = self.layout(
+    frame.dimensions(size),
+    collapsed,
+    ltr,
+    anim=self.active_layout_anim(),
   )
-  for inst in nested {
-    if is_collapsed(collapsed, inst.spec.id) {
-      continue
-    }
-    let child_size : (Double, Double)? = match
-      parent_frame.objects[inst.spec.id].kind {
-      452 => layout.nested_sizes.get(inst.spec.id)
-      451 =>
-        if parent_frame.num(inst.spec.id, 538, 0.0).to_int() == 7 {
-          let pid = int_field(parent_frame.objects[inst.spec.id], 5, 0)
-          match layout.boxes.get(pid) {
-            Some((_, _, bw, bh)) => Some((bw, bh))
-            None => None
-          }
-        } else {
-          None
-        }
-      _ => None
-    }
-    advance_nested_scrolls(
-      inst.frame,
-      inst.board.media,
-      inst.nested,
-      inst.nested_by_id,
-      inst.scrolls,
-      inst.scroll_bars,
-      dt,
-      now,
-      new_frame,
-      size_override?=child_size,
-      lists=inst.lists,
-      lists_by_id=inst.lists_by_id,
-      layout_anim=inst.active_layout_anim(),
-    )
-  }
-  for list_state in lists {
-    let host_id = list_state.spec.id
-    if is_collapsed(collapsed, host_id) {
-      continue
-    }
-    for row_idx, row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      let row_size : (Double, Double)? = match
-        layout.list_row_boxes.get((host_id, row_idx)) {
-        Some((_, _, bw, bh)) => Some((bw, bh))
-        None => None
-      }
-      let row_ltr = layout.list_row_ltr.get((host_id, row_idx)).unwrap_or(true)
-      advance_nested_scrolls(
-        row.inst.frame,
-        row.inst.board.media,
-        row.inst.nested,
-        row.inst.nested_by_id,
-        row.inst.scrolls,
-        row.inst.scroll_bars,
+  for inst in self.nested {
+    let id = inst.spec.id
+    if !is_collapsed(collapsed, id) {
+      inst.scene.advance_scrolls(
         dt,
         now,
         new_frame,
-        size_override?=row_size,
-        lists=row.inst.lists,
-        lists_by_id=row.inst.lists_by_id,
-        parent_is_ltr=row_ltr,
-        layout_anim=row.inst.active_layout_anim(),
+        size=frame.nested_size(id, layout),
       )
+    }
+  }
+  for list in self.lists {
+    let id = list.spec.id
+    if is_collapsed(collapsed, id) {
+      continue
+    }
+    for i, slot in list.rows {
+      guard slot is Some(row) else { continue }
+      let (size, ltr) = layout.row_slot((id, i))
+      row.inst.scene.advance_scrolls(dt, now, new_frame, size~, ltr~)
     }
   }
 }
 
 ///|
-/// Handle thumb dragging and track clicks for ScrollBarConstraint (522),
-/// matching `ThumbDraggableProxy`, `TrackDraggableProxy`, `dragThumb`, and
-/// `hitTrack`. Returns `(handled, changed, suppress_click)`.
-fn handle_scroll_bar_pointer(
-  hit : ScrollHit,
-  scrolls : Array[ScrollState],
-  bars : Array[ScrollBarState],
-  nested : Array[NestedInstance],
-  pointer_state : PointerState,
-  collapsed : Array[Bool],
+fn ScrollState::advance_physics(
+  self : ScrollState,
+  frame : Frame,
+  dt : Double,
+  now : Double,
+) -> Unit {
+  if self.physics.running() {
+    let (x, y) = self.physics.advance(dt, now)
+    if self.constrains_x(frame) && x.is_finite() {
+      self.offset_x = x
+    }
+    if self.constrains_y(frame) && y.is_finite() {
+      self.offset_y = y
+    }
+  }
+}
+
+///|
+fn ThumbAxis::offset_at(
+  self : ThumbAxis,
+  current : Double,
+  position : Double,
+  last : Double?,
+) -> Double {
+  let { travel, limit, .. } = self
+  guard self.enabled && travel > 0.0 && limit < 0.0 else { return current }
+  let thumb = match last {
+    Some(previous) => current / limit * travel + (position - previous)
+    None => position - self.pad
+  }
+  clamp_scroll_offset(thumb / travel * limit, limit)
+}
+
+///|
+/// A thumb drag keeps its grab offset. A track click jumps to the pointer.
+/// Return (changed, suppress_click) only when a scrollbar owns this event.
+fn HitTest::handle_scroll_bar_pointer(
+  hit : HitTest,
   action_kind : Int32,
   button : Int32,
   now : Double,
-  lists~ : Array[ComponentListState] = [],
-  missing~ : Bool = false,
-) -> (Bool, Bool, Bool) {
-  let frame = hit.frame
-  let layout = hit.layout
-  guard !bars.is_empty() else { return (false, false, false) }
-  let mut handled = false
-  let mut changed = false
-  let mut suppress_click = false
-  match action_kind {
-    2 =>
-      if button == 0 {
-        for bar in bars {
-          bar.dragging_thumb = false
-          if missing {
-            continue
-          }
-          guard scrolls.get(bar.spec.scroll_index) is Some(target) else {
-            continue
-          }
-          if !bar.is_active_in_frame(frame, layout, collapsed) ||
-            !target.is_active_in_frame(frame, layout, collapsed) {
-            continue
-          }
-          // Prefer thumb hit over track hit so dragging the thumb starts at
-          // the current offset without jumping via hitTrack.
-          let thumb_hit = hit.box_hit(bar.spec.thumb)
-          guard thumb_hit || hit.box_hit(bar.spec.track) else { continue }
-          guard hit.node_space(bar.spec.track) is Some(local_p) else {
-            continue
-          }
-          if thumb_hit {
-            bar.dragging_thumb = true
-            bar.last_x = local_p.x
-            bar.last_y = local_p.y
-            target.scrolling = false
-            target.idle_seconds = 0.0
-            target.dragging = false
-            target.drag_started = false
-            target.scrollbar_dragging = true
-            target.last_frame_x = target.offset_x
-            target.last_frame_y = target.offset_y
-            target.physics.reset(now)
-            target.physics.accumulate(0.0, 0.0, now)
-            target.sync_metrics_to_pose(frame, layout)
-            handled = true
-            break
-          }
-          let (inner_w, inner_h, thumb_w, thumb_h, pad_l, pad_t) = bar.track_metrics(
-            frame, layout, target,
-          )
-          let (max_x, max_y) = target.max_offsets(frame, layout)
-          let prev_x = target.offset_x
-          let prev_y = target.offset_y
-          target.scrolling = false
-          target.idle_seconds = 0.0
-          target.physics.reset(now)
-          if bar.constrains_x(frame) {
-            let range_x = inner_w - thumb_w
-            if range_x > 0.0 && max_x < 0.0 {
-              target.offset_x = clamp_scroll_offset(
-                (local_p.x - pad_l) / range_x * max_x,
-                max_x,
-              )
-            }
-          }
-          if bar.constrains_y(frame) {
-            let range_y = inner_h - thumb_h
-            if range_y > 0.0 && max_y < 0.0 {
-              target.offset_y = clamp_scroll_offset(
-                (local_p.y - pad_t) / range_y * max_y,
-                max_y,
-              )
-            }
-          }
-          target.sync_metrics_to_pose(frame, layout)
-          handled = true
-          if target.offset_x != prev_x || target.offset_y != prev_y {
-            changed = true
-          }
-          break
-        }
-      }
-    4 =>
-      for bar in bars {
-        if !bar.dragging_thumb {
-          continue
-        }
-        guard scrolls.get(bar.spec.scroll_index) is Some(target) else {
-          bar.dragging_thumb = false
-          continue
-        }
-        if !bar.is_active_in_frame(frame, layout, collapsed) ||
-          !target.is_active_in_frame(frame, layout, collapsed) {
-          bar.dragging_thumb = false
-          target.scrollbar_dragging = false
-          continue
-        }
-        guard hit.node_space(bar.spec.track) is Some(local_p) else { continue }
-        let dx = local_p.x - bar.last_x
-        let dy = local_p.y - bar.last_y
-        bar.last_x = local_p.x
-        bar.last_y = local_p.y
-        let (inner_w, inner_h, thumb_w, thumb_h, _, _) = bar.track_metrics(
-          frame, layout, target,
-        )
-        let (max_x, max_y) = target.max_offsets(frame, layout)
-        let prev_x = target.offset_x
-        let prev_y = target.offset_y
-        if bar.constrains_x(frame) {
-          let range_x = inner_w - thumb_w
-          if range_x > 0.0 && max_x < 0.0 {
-            let thumb_off = target.offset_x / max_x * range_x + dx
-            target.offset_x = clamp_scroll_offset(
-              thumb_off / range_x * max_x,
-              max_x,
-            )
-          }
-        }
-        if bar.constrains_y(frame) {
-          let range_y = inner_h - thumb_h
-          if range_y > 0.0 && max_y < 0.0 {
-            let thumb_off = target.offset_y / max_y * range_y + dy
-            target.offset_y = clamp_scroll_offset(
-              thumb_off / range_y * max_y,
-              max_y,
-            )
-          }
-        }
-        target.physics.accumulate(
-          target.offset_x - prev_x,
-          target.offset_y - prev_y,
-          now,
-        )
+  missing : Bool,
+) -> (Bool, Bool)? {
+  let { scene, frame, layout, collapsed, .. } = hit.setup
+  let { scrolls, scroll_bars: bars, .. } = scene
+  if action_kind == 1 || (action_kind == 3 && button == 0) {
+    let mut released = false
+    for bar in bars {
+      guard bar.thumb_press is Some(_) else { continue }
+      bar.clear_gesture()
+      if scrolls.get(bar.spec.scroll_index) is Some(target) {
+        target.scrollbar_dragging = false
+        // Scrollbar release clears velocity immediately and never flings.
+        target.physics.clear_velocity()
         target.sync_metrics_to_pose(frame, layout)
-        clear_pressed_tree(pointer_state, nested, lists~)
-        handled = true
-        suppress_click = true
-        if target.offset_x != prev_x || target.offset_y != prev_y {
-          changed = true
-        }
-        break
       }
-    3 | 1 =>
-      if action_kind == 1 || button == 0 {
-        for bar in bars {
-          if !bar.dragging_thumb {
-            continue
-          }
-          bar.dragging_thumb = false
-          if scrolls.get(bar.spec.scroll_index) is Some(target) {
-            target.scrollbar_dragging = false
-            // Scrollbar release clears velocity immediately — never flings.
-            target.physics.clear_velocity()
-            target.sync_metrics_to_pose(frame, layout)
-          }
-          handled = true
-          suppress_click = true
-        }
-      }
-    _ => ()
+      released = true
+    }
+    return if released { Some((false, true)) } else { None }
   }
-  (handled, changed, suppress_click)
+  let dragging = action_kind == 4
+  guard dragging || (action_kind == 2 && button == 0) else { return None }
+  for bar in bars {
+    if dragging {
+      guard bar.thumb_press is Some(_) else { continue }
+    } else {
+      bar.clear_gesture()
+      if missing {
+        continue
+      }
+    }
+    guard scrolls.get(bar.spec.scroll_index) is Some(target) else {
+      bar.clear_gesture()
+      continue
+    }
+    if !bar.is_active_in_frame(frame, layout, collapsed) ||
+      !target.is_active_in_frame(frame, layout, collapsed) {
+      if dragging {
+        bar.clear_gesture()
+        target.scrollbar_dragging = false
+      }
+      continue
+    }
+    let thumb_hit = !dragging && hit.box_hit(bar.spec.thumb)
+    guard dragging || thumb_hit || hit.box_hit(bar.spec.track) else { continue }
+    guard hit.node_space(bar.spec.track) is Some(track_point) else { continue }
+    if thumb_hit {
+      bar.thumb_press = Some(track_point)
+      target.stop_wheel()
+      target.drag = Idle
+      target.scrollbar_dragging = true
+      target.last_frame_x = target.offset_x
+      target.last_frame_y = target.offset_y
+      target.physics.reset(now)
+      target.physics.accumulate(0.0, 0.0, now)
+      target.sync_metrics_to_pose(frame, layout)
+      return Some((false, false))
+    }
+    let (x, y) = bar.track_metrics(frame, layout, target)
+    let prev_x = target.offset_x
+    let prev_y = target.offset_y
+    if !dragging {
+      target.stop_wheel()
+      target.physics.reset(now)
+    }
+    target.offset_x = x.offset_at(
+      prev_x,
+      track_point.x,
+      bar.thumb_press.map(p => p.x),
+    )
+    target.offset_y = y.offset_at(
+      prev_y,
+      track_point.y,
+      bar.thumb_press.map(p => p.y),
+    )
+    if dragging {
+      bar.thumb_press = Some(track_point)
+      target.physics.accumulate(
+        target.offset_x - prev_x,
+        target.offset_y - prev_y,
+        now,
+      )
+    }
+    target.sync_metrics_to_pose(frame, layout)
+    if dragging {
+      scene.clear_pressed()
+    }
+    return Some(
+      (target.offset_x != prev_x || target.offset_y != prev_y, dragging),
+    )
+  }
+  None
 }
 
 ///|
 /// Process pointer drag for scrollbars and scroll constraints on one artboard.
 /// Returns `(scroll_changed, suppress_click)`.
-fn handle_scroll_pointer(
-  hit : ScrollHit,
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
-  nested : Array[NestedInstance],
-  pointer_state : PointerState,
-  collapsed : Array[Bool],
+fn HitTest::handle_scroll_pointer(
+  hit : HitTest,
   action_kind : Int32,
   button : Int32,
   now : Double,
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
   missing~ : Bool = false,
 ) -> (Bool, Bool) {
-  let frame = hit.frame
-  let layout = hit.layout
-  let (bar_handled, bar_changed, bar_suppressed) = handle_scroll_bar_pointer(
-    hit,
-    scrolls,
-    scroll_bars,
-    nested,
-    pointer_state,
-    collapsed,
-    action_kind,
-    button,
-    now,
-    lists~,
-    missing~,
-  )
-  guard !bar_handled else { return (bar_changed, bar_suppressed) }
+  let { scene, frame, layout, collapsed, .. } = hit.setup
+  let scrolls = scene.scrolls
+  if hit.handle_scroll_bar_pointer(action_kind, button, now, missing)
+    is Some(result) {
+    return result
+  }
   guard !scrolls.is_empty() else { return (false, false) }
   let mut changed = false
   let mut suppress_click = false
@@ -1188,8 +750,7 @@ fn handle_scroll_pointer(
     2 =>
       if button == 0 {
         for s in scrolls {
-          s.dragging = false
-          s.drag_started = false
+          s.drag = Idle
           guard !missing &&
             s.is_active_in_frame(frame, layout, collapsed) &&
             s.interactive(frame) else {
@@ -1199,12 +760,8 @@ fn handle_scroll_pointer(
           guard hit.node_space(s.spec.content) is Some(local_p) else {
             continue
           }
-          s.scrolling = false
-          s.idle_seconds = 0.0
-          s.dragging = true
-          s.drag_started = false
-          s.last_x = local_p.x
-          s.last_y = local_p.y
+          s.stop_wheel()
+          s.drag = Tracking(local_p)
           s.prime_physics(frame, now)
           s.sync_metrics_to_pose(frame, layout)
         }
@@ -1213,20 +770,20 @@ fn handle_scroll_pointer(
     4 =>
       for i = scrolls.length() - 1; i >= 0; i = i - 1 {
         let s = scrolls[i]
-        if !s.dragging {
-          continue
+        let previous = match s.drag {
+          Idle => continue
+          Tracking(p) | Dragging(p) => p
         }
         if !s.is_active_in_frame(frame, layout, collapsed) ||
           !s.interactive(frame) {
-          s.dragging = false
-          s.drag_started = false
+          s.drag = Idle
           s.physics.reset(now)
           continue
         }
         guard hit.node_space(s.spec.content) is Some(local_p) else { continue }
-        let dx = local_p.x - s.last_x
-        let dy = local_p.y - s.last_y
-        if !s.drag_started {
+        let dx = local_p.x - previous.x
+        let dy = local_p.y - previous.y
+        if s.drag is Tracking(_) {
           let th = s.threshold(frame)
           let dir = s.direction(frame)
           let crossed = match dir {
@@ -1234,39 +791,29 @@ fn handle_scroll_pointer(
             1 => dy.abs() > th
             _ => (dx * dx + dy * dy).sqrt() > th
           }
-          if !crossed {
-            continue
-          }
-          s.drag_started = true
+          guard crossed else { continue }
           // Claim this drag exclusively on the artboard so enclosing scroll
           // views do not also drag on diagonal moves.
           for j, other in scrolls {
             if j != i {
-              other.dragging = false
-              other.drag_started = false
+              other.drag = Idle
               other.physics.reset(now)
             }
           }
-          clear_pressed_tree(pointer_state, nested, lists~)
+          scene.clear_pressed()
         }
-        s.last_x = local_p.x
-        s.last_y = local_p.y
-        if s.drag_view(frame, layout, dx, dy, now) {
-          changed = true
-        }
-        suppress_click = true
-        break
+        s.drag = Dragging(local_p)
+        return (s.scroll_by(frame, layout, dx, dy, drag_time=now), true)
       }
     // pointerUp (3) or pointerExit/cancel (1): end drag and run release physics.
     3 | 1 =>
       if action_kind == 1 || button == 0 {
         for s in scrolls {
-          if !s.dragging {
+          if s.drag is Idle {
             continue
           }
-          let was_dragged = s.drag_started
-          s.dragging = false
-          s.drag_started = false
+          let was_dragged = s.drag is Dragging(_)
+          s.drag = Idle
           if action_kind == 1 {
             // Cancelled drag discards release velocity while letting bounds
             // and snap settle (`DraggableConstraintListenerGroup::cancelPointer`).
@@ -1277,7 +824,7 @@ fn handle_scroll_pointer(
             if s.is_active_in_frame(frame, layout, collapsed) {
               let prev_x = s.offset_x
               let prev_y = s.offset_y
-              s.start_physics(frame, layout, collapsed, lists~, lists_by_id~)
+              s.start_physics(frame, layout, collapsed, scene)
               if s.offset_x != prev_x || s.offset_y != prev_y {
                 changed = true
               }

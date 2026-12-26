@@ -7,9 +7,13 @@ fn Player::semantic_target(self : Player, key : String) -> RawSemanticNode? {
   if key.is_empty() || key.length() > MAX_SEMANTIC_KEY_LEN {
     return None
   }
-  let (arena, _, by_key) = self.build_semantic_snapshot()
-  guard by_key.get(key) is Some(idx) else { return None }
-  Some(arena[idx])
+  let mut target = None
+  self.visit_semantics((node, _, _) => {
+    if node.key == key {
+      target = Some(node)
+    }
+  })
+  target
 }
 
 ///|
@@ -25,43 +29,21 @@ pub fn Player::focus_semantic(self : Player, key : String) -> Bool {
 }
 
 ///|
-fn semantic_action_code(action : String) -> Int32 {
-  match action {
-    "tap" => 0
-    "increase" => 1
-    "decrease" => 2
-    _ => -1
-  }
-}
-
-///|
-fn semantic_action_name(code : Int32) -> String {
-  match code {
-    0 => "tap"
-    1 => "increase"
-    2 => "decrease"
-    _ => ""
-  }
-}
+let semantic_actions : Array[String] = ["tap", "increase", "decrease"]
 
 ///|
 fn listener_matches_semantic(
   listener : ListenerDef,
   action_code : Int32,
 ) -> Bool {
-  if action_code < 0 || action_code > 2 {
-    return false
-  }
-  for tr in listener.triggers {
-    if tr.kind == 16 &&
-      (
-        tr.semantic_actions.is_empty() ||
-        tr.semantic_actions.contains(action_code)
-      ) {
-      return true
-    }
-  }
-  false
+  guard action_code is (0 | 1 | 2) else { return false }
+  listener.triggers.any(tr => {
+    tr.kind == 16 &&
+    (
+      tr.semantic_actions.is_empty() ||
+      tr.semantic_actions.contains(action_code)
+    )
+  })
 }
 
 ///|
@@ -70,13 +52,10 @@ fn machine_listens_semantic(
   owner_id : Int32,
   action_code : Int32,
 ) -> Bool {
-  for listener in m.listener_defs {
-    if listener.target == owner_id &&
-      listener_matches_semantic(listener, action_code) {
-      return true
-    }
-  }
-  false
+  m.listener_defs.any(listener => {
+    listener.target == owner_id &&
+    listener_matches_semantic(listener, action_code)
+  })
 }
 
 ///|
@@ -87,123 +66,23 @@ fn is_first_semantic_data_of_owner(
   owner_id : Int32,
   sd_id : Int32,
 ) -> Bool {
-  if owner_id < 0 || owner_id >= f.children.length() {
-    return false
-  }
-  for child in f.children[owner_id] {
-    if f.objects[child].kind == 668 {
-      return child == sd_id
-    }
-  }
-  false
+  guard f.children.get(owner_id) is Some(children) else { return false }
+  children.iter().find_first(child => f.objects[child].kind == 668) ==
+  Some(sd_id)
 }
 
 ///|
 fn collect_semantic_actions(
-  f : Frame,
   owner_id : Int32,
-  sd_id : Int32,
-  machines : Array[Machine],
+  machines : Array[MachineInstance],
 ) -> Array[String] {
   let actions : Array[String] = []
-  if machines.is_empty() || !is_first_semantic_data_of_owner(f, owner_id, sd_id) {
-    return actions
-  }
-  for code in [0, 1, 2] {
-    for m in machines {
-      if machine_listens_semantic(m, owner_id, code) {
-        actions.push(semantic_action_name(code))
-        break
-      }
+  for code, name in semantic_actions {
+    if machines.any(m => machine_listens_semantic(m.machine, owner_id, code)) {
+      actions.push(name)
     }
   }
   actions
-}
-
-///|
-fn active_nested_machines(
-  inst : NestedInstance,
-) -> Array[(Machine, Array[Double])] {
-  let out : Array[(Machine, Array[Double])] = []
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      out.push((sm.machine, sm.values))
-    }
-  }
-  out
-}
-
-///|
-fn find_semantic_list_row(
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
-  host_id : Int32,
-  row_key : Int32,
-) -> (Int32, ComponentListState, ComponentListRow)? {
-  guard lists_by_id.get(host_id) is Some(lidx) else { return None }
-  let list_state = lists[lidx]
-  for row_idx, row_opt in list_state.rows {
-    if row_opt is Some(row) && row.row_key == row_key {
-      return Some((row_idx, list_state, row))
-    }
-  }
-  None
-}
-
-///|
-/// Read-only pre-check that `raw.host_path` resolves to an artboard owning a
-/// matching semantic listener, avoiding any VM context allocation on misses.
-fn Player::can_dispatch_semantic(
-  self : Player,
-  raw : RawSemanticNode,
-  action_code : Int32,
-) -> Bool {
-  let mut cur_frame = self.frame
-  let mut cur_nested = self.nested
-  let mut cur_nested_by_id = self.nested_by_id
-  let mut cur_lists = self.lists
-  let mut cur_lists_by_id = self.lists_by_id
-  let mut active : NestedInstance? = None
-  for seg in raw.host_path {
-    let inst = match seg {
-      NestedHost(host_id) | SwappedHost(host_id, _) =>
-        match cur_nested_by_id.get(host_id) {
-          Some(i) => cur_nested[i]
-          None => return false
-        }
-      ListRow(host_id, row_key) =>
-        match
-          find_semantic_list_row(cur_lists, cur_lists_by_id, host_id, row_key) {
-          Some((_, _, row)) => row.inst
-          None => return false
-        }
-    }
-    cur_frame = inst.frame
-    cur_nested = inst.nested
-    cur_nested_by_id = inst.nested_by_id
-    cur_lists = inst.lists
-    cur_lists_by_id = inst.lists_by_id
-    active = Some(inst)
-  }
-  if !is_first_semantic_data_of_owner(cur_frame, raw.owner_id, raw.sd_id) {
-    return false
-  }
-  match active {
-    Some(inst) => {
-      for anim in inst.animations {
-        if anim.runtime is Machine(sm) &&
-          machine_listens_semantic(sm.machine, raw.owner_id, action_code) {
-          return true
-        }
-      }
-      false
-    }
-    None =>
-      match self.machine {
-        Some(m) => machine_listens_semantic(m, raw.owner_id, action_code)
-        None => false
-      }
-  }
 }
 
 ///|
@@ -211,104 +90,47 @@ fn Player::can_dispatch_semantic(
 /// append events to `local_pending` and `bubble_out`; `apply_local` drains local
 /// events through this machine's listeners before each parent machine's
 /// `dispatch` notifies on the bubble batch.
-fn dispatch_semantic_along_path(
-  board : Board,
-  frame : Frame,
-  machines : Array[(Machine, Array[Double])],
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
-  source_path : String,
-  host_path : Array[SemanticPathSeg],
+fn InputScope::dispatch_semantic(
+  self : InputScope,
+  raw : RawSemanticNode,
   step : Int32,
-  owner_id : Int32,
-  action_code : Int32,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue,
+  action : Int32,
 ) -> Array[EventRecord] {
+  let { store, context, queue, path: source_path, .. } = self
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
-  if step < host_path.length() {
-    let (host_id, inst, child_path) = match host_path[step] {
-      NestedHost(hid) | SwappedHost(hid, _) => {
-        guard nested_by_id.get(hid) is Some(idx) else { return bubble_out }
-        let n = nested[idx]
-        (hid, n, join_source_path(source_path, nested_path_label(n)))
-      }
-      ListRow(hid, row_key) => {
-        guard find_semantic_list_row(lists, lists_by_id, hid, row_key)
-          is Some((row_idx, list_state, row)) else {
-          return bubble_out
-        }
-        (hid, row.inst, list_row_source_path(source_path, list_state, row_idx))
-      }
+  let child = if raw.host_path.get(step) is Some({ inst, row, }) {
+    let host = inst.spec.id
+    let path = match row {
+      Some((list, index)) => list_row_source_path(source_path, list, index)
+      None => join_source_path(source_path, nested_path_label(inst))
     }
-    let child_ctx = inst.effective_vm_context(store, vm_context)
-    let prev_scope = queue.focus.active_scope
-    queue.focus.active_scope = inst.focus_scope_id
-    let child_bubble = dispatch_semantic_along_path(
-      inst.board,
-      inst.frame,
-      active_nested_machines(inst),
-      inst.nested,
-      inst.nested_by_id,
-      inst.lists,
-      inst.lists_by_id,
-      child_path,
-      host_path,
-      step + 1,
-      owner_id,
-      action_code,
-      store,
-      child_ctx,
-      queue,
-    )
-    queue.focus.active_scope = prev_scope
-    if !child_bubble.is_empty() {
-      for entry in machines {
-        let (m, vals) = entry
-        let ctx = ListenerContext::new(
-          board,
-          frame,
-          m,
-          vals,
-          nested,
-          source_path,
-          store,
-          vm_context,
-          queue,
-          local_pending~,
-          bubble_out~,
-        )
-        ignore(ctx.dispatch(child_bubble, host_id))
-      }
+    let child_ctx = inst.effective_vm_context(store, context)
+    let prev = queue.enter_focus(inst.scene.scope_id)
+    let scope = inst.input_scope(path, child_ctx, store, queue)
+    let batch = scope.dispatch_semantic(raw, step + 1, action)
+    queue.restore_focus(prev)
+    if batch.is_empty() {
+      return bubble_out
     }
-    return bubble_out
+    Some((host, batch))
+  } else {
+    None
   }
-  for entry in machines {
-    let (m, vals) = entry
-    let ctx = ListenerContext::new(
-      board,
-      frame,
-      m,
-      vals,
-      nested,
-      source_path,
-      store,
-      vm_context,
-      queue,
-      local_pending~,
-      bubble_out~,
-    )
-    for listener in m.listener_defs {
-      if listener.target == owner_id &&
-        listener_matches_semantic(listener, action_code) {
-        ignore(ctx.run_actions(listener.actions, None))
+  for sm in self.scene.machines {
+    let ctx = self.listener(sm, local_pending~, bubble_out~)
+    match child {
+      Some((host, batch)) => ignore(ctx.dispatch(batch, host))
+      None => {
+        for listener in sm.machine.listener_defs {
+          if listener.target == raw.owner_id &&
+            listener_matches_semantic(listener, action) {
+            ignore(ctx.run_actions(listener.actions))
+          }
+        }
+        ignore(ctx.apply_local())
       }
     }
-    ignore(ctx.apply_local())
   }
   bubble_out
 }
@@ -326,40 +148,18 @@ pub fn Player::semantic_action(
   if self.in_tick {
     return false
   }
-  let action_code = semantic_action_code(action)
-  if action_code < 0 {
+  // Why: this fresh snapshot already matched the first semantic child and
+  // the mounted machines. Reject misses before creating any VM context.
+  guard semantic_actions.search(action) is Some(action_code) &&
+    self.semantic_target(key) is Some(raw) &&
+    raw.actions.contains(action) else {
     return false
   }
-  guard self.semantic_target(key) is Some(raw) else { return false }
-  if !self.can_dispatch_semantic(raw, action_code) {
-    return false
-  }
-  let root_machines : Array[(Machine, Array[Double])] = match self.machine {
-    Some(m) => [(m, self.values)]
-    None => []
-  }
-  let prev_scope = self.events.focus.active_scope
-  self.events.focus.active_scope = 0
+  let prev = self.events.enter_focus(0)
   ignore(
-    dispatch_semantic_along_path(
-      self.board,
-      self.frame,
-      root_machines,
-      self.nested,
-      self.nested_by_id,
-      self.lists,
-      self.lists_by_id,
-      "",
-      raw.host_path,
-      0,
-      raw.owner_id,
-      action_code,
-      self.vm_store,
-      self.vm_context(),
-      self.events,
-    ),
+    self.root_scope(self.vm_context()).dispatch_semantic(raw, 0, action_code),
   )
-  self.events.focus.active_scope = prev_scope
+  self.events.restore_focus(prev)
   self.tick(0.0)
   true
 }

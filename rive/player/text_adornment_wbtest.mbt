@@ -29,9 +29,7 @@ test "text paints follow style order and ignore unused glyph paint after edits" 
     rig_obj(135, [(5, Uint(1U)), (272, Uint(2U)), (268, Text("Adorned"))]),
   ])
 
-  guard f.text_draw_with(1, identity(), 1.0, [], true, {}) is Some(draw) else {
-    fail("expected TextDraw")
-  }
+  guard static_draw(f, 1) is Some(draw) else { fail("expected TextDraw") }
   guard draw.text is Some(td) else { fail("expected draw.text") }
   assert_eq(td.styles.length(), 2)
   assert_eq(td.styles[0].id, 2)
@@ -64,8 +62,7 @@ test "text paints follow style order and ignore unused glyph paint after edits" 
   f.pose[(11, 1149)] = @rive.Uint(1U)
   f.pose[(11, 1151)] = @rive.Float32(3.5)
   f.pose[(14, 1150)] = @rive.Float32(0.0)
-  guard f.text_draw_with(1, identity(), 1.0, [], true, {}) is Some(updated) &&
-    updated.text is Some(td2) else {
+  guard static_draw(f, 1) is Some(updated) && updated.text is Some(td2) else {
     fail("expected updated TextDraw")
   }
   guard td2.styles[0].background is Some(bg2) else {
@@ -80,7 +77,7 @@ test "text paints follow style order and ignore unused glyph paint after edits" 
   f.pose[(7, 41)] = @rive.Flag(false)
   f.pose[(9, 41)] = @rive.Flag(false)
   f.pose[(11, 1150)] = @rive.Float32(0.0)
-  assert_true(f.text_draw_with(1, identity(), 1.0, [], true, {}) is None)
+  assert_true(static_draw(f, 1) is None)
 }
 
 ///|

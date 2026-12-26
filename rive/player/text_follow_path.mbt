@@ -45,14 +45,10 @@ const TEXT_PATH_SAMPLE_BUDGET : Int32 = 256
 const MAX_TEXT_PATH_MODIFIERS : Int32 = 256
 
 ///|
+#derive(Default)
 priv struct TextPathTargets {
   by_modifier : Map[Int32, Int32]
   direct : Set[Int32]
-}
-
-///|
-fn TextPathTargets::new() -> TextPathTargets {
-  { by_modifier: Map([]), direct: Set([]), }
 }
 
 ///|
@@ -199,7 +195,7 @@ fn Frame::text_follow_geometry(
   guard contours.last() is Some(last) else { return None }
   let closed = last.closed
   let own = contours.map(c => transform_contour(c, to_text))
-  let (measured, total) = measure_follow_contours(own, tolerance=0.1)
+  let (measured, total) = measure_contour_list(own, wang=0.1)
   // A move between contours cannot be represented by a single sample.
   if !total.is_finite() ||
     total <= TRIM_EPS ||

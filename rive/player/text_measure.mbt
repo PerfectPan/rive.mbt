@@ -27,187 +27,52 @@ priv struct TextToken {
 
 ///|
 /// One visual line of measured text.
+#derive(Default)
 priv struct MeasuredLine {
   /// Advance up to the last character that is not a space.
-  width : Double
+  mut width : Double
   /// Advance up to the end of the line, the trailing space included. Upstream
   /// ends a line after that space, so this is the width a box takes from it.
-  advance : Double
+  mut advance : Double
   /// The ascent the first line of the text uses, which ignores a custom line height.
-  real_ascent : Double
-  ascent : Double
-  descent : Double
-  /// The largest cap, x height and natural descent of the styles on the line.
-  cap : Double
-  ex : Double
-  natural_descent : Double
-  /// The highest and lowest outline on the line, y-down from its baseline.
-  ink_top : Double
-  ink_bottom : Double
-  /// False for a line that holds nothing, not even a space.
-  has_chunk : Bool
-}
-
-///|
-/// The line being filled while text is broken into lines.
-priv struct LineFill {
-  /// Whether a trim edge asks for the outlines, which are the only reason to
-  /// read them glyph by glyph.
-  ink : Bool
-  /// Glyphs left to visit in the outlines of the line.
-  budget : Ref[Int32]
-  mut cursor : Double
-  mut trailing : Double
-  mut chunks : Int32
-  mut words : Int32
   mut real_ascent : Double
   mut ascent : Double
   mut descent : Double
+  /// The largest cap, x height and natural descent of the styles on the line.
   mut cap : Double
   mut ex : Double
   mut natural_descent : Double
+  /// The highest and lowest outline on the line, y-down from its baseline.
   mut ink_top : Double
   mut ink_bottom : Double
+  /// False for a line that holds nothing, not even a space.
+  mut has_chunk : Bool
 }
 
 ///|
-fn LineFill::start(ink : Bool) -> LineFill {
+fn MeasuredLine::empty() -> MeasuredLine {
   {
-    ink,
-    budget: Ref(SFNT_MAX_OUTLINE_PARTS),
-    cursor: 0.0,
-    trailing: 0.0,
-    chunks: 0,
-    words: 0,
-    real_ascent: 0.0,
-    ascent: 0.0,
-    descent: 0.0,
-    cap: 0.0,
-    ex: 0.0,
-    natural_descent: 0.0,
+    ..(Default::default() : MeasuredLine),
     ink_top: 1.0e300,
     ink_bottom: -1.0e300,
   }
 }
 
 ///|
-fn LineFill::include_run(self : LineFill, run : MeasuredRun) -> Unit {
-  if run.natural_ascent > self.real_ascent {
-    self.real_ascent = run.natural_ascent
-  }
-  if run.ascent > self.ascent {
-    self.ascent = run.ascent
-  }
-  if run.descent > self.descent {
-    self.descent = run.descent
-  }
-  if run.cap > self.cap {
-    self.cap = run.cap
-  }
-  if run.ex > self.ex {
-    self.ex = run.ex
-  }
-  if run.natural_descent > self.natural_descent {
-    self.natural_descent = run.natural_descent
-  }
-}
-
-///|
-fn LineFill::add_space(
-  self : LineFill,
+/// Spaces also contribute to the line height, cap height and x height.
+fn MeasuredLine::add_run(
+  self : MeasuredLine,
   run : MeasuredRun,
   width : Double,
 ) -> Unit {
-  self.cursor += width
-  self.trailing += width
-  self.chunks += 1
-  // A space sits on the line like any glyph, so its style counts for the
-  // line's metrics and for a trim to the cap or x height.
-  self.include_run(run)
-}
-
-///|
-fn LineFill::add_word(
-  self : LineFill,
-  run : MeasuredRun,
-  chars : Array[Char],
-  start : Int32,
-  end : Int32,
-  width : Double,
-) -> Unit {
-  self.cursor += width
-  self.trailing = 0.0
-  self.chunks += 1
-  self.words += 1
-  self.include_run(run)
-  if self.ink {
-    for i in start..<end {
-      match run.char_ink(run.char_glyph(chars[i]), self.budget) {
-        Some((top, bottom)) => {
-          if top < self.ink_top {
-            self.ink_top = top
-          }
-          if bottom > self.ink_bottom {
-            self.ink_bottom = bottom
-          }
-        }
-        None => ()
-      }
-    }
-  }
-}
-
-///|
-/// The line so far, then start the next one. Trailing spaces hang past a line
-/// and a line of only spaces takes the height of the first style.
-fn LineFill::finish(
-  self : LineFill,
-  runs : Array[MeasuredRun],
-  out : Array[MeasuredLine],
-) -> Unit {
-  let empty = self.words == 0
-  out.push({
-    width: if empty {
-      0.0
-    } else {
-      (self.cursor - self.trailing).max(0.0)
-    },
-    advance: self.cursor.max(0.0),
-    real_ascent: if empty {
-      runs[0].natural_ascent
-    } else {
-      self.real_ascent
-    },
-    ascent: if empty {
-      runs[0].ascent
-    } else {
-      self.ascent
-    },
-    descent: if empty {
-      runs[0].descent
-    } else {
-      self.descent
-    },
-    cap: self.cap,
-    ex: self.ex,
-    natural_descent: self.natural_descent,
-    ink_top: self.ink_top,
-    ink_bottom: self.ink_bottom,
-    has_chunk: self.chunks > 0,
-  })
-  self.cursor = 0.0
-  self.trailing = 0.0
-  self.chunks = 0
-  self.words = 0
-  self.real_ascent = 0.0
-  self.ascent = 0.0
-  self.descent = 0.0
-  self.cap = 0.0
-  self.ex = 0.0
-  self.natural_descent = 0.0
-  self.ink_top = 1.0e300
-  self.ink_bottom = -1.0e300
-  self.budget.val = SFNT_MAX_OUTLINE_PARTS
+  self.has_chunk = true
+  self.advance += width
+  self.real_ascent = self.real_ascent.max(run.natural_ascent)
+  self.ascent = self.ascent.max(run.ascent)
+  self.descent = self.descent.max(run.descent)
+  self.cap = self.cap.max(run.cap)
+  self.ex = self.ex.max(run.ex)
+  self.natural_descent = self.natural_descent.max(run.natural_descent)
 }
 
 ///|
@@ -222,7 +87,7 @@ fn LineFill::finish(
 fn estimate_text_intrinsic(
   f : Frame,
   text_id : Int32,
-  media~ : Media = empty_media(),
+  media~ : Media = Default::default(),
   fonts~ : Map[Int32, SfntFont?] = Map([]),
   avail_w~ : Double = -1.0,
   avail_h~ : Double = -1.0,
@@ -237,10 +102,11 @@ fn estimate_text_intrinsic(
     return estimate_text_legacy(f, text_id, sizing, authored_w, authored_h)
   }
   let break_width = measured_break_width(f, text_id, sizing, authored_w)
-  if f.resizes_fitted_text(text_id) &&
+  let fitted = f.resizes_fitted_text(text_id) &&
     measured.proportional &&
     avail_w > 0.0 &&
-    avail_w.is_finite() {
+    avail_w.is_finite()
+  let scale = if fitted {
     // Why: the fit runs against what the layout offers now. The slot of a
     // previous solve is either the authored size or already shrunk, and
     // fitting to it again would shrink the text a second time.
@@ -250,11 +116,27 @@ fn estimate_text_intrinsic(
       avail_w
     }
     let box_h = if avail_h.is_finite() { Some(avail_h.max(0.0)) } else { None }
-    return measured.fitted_extent(
-      f, text_id, break_width, box_w, box_h, sizing, authored_w,
-    )
+    measured.fit_scale(f, text_id, break_width, box_w, box_h)
+  } else {
+    1.0
   }
-  measured.intrinsic_size(f, text_id, sizing, authored_w)
+  let lines = measured.lines_at(f, text_id, break_width, scale)
+  let spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6) * scale
+  let (width, height) = measured.extent(
+    f,
+    text_id,
+    lines,
+    spacing,
+    intrinsic=!fitted,
+  )
+  let height = if fitted &&
+    f.num(text_id, 377, 0.0).to_int() == 1 &&
+    lines.get(0) is Some(first) {
+    (height - first.real_ascent).max(0.0)
+  } else {
+    height
+  }
+  (if sizing == 0 { width } else { authored_w }, height)
 }
 
 ///|
@@ -301,9 +183,7 @@ fn measure_text(
     runs.push(run)
     texts.push(content.to_array())
   }
-  if !measured {
-    return None
-  }
+  guard measured else { return None }
   let (line_tokens, paragraphs) = measure_text_tokens(texts)
   Some({ runs, texts, line_tokens, paragraphs, proportional, })
 }
@@ -344,9 +224,7 @@ fn Frame::slot_text_fit(
   guard measure_text(f, text_id, media, fonts) is Some(measured) else {
     return None
   }
-  if !measured.proportional {
-    return None
-  }
+  guard measured.proportional else { return None }
   let authored_w = f.num(text_id, 285, 0.0).max(0.0)
   let break_width = measured_break_width(
     f,
@@ -403,23 +281,31 @@ fn MeasuredText::lines_at(
 }
 
 ///|
-/// The advance of the widest line, up to its trailing space, and the height
-/// of laid-out lines without the space a trim takes off.
+/// Intrinsic sizing excludes hanging spaces and shifts the origin before
+/// trimming. A fitted box includes spaces, trims first and only shifts the
+/// final result. The fit search tests the unshifted box.
 fn MeasuredText::extent(
   self : MeasuredText,
   f : Frame,
   text_id : Int32,
   lines : Array[MeasuredLine],
   paragraph_spacing : Double,
+  intrinsic~ : Bool = false,
 ) -> (Double, Double) {
   let mut advance = 0.0
   let mut height = paragraph_spacing * (self.paragraphs - 1).to_double()
   for index, line in lines {
-    if line.advance > advance {
-      advance = line.advance
+    let width = if intrinsic { line.width } else { line.advance }
+    if width > advance {
+      advance = width
     }
     let ascent = if index == 0 { line.real_ascent } else { line.ascent }
     height += ascent + line.descent
+  }
+  if intrinsic &&
+    f.num(text_id, 377, 0.0).to_int() == 1 &&
+    lines.get(0) is Some(first) {
+    height -= first.real_ascent
   }
   (advance, measured_trimmed_height(f, text_id, lines, height))
 }
@@ -482,88 +368,6 @@ fn MeasuredText::fit_scale(
     }
   }
   best.to_double() / max_size
-}
-
-///|
-/// The size of the text at the scale that fits the box. It comes from the
-/// same layout the fit judged, so a slot that hugs it holds the text exactly.
-fn MeasuredText::fitted_extent(
-  self : MeasuredText,
-  f : Frame,
-  text_id : Int32,
-  break_width : Double,
-  box_w : Double,
-  box_h : Double?,
-  sizing : Int32,
-  authored_w : Double,
-) -> (Double, Double) {
-  let scale = self.fit_scale(f, text_id, break_width, box_w, box_h)
-  let lines = self.lines_at(f, text_id, break_width, scale)
-  let spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6) * scale
-  let (advance, height) = self.extent(f, text_id, lines, spacing)
-  let height = text_height_from_origin(f, text_id, lines, height)
-  if sizing == 0 {
-    (advance, height)
-  } else {
-    (authored_w, height)
-  }
-}
-
-///|
-/// The height a layout sees: from the top of the first line, or from its
-/// baseline when the origin is the baseline, as upstream Text::measure
-/// reports it.
-fn text_height_from_origin(
-  f : Frame,
-  text_id : Int32,
-  lines : Array[MeasuredLine],
-  height : Double,
-) -> Double {
-  if f.num(text_id, 377, 0.0).to_int() == 1 && lines.length() > 0 {
-    (height - lines[0].real_ascent).max(0.0)
-  } else {
-    height
-  }
-}
-
-///|
-/// The size of the text as authored: the widest line up to its last
-/// character that is not a space, and its height. A box with a width of its
-/// own keeps that width.
-fn MeasuredText::intrinsic_size(
-  self : MeasuredText,
-  f : Frame,
-  text_id : Int32,
-  sizing : Int32,
-  authored_w : Double,
-) -> (Double, Double) {
-  let lines = self.lines_at(
-    f,
-    text_id,
-    measured_break_width(f, text_id, sizing, authored_w),
-    1.0,
-  )
-  let paragraph_spacing = f.num(text_id, 371, 0.0).clamp(min=0.0, max=1.0e6)
-  let mut max_line_w = 0.0
-  let mut height = paragraph_spacing * (self.paragraphs - 1).to_double()
-  for index, line in lines {
-    if line.width > max_line_w {
-      max_line_w = line.width
-    }
-    let ascent = if index == 0 { line.real_ascent } else { line.ascent }
-    height += ascent + line.descent
-  }
-  // A baseline origin puts the origin on the first baseline, so the height the
-  // layout sees starts there, as upstream Text::measure reports it.
-  if f.num(text_id, 377, 0.0).to_int() == 1 && lines.length() > 0 {
-    height -= lines[0].real_ascent
-  }
-  let height = measured_trimmed_height(f, text_id, lines, height)
-  if sizing == 0 {
-    (max_line_w, height)
-  } else {
-    (authored_w, height)
-  }
 }
 
 ///|
@@ -658,9 +462,7 @@ fn Frame::text_run_styles(f : Frame, id : Int32) -> Array[(Int32, Int32)] {
   let first_style = first_text_style_child(f, id)
   let out : Array[(Int32, Int32)] = []
   for child in f.children[id] {
-    if f.objects[child].kind != 135 {
-      continue
-    }
+    guard f.objects[child].kind == 135 else { continue }
     let requested = uint_field_int(f.uint(child, 272, 0xFFFF_FFFFU), -1)
     let style = match f.objects.get(requested) {
       Some(sobj) if is_text_style_kind(sobj.kind) => requested
@@ -796,61 +598,86 @@ fn break_measured_tokens(
   ink~ : Bool,
 ) -> Unit {
   let wraps = max_width > 0.0 && max_width.is_finite()
-  let fill = LineFill::start(ink)
   let first_out = out.length()
+  let budget = Ref(SFNT_MAX_OUTLINE_PARTS)
+  let mut line = MeasuredLine::empty()
+  let mut trailing = 0.0
+  let mut has_word = false
 
-  // A token that has to be cut is placed character by character, each one on
-  // the line it still fits on.
-  fn cut(
-    fill : LineFill,
+  fn finish() -> Unit {
+    if has_word {
+      line.width = (line.advance - trailing).max(0.0)
+    } else {
+      // Even a line of only spaces takes its ascent and descent from run 0.
+      line.real_ascent = runs[0].natural_ascent
+      line.ascent = runs[0].ascent
+      line.descent = runs[0].descent
+    }
+    line.advance = line.advance.max(0.0)
+    out.push(line)
+    line = MeasuredLine::empty()
+    trailing = 0.0
+    has_word = false
+    budget.val = SFNT_MAX_OUTLINE_PARTS
+  }
+
+  fn word(
     run : MeasuredRun,
     text : Array[Char],
     start : Int32,
     end : Int32,
+    width : Double,
   ) -> Unit {
-    for i in start..<end {
-      let ch = text[i]
-      let width = run.char_advance(run.char_glyph(ch), ch)
-      if wraps && fill.chunks > 0 && fill.cursor + width > max_width {
-        fill.finish(runs, out)
+    line.add_run(run, width)
+    trailing = 0.0
+    has_word = true
+    if ink {
+      for i in start..<end {
+        if run.char_ink(run.char_glyph(text[i]), budget) is Some((top, bottom)) {
+          line.ink_top = line.ink_top.min(top)
+          line.ink_bottom = line.ink_bottom.max(bottom)
+        }
       }
-      fill.add_word(run, text, i, i + 1, width)
     }
   }
 
-  for index in 0..<tokens.length() {
-    let tok = tokens[index]
+  for tok in tokens {
     let run = runs[tok.run]
     let text = chars[tok.run]
     let width = run.span_advance(text, tok.start, tok.end)
     if tok.is_space {
-      // A line broken here starts at its next word, so the space before it goes.
-      if fill.chunks == 0 && out.length() > first_out {
+      // A wrapped line starts at its first word, not the preceding space.
+      if line.has_chunk || out.length() == first_out {
+        line.add_run(run, width)
+        trailing += width
+      }
+      continue
+    }
+    if !wraps || line.advance + width <= max_width {
+      word(run, text, tok.start, tok.end, width)
+      continue
+    }
+    // BreakAll fills the current line. Other modes first try the next line.
+    if word_break != 2 {
+      if line.has_chunk {
+        finish()
+      }
+      if word_break == 1 || width <= max_width {
+        word(run, text, tok.start, tok.end, width)
         continue
       }
-      fill.add_space(run, width)
-      continue
     }
-    if !wraps || fill.cursor + width <= max_width {
-      fill.add_word(run, text, tok.start, tok.end, width)
-      continue
-    }
-    // The token does not fit: 0 = breakWord, 1 = normal, 2 = breakAll.
-    if word_break == 2 {
-      cut(fill, run, text, tok.start, tok.end)
-      continue
-    }
-    if fill.chunks > 0 {
-      fill.finish(runs, out)
-    }
-    if word_break == 1 || width <= max_width {
-      fill.add_word(run, text, tok.start, tok.end, width)
-    } else {
-      cut(fill, run, text, tok.start, tok.end)
+    for i in tok.start..<tok.end {
+      let ch = text[i]
+      let advance = run.char_advance(run.char_glyph(ch), ch)
+      if line.has_chunk && line.advance + advance > max_width {
+        finish()
+      }
+      word(run, text, i, i + 1, advance)
     }
   }
-  if fill.chunks > 0 || out.length() == first_out {
-    fill.finish(runs, out)
+  if line.has_chunk || out.length() == first_out {
+    finish()
   }
 }
 
@@ -1007,39 +834,15 @@ fn estimate_text_legacy(
   let mut total_h = 0.0
   let mut has_text = false
 
-  // A Text whose runs reach another artboard is measured by its resolved runs.
-  let styled : Array[(String, Double, Double, Double)] = match
-    f.styled_runs.get(text_id) {
-    Some(runs) =>
-      runs
-      .filter(run => !run.text.is_empty())
-      .map(run => {
-        let size = run.style.font_size.max(1.0)
-        let line_h = if run.style.line_height >= 0.0 {
-          run.style.line_height
-        } else {
-          size * 1.2
-        }
-        (run.text, size, line_h, run.style.letter_spacing)
-      })
-    None => {
-      let own : Array[(String, Double, Double, Double)] = []
-      for (run_id, sid) in f.text_run_styles(text_id) {
-        let content = f.str(run_id, 268, "")
-        if content.is_empty() {
-          continue
-        }
-        let font_size = style_num(f, sid, 274, 12.0).max(1.0)
-        let raw_lh = style_num(f, sid, 370, -1.0)
-        let line_h = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
-        let letter_spacing = style_num(f, sid, 390, 0.0)
-        own.push((content, font_size, line_h, letter_spacing))
-      }
-      own
-    }
-  }
-
-  for (content, font_size, line_h, letter_spacing) in styled {
+  fn add_run(
+    content : String,
+    size : Double,
+    height : Double,
+    letter_spacing : Double,
+  ) -> Unit {
+    guard !content.is_empty() else { return }
+    let font_size = size.max(1.0)
+    let line_h = if height >= 0.0 { height } else { font_size * 1.2 }
     has_text = true
     if line_h > cur_line_h {
       cur_line_h = line_h
@@ -1071,9 +874,29 @@ fn estimate_text_legacy(
       }
     }
   }
-  if !has_text {
-    return (authored_w, authored_h)
+  // Global runs already carry the values of their style instance.
+  match f.styled_runs.get(text_id) {
+    Some(runs) =>
+      for run in runs {
+        let style = run.style
+        add_run(
+          run.text,
+          style.font_size,
+          style.line_height,
+          style.letter_spacing,
+        )
+      }
+    None =>
+      for (id, sid) in f.text_run_styles(text_id) {
+        add_run(
+          f.str(id, 268, ""),
+          style_num(f, sid, 274, 12.0),
+          style_num(f, sid, 370, -1.0),
+          style_num(f, sid, 390, 0.0),
+        )
+      }
   }
+  guard has_text else { return (authored_w, authored_h) }
   if cur_line_w > max_line_w {
     max_line_w = cur_line_w
   }

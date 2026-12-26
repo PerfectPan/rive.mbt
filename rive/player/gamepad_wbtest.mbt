@@ -112,7 +112,6 @@ test "gamepad input filter handles standard vs raw index mapping and button phas
   let std_snap : GamepadSnapshot = {
     device_id: 0,
     mapping: 0,
-    button_mask: 1UL,
     button_values: [1.0, 0.0],
     axes: [0.5],
   }
@@ -175,7 +174,6 @@ test "resolve_listener_input_value covers all ListenerInputValue kinds and skips
   let snap : GamepadSnapshot = {
     device_id: 0,
     mapping: 0,
-    button_mask: (1UL << 0) | (1UL << 5),
     button_values: [1.0, 0.0, 0.0, 0.0, 0.0, 0.75],
     axes: [0.5, -0.25],
   }

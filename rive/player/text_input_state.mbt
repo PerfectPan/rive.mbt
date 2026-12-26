@@ -33,6 +33,7 @@ priv struct TextInputSnapshot {
 /// Per-player, per-nested-instance editing state for one `TextInput` (569).
 /// Stores text as Unicode scalar values (`Array[Char]`) so cursor movement and
 /// editing always fall on code-point boundaries and never split surrogate pairs.
+#derive(Default)
 priv struct TextInputState {
   mut source_text : String
   mut codepoints : Array[Char]
@@ -61,30 +62,15 @@ priv struct TextInputLine {
 }
 
 ///|
-priv struct TextInputStyleMetrics {
+priv struct InputMetrics {
+  multiline : Bool
+  obscured : Bool
+  wrap_width : Double
+  align : Int32
+  vertical_align : Int32
   font_size : Double
   line_height : Double
   letter_spacing : Double
-}
-
-///|
-/// Collapse any contiguous run of CR/LF characters into a single ASCII space,
-/// matching `TextInput::strippedLineBreaks`.
-fn stripped_line_breaks(s : String) -> String {
-  let out = StringBuilder()
-  let mut in_break = false
-  for ch in s {
-    if ch == '\n' || ch == '\r' {
-      if !in_break {
-        out.write_char(' ')
-        in_break = true
-      }
-    } else {
-      out.write_char(ch)
-      in_break = false
-    }
-  }
-  out.to_string()
 }
 
 ///|
@@ -120,25 +106,13 @@ fn prepare_bounded_chars(
 }
 
 ///|
-/// Replace `chars[start..end]` with the first `take` values of `incoming`.
 fn splice_chars(
   chars : Array[Char],
   start : Int32,
   end : Int32,
-  incoming : Array[Char],
-  take : Int32,
+  incoming : ArrayView[Char],
 ) -> Array[Char] {
-  let out : Array[Char] = []
-  for i in 0..<start {
-    out.push(chars[i])
-  }
-  for i in 0..<take {
-    out.push(incoming[i])
-  }
-  for i in end..<chars.length() {
-    out.push(chars[i])
-  }
-  out
+  [..chars[:start], ..incoming, ..chars[end:]]
 }
 
 ///|
@@ -153,20 +127,13 @@ fn TextInputState::new(
   )
   let base_text = String::from_array(codepoints)
   {
+    ..(Default::default() : TextInputState),
     source_text,
     codepoints,
-    cursor_start: 0,
-    cursor_end: 0,
-    focused: false,
-    caret_placed: false,
-    blink_seconds: 0.0,
     blink_visible: true,
     ideal_x: -1.0,
-    dragging: false,
     last_multiline: multiline,
-    wrap_width: 0.0,
     undo_stack: [{ text: base_text, cursor_start: 0, cursor_end: 0, }],
-    undo_index: 0,
   }
 }
 
@@ -223,40 +190,16 @@ fn TextInputState::select_all(self : TextInputState) -> Unit {
 }
 
 ///|
-fn TextInputState::move_cursor_to_end(self : TextInputState) -> Unit {
-  self.ideal_x = -1.0
-  self.set_cursor(self.len(), false)
-}
-
-///|
-fn TextInputState::clear_selection(self : TextInputState) -> Unit {
-  self.ideal_x = -1.0
-  let pos = self.cursor_end.clamp(min=0, max=self.len())
-  self.cursor_start = pos
-  self.cursor_end = pos
-}
-
-///|
 fn TextInputState::set_cursor(
   self : TextInputState,
   pos : Int32,
   select : Bool,
 ) -> Unit {
-  if select {
-    self.cursor_end = pos
-  } else {
+  if !select {
     self.cursor_start = pos
-    self.cursor_end = pos
   }
+  self.cursor_end = pos
   self.restart_blink()
-}
-
-///|
-fn TextInputState::set_chars_from_string(
-  self : TextInputState,
-  s : String,
-) -> Unit {
-  self.codepoints = prepare_bounded_chars(s, true, MAX_TEXT_INPUT_CODEPOINTS)
 }
 
 ///|
@@ -269,17 +212,8 @@ fn TextInputState::snapshot(self : TextInputState) -> TextInputSnapshot {
 }
 
 ///|
-fn TextInputState::reset_undo(self : TextInputState) -> Unit {
-  self.undo_stack.clear()
-  self.undo_stack.push(self.snapshot())
-  self.undo_index = 0
-}
-
-///|
 fn TextInputState::push_undo(self : TextInputState) -> Unit {
-  while self.undo_stack.length() > self.undo_index + 1 {
-    ignore(self.undo_stack.pop())
-  }
+  self.undo_stack.truncate(self.undo_index + 1)
   self.undo_stack.push(self.snapshot())
   let mut total_chars = self.undo_stack.fold(init=0, (sum, entry) => {
     sum + entry.text.length()
@@ -319,13 +253,20 @@ fn TextInputState::sync_from_frame(
     self.cursor_start = 0
     self.cursor_end = 0
     self.caret_placed = false
-    self.reset_undo()
+    self.undo_stack.clear()
+    self.undo_stack.push(self.snapshot())
+    self.undo_index = 0
   } else {
-    let limit = self.len()
-    self.cursor_start = self.cursor_start.clamp(min=0, max=limit)
-    self.cursor_end = self.cursor_end.clamp(min=0, max=limit)
+    self.clamp_selection()
   }
   self.restart_blink()
+}
+
+///|
+fn TextInputState::clamp_selection(self : TextInputState) -> Unit {
+  let limit = self.len()
+  self.cursor_start = self.cursor_start.clamp(min=0, max=limit)
+  self.cursor_end = self.cursor_end.clamp(min=0, max=limit)
 }
 
 ///|
@@ -336,15 +277,15 @@ fn TextInputState::commit_to_frame(
 ) -> Unit {
   let multi = f.num(id, 979, 1.0) != 0.0
   let mut next = String::from_array(self.codepoints)
-  if !multi {
-    let stripped = stripped_line_breaks(next)
-    if stripped != next {
-      self.set_chars_from_string(stripped)
-      let limit = self.len()
-      self.cursor_start = self.cursor_start.clamp(min=0, max=limit)
-      self.cursor_end = self.cursor_end.clamp(min=0, max=limit)
-      next = stripped
-    }
+  // A history entry may predate a change to single-line mode.
+  if !multi && self.codepoints.any(ch => ch is ('\n' | '\r')) {
+    self.codepoints = prepare_bounded_chars(
+      next,
+      false,
+      MAX_TEXT_INPUT_CODEPOINTS,
+    )
+    self.clamp_selection()
+    next = String::from_array(self.codepoints)
   }
   self.source_text = next
   self.last_multiline = multi
@@ -365,7 +306,8 @@ fn TextInputState::on_focus(
   if select_all_on_focus || by_traversal {
     self.select_all()
   } else if !self.caret_placed {
-    self.move_cursor_to_end()
+    self.ideal_x = -1.0
+    self.set_cursor(self.len(), false)
   }
   self.caret_placed = true
   self.restart_blink()
@@ -375,8 +317,8 @@ fn TextInputState::on_focus(
 fn TextInputState::on_blur(self : TextInputState) -> Unit {
   self.focused = false
   self.dragging = false
-  self.clear_selection()
-  self.restart_blink()
+  self.ideal_x = -1.0
+  self.set_cursor(self.cursor_end.clamp(min=0, max=self.len()), false)
 }
 
 ///|
@@ -401,7 +343,7 @@ fn TextInputState::advance_blink(self : TextInputState, dt : Double) -> Unit {
 ///|
 fn sync_text_inputs(f : Frame, states : Map[Int32, TextInputState]) -> Unit {
   for id, st in states {
-    if id >= 0 && id < f.objects.length() && f.objects[id].kind == 569 {
+    if f.objects.get(id) is Some({ kind: 569, .. }) {
       st.sync_from_frame(f, id)
     }
   }
@@ -420,12 +362,11 @@ fn advance_text_inputs_blink(
 ///|
 /// Preserve edited TextInput strings across `Player::seek` after `pose.clear()`
 /// so two-way ViewModel bindings do not overwrite user text with authored defaults.
-fn restore_text_inputs_pose(
-  f : Frame,
-  states : Map[Int32, TextInputState],
-) -> Unit {
-  for id, st in states {
-    if id >= 0 && id < f.objects.length() && f.objects[id].kind == 569 {
+fn Scene::restore_text_inputs(self : Scene) -> Unit {
+  let f = self.frame
+  for id, st in self.text_inputs {
+    st.dragging = false
+    if f.objects.get(id) is Some({ kind: 569, .. }) {
       let authored = text(f.objects[id], 817)
       if st.source_text != authored {
         f.pose[(id, 817)] = @rive.Text(st.source_text)
@@ -435,48 +376,51 @@ fn restore_text_inputs_pose(
 }
 
 ///|
-fn text_input_style_metrics(f : Frame, id : Int32) -> TextInputStyleMetrics {
-  let style_id = first_text_style_child(f, id)
-  if style_id < 0 {
-    return { font_size: 12.0, line_height: 12.0 * 1.2, letter_spacing: 0.0, }
+fn Frame::input_metrics(
+  f : Frame,
+  id : Int32,
+  wrap_width : Double,
+) -> InputMetrics {
+  let style = first_text_style_child(f, id)
+  fn read(key : Int32, fallback : Double) -> Double {
+    if style < 0 {
+      fallback
+    } else {
+      f.num(style, key, fallback)
+    }
   }
-  let font_size = f.num(style_id, 274, 12.0).max(1.0)
-  let raw_lh = f.num(style_id, 370, -1.0)
-  let line_height = if raw_lh >= 0.0 { raw_lh } else { font_size * 1.2 }
-  { font_size, line_height, letter_spacing: f.num(style_id, 390, 0.0), }
+  let font_size = read(274, 12).max(1)
+  let height = read(370, -1)
+  {
+    multiline: f.num(id, 979, 1) != 0,
+    obscured: f.num(id, 1095, 0) != 0,
+    wrap_width,
+    align: f.num(id, 222, 0).to_int(),
+    vertical_align: f.num(id, 1094, 0).to_int(),
+    font_size,
+    line_height: if height >= 0 {
+      height
+    } else {
+      font_size * 1.2
+    },
+    letter_spacing: read(390, 0),
+  }
 }
 
 ///|
-fn text_input_char_advance(
-  ch : Char,
-  metrics : TextInputStyleMetrics,
-) -> Double {
-  let cp = ch.to_int()
-  let ratio = if cp == 0x20 {
-    0.32
-  } else if (cp >= 0x2E80 && cp <= 0x9FFF) ||
-    (cp >= 0xAC00 && cp <= 0xD7AF) ||
-    (cp >= 0xFF00 && cp <= 0xFFEF) ||
-    cp > 0xFFFF {
+fn InputMetrics::advance(self : InputMetrics, ch : Char) -> Double {
+  let glyph = if self.obscured { OBSCURING_BULLET } else { ch }
+  let ratio = if glyph.to_int() > 0xFFFF {
     1.0
   } else {
-    0.58
+    estimated_char_ratio(glyph)
   }
-  metrics.font_size * ratio + metrics.letter_spacing
-}
-
-///|
-fn input_char_advance(
-  ch : Char,
-  metrics : TextInputStyleMetrics,
-  obscured : Bool,
-) -> Double {
-  text_input_char_advance(if obscured { OBSCURING_BULLET } else { ch }, metrics)
+  self.font_size * ratio + self.letter_spacing
 }
 
 ///|
 fn text_input_is_line_break(ch : Char) -> Bool {
-  ch == '\n' || ch == '\r' || ch == '\u{2028}' || ch == '\u{2029}'
+  is_text_line_break(ch) || ch == '\u{2029}'
 }
 
 ///|
@@ -502,17 +446,12 @@ fn push_input_line(
 /// rectangles, and pointer hit positioning. When `obscured` is true, every
 /// non-break character is measured as `OBSCURING_BULLET` so plaintext character
 /// widths never leak.
-fn layout_text_input_lines(
+fn InputMetrics::lines(
+  metrics : InputMetrics,
   chars : Array[Char],
-  metrics : TextInputStyleMetrics,
-  multiline : Bool,
-  obscured : Bool,
-  wrap_width : Double,
-  align : Int32,
-  vertical_align : Int32,
-  align_width : Double,
-  align_height : Double,
+  box? : (Double, Double),
 ) -> Array[TextInputLine] {
+  let { multiline, obscured, wrap_width, align, vertical_align, .. } = metrics
   let lines : Array[TextInputLine] = []
   let n = chars.length()
   let lh = metrics.line_height
@@ -538,7 +477,7 @@ fn layout_text_input_lines(
       i = next
       continue
     }
-    let adv = input_char_advance(ch, metrics, obscured)
+    let adv = metrics.advance(ch)
     if can_wrap && line_w > 0.0 && line_w + adv > wrap_width {
       if last_space_idx > line_start {
         push_input_line(lines, line_start, last_space_idx, lh, width_at_space)
@@ -561,6 +500,7 @@ fn layout_text_input_lines(
     i += 1
   }
   push_input_line(lines, line_start, n, lh, line_w)
+  guard box is Some((align_width, align_height)) else { return lines }
   let total_h = lines.length().to_double() * lh
   let y_shift = if align_height > total_h {
     match vertical_align {
@@ -592,13 +532,12 @@ fn measure_line_prefix(
   chars : Array[Char],
   start : Int32,
   pos : Int32,
-  metrics : TextInputStyleMetrics,
-  obscured : Bool,
+  metrics : InputMetrics,
 ) -> Double {
   let limit = pos.clamp(min=start, max=chars.length())
   let mut w = 0.0
   for i in start..<limit {
-    w += input_char_advance(chars[i], metrics, obscured)
+    w += metrics.advance(chars[i])
   }
   w
 }
@@ -626,15 +565,14 @@ fn index_at_line_x(
   chars : Array[Char],
   ln : TextInputLine,
   target_x : Double,
-  metrics : TextInputStyleMetrics,
-  obscured : Bool,
+  metrics : InputMetrics,
 ) -> Int32 {
   let mut x = ln.x_offset
   if target_x <= x {
     return ln.start
   }
   for i in ln.start..<ln.end {
-    let adv = input_char_advance(chars[i], metrics, obscured)
+    let adv = metrics.advance(chars[i])
     if target_x < x + adv * 0.5 {
       return i
     }
@@ -719,19 +657,15 @@ fn TextInputState::move_word_boundary(
   if cls == 1 || cls == 2 {
     cls = scan(cls.lnot())
   }
-  if cls == 4 {
-    ignore(scan(cls.lnot()))
-  } else if cls == 16 {
-    if sub_word {
+  match cls {
+    8 | 16 if !sub_word => ignore(scan((16 | 8 | 2).lnot()))
+    16 => {
       let stop = scan((16).lnot())
       if dir == -1 && stop == 8 && pos > 0 {
         pos -= 1
       }
-    } else {
-      ignore(scan((16 | 8 | 2).lnot()))
     }
-  } else if cls == 8 {
-    if sub_word {
+    8 => {
       let before = pos
       let stop = scan((8).lnot())
       if dir == 1 && stop == 16 && pos > 0 {
@@ -740,102 +674,77 @@ fn TextInputState::move_word_boundary(
           ignore(scan((16).lnot()))
         }
       }
-    } else {
-      ignore(scan((16 | 8 | 2).lnot()))
     }
-  } else {
-    ignore(scan(cls.lnot()))
+    _ => ignore(scan(cls.lnot()))
   }
   pos
 }
 
 ///|
-fn count_lines_after_insert(
-  chars : Array[Char],
-  first : Int32,
-  last : Int32,
-  incoming : Array[Char],
-  take : Int32,
-  metrics : TextInputStyleMetrics,
-  multiline : Bool,
-  obscured : Bool,
-  wrap_width : Double,
-) -> Int32 {
-  let candidate = splice_chars(chars, first, last, incoming, take)
-  layout_text_input_lines(
-    candidate, metrics, multiline, obscured, wrap_width, 0, 0, 0.0, 0.0,
-  ).length()
-}
-
-///|
-fn TextInputState::insert_chars(
+fn TextInputState::replace(
   self : TextInputState,
   f : Frame,
   id : Int32,
-  incoming : Array[Char],
-  wrap_width : Double,
-) -> Bool {
-  if incoming.is_empty() {
-    return false
-  }
-  let first = self.first()
-  let last = self.last()
-  let kept = self.len() - (last - first)
-  let hard_room = (MAX_TEXT_INPUT_CODEPOINTS - kept).max(0)
-  let mut count = incoming.length().min(hard_room)
-  let max_chars_u = f.uint(id, 489, 0U)
-  if max_chars_u > 0U && count > 0 {
-    let max_chars = uint_field_int(max_chars_u, MAX_TEXT_INPUT_CODEPOINTS)
-    count = count.min((max_chars - kept).max(0))
-  }
-  let max_lines_u = f.uint(id, 490, 0U)
-  if max_lines_u > 0U && count > 0 {
-    let max_lines = uint_field_int(max_lines_u, MAX_TEXT_INPUT_CODEPOINTS)
-    let multi = f.num(id, 979, 1.0) != 0.0
-    let obscured = f.num(id, 1095, 0.0) != 0.0
-    let metrics = text_input_style_metrics(f, id)
-    fn lines_with(take : Int32) -> Int32 {
-      count_lines_after_insert(
-        self.codepoints,
-        first,
-        last,
-        incoming,
-        take,
-        metrics,
-        multi,
-        obscured,
-        wrap_width,
-      )
-    }
-    if lines_with(count) > max_lines {
-      if lines_with(0) > max_lines {
-        count = 0
-      } else {
-        let mut lo = 0
-        let mut hi = count - 1
-        while lo < hi {
-          let mid = (lo + hi + 1) / 2
-          if lines_with(mid) <= max_lines {
-            lo = mid
-          } else {
-            hi = mid - 1
-          }
-        }
-        count = lo
-      }
-    }
-  }
-  if count == 0 {
-    return false
-  }
-  self.codepoints = splice_chars(self.codepoints, first, last, incoming, count)
-  let caret = first + count
-  self.cursor_start = caret
-  self.cursor_end = caret
+  first : Int32,
+  last : Int32,
+  replacement : ArrayView[Char],
+) -> Unit {
+  self.codepoints = splice_chars(self.codepoints, first, last, replacement)
+  self.cursor_end = first + replacement.length()
+  self.cursor_start = self.cursor_end
   self.ideal_x = -1.0
   self.push_undo()
   self.commit_to_frame(f, id)
-  true
+}
+
+///|
+fn TextInputState::insert_text(
+  self : TextInputState,
+  f : Frame,
+  id : Int32,
+  value : String,
+  wrap_width : Double,
+) -> Unit {
+  let first = self.first()
+  let last = self.last()
+  let kept = self.len() - (last - first)
+  let max_chars = uint_field_int(f.uint(id, 489, 0U), MAX_TEXT_INPUT_CODEPOINTS)
+  let limit = if max_chars > 0 {
+    max_chars.min(MAX_TEXT_INPUT_CODEPOINTS)
+  } else {
+    MAX_TEXT_INPUT_CODEPOINTS
+  }
+  if kept >= limit || value.is_empty() {
+    return
+  }
+  let multi = f.num(id, 979, 1.0) != 0.0
+  let incoming = prepare_bounded_chars(value, multi, limit - kept)
+  let mut count = incoming.length()
+  let max_lines = uint_field_int(f.uint(id, 490, 0U), MAX_TEXT_INPUT_CODEPOINTS)
+  if max_lines > 0 && count > 0 {
+    let metrics = f.input_metrics(id, wrap_width)
+    fn fits(take : Int32) -> Bool {
+      let chars = splice_chars(self.codepoints, first, last, incoming[:take])
+      metrics.lines(chars).length() <= max_lines
+    }
+    if !fits(count) {
+      guard fits(0) else { return }
+      let mut lo = 0
+      let mut hi = count - 1
+      while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if fits(mid) {
+          lo = mid
+        } else {
+          hi = mid - 1
+        }
+      }
+      count = lo
+    }
+  }
+  if count > 0 {
+    self.replace(f, id, first, last, incoming[:count])
+  }
 }
 
 ///|
@@ -848,35 +757,24 @@ fn TextInputState::apply_text(
 ) -> Bool {
   self.sync_from_frame(f, id)
   self.caret_placed = true
-  if value.is_empty() {
-    return true
-  }
-  let multi = f.num(id, 979, 1.0) != 0.0
-  let kept = self.len() - (self.last() - self.first())
-  let hard_room = (MAX_TEXT_INPUT_CODEPOINTS - kept).max(0)
-  if hard_room == 0 {
-    return true
-  }
-  let incoming = prepare_bounded_chars(value, multi, hard_room)
-  if incoming.is_empty() {
-    return true
-  }
-  ignore(self.insert_chars(f, id, incoming, wrap_width))
+  self.insert_text(f, id, value, wrap_width)
   true
 }
 
 ///|
-fn TextInputState::erase_selection(self : TextInputState) -> Bool {
-  let first = self.first()
-  let last = self.last()
-  if first == last {
-    return false
+/// Movement and deletion both treat CRLF as a single stop.
+fn TextInputState::adjacent(
+  self : TextInputState,
+  pos : Int32,
+  offset : Int32,
+) -> Int32 {
+  let start = if offset > 0 { pos } else { pos - 2 }
+  if self.codepoints.get(start) is Some('\r') &&
+    self.codepoints.get(start + 1) is Some('\n') {
+    pos + 2 * offset
+  } else {
+    (pos + offset).clamp(min=0, max=self.len())
   }
-  self.codepoints = splice_chars(self.codepoints, first, last, [], 0)
-  self.cursor_start = first
-  self.cursor_end = first
-  self.ideal_x = -1.0
-  true
 }
 
 ///|
@@ -886,78 +784,43 @@ fn TextInputState::backspace(
   id : Int32,
   direction : Int32,
 ) -> Unit {
-  if self.erase_selection() {
-    self.push_undo()
-    self.commit_to_frame(f, id)
-    return
-  }
-  self.ideal_x = -1.0
-  let pos = self.cursor_end.clamp(min=0, max=self.len())
-  if direction > 0 {
-    if pos >= self.len() {
-      self.restart_blink()
-      return
-    }
-    // Delete forward: remove CR+LF together or a single Unicode scalar value.
-    let del_count = if self.codepoints[pos] == '\r' &&
-      pos + 1 < self.len() &&
-      self.codepoints[pos + 1] == '\n' {
-      2
+  let mut first = self.first()
+  let mut last = self.last()
+  if first == last {
+    if direction > 0 {
+      last = self.adjacent(last, 1)
     } else {
-      1
+      first = self.adjacent(first, -1)
     }
-    self.codepoints = splice_chars(self.codepoints, pos, pos + del_count, [], 0)
-    self.cursor_start = pos
-    self.cursor_end = pos
+  }
+  if first == last {
+    self.ideal_x = -1.0
+    self.restart_blink()
   } else {
-    if pos <= 0 {
-      self.restart_blink()
-      return
-    }
-    let del_start = if pos >= 2 &&
-      self.codepoints[pos - 1] == '\n' &&
-      self.codepoints[pos - 2] == '\r' {
-      pos - 2
-    } else {
-      pos - 1
-    }
-    self.codepoints = splice_chars(self.codepoints, del_start, pos, [], 0)
-    self.cursor_start = del_start
-    self.cursor_end = del_start
+    self.replace(f, id, first, last, [])
   }
-  self.push_undo()
-  self.commit_to_frame(f, id)
 }
 
 ///|
-fn TextInputState::restore_snapshot(
+fn TextInputState::step_history(
   self : TextInputState,
   f : Frame,
   id : Int32,
-  snap : TextInputSnapshot,
+  delta : Int32,
 ) -> Unit {
-  self.set_chars_from_string(snap.text)
-  let limit = self.len()
-  self.cursor_start = snap.cursor_start.clamp(min=0, max=limit)
-  self.cursor_end = snap.cursor_end.clamp(min=0, max=limit)
+  let next = self.undo_index + delta
+  guard self.undo_stack.get(next) is Some(snap) else { return }
+  self.undo_index = next
+  self.codepoints = prepare_bounded_chars(
+    snap.text,
+    true,
+    MAX_TEXT_INPUT_CODEPOINTS,
+  )
+  self.cursor_start = snap.cursor_start
+  self.cursor_end = snap.cursor_end
+  self.clamp_selection()
   self.ideal_x = -1.0
   self.commit_to_frame(f, id)
-}
-
-///|
-fn TextInputState::undo(self : TextInputState, f : Frame, id : Int32) -> Unit {
-  if self.undo_index > 0 {
-    self.undo_index -= 1
-    self.restore_snapshot(f, id, self.undo_stack[self.undo_index])
-  }
-}
-
-///|
-fn TextInputState::redo(self : TextInputState, f : Frame, id : Int32) -> Unit {
-  if self.undo_index + 1 < self.undo_stack.length() {
-    self.undo_index += 1
-    self.restore_snapshot(f, id, self.undo_stack[self.undo_index])
-  }
 }
 
 ///|
@@ -975,9 +838,7 @@ fn TextInputState::handle_key(
   wrap_width : Double,
   system_modifier~ : Int32 = 8,
 ) -> Bool {
-  if !is_down {
-    return false
-  }
+  guard is_down else { return false }
   self.sync_from_frame(f, id)
   self.caret_placed = true
   let shift = (modifiers & 1) != 0
@@ -986,47 +847,13 @@ fn TextInputState::handle_key(
   let meta = (modifiers & 8) != 0
   let sys_mod = if system_modifier == 2 { 2 } else { 8 }
   let has_sys = (modifiers & sys_mod) != 0
-  let multi = f.num(id, 979, 1.0) != 0.0
-  let obscured = f.num(id, 1095, 0.0) != 0.0
-  let metrics = text_input_style_metrics(f, id)
-
   match key {
-    // Key::z (90)
-    90 =>
-      if (modifiers & (sys_mod | 1)) == (sys_mod | 1) {
-        self.redo(f, id)
-        true
-      } else if has_sys {
-        self.undo(f, id)
-        true
-      } else {
-        false
-      }
-    // Key::a (65)
-    65 =>
-      if has_sys {
-        self.select_all()
-        true
-      } else {
-        false
-      }
-    // Key::home (268), Key::end (269)
-    268 | 269 => {
-      let offset = if key == 268 { -1 } else { 1 }
-      self.move_horizontal(
-        offset, 2, shift, metrics, multi, obscured, wrap_width,
-      )
-      true
-    }
-    // Key::backspace (259), Key::deleteKey (261)
-    259 | 261 => {
-      self.backspace(f, id, if key == 259 { -1 } else { 1 })
-      true
-    }
-    // Key::left (263), Key::right (262)
-    263 | 262 => {
-      let offset = if key == 263 { -1 } else { 1 }
-      let boundary = if meta {
+    90 if has_sys => self.step_history(f, id, if shift { 1 } else { -1 })
+    65 if has_sys => self.select_all()
+    259 | 261 => self.backspace(f, id, if key == 259 { -1 } else { 1 })
+    268 | 269 | 263 | 262 => {
+      let offset = if key is (268 | 263) { -1 } else { 1 }
+      let boundary = if key is (268 | 269) || meta {
         2
       } else if alt && ctrl {
         4
@@ -1036,48 +863,23 @@ fn TextInputState::handle_key(
         1
       }
       self.move_horizontal(
-        offset, boundary, shift, metrics, multi, obscured, wrap_width,
+        offset,
+        boundary,
+        shift,
+        f.input_metrics(id, wrap_width),
       )
-      true
     }
-    // Key::up (265), Key::down (264)
     265 | 264 => {
       let delta = if key == 265 { -1 } else { 1 }
-      self.move_vertical(delta, shift, metrics, multi, obscured, wrap_width)
-      true
+      self.move_vertical(delta, shift, f.input_metrics(id, wrap_width))
     }
-    // Key::enter (257)
-    257 =>
-      if !multi {
-        false
-      } else {
-        ignore(self.insert_chars(f, id, ['\n'], wrap_width))
-        self.restart_blink()
-        true
-      }
-    _ => false
+    257 if self.last_multiline => {
+      self.insert_text(f, id, "\n", wrap_width)
+      self.restart_blink()
+    }
+    _ => return false
   }
-}
-
-///|
-fn TextInputState::navigation_lines(
-  self : TextInputState,
-  metrics : TextInputStyleMetrics,
-  multiline : Bool,
-  obscured : Bool,
-  wrap_width : Double,
-) -> Array[TextInputLine] {
-  layout_text_input_lines(
-    self.codepoints,
-    metrics,
-    multiline,
-    obscured,
-    wrap_width,
-    0,
-    0,
-    0.0,
-    0.0,
-  )
+  true
 }
 
 ///|
@@ -1087,10 +889,7 @@ fn TextInputState::move_horizontal(
   offset : Int32,
   boundary : Int32,
   select : Bool,
-  metrics : TextInputStyleMetrics,
-  multiline : Bool,
-  obscured : Bool,
-  wrap_width : Double,
+  metrics : InputMetrics,
 ) -> Unit {
   self.ideal_x = -1.0
   let n = self.len()
@@ -1101,9 +900,7 @@ fn TextInputState::move_horizontal(
   }
   let next_pos = match boundary {
     2 => {
-      let lines = self.navigation_lines(
-        metrics, multiline, obscured, wrap_width,
-      )
+      let lines = metrics.lines(self.codepoints)
       let li = find_line_for_index(lines, base)
       if offset < 0 {
         lines[li].start
@@ -1111,25 +908,9 @@ fn TextInputState::move_horizontal(
         lines[li].end
       }
     }
-    3 => self.move_word_boundary(base, offset, false, obscured)
-    4 => self.move_word_boundary(base, offset, true, obscured)
-    _ => {
-      let mut target = (base + offset).clamp(min=0, max=n)
-      // Treat CR+LF as a single step so caret never lands between '\r' and '\n'.
-      if offset > 0 &&
-        base < n &&
-        self.codepoints[base] == '\r' &&
-        base + 1 < n &&
-        self.codepoints[base + 1] == '\n' {
-        target = (base + 2).clamp(min=0, max=n)
-      } else if offset < 0 &&
-        base >= 2 &&
-        self.codepoints[base - 1] == '\n' &&
-        self.codepoints[base - 2] == '\r' {
-        target = base - 2
-      }
-      target
-    }
+    3 | 4 =>
+      self.move_word_boundary(base, offset, boundary == 4, metrics.obscured)
+    _ => self.adjacent(base, offset)
   }
   self.set_cursor(next_pos, select)
 }
@@ -1139,24 +920,15 @@ fn TextInputState::move_vertical(
   self : TextInputState,
   delta : Int32,
   select : Bool,
-  metrics : TextInputStyleMetrics,
-  multiline : Bool,
-  obscured : Bool,
-  wrap_width : Double,
+  metrics : InputMetrics,
 ) -> Unit {
   let n = self.len()
-  let lines = self.navigation_lines(metrics, multiline, obscured, wrap_width)
+  let lines = metrics.lines(self.codepoints)
   let cur = self.cursor_end.clamp(min=0, max=n)
   let li = find_line_for_index(lines, cur)
   if self.ideal_x < 0.0 {
     self.ideal_x = lines[li].x_offset +
-      measure_line_prefix(
-        self.codepoints,
-        lines[li].start,
-        cur,
-        metrics,
-        obscured,
-      )
+      measure_line_prefix(self.codepoints, lines[li].start, cur, metrics)
   }
   let next_pos = if delta < 0 && li == 0 {
     0
@@ -1164,13 +936,7 @@ fn TextInputState::move_vertical(
     n
   } else {
     let target = if delta < 0 { li - 1 } else { li + 1 }
-    index_at_line_x(
-      self.codepoints,
-      lines[target],
-      self.ideal_x,
-      metrics,
-      obscured,
-    )
+    index_at_line_x(self.codepoints, lines[target], self.ideal_x, metrics)
   }
   self.set_cursor(next_pos, select)
 }
@@ -1180,45 +946,20 @@ fn TextInputState::move_cursor_to_local(
   self : TextInputState,
   f : Frame,
   id : Int32,
-  local_x : Double,
-  local_y : Double,
+  point : Point,
+  box : (Double, Double),
   select : Bool,
-  box_w : Double,
-  box_h : Double,
 ) -> Unit {
   self.sync_from_frame(f, id)
   self.ideal_x = -1.0
   self.caret_placed = true
-  let multi = f.num(id, 979, 1.0) != 0.0
-  let obscured = f.num(id, 1095, 0.0) != 0.0
-  let align = f.num(id, 222, 0.0).to_int()
-  let v_align = f.num(id, 1094, 0.0).to_int()
-  let metrics = text_input_style_metrics(f, id)
-  let wrap_w = if multi && box_w > 0.0 { box_w } else { 0.0 }
-  let lines = layout_text_input_lines(
-    self.codepoints,
-    metrics,
-    multi,
-    obscured,
-    wrap_w,
-    align,
-    v_align,
-    box_w,
-    box_h,
+  let metrics = f.input_metrics(id, box.0)
+  let lines = metrics.lines(self.codepoints, box~)
+  let target = lines
+    .search_by(line => point.y < line.y + line.height)
+    .unwrap_or(lines.length() - 1)
+  self.set_cursor(
+    index_at_line_x(self.codepoints, lines[target], point.x, metrics),
+    select,
   )
-  let mut target_line = lines.length() - 1
-  for i, ln in lines {
-    if local_y < ln.y + ln.height || i + 1 == lines.length() {
-      target_line = i
-      break
-    }
-  }
-  let pos = index_at_line_x(
-    self.codepoints,
-    lines[target_line],
-    local_x,
-    metrics,
-    obscured,
-  )
-  self.set_cursor(pos, select)
 }

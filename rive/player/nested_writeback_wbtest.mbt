@@ -5,7 +5,7 @@ fn wb_write_child(
   prop_id : Int32,
   val : DataVal,
 ) -> Unit raise {
-  guard player.nested[nested_idx].local_active_vm is Some(rt) else {
+  guard player.scene.nested[nested_idx].local_active_vm is Some(rt) else {
     fail("missing local_active_vm")
   }
   write_cell_data_val(player.vm_store, rt.inst_id, prop_id, val)
@@ -17,7 +17,7 @@ fn wb_child_num(
   nested_idx : Int32,
   prop_id : Int32,
 ) -> Double raise {
-  guard player.nested[nested_idx].local_active_vm is Some(rt) else {
+  guard player.scene.nested[nested_idx].local_active_vm is Some(rt) else {
     fail("missing local_active_vm")
   }
   player.vm_store.instances[rt.inst_id].cells[prop_id].number
@@ -344,8 +344,8 @@ test "seeking a static nested model preserves each instance and allows later chi
       wb_model_board("Leaf", 0U),
     ]
     let p = load(invalid_encode(objects)).play(board=0)
-    guard p.nested[0].local_active_vm is Some(mid_rt) &&
-      p.nested[0].nested[0].local_active_vm is Some(leaf_rt) else {
+    guard p.scene.nested[0].local_active_vm is Some(mid_rt) &&
+      p.scene.nested[0].scene.nested[0].local_active_vm is Some(leaf_rt) else {
       fail("missing nested local_active_vm")
     }
     write_cell_data_val(p.vm_store, leaf_rt.inst_id, 0, Number(100.0))

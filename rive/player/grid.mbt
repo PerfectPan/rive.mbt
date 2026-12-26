@@ -32,15 +32,8 @@ fn LayoutContext::measure_grid_item_min_content(
     )
     return (if is_col { bw } else { bh }) + mar
   }
-  let min_opt = if is_col {
-    resolve_optional_unit(spec.style.min_w, spec.style.min_w_units, avail_w)
-  } else {
-    resolve_optional_unit(spec.style.min_h, spec.style.min_h_units, avail_h)
-  }
-  let explicit_min = match min_opt {
-    Some(v) if v > 0.0 => v
-    _ => 0.0
-  }
+  let basis = if is_col { avail_w } else { avail_h }
+  let explicit_min = spec.style.min_length(is_col, basis)
   if spec.is_nested_layout || spec.is_participant {
     return explicit_min + mar
   }
@@ -50,7 +43,7 @@ fn LayoutContext::measure_grid_item_min_content(
   if st.layout_type == 0 && wraps && is_col == is_flex_row {
     return explicit_min + mar
   }
-  let child_items = self.child_items(spec.id)
+  let child_items = self.scene.layout_items(spec.id, self.collapsed)
   if child_items.is_empty() {
     return explicit_min + mar
   }
@@ -60,9 +53,9 @@ fn LayoutContext::measure_grid_item_min_content(
     st.inset(false, avail_h)
   }
   let gap = if is_col {
-    resolve_unit(st.gap_h, st.gap_h_units, avail_w)
+    st.gap_h.resolve(avail_w)
   } else {
-    resolve_unit(st.gap_v, st.gap_v_units, avail_h)
+    st.gap_v.resolve(avail_h)
   }
   let is_main = st.layout_type == 0 && is_col == is_flex_row
   let mut acc = 0.0
@@ -105,35 +98,16 @@ fn LayoutContext::resolve_grid_axis_tracks(
   depth : Int32,
 ) -> Array[Double] {
   let n = defs.length()
-  let base : Array[Double] = Array::make(n, 0.0)
-  let limit : Array[Double] = Array::make(n, 1.0e15)
-  let has_finite_limit : Array[Bool] = Array::make(n, false)
-  let fr_val : Array[Double] = Array::make(n, 0.0)
-  let is_fr : Array[Bool] = Array::make(n, false)
-
-  // Step 1: Initialize base sizes and growth limits.
-  for i, d in defs {
-    let b = match d.min {
-      Points(v) => v
-      Percent(p) => avail * p / 100.0
-      Auto | Fr(_) => 0.0
-    }
-    base[i] = b.max(0.0)
-    match d.max {
-      Points(v) => {
-        limit[i] = v.max(base[i])
-        has_finite_limit[i] = true
-      }
-      Percent(p) => {
-        limit[i] = (avail * p / 100.0).max(base[i])
-        has_finite_limit[i] = true
-      }
-      Fr(fv) => {
-        is_fr[i] = true
-        fr_val[i] = fv.max(0.0)
-      }
-      Auto => ()
-    }
+  let base = defs.map(d => d.min.fixed(avail).unwrap_or(0.0).max(0.0))
+  let limits = defs.mapi((i, d) => d.max.fixed(avail).map(v => v.max(base[i])))
+  fn min_content(spec : ChildSpec) -> Double {
+    self.measure_grid_item_min_content(
+      spec,
+      is_col,
+      avail_w,
+      avail_h,
+      depth + 1,
+    )
   }
 
   // Step 2a: Intrinsic content floor for single-track items (baseSize wins over limit).
@@ -147,44 +121,24 @@ fn LayoutContext::resolve_grid_axis_tracks(
     let needs_min = d.min is Auto
     let needs_max = d.max is Auto
     if needs_min {
-      let mc = self.measure_grid_item_min_content(
-        item.spec,
-        is_col,
-        avail_w,
-        avail_h,
-        depth + 1,
-      )
+      let mc = min_content(item.spec)
       // Why: CSS Grid §11.5 clamps an auto-sized item's content-based minimum
       // by a finite fixed track growth limit (e.g. minmax(auto, 100px)) unless
       // the item carries a fixed size or explicit min-size.
       let scale = if is_col { item.spec.w_scale } else { item.spec.h_scale }
-      let eff_mc = if has_finite_limit[idx] && scale != 0 {
-        let min_opt = if is_col {
-          resolve_optional_unit(
-            item.spec.style.min_w,
-            item.spec.style.min_w_units,
-            avail_w,
-          )
+      let eff_mc = if limits[idx] is Some(limit) && scale != 0 {
+        let basis = if is_col { avail_w } else { avail_h }
+        let min = item.spec.style.min_length(is_col, basis)
+        if min > 0 {
+          mc.max(min + item.spec.margin_sum(is_col))
         } else {
-          resolve_optional_unit(
-            item.spec.style.min_h,
-            item.spec.style.min_h_units,
-            avail_h,
-          )
-        }
-        let mar = item.spec.margin_sum(is_col)
-        match min_opt {
-          Some(v) if v > 0.0 => mc.max(v + mar)
-          _ => mc.min(limit[idx])
+          mc.min(limit)
         }
       } else {
         mc
       }
       if eff_mc > base[idx] {
         base[idx] = eff_mc
-      }
-      if has_finite_limit[idx] && limit[idx] < base[idx] {
-        limit[idx] = base[idx]
       }
     } else if needs_max {
       let (bw, bh) = self.resolve_child_base_size(
@@ -224,22 +178,13 @@ fn LayoutContext::resolve_grid_axis_tracks(
     if auto_count == 0 {
       continue
     }
-    let mc = self.measure_grid_item_min_content(
-      item.spec,
-      is_col,
-      avail_w,
-      avail_h,
-      depth + 1,
-    )
+    let mc = min_content(item.spec)
     let extra = mc - span_base
     if extra > 0.0 {
       let share = extra / auto_count.to_double()
       for t in start..<end {
         if defs[t].min is Auto {
           base[t] += share
-          if has_finite_limit[t] && limit[t] < base[t] {
-            limit[t] = base[t]
-          }
         }
       }
     }
@@ -247,87 +192,73 @@ fn LayoutContext::resolve_grid_axis_tracks(
 
   // Step 3: Maximize tracks with finite growth limits (before flexible fr tracks).
   let total_gap = gap * (n - 1).to_double().max(0.0)
-  let mut free_for_max = avail - total_gap
-  for i in 0..<n {
-    free_for_max -= base[i]
+  let mut remaining = avail - total_gap
+  let growing : Array[(Int32, Double)] = []
+  for i, value in base {
+    remaining -= value
+    // A track already at or above its fixed limit keeps its content floor.
+    if limits[i] is Some(maximum) && value < maximum {
+      growing.push((i, maximum))
+    }
   }
-  if free_for_max > 0.0 {
-    let growable : Array[Bool] = Array::makei(n, fn(i) {
-      has_finite_limit[i] && base[i] < limit[i]
+  for _ in 0..<=n {
+    guard remaining > 0.0001 && !growing.is_empty() else { break }
+    let active = growing.length()
+    let share = remaining / active.to_double()
+    growing.retain(entry => {
+      let (i, maximum) = entry
+      let room = maximum - base[i]
+      if room <= share {
+        base[i] = maximum
+        remaining -= room
+        false
+      } else {
+        true
+      }
     })
-    let mut rem = free_for_max
-    let mut max_iter = 0
-    while rem > 0.0001 && max_iter < n + 1 {
-      max_iter += 1
-      let mut active = 0
-      for i in 0..<n {
-        if growable[i] {
-          active += 1
-        }
+    if growing.length() == active {
+      for (i, _) in growing {
+        base[i] += share
       }
-      if active == 0 {
-        break
-      }
-      let share = rem / active.to_double()
-      let mut clamped_any = false
-      for i in 0..<n {
-        if growable[i] {
-          let room = limit[i] - base[i]
-          if room <= share {
-            base[i] = limit[i]
-            rem -= room
-            growable[i] = false
-            clamped_any = true
-          }
-        }
-      }
-      if !clamped_any {
-        for i in 0..<n {
-          if growable[i] {
-            base[i] += share
-          }
-        }
-        rem = 0.0
-      }
+      break
     }
   }
 
-  // Step 4: Expand flexible (fr) tracks. When fr_sum < 1, CSS Grid divides by 1.
-  let frozen : Array[Bool] = Array::makei(n, fn(i) { !is_fr[i] })
-  let mut changed = true
-  let mut iter = 0
-  while changed && iter < n + 1 {
-    changed = false
-    iter += 1
+  // Step 4: Freeze fr tracks that have already reached their share. Every
+  // retry freezes at least one more track. A total below 1 still divides by 1.
+  let flexible = defs.map(d => {
+    match d.max {
+      Fr(fraction) => Some(fraction.max(0.0))
+      _ => None
+    }
+  })
+  for _ in 0..<=n {
     let mut used = total_gap
     let mut fr_sum = 0.0
-    for i in 0..<n {
-      if frozen[i] {
-        used += base[i]
-      } else {
-        fr_sum += fr_val[i]
+    for i, weight in flexible {
+      match weight {
+        Some(fraction) => fr_sum += fraction
+        None => used += base[i]
       }
     }
     if fr_sum <= 0.0 {
       break
     }
-    let free = (avail - used).max(0.0)
-    let unit = free / fr_sum.max(1.0)
-    for i in 0..<n {
-      if !frozen[i] {
-        let share = fr_val[i] * unit
-        if base[i] >= share {
-          frozen[i] = true
-          changed = true
-        }
+    let unit = (avail - used).max(0.0) / fr_sum.max(1.0)
+    let mut changed = false
+    for i, weight in flexible {
+      if weight is Some(fraction) && base[i] >= fraction * unit {
+        flexible[i] = None
+        changed = true
       }
     }
     if !changed {
-      for i in 0..<n {
-        if !frozen[i] {
-          base[i] = (fr_val[i] * unit).max(base[i])
+      for i, weight in flexible {
+        if weight is Some(fraction) {
+          base[i] = (fraction * unit).max(base[i])
         }
       }
+      break
     }
   }
   base
@@ -363,7 +294,7 @@ fn grid_track_defs(
       explicit[t]
     } else if !auto.is_empty() {
       let off = if t >= explicit.length() { t - explicit.length() } else { t }
-      auto[grid_pos_mod(off, auto.length())]
+      auto[wrap_index(off, auto.length())]
     } else {
       { min: Auto, max: Auto, }
     }
@@ -430,31 +361,26 @@ fn LayoutContext::solve_grid_container(
   id : Int32,
   style : LayoutStyle,
   box_w : Double,
-  leading_inline : Double,
-  content_y : Double,
-  inner_w : Double,
-  inner_h : Double,
-  gap_h : Double,
-  gap_v : Double,
+  content : LayoutRect,
+  gap : (Double, Double),
   is_ltr : Bool,
   flow_specs : Array[ChildSpec],
   depth : Int32,
-  parent_origin_x : Double,
-  parent_origin_y : Double,
+  origin : Point,
 ) -> Unit {
+  let { x: leading_inline, y: content_y, w: inner_w, h: inner_h, } = content
+  let (gap_h, gap_v) = gap
   if flow_specs.is_empty() {
     return
   }
-  let (t_cols, t_rows, a_cols, a_rows) = read_grid_tracks(self.f, id)
+  let (t_cols, t_rows, a_cols, a_rows) = read_grid_tracks(self.scene.frame, id)
   let exp_cols = t_cols.length()
   let exp_rows = t_rows.length()
-  let placements : Array[GridPlacement] = Array::makei(flow_specs.length(), fn(
-    i,
-  ) {
-    if flow_specs[i].list_row_idx >= 0 {
+  let placements : Array[GridPlacement] = flow_specs.map(spec => {
+    if spec.row is Some(_) {
       { col: None, row: None, col_span: 1, row_span: 1, }
     } else {
-      read_grid_placement(self.f, flow_specs[i].id, exp_cols, exp_rows)
+      read_grid_placement(self.scene.frame, spec.id, exp_cols, exp_rows)
     }
   })
   let (placed, min_col, max_col, min_row, max_row) = place_grid_items(
@@ -496,88 +422,28 @@ fn LayoutContext::solve_grid_container(
     let cell_h = grid_cell_extent(row_sizes, eff_gap_v, r0, r1)
 
     let spec = item.spec
-    let (mar_inline_start, mar_inline_end) = if is_ltr {
-      (spec.mar_l, spec.mar_r)
-    } else {
-      (spec.mar_r, spec.mar_l)
+    let cell : LayoutRect = {
+      x: leading_inline + grid_inline_offset + col_offsets[c0],
+      y: content_y + grid_block_offset + row_offsets[r0],
+      w: cell_w,
+      h: cell_h,
     }
-    let auto_inline_start = spec.style.mar_l_units == 3
-    let auto_inline_end = spec.style.mar_r_units == 3
-    let auto_t = spec.style.mar_t_units == 3
-    let auto_b = spec.style.mar_b_units == 3
-
-    let (base_w, base_h) = self.resolve_child_base_size(
-      spec,
-      cell_w,
-      cell_h,
-      depth + 1,
+    let base = self.resolve_child_base_size(spec, cell_w, cell_h, depth + 1)
+    let inline = grid_item_justify_align(
+      spec.style.justify_self,
+      style.justify_items,
+      spec.w_scale == 2,
     )
-    let fill_w = spec.w_scale == 1 && !auto_inline_start && !auto_inline_end
-    let fill_h = spec.h_scale == 1 && !auto_t && !auto_b
-    let cw = if fill_w {
-      filled_length(cell_w, mar_inline_start, mar_inline_end, spec.style, true)
-    } else {
-      base_w
-    }
-    let ch = if fill_h {
-      filled_length(cell_h, spec.mar_t, spec.mar_b, spec.style, false)
-    } else {
-      base_h
-    }
-
-    let inline_align = if spec.w_scale == 1 {
-      0
-    } else {
-      grid_item_justify_align(
-        spec.style.justify_self,
-        style.justify_items,
-        spec.w_scale == 2,
-      )
-    }
     // Why: Rive maps grid cross-axis end to YGAlignFlexEnd, which Yoga's
     // GridLayout.cpp does not shift (only YGAlignCenter and YGAlignEnd shift).
-    let vert_align = if spec.h_scale == 1 || block_align != 1 { 0 } else { 1 }
-
-    let logical_x = stack_axis_pos(
-      leading_inline + grid_inline_offset + col_offsets[c0],
-      cell_w,
-      cw,
-      mar_inline_start,
-      mar_inline_end,
-      auto_inline_start,
-      auto_inline_end,
-      inline_align,
-    )
-    let rel_inline = spec.style.rel_offset(true, cell_w)
-    let cx = if is_ltr {
-      logical_x + rel_inline
-    } else {
-      box_w - logical_x - cw - rel_inline
-    }
-
-    let rel_y = spec.style.rel_offset(false, cell_h)
-    let cy = stack_axis_pos(
-        content_y + grid_block_offset + row_offsets[r0],
-        cell_h,
-        ch,
-        spec.mar_t,
-        spec.mar_b,
-        auto_t,
-        auto_b,
-        vert_align,
-      ) +
-      rel_y
-
-    self.place_layout_child(
-      spec,
-      cx,
-      cy,
-      cw,
-      ch,
+    let vertical = if block_align == 1 { 1 } else { 0 }
+    let slot = spec.align_in(
+      cell,
+      base,
+      (inline, vertical),
       is_ltr,
-      depth + 1,
-      parent_origin_x,
-      parent_origin_y,
+      grid_width=box_w,
     )
+    self.place_layout_child(spec, slot, is_ltr, depth + 1, origin)
   }
 }

@@ -26,28 +26,24 @@ fn validate_and_extract_list_override(
       return None
     }
   }
-  let mut invalid = false
-  for key in [856, 861] {
+  fn bad_uint(key : Int32, max : UInt32) -> Bool {
     match obj.props.get(key) {
-      None => ()
-      Some(@rive.Uint(u)) if u <= 3U => ()
-      _ => invalid = true
+      None => false
+      Some(@rive.Uint(v)) => v > max
+      _ => true
     }
   }
-  for key in [862, 863] {
-    match obj.props.get(key) {
-      None => ()
-      Some(@rive.Uint(u)) if u <= 2U => ()
-      _ => invalid = true
-    }
-  }
-  for key in [859, 860] {
-    match obj.props.get(key) {
-      None => ()
-      Some(@rive.Float32(v)) if v.is_finite() => ()
-      _ => invalid = true
-    }
-  }
+  let invalid = bad_uint(856, 3U) ||
+    bad_uint(861, 3U) ||
+    bad_uint(862, 2U) ||
+    bad_uint(863, 2U) ||
+    [859, 860].any(key => {
+      match obj.props.get(key) {
+        None => false
+        Some(@rive.Float32(v)) => !v.is_finite()
+        _ => true
+      }
+    })
   if invalid {
     warnings.insert("ArtboardComponentListOverride")
     return None
@@ -63,38 +59,16 @@ fn validate_list_override_boards(
   boards : Array[Board],
   extra_warnings : Array[Array[String]],
 ) -> Unit {
-  let count = boards.length()
-  for i in 0..<count {
-    let lists = boards[i].lists
-    if lists.is_empty() {
-      continue
-    }
-    let mut changed = false
-    let next_lists : Array[ComponentListSpec] = []
-    for spec in lists {
-      if spec.overrides.is_empty() {
-        next_lists.push(spec)
-        continue
-      }
-      let kept : Array[ComponentListOverrideSpec] = []
-      let mut list_pruned = false
-      for ov in spec.overrides {
-        if ov.artboard_id >= 0 && ov.artboard_id >= count {
-          list_pruned = true
-          extra_warnings[i].push("ArtboardComponentListOverride")
+  for i, board in boards {
+    for spec in board.lists {
+      spec.overrides.retain(rule => {
+        if rule.artboard_id < boards.length() {
+          true
         } else {
-          kept.push(ov)
+          extra_warnings[i].push("ArtboardComponentListOverride")
+          false
         }
-      }
-      if list_pruned {
-        changed = true
-        next_lists.push({ ..spec, overrides: kept, })
-      } else {
-        next_lists.push(spec)
-      }
-    }
-    if changed {
-      boards[i] = { ..boards[i], lists: next_lists, }
+      })
     }
   }
 }
@@ -184,10 +158,14 @@ fn resolve_list_row_override_sizing(
   row_inst : NestedInstance,
   base_style : LayoutStyle,
 ) -> (Double, Double, Int32, Int32, Int32, Int32) {
-  let orig_w = number(row_inst.frame.objects[0].props.get(7), 0.0).max(0.0)
-  let orig_h = number(row_inst.frame.objects[0].props.get(8), 0.0).max(0.0)
-  let row_w = row_inst.frame.num(0, 7, 0.0).max(0.0)
-  let row_h = row_inst.frame.num(0, 8, 0.0).max(0.0)
+  let orig_w = number(row_inst.scene.frame.objects[0].props.get(7), 0.0).max(
+    0.0,
+  )
+  let orig_h = number(row_inst.scene.frame.objects[0].props.get(8), 0.0).max(
+    0.0,
+  )
+  let row_w = row_inst.scene.frame.num(0, 7, 0.0).max(0.0)
+  let row_h = row_inst.scene.frame.num(0, 8, 0.0).max(0.0)
   let w_scale_in = f.num(ov_id, 862, 0.0).to_int()
   let h_scale_in = f.num(ov_id, 863, 0.0).to_int()
   let w_units_in = f.num(ov_id, 856, 1.0).to_int()
@@ -242,38 +220,31 @@ fn resolve_non_layout_list_row_override_size(
   if ov_id < 0 {
     return None
   }
-  let base_style = row.inst.frame.read_layout_style(0)
+  let base_style = row.inst.scene.frame.read_layout_style(0)
   let (w_val, h_val, w_units, h_units, w_scale, h_scale) = resolve_list_row_override_sizing(
     f,
     ov_id,
     row.inst,
     base_style,
   )
-  let raw_w = row.inst.frame.num(0, 7, 0.0).max(0.0)
-  let raw_h = row.inst.frame.num(0, 8, 0.0).max(0.0)
+  let raw_w = row.inst.scene.frame.num(0, 7, 0.0).max(0.0)
+  let raw_h = row.inst.scene.frame.num(0, 8, 0.0).max(0.0)
   let mut eff_w = if w_scale == 0 && w_units == 1 { w_val } else { raw_w }
   let mut eff_h = if h_scale == 0 && h_units == 1 { h_val } else { raw_h }
   if w_scale == 2 || h_scale == 2 {
-    let row_collapsed = row.inst.frame.compute_collapsed()
-    let row_sol = empty_layout_solution()
-    let (hw, hh) = measure_container_hug(
-      row.inst.frame,
-      0,
-      eff_w,
-      eff_h,
-      base_style.direction != 2,
-      row.inst.nested,
-      row.inst.nested_by_id,
-      row_collapsed,
-      row.inst.board.media,
-      row_sol,
-      0,
-      probing=true,
-      lists=row.inst.lists,
-      lists_by_id=row.inst.lists_by_id,
-      force_hug_w=w_scale == 2,
-      force_hug_h=h_scale == 2,
-    )
+    let row_collapsed = row.inst.scene.frame.compute_collapsed()
+    let (hw, hh) = row.inst.scene
+      .measure_context(row_collapsed)
+      .measure_container_hug(
+        0,
+        eff_w,
+        eff_h,
+        base_style.direction != 2,
+        0,
+        probing=true,
+        force_hug_w=w_scale == 2,
+        force_hug_h=h_scale == 2,
+      )
     if w_scale == 2 {
       eff_w = hw
     }

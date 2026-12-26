@@ -80,14 +80,14 @@ fn ListTangent::update(
   let point = if x is None && y is None {
     None
   } else {
-    let (px, sx) = match x {
-      Some(c) => (c.number, c.changed_seq)
-      None => (0.0, 0UL)
+    fn axis(cell : VmCell?) -> (Double, UInt64) {
+      match cell {
+        Some(c) => (c.number, c.changed_seq)
+        None => (0.0, 0UL)
+      }
     }
-    let (py, sy) = match y {
-      Some(c) => (c.number, c.changed_seq)
-      None => (0.0, 0UL)
-    }
+    let (px, sx) = axis(x)
+    let (py, sy) = axis(y)
     Some((pt(px, py), sx.max(sy)))
   }
   fn channel(
@@ -123,14 +123,8 @@ fn ListTangent::update(
 fn ListPathVertex::update(self : ListPathVertex, seq : UInt64) -> Vertex {
   let since = self.since
   self.since = Some(seq)
-  let x = match self.symbols.get(1) {
-    Some(c) => c.number
-    None => self.position.x
-  }
-  let y = match self.symbols.get(2) {
-    Some(c) => c.number
-    None => self.position.y
-  }
+  let x = self.symbols.get(1).map(c => c.number).unwrap_or(self.position.x)
+  let y = self.symbols.get(2).map(c => c.number).unwrap_or(self.position.y)
   let p = pt(x, y)
   self.position = p
   self.incoming = self.incoming.update(self.symbols, Incoming, since)

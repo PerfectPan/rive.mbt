@@ -40,7 +40,7 @@ test "flex row/column, reverse, RTL, gap, padding, margin, fill weights and wrap
     ]),
     rig_layout_style(6U, width_scale=1U, height_scale=1U),
   ])
-  let sol = f.solve_layout(300.0, 200.0, [], Map([]))
+  let sol = f.static_scene().layout((300.0, 200.0), [], true)
   // Inner width = 300 - 10 - 20 = 270; gaps = 20; fixed A = 60 -> remaining = 190 (B=63.333, C=126.667)
   // RowReverse: A on right [220, 280], B in middle [146.667, 210], C on left [10, 136.667]
   guard sol.boxes.get(2) is Some((ax, ay, aw, ah)) else { fail("missing A") }
@@ -105,7 +105,7 @@ test "display none hides subtree, absolute positioning and hug text relayout on 
       (624, Uint(1U)),
     ]),
   ])
-  let sol1 = f.solve_layout(400.0, 200.0, [], Map([]))
+  let sol1 = f.static_scene().layout((400.0, 200.0), [], true)
   inspect(sol1.hidden.contains(4), content="true")
   inspect(sol1.hidden.contains(8), content="true")
   guard sol1.boxes.get(2) is Some((_, _, w1, h1)) else { fail("missing Badge") }
@@ -123,7 +123,7 @@ test "display none hides subtree, absolute positioning and hug text relayout on 
 
   // Updating text expands Hug container and shifts sibling immediately.
   f.text_overrides[7] = "Hello Layout World\nSecond Line"
-  let sol2 = f.solve_layout(400.0, 200.0, [], Map([]))
+  let sol2 = f.static_scene().layout((400.0, 200.0), [], true)
   guard sol2.boxes.get(2) is Some((_, _, w2, h2)) else {
     fail("missing Badge 2")
   }
@@ -155,7 +155,7 @@ fn stack_layout(
     child.props[5] = @rive.Uint(id)
     objects.push(child)
   }
-  plain_frame(objects).solve_layout(width, height, [], Map([]))
+  plain_frame(objects).static_scene().layout((width, height), [], true)
 }
 
 ///|
@@ -309,7 +309,7 @@ test "a hugging stack uses the widest and tallest children plus padding" {
     // 5: Child B 60x80
     rig_item(2U, width=60.0, height=80.0),
   ])
-  let hug_sol = hug_f.solve_layout(400.0, 400.0, [], Map([]))
+  let hug_sol = hug_f.static_scene().layout((400.0, 400.0), [], true)
   guard hug_sol.boxes.get(2) is Some((_, _, sw, sh)) else {
     fail("missing HugStack")
   }

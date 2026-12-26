@@ -1,4 +1,5 @@
 ///|
+#derive(Default)
 priv struct Point {
   x : Double
   y : Double
@@ -359,4 +360,163 @@ fn contour(
     }
   }
   { segments, closed, }
+}
+
+///|
+#derive(Default)
+priv struct LocalAabb {
+  mut has : Bool
+  mut min_x : Double
+  mut min_y : Double
+  mut max_x : Double
+  mut max_y : Double
+}
+
+///|
+fn LocalAabb::add(self : LocalAabb, x : Double, y : Double) -> Unit {
+  guard x.is_finite() && y.is_finite() else { return }
+  if !self.has || x < self.min_x {
+    self.min_x = x
+  }
+  if !self.has || y < self.min_y {
+    self.min_y = y
+  }
+  if !self.has || x > self.max_x {
+    self.max_x = x
+  }
+  if !self.has || y > self.max_y {
+    self.max_y = y
+  }
+  self.has = true
+}
+
+///|
+fn LocalAabb::add_rect(
+  self : LocalAabb,
+  m : Matrix,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+) -> Unit {
+  self.add_mapped(m, x0, y0)
+  self.add_mapped(m, x1, y0)
+  self.add_mapped(m, x1, y1)
+  self.add_mapped(m, x0, y1)
+}
+
+///|
+fn LocalAabb::add_mapped(
+  self : LocalAabb,
+  m : Matrix,
+  x : Double,
+  y : Double,
+) -> Unit {
+  let p = m.apply(pt(x, y))
+  self.add(p.x, p.y)
+}
+
+///|
+fn cubic_eval_1d(
+  p0 : Double,
+  p1 : Double,
+  p2 : Double,
+  p3 : Double,
+  t : Double,
+) -> Double {
+  let mt = 1.0 - t
+  mt * mt * mt * p0 +
+  3.0 * mt * mt * t * p1 +
+  3.0 * mt * t * t * p2 +
+  t * t * t * p3
+}
+
+///|
+fn cubic_axis_extrema(
+  p0 : Double,
+  p1 : Double,
+  p2 : Double,
+  p3 : Double,
+) -> (Double, Double) {
+  let mut lo = p0.min(p3)
+  let mut hi = p0.max(p3)
+  let a = -p0 + 3.0 * p1 - 3.0 * p2 + p3
+  let b = p0 - 2.0 * p1 + p2
+  let c = p1 - p0
+  fn consider(t : Double) -> Unit {
+    guard t > 0.0 && t < 1.0 else { return }
+    let v = cubic_eval_1d(p0, p1, p2, p3, t)
+    if v < lo {
+      lo = v
+    }
+    if v > hi {
+      hi = v
+    }
+  }
+  if a.abs() < 1.0e-9 {
+    if b.abs() > 1.0e-9 {
+      consider(-c / (2.0 * b))
+    }
+  } else {
+    let disc = b * b - a * c
+    if disc >= 0.0 {
+      let sq = disc.sqrt()
+      consider((-b + sq) / a)
+      consider((-b - sq) / a)
+    }
+  }
+  (lo, hi)
+}
+
+///|
+fn expand_contour_precise_bounds(c : Contour, box : LocalAabb) -> Unit {
+  guard c.segments.get(0) is Some(first) && first.length() >= 2 else { return }
+  let mut cur_x = first[0]
+  let mut cur_y = first[1]
+  box.add(cur_x, cur_y)
+  for i in 1..<c.segments.length() {
+    let seg = c.segments[i]
+    if seg.length() == 2 {
+      cur_x = seg[0]
+      cur_y = seg[1]
+      box.add(cur_x, cur_y)
+    } else if seg.length() == 6 {
+      let (x_lo, x_hi) = cubic_axis_extrema(cur_x, seg[0], seg[2], seg[4])
+      let (y_lo, y_hi) = cubic_axis_extrema(cur_y, seg[1], seg[3], seg[5])
+      box.add(x_lo, y_lo)
+      box.add(x_hi, y_hi)
+      cur_x = seg[4]
+      cur_y = seg[5]
+    }
+  }
+}
+
+///|
+fn Contour::start(self : Contour) -> Point? {
+  guard self.segments.get(0) is Some(first) && first.length() >= 2 else {
+    return None
+  }
+  Some(pt(first[0], first[1]))
+}
+
+///|
+/// Why: a malformed segment must not change the next segment's origin.
+/// Length measurement can reject a non-finite curve while other consumers
+/// can still visit it. The implicit closing line belongs to the caller.
+#locals(visit)
+fn Contour::walk(
+  self : Contour,
+  start : Point,
+  visit : (Point, Array[Double], Point) -> Bool,
+) -> Point? {
+  let mut current = start
+  for i in 1..<self.segments.length() {
+    let seg = self.segments[i]
+    let n = seg.length()
+    guard n is (2 | 6) else { continue }
+    let next = pt(seg[n - 2], seg[n - 1])
+    guard visit(current, seg, next) else { return None }
+    current = next
+  }
+  Some(current)
 }

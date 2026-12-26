@@ -42,9 +42,7 @@ fn State::validate_blend(
   inputs : Array[InputInfo],
   nclips : Int32,
 ) -> Unit raise {
-  if self.kind != 73 && self.kind != 76 && self.kind != 528 {
-    return
-  }
+  guard self.kind is (73 | 76 | 528) else { return }
   // An empty blend is a valid pass-through state, used by the exporter.
   // A BlendAnimation with omitted 165 (clip == -1) stands for Rive's empty
   // animation: it participates in weights without indexing a real clip.
@@ -72,14 +70,12 @@ fn State::validate_blend(
 /// blend and the sources of a direct blend that are bound to one.
 fn State::value_bindables(self : State) -> Array[BindableSpec] {
   let out : Array[BindableSpec] = []
-  match self.driver_bindable {
-    Some(b) => out.push(b)
-    None => ()
+  if self.driver_bindable is Some(b) {
+    out.push(b)
   }
   for source in self.sources {
-    match source.bindable {
-      Some(b) => out.push(b)
-      None => ()
+    if source.bindable is Some(b) {
+      out.push(b)
     }
   }
   out
@@ -208,19 +204,15 @@ fn State::weights(
 ///|
 /// A reset state restores the first source's first keys. Other keyed
 /// properties retain their values at entry, not the values on the last tick.
-fn enter_state_pose(
-  board : Board,
-  frame : Frame,
+fn MachineContext::enter_state_pose(
+  self : MachineContext,
   state : State,
   cur : Cursor,
-  store : VmStore,
-  vm_context : Array[Int32],
 ) -> Unit {
+  let { board, frame, .. } = self.events
   cur.last_reset = cur.reset_pose
   cur.reset_pose = Map([])
-  if !state.reset {
-    return
-  }
+  guard state.reset else { return }
   for i, src in state.sources {
     guard board.clips.get(src.clip) is Some(clip) else { continue }
     let kb = board.clip_key_binds.get(src.clip)
@@ -235,8 +227,8 @@ fn enter_state_pose(
           ti,
           0,
           first.value,
-          Some(store),
-          vm_context,
+          Some(self.store),
+          self.vm_context,
           eases=Some(cur.keys_for(previous=false, clip=src.clip)),
         )
       } else {
@@ -250,10 +242,7 @@ fn enter_state_pose(
 /// Omitted properties on the wire have authored defaults. Starting a mix
 /// from the first supplied key instead of these values causes a visible jump.
 fn Frame::value(self : Frame, id : Int32, prop : Int32) -> @rive.RivValue {
-  if self.pose.get((id, prop)) is Some(v) {
-    return v
-  }
-  if self.objects[id].props.get(prop) is Some(v) {
+  if self.prop(id, prop) is Some(v) {
     return v
   }
   match prop {
@@ -286,26 +275,21 @@ fn snapshot_transition_reset(
   cur : Cursor,
 ) -> Unit {
   let snap : Map[(Int32, Int32), @rive.RivValue] = Map([])
+  fn capture(index : Int32) -> Unit {
+    guard board.clips.get(index) is Some(clip) else { return }
+    for track in clip.tracks {
+      let key = (track.target, track.property)
+      if !snap.contains(key) {
+        snap[key] = frame.value(track.target, track.property)
+      }
+    }
+  }
   for st in [from_state, to_state] {
     if st.sources.is_empty() {
-      if board.clips.get(st.clip) is Some(clip) {
-        for track in clip.tracks {
-          let key = (track.target, track.property)
-          if !snap.contains(key) {
-            snap[key] = frame.value(track.target, track.property)
-          }
-        }
-      }
+      capture(st.clip)
     } else {
       for src in st.sources {
-        if board.clips.get(src.clip) is Some(clip) {
-          for track in clip.tracks {
-            let key = (track.target, track.property)
-            if !snap.contains(key) {
-              snap[key] = frame.value(track.target, track.property)
-            }
-          }
-        }
+        capture(src.clip)
       }
     }
   }
@@ -314,17 +298,12 @@ fn snapshot_transition_reset(
 
 ///|
 fn transition_ease(arc : Arc, factor : Double) -> Double {
-  match arc.interpolator {
-    Some(interp) => @rive.ease_factor(@rive.Linear, Some(interp), factor)
-    None => factor
-  }
+  @rive.ease_factor(@rive.Linear, arc.interpolator, factor)
 }
 
 ///|
-fn paint_state_pose(
-  board : Board,
-  frame : Frame,
-  values : Array[Double],
+fn MachineContext::paint_state(
+  self : MachineContext,
   scrubbing : Bool,
   state : State,
   time : Double,
@@ -332,14 +311,15 @@ fn paint_state_pose(
   layer : Int32,
   base : Map[(Int32, Int32), @rive.RivValue],
   contributions : Array[Contribution]?,
-  store : VmStore,
-  vm_context : Array[Int32],
   clock~ : Float? = None,
   clip_clock? : ClipClock,
   eases~ : KeyEases? = None,
   sites~ : Map[(Int32, Int32, Int32, Int32), EaseSite]? = None,
   order~ : Int32 = EASE_KEYFRAME,
 ) -> (Int32, Double) {
+  let { store, vm_context, events, .. } = self
+  let { board, frame, .. } = events
+  let values = self.instance.values
   let clips = board.clips
   if state.sources.is_empty() {
     guard clips.get(state.clip) is Some(c) else { return (-1, 0) }
@@ -381,10 +361,7 @@ fn paint_state_pose(
     if weight != 0.0 {
       // Each source of a blend is an animation instance of its own only in its
       // clip; the state's instance keeps one table.
-      let child_eases : KeyEases? = match eases {
-        Some(k) => Some(k.for_clip(child.clip))
-        None => None
-      }
+      let child_eases = eases.map(k => k.for_clip(child.clip))
       frame.apply_clip(
         clip,
         at,
@@ -407,19 +384,16 @@ fn paint_state_pose(
 }
 
 ///|
-fn evaluate_layer_pose(
-  board : Board,
-  frame : Frame,
-  values : Array[Double],
+fn MachineContext::paint_layer(
+  self : MachineContext,
   scrubbing : Bool,
   layer : Layer,
   cur : Cursor,
   i : Int32,
   contributions : Array[Contribution]?,
-  store : VmStore,
-  vm_context : Array[Int32],
-  order~ : Int32 = EASE_KEYFRAME,
+  order : Int32,
 ) -> (Int32, Double) {
+  let frame = self.events.frame
   let mut mix = 1.0
   // Why: the values captured when a mix starts are restored until its
   // transition completes, also after a duration of zero has ended the mix.
@@ -444,10 +418,7 @@ fn evaluate_layer_pose(
     }
     if from_mix != 0.0 {
       ignore(
-        paint_state_pose(
-          board,
-          frame,
-          values,
+        self.paint_state(
           scrubbing,
           prev,
           cur.previous_time,
@@ -455,8 +426,6 @@ fn evaluate_layer_pose(
           i,
           cur.last_reset,
           contributions,
-          store,
-          vm_context,
           clock=Some(cur.previous_time32),
           eases=Some(cur.keys_for(previous=true, clip=prev.clip)),
           sites=Some(cur.eases),
@@ -466,10 +435,7 @@ fn evaluate_layer_pose(
     }
     mix = eased_mix
   }
-  paint_state_pose(
-    board,
-    frame,
-    values,
+  self.paint_state(
     scrubbing,
     layer.states[cur.selected],
     cur.elapsed,
@@ -477,8 +443,6 @@ fn evaluate_layer_pose(
     i,
     cur.reset_pose,
     contributions,
-    store,
-    vm_context,
     clock=Some(cur.elapsed32),
     clip_clock=cur.clip_clock,
     eases=Some(
@@ -490,27 +454,17 @@ fn evaluate_layer_pose(
 }
 
 ///|
-fn evaluate_machine_pose(
-  board : Board,
-  frame : Frame,
-  m : Machine,
-  cursors : Array[Cursor],
-  values : Array[Double],
-  nested : Array[NestedInstance],
-  source_path : String,
-  scrubbing : Bool,
+fn MachineContext::evaluate_pose(
+  self : MachineContext,
   tick : Double?,
-  active_clips : Array[Int32]?,
-  active_frames : Array[Double]?,
-  contributions : Array[Contribution]?,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue?,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-  held~ : HeldEvents,
+  scrubbing : Bool,
+  output? : LayerOutput,
   deferred~ : HostSyncs = [],
 ) -> Unit {
+  let { instance, store, vm_context, events, } = self
+  let { board, frame, queue, .. } = events
+  let { machine: m, cursors, .. } = instance
+  let contributions = output.map(result => result.contributions)
   if !m.ease_bindables.is_empty() {
     // The layers of a state machine instance share one table of bindable
     // sites, so each table is swept once, not once per layer.
@@ -530,42 +484,6 @@ fn evaluate_machine_pose(
   } else {
     EASE_CONDITION
   }
-  fn fire(
-    q : EventQueue,
-    order : Int32,
-    fire_actions : Array[FireAction],
-    actions : Array[ListenerActionSpec],
-  ) -> Unit {
-    execute_fire_actions(
-      board,
-      frame,
-      m,
-      values,
-      nested,
-      source_path,
-      order,
-      fire_actions,
-      actions,
-      store,
-      vm_context,
-      q,
-      local_pending,
-      bubble_out,
-      held~,
-    )
-  }
-  fn callbacks(
-    clock : ClipClock,
-    clip_id : Int32,
-    dt : Double,
-    speed : Double,
-    q : EventQueue?,
-  ) -> Unit {
-    advance_clip_clock_callbacks(
-      clock, board, frame, nested, source_path, clip_id, dt, speed, q, local_pending,
-      bubble_out,
-    )
-  }
   for i, layer in m.layers {
     let cur = cursors[i]
     let before = match contributions {
@@ -573,13 +491,11 @@ fn evaluate_machine_pose(
       None => 0
     }
     if tick is Some(dt) {
-      cur.refresh_transition(layer, board.clips, store, vm_context, deferred~)
+      cur.refresh_transition(layer, self, deferred)
       if cur.advance(dt, state=layer.states[cur.selected], clips=board.clips)
         is Some(done_arc) &&
         !scrubbing {
-        if queue is Some(q) {
-          fire(q, 1, done_arc.fire_actions, done_arc.actions)
-        }
+        self.fire(1, done_arc.fire_actions, done_arc.actions)
       }
       let active = layer.states[cur.selected]
       if dt > 0.0 &&
@@ -588,26 +504,14 @@ fn evaluate_machine_pose(
         if scrubbing {
           cur.clip_clock.seek(clip, cur.elapsed, active.speed)
         } else {
-          callbacks(cur.clip_clock, active.clip, dt, active.speed, queue)
+          events.advance_clip(cur.clip_clock, active.clip, dt, active.speed)
         }
       }
     }
     // The departing state applies once at its last frame. The new state
     // can depend on that pose even for a zero-duration transition.
     fn paint_layer() -> (Int32, Double) {
-      evaluate_layer_pose(
-        board,
-        frame,
-        values,
-        scrubbing,
-        layer,
-        cur,
-        i,
-        contributions,
-        store,
-        vm_context,
-        order=driver_order,
-      )
+      self.paint_layer(scrubbing, layer, cur, i, contributions, driver_order)
     }
     let mut result = paint_layer()
     if tick is Some(_) {
@@ -617,17 +521,8 @@ fn evaluate_machine_pose(
       for _ in 0..<101 {
         // Why: actions of a transition taken earlier in this frame can change
         // the bound duration of the next one.
-        cur.refresh_transition(layer, board.clips, store, vm_context, deferred~)
-        guard cur.transition(
-            board,
-            frame,
-            layer,
-            values,
-            board.clips,
-            store,
-            vm_context,
-            used_triggers~,
-          )
+        cur.refresh_transition(layer, self, deferred)
+        guard cur.transition(self, layer, used_triggers)
           is Some((from_idx, arc)) else {
           break
         }
@@ -638,71 +533,88 @@ fn evaluate_machine_pose(
         } else {
           cur.transition_reset.clear()
         }
-        if !scrubbing {
-          if queue is Some(q) {
-            fire(q, 1, from_state.fire_actions, from_state.actions)
-            fire(q, 0, to_state.fire_actions, to_state.actions)
-            fire(q, 0, arc.fire_actions, arc.actions)
-            if cur.transition_completed {
-              fire(q, 1, arc.fire_actions, arc.actions)
-            }
-            // Why: report keys crossed on entry before another transition
-            // can replace this state and reset its callback clock.
-            if cur.elapsed > 0.0 &&
-              to_state.sources.is_empty() &&
-              to_state.clip >= 0 {
-              callbacks(
-                cur.clip_clock,
-                to_state.clip,
-                cur.elapsed,
-                to_state.speed,
-                Some(q),
-              )
-            }
+        if !scrubbing && queue is Some(_) {
+          self.fire(1, from_state.fire_actions, from_state.actions)
+          self.fire(0, to_state.fire_actions, to_state.actions)
+          self.fire(0, arc.fire_actions, arc.actions)
+          if cur.transition_completed {
+            self.fire(1, arc.fire_actions, arc.actions)
+          }
+          // Why: report keys crossed on entry before another transition
+          // can replace this state and reset its callback clock.
+          if cur.elapsed > 0.0 &&
+            to_state.sources.is_empty() &&
+            to_state.clip >= 0 {
+            events.advance_clip(
+              cur.clip_clock,
+              to_state.clip,
+              cur.elapsed,
+              to_state.speed,
+            )
           }
         }
         if contributions is Some(list) {
           list.truncate(before)
         }
-        enter_state_pose(board, frame, to_state, cur, store, vm_context)
+        self.enter_state_pose(to_state, cur)
         result = paint_layer()
         // Why: `updateState` keeps searching within one frame only while the
         // mix just started allows an early exit.
-        if !cur.can_interrupt() {
-          break
-        }
+        guard cur.can_interrupt() else { break }
       }
     }
     let (id, at) = result
-    if active_clips is Some(clips_out) {
-      clips_out.push(id)
-    }
-    if active_frames is Some(frames_out) {
-      frames_out.push(at)
+    if output is Some(out) {
+      out.clips.push(id)
+      out.frames.push(at)
     }
   }
 }
 
 ///|
-fn machine_can_transition(
-  board : Board,
-  frame : Frame,
-  m : Machine,
-  cursors : Array[Cursor],
-  values : Array[Double],
-  clips : Array[@rive.Clip],
-  store : VmStore,
-  vm_context : Array[Int32],
-) -> Bool {
-  for i, layer in m.layers {
-    let cur = cursors[i]
-    let state = layer.states[cur.selected]
-    if cur.next(board, frame, layer, values, state, clips, store, vm_context)
-      is Some(_) {
-      if cur.can_interrupt() {
-        return true
-      }
+fn MachineContext::can_transition(self : MachineContext) -> Bool {
+  for i, layer in self.instance.machine.layers {
+    if self.instance.cursors[i].ready_transition(self, layer) is Some(_) {
+      return true
     }
   }
   false
+}
+
+///|
+/// Why: release machine-held events before evaluating this tick. The root
+/// may need more settle passes before it clears its trigger inputs.
+fn MachineContext::evaluate(
+  self : MachineContext,
+  tick : Double?,
+  scrubbing : Bool,
+  output? : LayerOutput,
+  deferred~ : HostSyncs = [],
+) -> Bool {
+  let emitting = tick is Some(_) && !scrubbing && self.events.queue is Some(_)
+  let mut changed = false
+  if emitting {
+    release_held_events(
+      self.store,
+      self.instance.held_events,
+      self.events.local_pending,
+    )
+    changed = self.check_vm_listeners()
+  }
+  self.evaluate_pose(tick, scrubbing, output?, deferred~)
+  if emitting && self.apply_local() {
+    changed = true
+  }
+  changed
+}
+
+///|
+fn MachineContext::advance_hosted(
+  self : MachineContext,
+  dt : Double,
+  scrubbing~ : Bool = false,
+  deferred~ : HostSyncs = [],
+) -> Unit {
+  ignore(self.evaluate(Some(dt), scrubbing, deferred~))
+  self.instance.clear_triggers()
 }

@@ -35,17 +35,9 @@ fn bindable_value_store() -> VmStore {
 fn value_bindable(site : Int32, conv : Int32, flags : Int32) -> BindableSpec {
   {
     kind: 473,
-    number: 7.0,
-    text: "",
-    boolean: false,
-    color: 0xFF000000U,
-    uint_val: 0U,
-    to_target_path: [0, 0],
-    to_target_conv: conv,
-    to_target_flags: flags,
-    to_source_path: [],
-    to_source_conv: -1,
-    to_source_flags: 0,
+    fallback: Number(7.0),
+    to_target: { path: [0, 0], converter_id: conv, flags, },
+    to_source: unbound_source,
     site,
   }
 }
@@ -87,7 +79,7 @@ fn condition_value(
   context : Array[Int32],
   table : BindableSites,
 ) -> Double {
-  match store.resolve_bind_path(context, b.to_target_path, b.to_target_flags) {
+  match store.resolve_bind_path(context, b.to_target.path, b.to_target.flags) {
     None => -1.0
     Some((inst_id, prop_idx)) =>
       bindable_number(

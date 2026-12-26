@@ -1,4 +1,67 @@
 ///|
+/// Why: regular and virtual lists spend the same instance budget and must
+/// finish all teardown callbacks before the player reclaims unused models.
+priv struct ListSync {
+  mounts : Mounts
+  store : VmStore
+  queue : EventQueue
+  ancestors : Array[(Int32, (Int32, Int32)?)]
+  reclaim_vm : Ref[Bool]
+}
+
+///|
+fn ListSync::mount(
+  self : ListSync,
+  host_id : Int32,
+  item : VmListItem,
+  bid : Int32,
+  source : (Int32, Int32)?,
+  depth : Int32,
+  context : Array[Int32],
+  scroll? : ScrollState,
+) -> ComponentListRow? {
+  if bid < 0 || refuses_nested_list_row(self.ancestors, bid, source, depth) {
+    return None
+  }
+  guard self.mounts.build_list_row_instance(host_id, bid, item.inst_id, depth)
+    is Some(inst) else {
+    return None
+  }
+  if scroll is Some(s) {
+    match s.pooled_rows.get((host_id, bid)) {
+      Some(stack) if !stack.is_empty() =>
+        if stack.pop() is Some(snap) {
+          apply_pooled_row_snapshot(inst, snap)
+        }
+      _ => inst.layout_ready = false
+    }
+  }
+  init_new_instance(inst, self.store, context)
+  Some({
+    item_id: item.item_id,
+    item_inst_id: item.inst_id,
+    board_id: bid,
+    inst,
+  })
+}
+
+///|
+fn ListSync::sync_row(
+  self : ListSync,
+  row : ComponentListRow,
+  path : String,
+  context : Array[Int32],
+  source : (Int32, Int32)?,
+  depth : Int32,
+) -> Bool {
+  let ctx = row.inst.effective_vm_context(self.store, context)
+  self.ancestors.push((row.board_id, source))
+  let changed = row.inst.scene.sync_lists(self, path, ctx, depth + 1)
+  ignore(self.ancestors.pop())
+  changed
+}
+
+///|
 /// Mirrors `ArtboardComponentList::refusesNestedRow`: stop direct self-cycles
 /// where the same `(board_id, list_source)` is already active on the ancestor
 /// stack, and enforce `MAX_NESTED_DEPTH`.
@@ -26,78 +89,28 @@ fn refuses_nested_list_row(
 /// itself) so removing a row returns its exact instance budget.
 fn count_instance_tree(inst : NestedInstance) -> Int32 {
   let mut total = 1
-  for child in inst.nested {
-    total += count_instance_tree(child)
-  }
-  for list_state in inst.lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        total += count_instance_tree(row.inst)
-      }
-    }
-  }
+  inst.scene.each_descendant(_ => total += 1)
   total
 }
 
 ///|
-/// Instantiate one mounted row artboard with its default state machine and
-/// isolated runtime state, reusing the shared `NestedInstance` construction
-/// helpers. Returns `None` if depth or total instance limits stop it.
-fn build_list_row_instance(
-  boards : Array[Board],
+fn Mounts::build_list_row_instance(
+  self : Mounts,
   host_id : Int32,
   board_id : Int32,
-  item_inst_id : Int32,
-  row_key : Int32,
+  vm : Int32,
   depth : Int32,
-  budget : Ref[Int32],
-  focus : FocusManager,
-  next_scope : Ref[Int32],
 ) -> NestedInstance? {
-  guard boards.get(board_id) is Some(target_board) else { return None }
-  guard mount_subtree(boards, target_board, depth, budget, focus, next_scope)
-    is Some((focus_scope_id, children, children_by_id)) else {
-    return None
-  }
-  let anim_specs : Array[NestedAnimSpec] = []
-  let default_idx = if target_board.info.default_machine >= 0 {
-    target_board.info.default_machine
-  } else {
-    0
-  }
-  if target_board.machines.get(default_idx) is Some(m) && m.unsupported == "" {
-    anim_specs.push({
-      id: -1,
-      kind: StateMachine,
-      animation_id: default_idx,
-      inputs: [],
-    })
-  }
-  let synth_spec : NestedSpec = {
+  let key = self.next_row_key
+  self.next_row_key += 1
+  let spec : NestedSpec = {
     id: host_id,
     artboard_id: board_id,
     origin_override: -1,
     data_bind_path: [],
-    animations: anim_specs,
+    animations: [],
   }
-  Some(
-    make_nested_instance(
-      synth_spec,
-      target_board.info.name,
-      target_board,
-      children,
-      children_by_id,
-      focus,
-      focus_scope_id,
-      vm_inst_id=item_inst_id,
-      list_row_key=row_key,
-      text_styles=TextStyles::new(
-        boards,
-        ancestors=[board_id],
-        board=target_board,
-      ),
-    ),
-  )
+  self.try_build(spec, Row(vm~, key~), depth, [])
 }
 
 ///|
@@ -109,57 +122,28 @@ fn init_new_instance(
   parent_ctx : Array[Int32],
 ) -> Unit {
   let child_ctx = inst.effective_vm_context(store, parent_ctx)
-  inst.apply_bindings(store, child_ctx)
-  sync_text_inputs(inst.frame, inst.text_inputs)
-  let empty_pending : Array[EventRecord] = []
-  let empty_bubble : Array[EventRecord] = []
-  for anim in inst.animations {
-    if anim.runtime is Machine(sm) {
-      if machine_can_transition(
-          inst.board,
-          inst.frame,
-          sm.machine,
-          sm.cursors,
-          sm.values,
-          inst.board.clips,
-          store,
-          child_ctx,
-        ) {
-        inst.evaluate_machine(
-          sm,
-          "",
-          Some(0.0),
-          false,
-          store,
-          child_ctx,
-          None,
-          empty_pending,
-          empty_bubble,
-        )
-      }
+  inst.scene.frame.apply_bindings(inst.board, store, child_ctx)
+  sync_text_inputs(inst.scene.frame, inst.scene.text_inputs)
+  let scene = inst.scene
+  for sm in scene.machines {
+    let events = EventPass::new(inst.board, scene.frame, scene.nested, "", None)
+    let step = events.machine(sm, store, child_ctx)
+    if step.can_transition() {
+      step.advance_hosted(0)
     }
   }
-  inst.apply_bindings(store, child_ctx)
-  sync_text_inputs(inst.frame, inst.text_inputs)
+  inst.scene.frame.apply_bindings(inst.board, store, child_ctx)
+  sync_text_inputs(inst.scene.frame, inst.scene.text_inputs)
 }
 
 ///|
-/// Collect all `focus_scope_id` values owned by `inst` and its descendants.
+/// Collect all focus scopes owned by `inst` and its descendants.
 fn collect_instance_focus_scopes(
   inst : NestedInstance,
   out : Set[Int32],
 ) -> Unit {
-  out.insert(inst.focus_scope_id)
-  for child in inst.nested {
-    collect_instance_focus_scopes(child, out)
-  }
-  for list_state in inst.lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        collect_instance_focus_scopes(row.inst, out)
-      }
-    }
-  }
+  out.insert(inst.scene.scope_id)
+  inst.scene.each_descendant(child => out.insert(child.scene.scope_id))
 }
 
 ///|
@@ -187,33 +171,24 @@ fn teardown_instance(
   let child_ctx = inst.effective_vm_context(store, parent_ctx)
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
-  let primary_sm = instance_machine_runtime(inst)
-  let listener : ListenerContext? = match primary_sm {
-    Some(sm) =>
-      Some(
-        ListenerContext::new(
-          inst.board,
-          inst.frame,
-          sm.machine,
-          sm.values,
-          inst.nested,
-          my_path,
-          store,
-          child_ctx,
-          queue,
-          local_pending~,
-          bubble_out~,
-        ),
-      )
-    None => None
-  }
+  let primary_sm = inst.scene.machines.get(0)
+  let listener = primary_sm.map(sm => {
+    EventPass::new(
+      inst.board,
+      inst.scene.frame,
+      inst.scene.nested,
+      my_path,
+      Some(queue),
+      local_pending~,
+      bubble_out~,
+    ).machine(sm, store, child_ctx)
+  })
   let mut any_fired = false
-  for child in inst.nested {
-    let child_path = join_source_path(my_path, nested_path_label(child))
+  inst.scene.each_child_path(my_path, fn(child, path) {
     let (fired, bubble) = teardown_instance(
       stage,
       child,
-      child_path,
+      path,
       store,
       child_ctx,
       queue,
@@ -227,49 +202,12 @@ fn teardown_instance(
       ctx.notify(bubble, child.spec.id) {
       any_fired = true
     }
-  }
-  for list_state in inst.lists {
-    for r_idx, r_opt in list_state.rows {
-      guard r_opt is Some(sub_row) else { continue }
-      let sub_path = list_row_source_path(my_path, list_state, r_idx)
-      let (fired, bubble) = teardown_instance(
-        stage,
-        sub_row.inst,
-        sub_path,
-        store,
-        child_ctx,
-        queue,
-        depth + 1,
-      )
-      if stage is FlushVm && fired {
-        any_fired = true
-      }
-      if !bubble.is_empty() &&
-        listener is Some(ctx) &&
-        ctx.notify(bubble, list_state.spec.id) {
-        any_fired = true
-      }
-    }
-  }
+  })
   match stage {
     FlushVm => {
-      if primary_sm is Some(sm) && listener is Some(ctx) {
-        let prev_scope = queue.enter_focus(inst.focus_scope_id)
-        if check_vm_listeners(
-            inst.board,
-            inst.frame,
-            sm.machine,
-            sm.values,
-            inst.nested,
-            my_path,
-            store,
-            child_ctx,
-            sm.vm_listener_consumed,
-            queue,
-            local_pending,
-            bubble_out,
-            flush=true,
-          ) {
+      if listener is Some(ctx) {
+        let prev_scope = queue.enter_focus(inst.scene.scope_id)
+        if ctx.check_vm_listeners(flush=true) {
           any_fired = true
         }
         if ctx.apply_local() {
@@ -280,40 +218,29 @@ fn teardown_instance(
       (any_fired, bubble_out)
     }
     ExitPointers => {
-      let has_hover = !inst.pointer_state.hovered.is_empty()
-      let has_press = !inst.pointer_state.pressed.is_empty()
+      let has_hover = !inst.scene.pointer_state.hovered.is_empty()
+      let has_press = !inst.scene.pointer_state.pressed.is_empty()
       // Why: this machine is discarded here and gets no frame to read what its
       // state fired last. Its own listeners run now, as `applyPendingReports`
       // does.
       if primary_sm is Some(sm) {
         release_held_events(store, sm.held_events, local_pending, flush=true)
       }
-      if (has_hover || has_press) && primary_sm is Some(sm) {
-        let prev_scope = queue.enter_focus(inst.focus_scope_id)
-        for prev in inst.pointer_state.hovered {
-          if fire_pointer_listeners(
-              inst.board,
-              inst.frame,
-              sm.machine,
-              sm.values,
-              inst.nested,
-              my_path,
+      if (has_hover || has_press) && listener is Some(ctx) {
+        let prev_scope = queue.enter_focus(inst.scene.scope_id)
+        for prev in inst.scene.pointer_state.hovered {
+          if ctx.fire_pointer(
               prev,
               1,
               0,
-              store,
-              child_ctx,
-              inst.pointer_state.target_prev_pos.get(prev),
-              queue,
-              local_pending,
-              bubble_out,
+              inst.scene.pointer_state.target_prev_pos.get(prev),
             ) {
             any_fired = true
           }
         }
         queue.restore_focus(prev_scope)
       }
-      inst.pointer_state.clear()
+      inst.scene.pointer_state.clear()
       if listener is Some(ctx) {
         if ctx.apply_local() {
           any_fired = true
@@ -325,7 +252,7 @@ fn teardown_instance(
           while pass < 4 {
             let seq_before = store.seq
             let mut child_mut = false
-            for child in inst.nested {
+            for child in inst.scene.nested {
               let child_path = join_source_path(
                 my_path,
                 nested_path_label(child),
@@ -346,12 +273,13 @@ fn teardown_instance(
                 child_mut = true
               }
               ignore(
-                child.settle(
-                  inst.frame,
+                child.evaluate(
+                  inst.scene.frame,
                   child_path,
                   store,
                   child_ctx,
                   Some(queue),
+                  Settle,
                 ),
               )
             }
@@ -419,48 +347,37 @@ fn blur_instance_focus_on_teardown(
     return
   }
   focus.queued_events.clear()
-  for ev in remaining {
-    focus.queued_events.push(ev)
-  }
+  focus.queued_events.append(remaining)
   for ev in departing {
-    ignore(
-      dispatch_instance_focus_event(
-        inst,
-        my_path,
-        parent_ctx,
-        ev.scope_id,
-        ev.target_id,
-        ev.is_focus,
-        ev.by_traversal,
-        store,
-        queue,
-      ),
-    )
+    if inst.find_scope(my_path, parent_ctx, ev.scope_id, store, queue)
+      is Some(scope) {
+      ignore(scope.dispatch_focus(ev))
+    }
   }
 }
 
 ///|
 /// Tear down a mounted list row cleanly before discarding it: flush pointer
 /// exits and focus blurs on its instance tree, then return its instance budget.
-fn teardown_list_row(
-  list_state : ComponentListState,
-  row_idx : Int32,
+fn ListSync::unmount(
+  self : ListSync,
+  list : ComponentListState,
+  index : Int32,
   row : ComponentListRow,
   parent_path : String,
-  store : VmStore,
   parent_ctx : Array[Int32],
-  budget : Ref[Int32],
-  focus : FocusManager,
-  queue : EventQueue,
-  reclaim_vm : Ref[Bool],
 ) -> Unit {
-  let row_path = list_row_source_path(parent_path, list_state, row_idx)
-  teardown_instance_events(row.inst, row_path, store, parent_ctx, focus, queue)
-  reclaim_vm.val = true
-  budget.val -= count_instance_tree(row.inst)
-  if budget.val < 0 {
-    budget.val = 0
-  }
+  let path = list_row_source_path(parent_path, list, index)
+  teardown_instance_events(
+    row.inst,
+    path,
+    self.store,
+    parent_ctx,
+    self.mounts.focus,
+    self.queue,
+  )
+  self.reclaim_vm.val = true
+  self.mounts.release(row.inst)
 }
 
 ///|
@@ -500,23 +417,17 @@ fn row_matches_item(
 /// fresh insertions reusing a reclaimed VM slot a clean row instance).
 /// When the host sits under a virtualized `ScrollConstraint (521)`, items and
 /// cached sizes are updated without eagerly mounting rows outside the window.
-fn sync_component_list_host(
-  boards : Array[Board],
-  parent_frame : Frame,
-  parent_scrolls : Array[ScrollState],
+fn Scene::sync_list(
+  self : Scene,
+  sync : ListSync,
   list_state : ComponentListState,
   parent_path : String,
-  store : VmStore,
   parent_ctx : Array[Int32],
   depth : Int32,
-  budget : Ref[Int32],
-  focus : FocusManager,
-  queue : EventQueue,
-  next_scope : Ref[Int32],
-  next_row_key : Ref[Int32],
-  ancestors : Array[(Int32, (Int32, Int32)?)],
-  reclaim_vm : Ref[Bool],
 ) -> Bool {
+  let { store, ancestors, reclaim_vm, .. } = sync
+  let boards = sync.mounts.boards
+  let { frame: parent_frame, scrolls: parent_scrolls, .. } = self
   let is_virtualized = find_list_virtual_scroll(
       parent_frame,
       parent_scrolls,
@@ -526,24 +437,20 @@ fn sync_component_list_host(
   let mode_changed = list_state.virtualized != is_virtualized
   list_state.virtualized = is_virtualized
   if !is_virtualized {
-    list_state.window_order.clear()
-    list_state.window_visible.clear()
+    list_state.window.clear()
   }
 
   let (items, list_source) = resolve_list_items_for_host(
     list_state, store, parent_ctx, reclaim_vm,
   )
   let new_len = items.length()
-  let desired : Array[(VmListItem, Int32)] = []
-  for item in items {
-    let bid = match store.get_inst(item.inst_id) {
+  let new_boards = items.map(item => {
+    match store.get_inst(item.inst_id) {
       Some(vm_inst) =>
         find_list_row_board(boards, list_state.spec, vm_inst.vm_id)
       None => -1
     }
-    desired.push((item, bid))
-  }
-
+  })
   let old_items = list_state.items
   let old_boards = list_state.item_boards
   let old_sizes = list_state.item_sizes
@@ -553,7 +460,7 @@ fn sync_component_list_host(
   let mut items_same = old_len == new_len && old_rows.length() == new_len
   if items_same {
     for i in 0..<new_len {
-      let (item, bid) = desired[i]
+      let (item, bid) = (items[i], new_boards[i])
       if !wanted_item_matches(old_items, old_boards, i, item, bid) {
         items_same = false
         break
@@ -576,7 +483,7 @@ fn sync_component_list_host(
     let ends = old_len.min(new_len)
     let mut prefix = 0
     while prefix < ends {
-      let (item, bid) = desired[prefix]
+      let (item, bid) = (items[prefix], new_boards[prefix])
       if !wanted_item_matches(old_items, old_boards, prefix, item, bid) {
         break
       }
@@ -584,7 +491,8 @@ fn sync_component_list_host(
     }
     let mut suffix = 0
     while suffix < ends - prefix {
-      let (item, bid) = desired[new_len - 1 - suffix]
+      let i = new_len - 1 - suffix
+      let (item, bid) = (items[i], new_boards[i])
       let old_i = old_len - 1 - suffix
       if !wanted_item_matches(old_items, old_boards, old_i, item, bid) {
         break
@@ -592,58 +500,40 @@ fn sync_component_list_host(
       suffix += 1
     }
 
-    let new_items : Array[VmListItem] = Array::makei(new_len, fn(i) {
-      desired[i].0
-    })
-    let new_boards : Array[Int32] = Array::makei(new_len, fn(i) { desired[i].1 })
-    let new_sizes : Array[(Double, Double)] = Array::makei(new_len, fn(i) {
-      authored_board_size(boards, desired[i].1)
-    })
+    let new_sizes = new_boards.map(bid => authored_board_size(boards, bid))
     let new_rows : Array[ComponentListRow?] = Array::make(new_len, None)
     let claimed : Array[Bool] = Array::make(old_len, false)
-
+    fn reuse(from : Int32, to : Int32) -> Unit {
+      if from < old_rows.length() {
+        new_rows[to] = old_rows[from]
+      }
+      if from < old_sizes.length() {
+        new_sizes[to] = old_sizes[from]
+      }
+      claimed[from] = true
+    }
     for i in 0..<prefix {
-      if i < old_rows.length() {
-        new_rows[i] = old_rows[i]
-      }
-      if i < old_sizes.length() {
-        new_sizes[i] = old_sizes[i]
-      }
-      claimed[i] = true
+      reuse(i, i)
     }
     for i in 0..<suffix {
-      let ni = new_len - 1 - i
-      let oi = old_len - 1 - i
-      if oi < old_rows.length() {
-        new_rows[ni] = old_rows[oi]
-      }
-      if oi < old_sizes.length() {
-        new_sizes[ni] = old_sizes[oi]
-      }
-      claimed[oi] = true
+      reuse(old_len - 1 - i, new_len - 1 - i)
     }
-
     let old_mid_end = old_len - suffix
     let new_mid_end = new_len - suffix
     // Match middle section 1-to-1 by stable `(item_id, item_inst_id, board_id)`
     // so swaps move each row's exact state machine, pointer, cached size, and focus scope.
+    let by_id : Map[UInt64, Int32] = Map([])
+    for i in prefix..<old_mid_end {
+      by_id[old_items[i].item_id] = i
+    }
     for i in prefix..<new_mid_end {
-      let (item, bid) = desired[i]
-      if bid < 0 {
-        continue
-      }
-      for k in prefix..<old_mid_end {
-        if !claimed[k] &&
-          wanted_item_matches(old_items, old_boards, k, item, bid) {
-          claimed[k] = true
-          if k < old_rows.length() {
-            new_rows[i] = old_rows[k]
-          }
-          if k < old_sizes.length() {
-            new_sizes[i] = old_sizes[k]
-          }
-          break
-        }
+      let item = items[i]
+      let bid = new_boards[i]
+      if bid >= 0 &&
+        by_id.get(item.item_id) is Some(k) &&
+        !claimed[k] &&
+        wanted_item_matches(old_items, old_boards, k, item, bid) {
+        reuse(k, i)
       }
     }
 
@@ -651,49 +541,25 @@ fn sync_component_list_host(
     // focus blurs fire cleanly and budget returns before new allocations.
     for k in 0..<old_len {
       if !claimed[k] && k < old_rows.length() && old_rows[k] is Some(r) {
-        teardown_list_row(
-          list_state, k, r, parent_path, store, parent_ctx, budget, focus, queue,
-          reclaim_vm,
-        )
+        sync.unmount(list_state, k, r, parent_path, parent_ctx)
       }
     }
 
     if !is_virtualized {
-      for i in 0..<new_len {
-        if new_rows[i] is Some(_) {
-          continue
-        }
-        let (item, bid) = desired[i]
-        if bid < 0 ||
-          refuses_nested_list_row(ancestors, bid, list_source, depth) {
-          continue
-        }
-        let row_key = next_row_key.val
-        next_row_key.val += 1
-        if build_list_row_instance(
-            boards,
+      for i, item in items {
+        if new_rows[i] is None {
+          new_rows[i] = sync.mount(
             list_state.spec.id,
-            bid,
-            item.inst_id,
-            row_key,
+            item,
+            new_boards[i],
+            list_source,
             depth,
-            budget,
-            focus,
-            next_scope,
+            parent_ctx,
           )
-          is Some(inst) {
-          init_new_instance(inst, store, parent_ctx)
-          new_rows[i] = Some({
-            row_key,
-            item_id: item.item_id,
-            item_inst_id: item.inst_id,
-            board_id: bid,
-            inst,
-          })
         }
       }
     }
-    list_state.items = new_items
+    list_state.items = items
     list_state.item_boards = new_boards
     list_state.item_sizes = new_sizes
     list_state.rows = new_rows
@@ -701,30 +567,10 @@ fn sync_component_list_host(
 
   for row_idx, row_opt in list_state.rows {
     guard row_opt is Some(row) else { continue }
-    let row_ctx = row.inst.effective_vm_context(store, parent_ctx)
     let row_path = list_row_source_path(parent_path, list_state, row_idx)
-    ancestors.push((row.board_id, list_source))
-    if sync_component_lists_tree(
-        boards,
-        row.inst.frame,
-        row.inst.scrolls,
-        row.inst.nested,
-        row.inst.lists,
-        row_path,
-        store,
-        row_ctx,
-        depth + 1,
-        budget,
-        focus,
-        queue,
-        next_scope,
-        next_row_key,
-        ancestors,
-        reclaim_vm,
-      ) {
+    if sync.sync_row(row, row_path, parent_ctx, list_source, depth) {
       structure_changed = true
     }
-    ignore(ancestors.pop())
   }
   structure_changed
 }
@@ -732,54 +578,23 @@ fn sync_component_list_host(
 ///|
 /// Synchronize every `ArtboardComponentList (559)` under this artboard and its
 /// static nested artboards. Returns `true` if any list added/removed/reordered rows.
-fn sync_component_lists_tree(
-  boards : Array[Board],
-  parent_frame : Frame,
-  parent_scrolls : Array[ScrollState],
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
+fn Scene::sync_lists(
+  self : Scene,
+  sync : ListSync,
   parent_path : String,
-  store : VmStore,
   parent_ctx : Array[Int32],
   depth : Int32,
-  budget : Ref[Int32],
-  focus : FocusManager,
-  queue : EventQueue,
-  next_scope : Ref[Int32],
-  next_row_key : Ref[Int32],
-  ancestors : Array[(Int32, (Int32, Int32)?)],
-  reclaim_vm : Ref[Bool],
 ) -> Bool {
   let mut changed = false
-  for list_state in lists {
-    if sync_component_list_host(
-        boards, parent_frame, parent_scrolls, list_state, parent_path, store, parent_ctx,
-        depth, budget, focus, queue, next_scope, next_row_key, ancestors, reclaim_vm,
-      ) {
+  for list in self.lists {
+    if self.sync_list(sync, list, parent_path, parent_ctx, depth) {
       changed = true
     }
   }
-  for inst in nested {
-    let child_ctx = inst.effective_vm_context(store, parent_ctx)
-    let child_path = join_source_path(parent_path, nested_path_label(inst))
-    if sync_component_lists_tree(
-        boards,
-        inst.frame,
-        inst.scrolls,
-        inst.nested,
-        inst.lists,
-        child_path,
-        store,
-        child_ctx,
-        depth + 1,
-        budget,
-        focus,
-        queue,
-        next_scope,
-        next_row_key,
-        ancestors,
-        reclaim_vm,
-      ) {
+  for inst in self.nested {
+    let child_ctx = inst.effective_vm_context(sync.store, parent_ctx)
+    let path = join_source_path(parent_path, nested_path_label(inst))
+    if inst.scene.sync_lists(sync, path, child_ctx, depth + 1) {
       changed = true
     }
   }
@@ -789,117 +604,60 @@ fn sync_component_lists_tree(
 ///|
 priv enum ChildPass {
   SettleChildren
-  AdvanceChildren
-  SettleListsOnly
+  AdvanceChildren(Double, HostSyncs)
+  AfterInput
 }
 
 ///|
-/// Visit visible direct children then visible list rows for one descent,
-/// notifying the parent on each nonempty bubble. Only direct child advances
-/// may receive a host sync snapshot; rows never inherit it.
-fn run_children(
-  parent_board : Board,
-  parent_frame : Frame,
-  parent_machine : Machine?,
-  parent_values : Array[Double],
-  parent_nested : Array[NestedInstance],
+/// Why: after input, direct children settle even when collapsed and only
+/// row bubbles reach the parent. Rows never inherit a host duration snapshot.
+fn EventPass::run_children(
+  self : EventPass,
   lists : Array[ComponentListState],
-  parent_path : String,
+  machine : MachineInstance?,
   pass : ChildPass,
   collapsed : Array[Bool],
   store : VmStore,
-  parent_ctx : Array[Int32],
-  queue : EventQueue?,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-  dt~ : Double = 0.0,
-  deferred? : HostSyncs,
+  context : Array[Int32],
 ) -> Bool {
+  let { frame, nested, queue, source_path: parent_path, .. } = self
+  if nested.is_empty() && lists.is_empty() {
+    return false
+  }
+  let step = match pass {
+    AdvanceChildren(dt, syncs) =>
+      NestedStep::Advance(dt, settle=machine is Some(_), deferred=syncs)
+    SettleChildren | AfterInput => NestedStep::Settle
+  }
+  fn visit(child : NestedInstance, path : String, update : NestedStep) -> Bool {
+    let bubble = child.evaluate(frame, path, store, context, queue, update)
+    !bubble.is_empty() &&
+    machine is Some(sm) &&
+    queue is Some(_) &&
+    self.machine(sm, store, context).dispatch(bubble, child.spec.id)
+  }
   let mut mutated = false
-  let settle = parent_machine is Some(_)
-  if !(pass is SettleListsOnly) {
-    for child in parent_nested {
-      if is_collapsed(collapsed, child.spec.id) {
-        continue
-      }
-      let child_bubble = match pass {
-        SettleChildren =>
-          child.settle(parent_frame, parent_path, store, parent_ctx, queue)
-        _ =>
-          if deferred is Some(syncs) {
-            child.advance(
-              parent_frame,
-              parent_path,
-              dt,
-              settle,
-              store,
-              parent_ctx,
-              queue,
-              deferred=syncs,
-            )
-          } else {
-            child.advance(
-              parent_frame, parent_path, dt, settle, store, parent_ctx, queue,
-            )
-          }
-      }
-      if !child_bubble.is_empty() {
-        if parent_machine is Some(m) && queue is Some(q) {
-          let listener = ListenerContext::new(
-            parent_board,
-            parent_frame,
-            m,
-            parent_values,
-            parent_nested,
-            parent_path,
-            store,
-            parent_ctx,
-            q,
-            local_pending~,
-            bubble_out~,
-          )
-          if listener.dispatch(child_bubble, child.spec.id) {
-            mutated = true
-          }
-        }
-      }
+  for child in nested {
+    if pass is AfterInput {
+      ignore(child.evaluate(frame, parent_path, store, context, queue, step))
+    } else if !is_collapsed(collapsed, child.spec.id) &&
+      visit(child, parent_path, step) {
+      mutated = true
     }
   }
-  for list_state in lists {
-    let host_id = list_state.spec.id
-    if is_collapsed(collapsed, host_id) {
+  let row_step = match step {
+    Advance(dt, settle~, deferred~) if !deferred.is_empty() =>
+      NestedStep::Advance(dt, settle~, deferred=[])
+    _ => step
+  }
+  for list in lists {
+    if is_collapsed(collapsed, list.spec.id) {
       continue
     }
-    for row_idx, row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      let row_path = list_row_source_path(parent_path, list_state, row_idx)
-      let child_bubble = match pass {
-        SettleChildren | SettleListsOnly =>
-          row.inst.settle(parent_frame, row_path, store, parent_ctx, queue)
-        _ =>
-          row.inst.advance(
-            parent_frame, row_path, dt, settle, store, parent_ctx, queue,
-          )
-      }
-      if !child_bubble.is_empty() {
-        if parent_machine is Some(m) && queue is Some(q) {
-          let listener = ListenerContext::new(
-            parent_board,
-            parent_frame,
-            m,
-            parent_values,
-            parent_nested,
-            parent_path,
-            store,
-            parent_ctx,
-            q,
-            local_pending~,
-            bubble_out~,
-          )
-          if listener.dispatch(child_bubble, host_id) {
-            mutated = true
-          }
-        }
+    for i, slot in list.rows {
+      if slot is Some(row) &&
+        visit(row.inst, list_row_source_path(parent_path, list, i), row_step) {
+        mutated = true
       }
     }
   }
@@ -907,32 +665,30 @@ fn run_children(
 }
 
 ///|
-fn seek_component_lists(
-  parent_frame : Frame,
-  lists : Array[ComponentListState],
+fn Scene::seek_children(
+  self : Scene,
   seconds : Double,
   settle : Bool,
   collapsed : Array[Bool],
   store : VmStore,
-  parent_ctx : Array[Int32],
+  context : Array[Int32],
 ) -> Unit {
-  for list_state in lists {
-    if is_collapsed(collapsed, list_state.spec.id) {
-      continue
-    }
-    for row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      row.inst.seek(parent_frame, seconds, settle, collapsed, store, parent_ctx)
+  // Why: a collapsed direct child still resets on seek. A collapsed list retains its rows.
+  let step = NestedStep::Seek(seconds, settle~)
+  fn position(inst : NestedInstance) -> Unit {
+    inst.reset()
+    if !is_collapsed(collapsed, inst.spec.id) {
+      ignore(inst.evaluate(self.frame, "", store, context, None, step))
     }
   }
-}
-
-///|
-fn reset_component_lists(lists : Array[ComponentListState]) -> Unit {
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        row.inst.reset()
+  self.nested.each(position)
+  for list in self.lists {
+    if is_collapsed(collapsed, list.spec.id) {
+      continue
+    }
+    for slot in list.rows {
+      if slot is Some(row) {
+        position(row.inst)
       }
     }
   }

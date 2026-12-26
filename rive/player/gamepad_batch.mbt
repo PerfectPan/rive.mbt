@@ -43,7 +43,6 @@ priv struct GamepadChange {
 priv struct GamepadSnapshot {
   device_id : Int32
   mapping : Int32 // 0 = standard, 1 = unknown
-  mut button_mask : UInt64
   button_values : Array[Double]
   axes : Array[Double]
 }
@@ -56,139 +55,25 @@ priv enum GamepadRecord {
 }
 
 ///|
-/// Per-player tracked gamepad snapshots. Never shared across players or
-/// retained across artboard re-selection.
-priv struct GamepadState {
-  devices : Map[Int32, GamepadSnapshot]
-}
-
-///|
-fn GamepadState::new() -> GamepadState {
-  { devices: Map([]), }
-}
-
-///|
-fn recompute_button_mask(snap : GamepadSnapshot) -> Unit {
-  let mut mask : UInt64 = 0UL
-  for i, v in snap.button_values {
-    if i < 64 && v >= 0.5 {
-      mask = mask | (1UL << i)
-    }
-  }
-  snap.button_mask = mask
-}
-
-///|
-fn GamepadSnapshot::clone(self : GamepadSnapshot) -> GamepadSnapshot {
-  {
-    device_id: self.device_id,
-    mapping: self.mapping,
-    button_mask: self.button_mask,
+/// A validated record is applied to a copy so all of its listeners see the
+/// same final state, including when the same button changes twice.
+fn GamepadSnapshot::updated(
+  self : GamepadSnapshot,
+  changes : Array[GamepadChange],
+) -> GamepadSnapshot {
+  let snap = {
+    ..self,
     button_values: self.button_values.copy(),
     axes: self.axes.copy(),
   }
-}
-
-///|
-fn GamepadSnapshot::button_value_at(
-  self : GamepadSnapshot,
-  index : UInt32,
-) -> Double {
-  if index < self.button_values.length().reinterpret_as_uint() {
-    self.button_values[index.reinterpret_as_int()]
-  } else {
-    0.0
-  }
-}
-
-///|
-fn GamepadSnapshot::axis_value_at(
-  self : GamepadSnapshot,
-  index : UInt32,
-) -> Double {
-  if index < self.axes.length().reinterpret_as_uint() {
-    self.axes[index.reinterpret_as_int()]
-  } else {
-    0.0
-  }
-}
-
-///|
-fn apply_gamepad_change(snap : GamepadSnapshot, ch : GamepadChange) -> Bool {
-  if ch.kind == 0 {
-    if ch.index < 0 || ch.index >= GAMEPAD_MAX_BUTTONS {
-      return false
+  for change in changes {
+    let values = if change.kind == 0 { snap.button_values } else { snap.axes }
+    while values.length() <= change.index {
+      values.push(0.0)
     }
-    while snap.button_values.length() <= ch.index {
-      snap.button_values.push(0.0)
-    }
-    snap.button_values[ch.index] = ch.value
-    recompute_button_mask(snap)
-    true
-  } else if ch.kind == 1 {
-    if ch.index < 0 || ch.index >= GAMEPAD_MAX_AXES {
-      return false
-    }
-    while snap.axes.length() <= ch.index {
-      snap.axes.push(0.0)
-    }
-    snap.axes[ch.index] = ch.value
-    true
-  } else {
-    false
+    values[change.index] = change.value
   }
-}
-
-///|
-priv struct GamepadWireReader {
-  data : Bytes
-  mut pos : Int32
-}
-
-///|
-fn GamepadWireReader::read_u8(self : GamepadWireReader) -> Int32? {
-  if self.pos >= self.data.length() {
-    return None
-  }
-  let v = self.data[self.pos].to_int()
-  self.pos += 1
-  Some(v)
-}
-
-///|
-fn GamepadWireReader::read_u32_le(self : GamepadWireReader) -> UInt32? {
-  if self.pos + 4 > self.data.length() {
-    return None
-  }
-  let b0 = self.data[self.pos].to_uint()
-  let b1 = self.data[self.pos + 1].to_uint()
-  let b2 = self.data[self.pos + 2].to_uint()
-  let b3 = self.data[self.pos + 3].to_uint()
-  self.pos += 4
-  Some(b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
-}
-
-///|
-fn GamepadWireReader::read_i32_le(self : GamepadWireReader) -> Int32? {
-  match self.read_u32_le() {
-    Some(u) => Some(u.reinterpret_as_int())
-    None => None
-  }
-}
-
-///|
-fn GamepadWireReader::read_finite_f32_le(self : GamepadWireReader) -> Double? {
-  match self.read_u32_le() {
-    Some(bits) => {
-      let v = Float::reinterpret_from_uint(bits).to_double()
-      if v.is_finite() {
-        Some(v)
-      } else {
-        None
-      }
-    }
-    None => None
-  }
+  snap
 }
 
 ///|
@@ -201,97 +86,86 @@ fn parse_and_validate_gamepad_batch(
   data : Bytes,
   existing : Map[Int32, GamepadSnapshot],
 ) -> Array[GamepadRecord]? {
-  let len = data.length()
-  if len < 4 || len > GAMEPAD_MAX_BATCH_BYTES {
-    return None
-  }
-  let reader : GamepadWireReader = { data, pos: 0, }
-  guard reader.read_u32_le() is Some(version) &&
+  guard data.length() <= GAMEPAD_MAX_BATCH_BYTES &&
+    data is [u32le(version), .. body] &&
     version == GAMEPAD_BATCH_WIRE_VERSION else {
     return None
   }
-  let sim_connected : Set[Int32] = Set([])
-  for id, _ in existing {
-    sim_connected.insert(id)
+  let mut rest = body
+  fn values(count : Int32) -> Array[Double]? {
+    let numbers : Array[Double] = []
+    for _ in 0..<count {
+      guard rest is [u32le(bits), .. tail] else { return None }
+      let value = Float::reinterpret_from_uint(bits).to_double()
+      guard value.is_finite() else { return None }
+      numbers.push(value)
+      rest = tail
+    }
+    Some(numbers)
   }
+  let connected = Set::from_iter(existing.keys())
   let records : Array[GamepadRecord] = []
-  while reader.pos < len {
-    if records.length() >= GAMEPAD_MAX_BATCH_RECORDS {
+  while !rest.is_empty() {
+    guard records.length() < GAMEPAD_MAX_BATCH_RECORDS &&
+      rest is [tag, i32le(device_id), .. payload] else {
       return None
     }
-    guard reader.read_u8() is Some(rec_type) else { return None }
-    match rec_type {
-      0 => {
-        guard reader.read_i32_le() is Some(device_id) else { return None }
-        guard reader.read_u8() is Some(mapping_byte) else { return None }
-        guard reader.read_u8() is Some(n_buttons) else { return None }
-        guard reader.read_u8() is Some(n_axes) else { return None }
-        guard reader.read_u8() is Some(_) else { return None } // alignment pad
-        if n_buttons < 0 ||
-          n_buttons > GAMEPAD_MAX_BUTTONS ||
-          n_axes < 0 ||
-          n_axes > GAMEPAD_MAX_AXES {
+    match tag {
+      b'\x00' => {
+        guard payload is [mapping, buttons, axes, _, .. samples] &&
+          buttons.to_int() <= GAMEPAD_MAX_BUTTONS &&
+          axes.to_int() <= GAMEPAD_MAX_AXES &&
+          (
+            connected.contains(device_id) ||
+            connected.length() < GAMEPAD_MAX_DEVICES
+          ) else {
           return None
         }
-        if !sim_connected.contains(device_id) &&
-          sim_connected.length() >= GAMEPAD_MAX_DEVICES {
+        rest = samples
+        guard values(buttons.to_int()) is Some(button_values) &&
+          values(axes.to_int()) is Some(axes) else {
           return None
         }
-        let button_values : Array[Double] = []
-        for _ in 0..<n_buttons {
-          guard reader.read_finite_f32_le() is Some(v) else { return None }
-          button_values.push(v)
-        }
-        let axes : Array[Double] = []
-        for _ in 0..<n_axes {
-          guard reader.read_finite_f32_le() is Some(v) else { return None }
-          axes.push(v)
-        }
-        let snap : GamepadSnapshot = {
-          device_id,
-          mapping: if mapping_byte == 0 {
-            0
-          } else {
-            1
-          },
-          button_mask: 0UL,
-          button_values,
-          axes,
-        }
-        recompute_button_mask(snap)
-        sim_connected.insert(device_id)
-        records.push(GpRecConnected(snap))
+        connected.insert(device_id)
+        records.push(
+          GpRecConnected({
+            device_id,
+            mapping: if mapping == b'\x00' {
+              0
+            } else {
+              1
+            },
+            button_values,
+            axes,
+          }),
+        )
       }
-      1 => {
-        guard reader.read_i32_le() is Some(device_id) else { return None }
-        guard reader.read_u8() is Some(n_changes) else { return None }
-        if !sim_connected.contains(device_id) {
+      b'\x01' => {
+        guard connected.contains(device_id) && payload is [count, .. entries] else {
           return None
         }
+        rest = entries
         let changes : Array[GamepadChange] = []
-        for _ in 0..<n_changes {
-          guard reader.read_u8() is Some(ch_kind) else { return None }
-          guard reader.read_u8() is Some(ch_index) else { return None }
-          guard reader.read_finite_f32_le() is Some(fval) else { return None }
-          if ch_kind == 0 {
-            if ch_index < 0 || ch_index >= GAMEPAD_MAX_BUTTONS {
-              return None
-            }
-          } else if ch_kind == 1 {
-            if ch_index < 0 || ch_index >= GAMEPAD_MAX_AXES {
-              return None
-            }
-          } else {
-            return None
+        for _ in 0..<count.to_int() {
+          guard rest is [tag, slot, u32le(bits), .. tail] else { return None }
+          let kind = tag.to_int()
+          let index = slot.to_int()
+          let limit = match kind {
+            0 => GAMEPAD_MAX_BUTTONS
+            1 => GAMEPAD_MAX_AXES
+            _ => return None
           }
-          changes.push({ kind: ch_kind, index: ch_index, value: fval, })
+          let value = Float::reinterpret_from_uint(bits).to_double()
+          guard index < limit && value.is_finite() else { return None }
+          changes.push({ kind, index, value, })
+          rest = tail
         }
         records.push(GpRecUpdate(device_id, changes))
       }
-      2 => {
-        guard reader.read_i32_le() is Some(device_id) else { return None }
-        sim_connected.remove(device_id)
+      b'\x02' => {
+        connected.remove(device_id)
         records.push(GpRecDisconnected(device_id))
+        rest = payload
       }
       _ => return None
     }

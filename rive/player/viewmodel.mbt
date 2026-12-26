@@ -258,31 +258,20 @@ priv struct VmStore {
 }
 
 ///|
-priv struct InstLimits {
+#derive(Default)
+priv struct InstanceBuild {
   strict : Bool
   mut error : String
+  memo : Map[(Int32, Int32), Int32]
+  heights : Map[Int32, Int32]
 }
 
 ///|
-fn limit_error(limits : InstLimits, message : String) -> Unit {
-  if limits.strict && limits.error == "" {
-    limits.error = message
+fn InstanceBuild::reject(self : InstanceBuild, message : String) -> Int32 {
+  if self.strict && self.error == "" {
+    self.error = message
   }
-}
-
-///|
-fn note_child_height(
-  heights : Map[Int32, Int32],
-  inst_id : Int32,
-  max_child_h : Int32,
-) -> Int32 {
-  if inst_id >= 0 {
-    let ch = heights.get(inst_id).unwrap_or(0)
-    if ch > max_child_h {
-      return ch
-    }
-  }
-  max_child_h
+  -1
 }
 
 ///|
@@ -931,7 +920,7 @@ fn extract_global_vm_ids(objects : Array[@rive.RivObject]) -> Array[Int32] {
 fn VmStore::new(
   catalog : VmCatalog,
   global_vm_ids~ : Array[Int32] = [],
-  manifest~ : Manifest = empty_manifest(),
+  manifest~ : Manifest = Default::default(),
   assets~ : Array[FileAsset] = [],
 ) -> VmStore {
   {
@@ -1089,6 +1078,16 @@ fn VmStore::release_report(self : VmStore, cell : VmCell) -> Unit {
 }
 
 ///|
+fn VmStore::find_enum_index(
+  self : VmStore,
+  enum_id : Int32,
+  name : String,
+) -> Int32 {
+  guard self.catalog.enums.get(enum_id) is Some(e) else { return -1 }
+  e.values.search(name).unwrap_or(-1)
+}
+
+///|
 fn VmStore::enum_value_name(
   self : VmStore,
   enum_id : Int32,
@@ -1099,6 +1098,80 @@ fn VmStore::enum_value_name(
   } else {
     ""
   }
+}
+
+///|
+priv enum DataVal {
+  Number(Double)
+  Text(String)
+  Boolean(Bool)
+  Color(UInt32)
+  EnumVal(Int32, Int32)
+  Trigger(UInt32)
+  UintVal(UInt32)
+  Image(Int32?)
+  VmRef(Int32)
+  ListVal(Int32, Int32)
+  Empty
+}
+
+///|
+fn read_cell_data_val(
+  cell : VmCell,
+  inst_id : Int32,
+  prop_idx : Int32,
+) -> DataVal {
+  match cell.kind {
+    "number" => Number(cell.number)
+    "string" => Text(cell.text)
+    "boolean" => Boolean(cell.boolean)
+    "color" => Color(cell.color)
+    "enum" => EnumVal(cell.enum_index, cell.enum_id)
+    "trigger" => Trigger(cell.trigger_count)
+    "symbol" => UintVal(cell.symbol_index)
+    "artboard" => UintVal(cell.number.to_int().reinterpret_as_uint())
+    "image" => Image(cell.image)
+    "viewModel" => VmRef(cell.ref_inst)
+    "list" => ListVal(inst_id, prop_idx)
+    _ => Empty
+  }
+}
+
+///|
+fn write_cell_data_val(
+  store : VmStore,
+  inst_id : Int32,
+  prop_idx : Int32,
+  val : DataVal,
+) -> Unit {
+  guard store.get_inst(inst_id) is Some(inst) &&
+    inst.cells.get(prop_idx) is Some(cell) else {
+    return
+  }
+  match (cell.kind, val) {
+    ("number", Number(v)) if v.is_finite() && cell.number != v =>
+      cell.number = v
+    ("number", UintVal(u)) => {
+      let next = u.to_double()
+      guard cell.number != next else { return }
+      cell.number = next
+    }
+    ("string", Text(s)) if cell.text != s => cell.text = s
+    ("boolean", Boolean(b)) if cell.boolean != b => cell.boolean = b
+    ("color", Color(c)) if cell.color != c => cell.color = c
+    ("enum", EnumVal(idx, _)) if cell.enum_index != idx => cell.enum_index = idx
+    ("enum", UintVal(u)) => {
+      let next = u.reinterpret_as_int()
+      guard cell.enum_index != next else { return }
+      cell.enum_index = next
+    }
+    ("viewModel", VmRef(rid)) if cell.ref_inst != rid => cell.ref_inst = rid
+    ("trigger", _) => return store.fire_trigger_cell(inst_id, prop_idx)
+    ("image", Image(selection)) =>
+      return store.assign_image(cell, selection, ApplyAsset)
+    _ => return
+  }
+  store.cell_changed(cell)
 }
 
 ///|
@@ -1151,225 +1224,164 @@ fn VmStore::make_blank_cells(
 }
 
 ///|
-fn VmStore::instantiate_blank_inner(
+/// Why: templates share completed instances, even at the instance cap. Blank
+/// properties create distinct children and only cut cycles in the current path.
+fn VmStore::build_instance(
   self : VmStore,
   vm_id : Int32,
-  depth : Int32,
-  creating : Array[Int32],
-  heights : Map[Int32, Int32],
-  limits : InstLimits,
+  template : Int32?,
+  depth~ : Int32 = 0,
+  build~ : InstanceBuild = Default::default(),
+  creating~ : Array[Int32] = [],
 ) -> Int32 {
   if depth > MAX_VM_DEPTH {
-    limit_error(limits, "view model nesting depth exceeded")
+    return build.reject("view model nesting depth exceeded")
+  }
+  let definition = self.catalog.models.get(vm_id)
+  if template is Some(_) && definition is None {
     return -1
   }
-  if self.live_count >= MAX_VM_INSTANCES {
-    limit_error(limits, "view model instance limit exceeded")
-    return -1
-  }
-  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
-  let cells = VmStore::make_blank_cells(model)
-  let inst_id = self.alloc_inst(vm_id, cells)
-  if inst_id < 0 {
-    limit_error(limits, "view model instance limit exceeded")
-    return -1
-  }
-  creating.push(vm_id)
-  let mut max_child_h = -1
-  for cell in cells {
-    if cell.kind == "viewModel" && cell.ref_vm >= 0 {
-      if creating.contains(cell.ref_vm) {
-        continue
-      }
-      cell.ref_inst = self.instantiate_blank_inner(
-        cell.ref_vm,
-        depth + 1,
-        creating,
-        heights,
-        limits,
-      )
-      if limits.strict && limits.error != "" {
-        ignore(creating.pop())
-        return -1
-      }
-      max_child_h = note_child_height(heights, cell.ref_inst, max_child_h)
-    }
-  }
-  ignore(creating.pop())
-  heights[inst_id] = max_child_h + 1
-  inst_id
-}
-
-///|
-fn VmStore::instantiate_template_inner(
-  self : VmStore,
-  vm_id : Int32,
-  inst_idx : Int32,
-  depth : Int32,
-  memo : Map[(Int32, Int32), Int32],
-  heights : Map[Int32, Int32],
-  limits : InstLimits,
-) -> Int32 {
-  if depth > MAX_VM_DEPTH {
-    limit_error(limits, "view model nesting depth exceeded")
-    return -1
-  }
-  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
-  let key = (vm_id, inst_idx)
-  // Why: check memo before live_count so reusing a completed shared/diamond
-  // instance succeeds even when the store is already at MAX_VM_INSTANCES.
-  // Memoized DAG heights keep depth verification O(1) on shared subgraphs.
-  if memo.get(key) is Some(existing) {
-    if existing >= 0 && limits.strict {
-      let h = heights.get(existing).unwrap_or(0)
-      if depth + h > MAX_VM_DEPTH {
-        limit_error(limits, "view model nesting depth exceeded")
-        return -1
-      }
+  if template is Some(index) && build.memo.get((vm_id, index)) is Some(existing) {
+    // A shared child reached through a longer path must fit there as well.
+    if build.strict &&
+      existing >= 0 &&
+      depth + build.heights.get(existing).unwrap_or(0) > MAX_VM_DEPTH {
+      return build.reject("view model nesting depth exceeded")
     }
     return existing
   }
   if self.live_count >= MAX_VM_INSTANCES {
-    limit_error(limits, "view model instance limit exceeded")
-    return -1
+    return build.reject("view model instance limit exceeded")
   }
+  guard definition is Some(model) else { return -1 }
   let cells = VmStore::make_blank_cells(model)
-  let runtime_id = self.alloc_inst(vm_id, cells)
-  if runtime_id < 0 {
-    limit_error(limits, "view model instance limit exceeded")
-    return -1
+  let id = self.alloc_inst(vm_id, cells)
+  if id < 0 {
+    return build.reject("view model instance limit exceeded")
   }
-  // Why: reserve the key with -1 while completing children so a cyclic back-edge
-  // drops instead of wiring a self-cycle, while completed diamonds still share.
-  memo[key] = -1
-  let explicit_vm_props : Set[Int32] = Set([])
-  let mut max_child_h = -1
-  if model.instances.get(inst_idx) is Some(tmpl) {
-    for tv in tmpl.values {
-      guard cells.get(tv.prop_id) is Some(cell) else { continue }
-      match tv.kind {
-        442 | 599 => cell.number = tv.number
-        433 => cell.text = tv.text
-        449 => cell.boolean = tv.boolean
-        426 => cell.color = tv.color
-        432 => cell.enum_index = tv.uint_val.reinterpret_as_int()
-        501 => cell.trigger_count = tv.uint_val
-        566 => cell.symbol_index = tv.uint_val
-        587 => self.assign_image(cell, self.image_slot(tv.uint_val), Initialize)
-        444 =>
-          if cell.ref_vm >= 0 {
-            explicit_vm_props.insert(tv.prop_id)
-            let ref_idx = tv.uint_val.reinterpret_as_int()
-            cell.ref_inst = self.instantiate_template_inner(
+  let mut height = 0
+  fn child(model_id : Int32, index : Int32?) -> Int32 {
+    let path = if template is Some(_) && index is None {
+      [vm_id]
+    } else {
+      creating
+    }
+    let result = self.build_instance(
+      model_id,
+      index,
+      depth=depth + 1,
+      build~,
+      creating=path,
+    )
+    if build.strict && result >= 0 {
+      height = height.max(1 + build.heights.get(result).unwrap_or(0))
+    }
+    result
+  }
+  let explicit : Set[Int32] = Set([])
+  if template is Some(index) {
+    // Why: a reference to an incomplete template is a cycle, not a shared instance.
+    build.memo[(vm_id, index)] = -1
+    if model.instances.get(index) is Some(tmpl) {
+      for tv in tmpl.values {
+        guard cells.get(tv.prop_id) is Some(cell) else { continue }
+        match tv.kind {
+          442 | 599 => cell.number = tv.number
+          433 => cell.text = tv.text
+          449 => cell.boolean = tv.boolean
+          426 => cell.color = tv.color
+          432 => cell.enum_index = tv.uint_val.reinterpret_as_int()
+          501 => cell.trigger_count = tv.uint_val
+          566 => cell.symbol_index = tv.uint_val
+          587 =>
+            self.assign_image(cell, self.image_slot(tv.uint_val), Initialize)
+          444 if cell.ref_vm >= 0 => {
+            explicit.insert(tv.prop_id)
+            cell.ref_inst = child(
               cell.ref_vm,
-              ref_idx,
-              depth + 1,
-              memo,
-              heights,
-              limits,
+              Some(tv.uint_val.reinterpret_as_int()),
             )
-            if limits.strict && limits.error != "" {
-              memo.remove(key)
+            if build.error != "" {
               return -1
             }
-            max_child_h = note_child_height(heights, cell.ref_inst, max_child_h)
           }
-        441 =>
-          if cell.kind == "list" {
-            if tv.truncated && limits.strict {
-              limit_error(limits, "view model list item limit exceeded")
-              memo.remove(key)
-              return -1
+          441 if cell.kind == "list" => {
+            if tv.truncated && build.strict {
+              return build.reject("view model list item limit exceeded")
             }
-            for item_spec in tv.list_items {
+            for item in tv.list_items {
               if cell.list_items.length() >= MAX_VM_LIST_ITEMS {
-                if limits.strict {
-                  limit_error(limits, "view model list item limit exceeded")
-                  memo.remove(key)
-                  return -1
+                if build.strict {
+                  return build.reject("view model list item limit exceeded")
                 }
                 break
               }
-              let item_inst = if item_spec.vm_id >= 0 &&
-                item_spec.inst_idx >= 0 &&
-                self.catalog.models.get(item_spec.vm_id) is Some(item_model) &&
-                item_spec.inst_idx < item_model.instances.length() {
-                let id = self.instantiate_template_inner(
-                  item_spec.vm_id,
-                  item_spec.inst_idx,
-                  depth + 1,
-                  memo,
-                  heights,
-                  limits,
-                )
-                if limits.strict && limits.error != "" {
-                  memo.remove(key)
-                  return -1
-                }
-                id
+              let inst_id = if self.catalog.models.get(item.vm_id)
+                is Some(target) &&
+                item.inst_idx >= 0 &&
+                item.inst_idx < target.instances.length() {
+                child(item.vm_id, Some(item.inst_idx))
               } else {
                 -1
               }
-              max_child_h = note_child_height(heights, item_inst, max_child_h)
+              if build.error != "" {
+                return -1
+              }
               cell.list_items.push({
                 item_id: self.alloc_list_item_id(),
-                inst_id: item_inst,
+                inst_id,
               })
             }
-            self.sync_list_indices(runtime_id, tv.prop_id, 0, false)
+            self.sync_list_indices(id, tv.prop_id, 0, false)
           }
-        _ => ()
+          _ => ()
+        }
       }
     }
   }
-  // Any unset nested ViewModel property falls back to its default instance if present.
-  for prop_idx, cell in cells {
-    if cell.kind == "viewModel" &&
-      cell.ref_inst < 0 &&
-      cell.ref_vm >= 0 &&
-      !explicit_vm_props.contains(prop_idx) {
-      if self.catalog.models.get(cell.ref_vm) is Some(ref_model) &&
-        !ref_model.instances.is_empty() {
-        cell.ref_inst = self.instantiate_template_inner(
-          cell.ref_vm,
-          0,
-          depth + 1,
-          memo,
-          heights,
-          limits,
-        )
-      } else {
-        cell.ref_inst = self.instantiate_blank_inner(
-          cell.ref_vm,
-          depth + 1,
-          [vm_id],
-          heights,
-          limits,
-        )
-      }
-      if limits.strict && limits.error != "" {
-        memo.remove(key)
-        return -1
-      }
-      max_child_h = note_child_height(heights, cell.ref_inst, max_child_h)
+  if template is None {
+    creating.push(vm_id)
+  }
+  for i, cell in cells {
+    let ref_id = cell.ref_vm
+    if cell.kind != "viewModel" ||
+      ref_id < 0 ||
+      cell.ref_inst >= 0 ||
+      explicit.contains(i) {
+      continue
+    }
+    cell.ref_inst = match template {
+      None if creating.contains(ref_id) => continue
+      None => child(ref_id, None)
+      Some(_) if self.catalog.models.get(ref_id) is Some(target) &&
+        !target.instances.is_empty() => child(ref_id, Some(0))
+      Some(_) => child(ref_id, None)
+    }
+    if build.error != "" {
+      return -1
     }
   }
-  heights[runtime_id] = max_child_h + 1
-  memo[key] = runtime_id
-  runtime_id
+  if build.strict {
+    build.heights[id] = height
+  }
+  match template {
+    Some(index) => build.memo[(vm_id, index)] = id
+    None => ignore(creating.pop())
+  }
+  id
 }
 
 ///|
 fn VmStore::instantiate_default(self : VmStore, vm_id : Int32) -> Int32 {
   guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
-  let limits : InstLimits = { strict: false, error: "", }
-  let heights : Map[Int32, Int32] = Map([])
-  if model.instances.is_empty() {
-    self.instantiate_blank_inner(vm_id, 0, [], heights, limits)
-  } else {
-    let memo : Map[(Int32, Int32), Int32] = Map([])
-    self.instantiate_template_inner(vm_id, 0, 0, memo, heights, limits)
-  }
+  self.build_instance(
+    vm_id,
+    if model.instances.is_empty() {
+      None
+    } else {
+      Some(0)
+    },
+  )
 }
 
 ///|
@@ -1378,23 +1390,11 @@ fn VmStore::instantiate_named(
   vm_id : Int32,
   name : String,
 ) -> Int32 {
-  guard self.catalog.models.get(vm_id) is Some(model) else { return -1 }
-  let limits : InstLimits = { strict: false, error: "", }
-  let heights : Map[Int32, Int32] = Map([])
-  for i, inst in model.instances {
-    if inst.name == name {
-      let memo : Map[(Int32, Int32), Int32] = Map([])
-      return self.instantiate_template_inner(vm_id, i, 0, memo, heights, limits)
-    }
+  guard self.catalog.models.get(vm_id) is Some(model) &&
+    model.instances.search_by(inst => inst.name == name) is Some(index) else {
+    return -1
   }
-  -1
-}
-
-///|
-fn VmStore::instantiate_blank(self : VmStore, vm_id : Int32) -> Int32 {
-  let limits : InstLimits = { strict: false, error: "", }
-  let heights : Map[Int32, Int32] = Map([])
-  self.instantiate_blank_inner(vm_id, 0, [], heights, limits)
+  self.build_instance(vm_id, Some(index))
 }
 
 ///|
@@ -1765,28 +1765,28 @@ fn VmStore::resolve_instance_path(
 }
 
 ///|
-fn VmStore::list_properties(
-  self : VmStore,
-  root_inst_id : Int32,
-  path : String,
+/// List root or nested ViewModel properties without changing state or firing events.
+pub fn Player::vm_properties(
+  self : Player,
+  path~ : String = "",
 ) -> Array[VmPropertyEntry] {
-  let target_id = self.resolve_instance_path(root_inst_id, path)
-  guard self.get_inst(target_id) is Some(inst) else { return [] }
+  let store = self.vm_store
+  let id = store.resolve_instance_path(self.vm_root, path)
+  guard store.get_inst(id) is Some(inst) else { return [] }
   inst.cells.map(fn(cell) {
-    { name: cell.name, kind: cell.kind, value: self.cell_to_value(cell), }
+    { name: cell.name, kind: cell.kind, value: store.cell_to_value(cell), }
   })
 }
 
 ///|
-fn VmStore::get_value(
-  self : VmStore,
-  root_inst_id : Int32,
-  path : String,
-) -> VmValue? {
-  guard self.resolve_name_path(root_inst_id, path) is Some((inst_id, prop_idx)) else {
+/// Read a property by name or slash-separated path such as `"child1/label"`.
+/// An unresolved path returns `None`. A read never fires events or changes state.
+pub fn Player::vm_get(self : Player, path : String) -> VmValue? {
+  let store = self.vm_store
+  guard store.resolve_name_path(self.vm_root, path) is Some((id, key)) else {
     return None
   }
-  Some(self.cell_to_value(self.instances[inst_id].cells[prop_idx]))
+  Some(store.cell_to_value(store.instances[id].cells[key]))
 }
 
 ///|
@@ -1815,100 +1815,113 @@ fn VmStore::set_number(
   value : Double,
 ) -> Unit raise {
   guard value.is_finite() else { fail("invalid view model number") }
-  let (_, _, cell) = self.property_cell(
-    root_inst_id, path, "number", "a number",
-  )
-  if cell.number != value {
-    cell.number = value
-    self.cell_changed(cell)
-  }
+  self.set_scalar(root_inst_id, path, "number", Number(value))
 }
 
 ///|
-fn VmStore::set_string(
+/// Why: public setters require a matching property type. Once resolved,
+/// scalar edits and binding writes have the same notification rules.
+fn VmStore::set_scalar(
   self : VmStore,
-  root_inst_id : Int32,
+  root : Int32,
+  path : String,
+  kind : String,
+  value : DataVal,
+) -> Unit raise {
+  let (id, key, _) = self.property_cell(root, path, kind, "a " + kind)
+  write_cell_data_val(self, id, key, value)
+}
+
+///|
+/// Write a finite number at a slash-separated property path. Call `advance(0.0)`
+/// to apply pending bindings without advancing time.
+pub fn Player::vm_set_number(
+  self : Player,
+  path : String,
+  value : Double,
+) -> Unit raise {
+  self.vm_store.set_number(self.vm_root, path, value)
+}
+
+///|
+/// Update a string binding at the given path. A direct text-run override still
+/// takes precedence when the frame is drawn.
+pub fn Player::vm_set_string(
+  self : Player,
   path : String,
   value : String,
 ) -> Unit raise {
-  let (_, _, cell) = self.property_cell(
-    root_inst_id, path, "string", "a string",
-  )
-  if cell.text != value {
-    cell.text = value
-    self.cell_changed(cell)
-  }
+  self.vm_store.set_scalar(self.vm_root, path, "string", Text(value))
 }
 
 ///|
-fn VmStore::set_boolean(
-  self : VmStore,
-  root_inst_id : Int32,
+/// Write a boolean to a view-model property by path. Use `input` instead
+/// when addressing a state-machine input by index.
+pub fn Player::vm_set_boolean(
+  self : Player,
   path : String,
   value : Bool,
 ) -> Unit raise {
-  let (_, _, cell) = self.property_cell(
-    root_inst_id, path, "boolean", "a boolean",
-  )
-  if cell.boolean != value {
-    cell.boolean = value
-    self.cell_changed(cell)
-  }
+  self.vm_store.set_scalar(self.vm_root, path, "boolean", Boolean(value))
 }
 
 ///|
-fn VmStore::set_color(
-  self : VmStore,
-  root_inst_id : Int32,
+/// Write a packed `0xAARRGGBB` color. Use the high byte for opacity, including
+/// when setting a fully opaque color.
+pub fn Player::vm_set_color(
+  self : Player,
   path : String,
   argb : UInt32,
 ) -> Unit raise {
-  let (_, _, cell) = self.property_cell(root_inst_id, path, "color", "a color")
-  if cell.color != argb {
-    cell.color = argb
-    self.cell_changed(cell)
-  }
+  self.vm_store.set_scalar(self.vm_root, path, "color", Color(argb))
 }
 
 ///|
-fn VmStore::set_enum_index(
-  self : VmStore,
-  root_inst_id : Int32,
+/// Select an enum value by zero-based index. A negative index or one outside a
+/// known definition raises an error.
+pub fn Player::vm_set_enum(
+  self : Player,
   path : String,
   index : Int32,
 ) -> Unit raise {
-  let (_, _, cell) = self.property_cell(root_inst_id, path, "enum", "an enum")
-  if self.catalog.enums.get(cell.enum_id) is Some(e) {
-    guard index >= 0 && index < e.values.length() else {
-      fail("enum index out of range")
-    }
-  } else {
-    guard index >= 0 else { fail("enum index out of range") }
-  }
-  if cell.enum_index != index {
-    cell.enum_index = index
-    self.cell_changed(cell)
-  }
-}
-
-///|
-fn VmStore::set_artboard(
-  self : VmStore,
-  root_inst_id : Int32,
-  path : String,
-  index : Int32,
-  board_count : Int32,
-) -> Unit raise {
-  let (_, _, cell) = self.property_cell(
-    root_inst_id, path, "artboard", "an artboard",
+  let store = self.vm_store
+  let (id, key, cell) = store.property_cell(
+    self.vm_root,
+    path,
+    "enum",
+    "an enum",
   )
-  guard index == -1 || (index >= 0 && index < board_count) else {
+  let valid = match store.catalog.enums.get(cell.enum_id) {
+    Some(definition) => definition.values.get(index) is Some(_)
+    None => index >= 0
+  }
+  guard valid else { fail("enum index out of range") }
+  write_cell_data_val(store, id, key, EnumVal(index, cell.enum_id))
+}
+
+///|
+/// Point an artboard property at another artboard of this file by index, or at
+/// `-1` to clear it. Any other index raises and leaves the value unchanged.
+/// Call `advance(0.0)` to apply pending bindings without advancing time.
+pub fn Player::vm_set_artboard(
+  self : Player,
+  path : String,
+  index : Int32,
+) -> Unit raise {
+  let store = self.vm_store
+  let (_, _, cell) = store.property_cell(
+    self.vm_root,
+    path,
+    "artboard",
+    "an artboard",
+  )
+  guard index == -1 || self.mounts.boards.get(index) is Some(_) else {
     fail("artboard index out of range")
   }
   let next = index.to_double()
   if cell.number != next {
     cell.number = next
-    self.cell_changed(cell)
+    store.cell_changed(cell)
   }
 }
 
@@ -1952,40 +1965,51 @@ fn VmStore::assign_image(
 }
 
 ///|
-fn VmStore::set_image(
-  self : VmStore,
-  root_inst_id : Int32,
+/// Select the image at file asset slot `index` for the image property at
+/// `path`, or clear it with `None`. The slot must be an image of this file;
+/// any other index, an unknown path or a property of another kind raises and
+/// leaves the value unchanged. Call `advance(0.0)` to apply pending bindings
+/// without advancing time.
+pub fn Player::vm_set_image(
+  self : Player,
   path : String,
   index : Int32?,
 ) -> Unit raise {
-  let (_, _, cell) = self.property_cell(root_inst_id, path, "image", "an image")
-  if index is Some(slot) && !is_image_asset(self.assets, slot) {
+  let store = self.vm_store
+  let (_, _, cell) = store.property_cell(
+    self.vm_root,
+    path,
+    "image",
+    "an image",
+  )
+  if index is Some(slot) && !is_image_asset(store.assets, slot) {
     fail("image asset index out of range: " + slot.to_string())
   }
-  self.assign_image(cell, index, SetSlot)
+  store.assign_image(cell, index, SetSlot)
 }
 
 ///|
-fn VmStore::set_enum_name(
-  self : VmStore,
-  root_inst_id : Int32,
+/// Select an enum member by exact name. Raises if the definition or member is
+/// missing, leaving the prior value intact.
+pub fn Player::vm_set_enum_name(
+  self : Player,
   path : String,
   name : String,
 ) -> Unit raise {
-  let (_, _, cell) = self.property_cell(root_inst_id, path, "enum", "an enum")
-  guard self.catalog.enums.get(cell.enum_id) is Some(e) else {
+  let store = self.vm_store
+  let (id, key, cell) = store.property_cell(
+    self.vm_root,
+    path,
+    "enum",
+    "an enum",
+  )
+  guard store.catalog.enums.get(cell.enum_id) is Some(e) else {
     fail("missing enum definition")
   }
-  for i, v in e.values {
-    if v == name {
-      if cell.enum_index != i {
-        cell.enum_index = i
-        self.cell_changed(cell)
-      }
-      return
-    }
+  guard e.values.search(name) is Some(index) else {
+    fail("unknown enum value: " + name)
   }
-  fail("unknown enum value: " + name)
+  write_cell_data_val(store, id, key, EnumVal(index, cell.enum_id))
 }
 
 ///|
@@ -2003,13 +2027,15 @@ fn VmStore::fire_trigger_cell(
 }
 
 ///|
-fn VmStore::fire_trigger(
-  self : VmStore,
-  root_inst_id : Int32,
-  path : String,
-) -> Unit raise {
-  let (inst_id, prop_idx, _) = self.property_cell(
-    root_inst_id, path, "trigger", "a trigger",
+/// Fire a ViewModel trigger property by path. The underlying counter increments
+/// monotonically and is never reset by advance().
+pub fn Player::vm_trigger(self : Player, path : String) -> Unit raise {
+  let store = self.vm_store
+  let (id, key, _) = store.property_cell(
+    self.vm_root,
+    path,
+    "trigger",
+    "a trigger",
   )
-  self.fire_trigger_cell(inst_id, prop_idx)
+  store.fire_trigger_cell(id, key)
 }

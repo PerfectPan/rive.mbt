@@ -95,7 +95,7 @@ test "ClockwiseFill orients CW/CCW solids and holes, keeps strokes forward, hono
     rig_obj(18, [(5, Uint(19U)), (37, Color(0xFF000000U))]),
   ])
 
-  let draw = f.draw_with(1, identity(), 1.0, [], true, {}, []).unwrap()
+  let draw = static_draw(f, 1).unwrap()
   // Draw.paths (shared by Stroke) preserves authored windings [1, -1, 1, 1].
   assert_eq(draw.paths.map(wb_contour_winding), [1, -1, 1, 1])
   // Fill(40=2) has Paint.paths oriented to [1, 1, -1, -1]; Stroke keeps Paint.paths = None (forward).
@@ -107,17 +107,17 @@ test "ClockwiseFill orients CW/CCW solids and holes, keeps strokes forward, hono
   // Hit-testing in MoonBit:
   // (25, 25) inside CCW solid -> HIT; (75, 25) inside CW hole -> MISS;
   // (35, 65) inside open-path triangular hole -> MISS!
-  assert_true(f.hit_shape(1, identity(), [], {}, pt(25.0, 25.0), []))
-  assert_false(f.hit_shape(1, identity(), [], {}, pt(75.0, 25.0), []))
-  assert_false(f.hit_shape(1, identity(), [], {}, pt(35.0, 65.0), []))
+  assert_true(static_setup(f).hit_test([], pt(25.0, 25.0)).hit_shape(1))
+  assert_false(static_setup(f).hit_test([], pt(75.0, 25.0)).hit_shape(1))
+  assert_false(static_setup(f).hit_test([], pt(35.0, 65.0)).hit_shape(1))
 
   // Animate isHole (770) on path 8 from true -> false: (75, 25) becomes solid and hittable!
   f.pose[(8, 770)] = @rive.Flag(false)
-  let draw2 = f.draw_with(1, identity(), 1.0, [], true, {}, []).unwrap()
+  let draw2 = static_draw(f, 1).unwrap()
   assert_eq(draw2.paints[0].paths.unwrap().map(wb_contour_winding), [
     1, 1, 1, -1,
   ])
-  assert_true(f.hit_shape(1, identity(), [], {}, pt(75.0, 25.0), []))
+  assert_true(static_setup(f).hit_test([], pt(75.0, 25.0)).hit_shape(1))
 }
 
 ///|
@@ -152,7 +152,7 @@ test "ClockwiseFill handles skinned mirrored bone winding and unknown fillRule >
     rig_obj(20, [(5, Uint(2U)), (40, Uint(2U))]),
     rig_obj(18, [(5, Uint(14U)), (37, Color(0xFF10B981U))]),
   ])
-  let draw = f.draw_with(2, identity(), 1.0, [], true, {}, []).unwrap()
+  let draw = static_draw(f, 2).unwrap()
   // Bone scaleX=-1 mirrors the CW square to CCW (-1) in Draw.paths; ClockwiseFill flips it back to CW (+1).
   assert_eq(wb_contour_winding(draw.paths[0]), -1)
   assert_eq(wb_contour_winding(draw.paints[0].paths.unwrap()[0]), 1)

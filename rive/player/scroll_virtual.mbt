@@ -39,6 +39,7 @@ fn VirtualWindow::is_visible(self : VirtualWindow, line : Int32) -> Bool {
 /// Mirrors `rive::VirtualLayout`: groups items of a virtualized scroll
 /// container into lines along the scroll axis (linear, flex-wrap, or grid),
 /// supporting finite and infinite windows with optional buffer lines.
+#derive(Default)
 priv struct VirtualLayout {
   mut item_count : Int32
   mut line_count : Int32
@@ -47,10 +48,10 @@ priv struct VirtualLayout {
   mut trailing : Double
   mut line_open : Bool
   mut line_flow_used : Double
+  mut widest : Double
   segment_start : Array[Int32]
   mut wraps : Bool
   mut hugs_lines : Bool
-  mut flow_from_layout : Bool
   line_used : Array[Double]
   mut flow_gap : Double
   mut flow_start : Double
@@ -66,7 +67,6 @@ priv struct VirtualLayout {
   column_starts : Array[Double]
   row_starts : Array[Double]
   column_contents : Array[Double]
-  row_contents : Array[Double]
   item_extent : Array[Double]
   item_flow_extent : Array[Double]
   item_flow_offset : Array[Double]
@@ -81,40 +81,9 @@ priv struct VirtualLayout {
 ///|
 fn VirtualLayout::new() -> VirtualLayout {
   {
-    item_count: 0,
-    line_count: 0,
-    gap: 0.0,
-    running: 0.0,
+    ..(Default::default() : VirtualLayout),
     trailing: -1.0e308,
-    line_open: false,
-    line_flow_used: 0.0,
-    segment_start: [],
-    wraps: false,
-    hugs_lines: false,
-    flow_from_layout: true,
-    line_used: [],
-    flow_gap: 0.0,
-    flow_start: 0.0,
-    flow_extent: 0.0,
-    justify: 0,
-    align: 0,
-    is_grid: false,
     column_count: 1,
-    column_gap: 0.0,
-    row_count: 0,
-    column_starts: [],
-    row_starts: [],
-    column_contents: [],
-    row_contents: [],
-    item_extent: [],
-    item_flow_extent: [],
-    item_flow_offset: [],
-    item_line_offset: [],
-    line_start_arr: [],
-    line_extent_arr: [],
-    trailing_max: [],
-    start_suffix_min: [],
-    line_first_item_arr: [],
   }
 }
 
@@ -137,7 +106,7 @@ fn sanitize_virtual_gap(v : Double) -> Double {
 }
 
 ///|
-fn wrap_virtual_index(index : Int32, count : Int32) -> Int32 {
+fn wrap_index(index : Int32, count : Int32) -> Int32 {
   if count <= 0 {
     return 0
   }
@@ -158,10 +127,10 @@ fn VirtualLayout::begin_linear(self : VirtualLayout, gap : Double) -> Unit {
   self.trailing = -1.0e308
   self.line_open = false
   self.line_flow_used = 0.0
+  self.widest = 0.0
   self.wraps = false
   self.is_grid = false
   self.hugs_lines = false
-  self.flow_from_layout = true
   self.line_used.clear()
   self.line_start_arr.clear()
   self.line_extent_arr.clear()
@@ -176,7 +145,6 @@ fn VirtualLayout::begin_linear(self : VirtualLayout, gap : Double) -> Unit {
   self.column_starts.clear()
   self.row_starts.clear()
   self.column_contents.clear()
-  self.row_contents.clear()
 }
 
 ///|
@@ -236,17 +204,8 @@ fn VirtualLayout::push_line(
   self.line_extent_arr.push(extent)
   self.line_first_item_arr.push(self.item_count)
   self.trailing_max.push(0.0)
-  if self.wraps {
-    self.line_used.push(0.0)
-  }
+  self.start_suffix_min.push(0.0)
   self.line_count += 1
-}
-
-///|
-fn VirtualLayout::open_line(self : VirtualLayout) -> Unit {
-  self.push_line(self.running, 0.0)
-  self.line_open = true
-  self.line_flow_used = 0.0
 }
 
 ///|
@@ -256,12 +215,7 @@ fn VirtualLayout::place_line(
   extent : Double,
 ) -> Unit {
   let first = self.line_first_item_arr[line]
-  let last = if line + 1 < self.line_first_item_arr.length() &&
-    line + 1 < self.line_count {
-    self.line_first_item_arr[line + 1]
-  } else {
-    self.item_count
-  }
+  let last = self.line_first_item_arr.get(line + 1).unwrap_or(self.item_count)
   let count = last - first
   let free_space = extent - self.line_used[line]
   let mut lead = 0.0
@@ -294,26 +248,9 @@ fn VirtualLayout::finish_line(self : VirtualLayout, line : Int32) -> Unit {
 fn VirtualLayout::close_line(self : VirtualLayout) -> Unit {
   let line = self.line_count - 1
   let first = self.line_first_item_arr[line]
-  if self.is_grid {
-    for item in first..<self.item_count {
-      let col = item - first
-      if col >= 0 && col < self.column_contents.length() {
-        self.column_contents[col] = self.column_contents[col].max(
-          self.item_flow_extent[item],
-        )
-      }
-      self.item_flow_offset[item] = if col >= 0 &&
-        col < self.column_starts.length() {
-        self.column_starts[col]
-      } else {
-        0.0
-      }
-    }
-    self.line_open = false
-    return
-  }
+  self.widest = self.widest.max(self.line_flow_used)
   let line_ext = self.line_extent_arr[line]
-  self.line_used[line] = self.line_flow_used
+  self.line_used.push(self.line_flow_used)
   for item in first..<self.item_count {
     let slack = line_ext - self.item_extent[item]
     self.item_line_offset[item] = match self.align {
@@ -334,17 +271,10 @@ fn VirtualLayout::place_grid_rows(self : VirtualLayout) -> Unit {
   while self.line_count < self.row_count {
     self.push_line(0.0, 0.0)
   }
-  let n = self.line_count
-  self.row_contents.clear()
-  for i in 0..<n {
-    self.row_contents.push(self.line_extent_arr[i])
-  }
   let lines = self.row_starts.length()
-  self.running = 0.0
-  self.trailing = -1.0e308
-  for line in 0..<n {
+  for line in 0..<self.line_count {
     let mut start = self.running
-    let mut extent = self.row_contents[line]
+    let mut extent = self.line_extent_arr[line]
     if line + 1 < lines {
       start = self.row_starts[line] - self.row_starts[0]
       let tail_gap = if line + 2 < lines { self.gap } else { 0.0 }
@@ -352,12 +282,12 @@ fn VirtualLayout::place_grid_rows(self : VirtualLayout) -> Unit {
     }
     self.line_start_arr[line] = start
     self.line_extent_arr[line] = extent
-    let last = if line + 1 < n {
-      self.line_first_item_arr[line + 1]
-    } else {
-      self.item_count
-    }
-    for item in self.line_first_item_arr[line]..<last {
+    let first = self.line_first_item_arr[line]
+    let last = self.line_first_item_arr.get(line + 1).unwrap_or(self.item_count)
+    for item in first..<last {
+      self.item_flow_offset[item] = self.column_starts
+        .get(item - first)
+        .unwrap_or(0.0)
       let slack = extent - self.item_extent[item]
       self.item_line_offset[item] = if self.align == 1 {
         slack / 2.0
@@ -389,29 +319,35 @@ fn VirtualLayout::add_item(
     self.item_count += 1
     return
   }
-  if self.line_open {
-    let should_break = if self.is_grid {
-      self.item_count - self.line_first_item_arr[self.line_count - 1] >=
-      self.column_count
-    } else {
-      self.line_flow_used + self.flow_gap + flow_extent > self.flow_extent
+  if self.is_grid {
+    // Row membership is fixed by the column count. Measure both axes now
+    // and position the same items once the grid tracks are resolved.
+    let col = self.item_count % self.column_count
+    if col == 0 {
+      self.push_line(0.0, 0.0)
     }
-    if should_break {
+    self.column_contents[col] = self.column_contents[col].max(flow_extent)
+  } else {
+    if self.line_open &&
+      self.line_flow_used + self.flow_gap + flow_extent > self.flow_extent {
       self.close_line()
     }
-  }
-  if !self.line_open {
-    self.open_line()
-    self.line_flow_used = flow_extent
-  } else {
-    self.line_flow_used += self.flow_gap + flow_extent
+    if self.line_open {
+      self.line_flow_used += self.flow_gap + flow_extent
+    } else {
+      self.push_line(self.running, 0.0)
+      self.line_open = true
+      self.line_flow_used = flow_extent
+    }
   }
   let line = self.line_count - 1
   if extent > self.line_extent_arr[line] {
     self.line_extent_arr[line] = extent
   }
   self.item_extent.push(extent)
-  self.item_flow_extent.push(flow_extent)
+  if !self.is_grid {
+    self.item_flow_extent.push(flow_extent)
+  }
   self.item_flow_offset.push(0.0)
   self.item_line_offset.push(0.0)
   self.item_count += 1
@@ -426,10 +362,6 @@ fn VirtualLayout::end(self : VirtualLayout) -> Unit {
     self.place_grid_rows()
   }
   self.line_first_item_arr.push(self.item_count)
-  self.start_suffix_min.clear()
-  for _ in 0..<self.line_count {
-    self.start_suffix_min.push(0.0)
-  }
   let mut lowest = 1.0e308
   for line = self.line_count - 1; line >= 0; line = line - 1 {
     if self.line_start_arr[line] < lowest {
@@ -438,14 +370,8 @@ fn VirtualLayout::end(self : VirtualLayout) -> Unit {
     self.start_suffix_min[line] = lowest
   }
   if self.wraps && !self.is_grid && self.hugs_lines {
-    let mut widest = 0.0
     for line in 0..<self.line_count {
-      if self.line_used[line] > widest {
-        widest = self.line_used[line]
-      }
-    }
-    for line in 0..<self.line_count {
-      self.place_line(line, widest)
+      self.place_line(line, self.widest)
     }
   }
 }
@@ -471,12 +397,12 @@ fn VirtualLayout::cycle_extent(self : VirtualLayout) -> Double {
 
 ///|
 fn VirtualLayout::wrap_line(self : VirtualLayout, line : Int32) -> Int32 {
-  wrap_virtual_index(line, self.line_count)
+  wrap_index(line, self.line_count)
 }
 
 ///|
 fn VirtualLayout::wrap_column(self : VirtualLayout, col : Int32) -> Int32 {
-  wrap_virtual_index(col, if self.is_grid { self.column_count } else { 1 })
+  wrap_index(col, if self.is_grid { self.column_count } else { 1 })
 }
 
 ///|
@@ -516,21 +442,30 @@ fn VirtualLayout::line_last_item(self : VirtualLayout, line : Int32) -> Int32 {
 }
 
 ///|
-fn VirtualLayout::line_of_item(self : VirtualLayout, item : Int32) -> Int32 {
-  if self.line_count <= 0 {
-    return 0
-  }
+/// Return the first matching index in a monotone sequence. Equal starts
+/// occur for empty segments and zero-sized rows, so an arbitrary match
+/// from a binary search would choose the wrong owner at the boundary.
+#locals(matches)
+fn first_virtual_index(count : Int32, matches : (Int32) -> Bool) -> Int32 {
   let mut lo = 0
-  let mut hi = self.line_count - 1
+  let mut hi = count
   while lo < hi {
-    let mid = (lo + hi + 1) >> 1
-    if self.line_first_item_arr[mid] <= item {
-      lo = mid
+    let mid = (lo + hi) >> 1
+    if matches(mid) {
+      hi = mid
     } else {
-      hi = mid - 1
+      lo = mid + 1
     }
   }
   lo
+}
+
+///|
+fn VirtualLayout::line_of_item(self : VirtualLayout, item : Int32) -> Int32 {
+  let next = first_virtual_index(self.line_count, i => {
+    self.line_first_item_arr[i] > item
+  })
+  (next - 1).max(0)
 }
 
 ///|
@@ -538,11 +473,7 @@ fn VirtualLayout::item_flow_offset(
   self : VirtualLayout,
   item : Int32,
 ) -> Double {
-  if self.wraps && item >= 0 && item < self.item_flow_offset.length() {
-    self.item_flow_offset[item]
-  } else {
-    0.0
-  }
+  self.item_flow_offset.get(item).unwrap_or(0.0)
 }
 
 ///|
@@ -550,27 +481,13 @@ fn VirtualLayout::item_line_offset(
   self : VirtualLayout,
   item : Int32,
 ) -> Double {
-  if self.wraps && item >= 0 && item < self.item_line_offset.length() {
-    self.item_line_offset[item]
-  } else {
-    0.0
-  }
+  self.item_line_offset.get(item).unwrap_or(0.0)
 }
 
 ///|
 fn VirtualLayout::segment_of(self : VirtualLayout, item : Int32) -> Int32 {
-  let n = self.segment_start.length()
-  let mut lo = 0
-  let mut hi = n
-  while lo < hi {
-    let mid = (lo + hi) >> 1
-    if self.segment_start[mid] <= item {
-      lo = mid + 1
-    } else {
-      hi = mid
-    }
-  }
-  lo - 1
+  let starts = self.segment_start
+  first_virtual_index(starts.length(), i => starts[i] > item) - 1
 }
 
 ///|
@@ -578,17 +495,8 @@ fn VirtualLayout::last_start_before(
   self : VirtualLayout,
   value : Double,
 ) -> Int32 {
-  let mut lo = 0
-  let mut hi = self.line_count
-  while lo < hi {
-    let mid = (lo + hi) >> 1
-    if self.start_suffix_min[mid] >= value {
-      hi = mid
-    } else {
-      lo = mid + 1
-    }
-  }
-  lo - 1
+  first_virtual_index(self.line_count, i => self.start_suffix_min[i] >= value) -
+  1
 }
 
 ///|
@@ -597,18 +505,10 @@ fn VirtualLayout::first_trailing_past(
   value : Double,
   inclusive~ : Bool = false,
 ) -> Int32 {
-  let mut lo = 0
-  let mut hi = self.line_count
-  while lo < hi {
-    let mid = (lo + hi) >> 1
-    let edge = self.trailing_max[mid]
-    if edge > value || (inclusive && edge == value) {
-      hi = mid
-    } else {
-      lo = mid + 1
-    }
-  }
-  lo
+  first_virtual_index(self.line_count, i => {
+    let edge = self.trailing_max[i]
+    edge > value || (inclusive && edge == value)
+  })
 }
 
 ///|
@@ -766,9 +666,7 @@ fn normalize_virtual_offset(
   if !offset.is_finite() || !content_size.is_finite() || content_size <= 0.0 {
     return 0.0
   }
-  if !infinite {
-    return -offset
-  }
+  guard infinite else { return -offset }
   let neg = -offset
   let m = (neg / content_size).floor()
   let wrapped = neg - m * content_size

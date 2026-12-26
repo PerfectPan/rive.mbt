@@ -233,18 +233,7 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
     rig_obj(437, [(5, Uint(1U)), (566, Uint(0U))]),
     rig_obj(501, [(5, Uint(2U)), (554, Uint(0U))]),
   ]
-  let clip : @rive.Clip = {
-    artboard: 0,
-    name: "t",
-    fps: 60,
-    duration: 60,
-    loop_mode: 0,
-    speed: 1.0,
-    start_frame: 0,
-    end_frame: 60,
-    quantize: false,
-    tracks: [],
-  }
+  let clip = rig_clip("t")
   let cb : @rive.CallbackTrack = {
     artboard: 0,
     clip: 0,
@@ -259,21 +248,16 @@ test "keyed 501 trigger callback (property 1016) increments target pose once wit
   let local_pending : Array[EventRecord] = []
   let bubble_out : Array[EventRecord] = []
   let clock = ClipClock::new()
-  let advance = fn(dt : Double) {
-    advance_clip_clock_callbacks(
-      clock,
-      board,
-      frame,
-      [],
-      "",
-      0,
-      dt,
-      1.0,
-      Some(queue),
-      local_pending,
-      bubble_out,
-    )
-  }
+  let events = EventPass::new(
+    board,
+    frame,
+    [],
+    "",
+    Some(queue),
+    local_pending~,
+    bubble_out~,
+  )
+  let advance = fn(dt : Double) { events.advance_clip(clock, 0, dt, 1.0) }
 
   // Before frame 6 (0.05s = frame 3): no fire.
   advance(0.05)

@@ -1,21 +1,10 @@
 ///|
-fn part_frame(objects : Array[@rive.RivObject]) -> Frame {
-  let mut has_solo = false
-  for i in 1..<objects.length() {
-    if objects[i].kind == 147 {
-      has_solo = true
-    }
-  }
-  Frame::new(objects, frame_children(objects), has_solo~)
-}
-
-///|
 test "fixed, constrained and hug shape participants solve boxes and transforms without content-sizing paths" {
   // 200x200 flex row container holding:
   // - Shape 2: 10x10 rect, fixed 60x40 participant -> slot (0,0,60,40), world (30,20) scale (6,4)
   // - Shape 5: 10x10 rect, fixed width 10 clamped by minW=50, fill height clamped by maxH=30 -> slot (60,0,50,30)
   // - Shape 8: 20x12 rect, hug/hug participant -> slot (110,0,20,12)
-  let f = part_frame([
+  let f = plain_frame([
     rig_board(200.0, 200.0),
     rig_item(0U, width=200.0, height=200.0, style=11U),
     rig_obj(3, [(5, Uint(1U))]),
@@ -37,7 +26,7 @@ test "fixed, constrained and hug shape participants solve boxes and transforms w
     rig_participant(8U, 2U, 2U),
     rig_obj(420, [(5, Uint(1U))]),
   ])
-  let sol = f.solve_layout(200.0, 200.0, [], Map([]))
+  let sol = f.static_scene().layout((200.0, 200.0), [], true)
   // Participant parametric paths must NEVER be overwritten via path_sizes.
   inspect(sol.path_sizes.contains(3), content="false")
   inspect(sol.path_sizes.contains(6), content="false")
@@ -100,13 +89,13 @@ test "grid placement 1068, transparent groups, solo, opaque bone and display:non
     rig_obj(3, [(5, Uint(20U))]),
     rig_participant(21U, 1U, 1U),
   ]
-  let f = part_frame(objects)
+  let f = plain_frame(objects)
   let warnings : Set[String] = Set([])
-  validate_participant_warnings(objects, warnings)
+  ignore(index_components(objects, frame_children(objects), warnings))
   inspect(warnings.is_empty(), content="true")
 
   let collapsed = f.compute_collapsed()
-  let sol = f.solve_layout(200.0, 100.0, [], Map([]), collapsed~)
+  let sol = f.static_scene().layout((200.0, 100.0), collapsed, true)
   assert_eq(sol.boxes.get(7), Some((100.0, 0.0, 100.0, 50.0)))
   assert_eq(sol.boxes.get(12), Some((0.0, 0.0, 100.0, 100.0)))
   inspect(sol.boxes.contains(15), content="false")
@@ -120,7 +109,7 @@ test "custom PointsPath bounds, empty PointsPath guard and deep group recursion 
   // 200x100 flex row with:
   // - Shape 2: custom PointsPath spanning [10, 20]..[50, 40] (40x20), fill/fill -> 100x100 (or 200x100 with empty sibling fixed 0)
   // - Shape 8: empty PointsPath (0 vertices), fixed 40x30 -> must stay finite at (160, 0)
-  let f = part_frame([
+  let f = plain_frame([
     rig_board(200.0, 100.0),
     rig_item(0U, width=200.0, height=100.0, style=11U),
     rig_obj(3, [(5, Uint(1U))]),
@@ -134,7 +123,7 @@ test "custom PointsPath bounds, empty PointsPath guard and deep group recursion 
     rig_obj(1066, [(5, Uint(8U)), (1066, Float32(40.0)), (1067, Float32(30.0))]),
     rig_obj(420, [(5, Uint(1U))]),
   ])
-  let sol = f.solve_layout(200.0, 100.0, [], Map([]))
+  let sol = f.static_scene().layout((200.0, 100.0), [], true)
   // Shape 2 fills remaining 160x100: intrinsic [10,20,40,20] -> sx=4, sy=5, bx=-40, by=-100
   assert_eq(sol.boxes.get(2), Some((0.0, 0.0, 160.0, 100.0)))
   guard sol.transforms.get(2) is Some(m2) else { fail("missing m2") }
@@ -161,7 +150,9 @@ test "custom PointsPath bounds, empty PointsPath guard and deep group recursion 
   let leaf_parent = deep.length() - 1
   deep.push(rig_obj(3, [(5, Uint(leaf_parent.reinterpret_as_uint()))]))
   deep.push(rig_participant((deep.length() - 1).reinterpret_as_uint(), 1U, 1U))
-  let deep_sol = part_frame(deep).solve_layout(100.0, 100.0, [], Map([]))
+  let deep_sol = plain_frame(deep)
+    .static_scene()
+    .layout((100.0, 100.0), [], true)
   inspect(deep_sol.boxes.contains(deep.length() - 2), content="false")
 }
 
@@ -190,7 +181,7 @@ test "text and image participants compose origin and fit transforms matching ups
     wrap_y: 0,
   }
   let media : Media = { assets: [img_asset], meshes: Map([]), }
-  let f = part_frame([
+  let f = plain_frame([
     rig_board(200.0, 120.0),
     rig_item(0U, width=200.0, height=120.0, style=2U),
     rig_obj(420, [(5, Uint(1U))]),
@@ -201,7 +192,7 @@ test "text and image participants compose origin and fit transforms matching ups
     rig_obj(100, [(5, Uint(1U)), (206, Uint(0U)), (974, Uint(1U))]),
     rig_participant(5U, 1U, 1U),
   ])
-  let sol = f.solve_layout(200.0, 120.0, [], Map([]), media~)
+  let sol = f.static_scene(media~).layout((200.0, 120.0), [], true)
   assert_eq(sol.boxes.get(3), Some((0.0, 0.0, 100.0, 80.0)))
   assert_eq(sol.text_slots.get(3), Some((100.0, 80.0, 0, 0)))
   guard sol.transforms.get(3) is Some(mt) else { fail("missing text world") }
@@ -221,7 +212,7 @@ test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings"
   // Invalid host: 1066 on 409
   let objs1 = [rig_obj(1, []), rig_item(0U), rig_obj(1066, [(5, Uint(1U))])]
   let w1 : Set[String] = Set([])
-  validate_participant_warnings(objs1, w1)
+  ignore(index_components(objs1, frame_children(objs1), w1))
   inspect(w1.contains("LayoutParticipant"), content="true")
 
   // Duplicate 1066 on same Shape
@@ -232,7 +223,7 @@ test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings"
     rig_obj(1066, [(5, Uint(1U))]),
   ]
   let w2 : Set[String] = Set([])
-  validate_participant_warnings(objs2, w2)
+  ignore(index_components(objs2, frame_children(objs2), w2))
   inspect(w2.contains("LayoutParticipant"), content="true")
 
   // Bad property value (scale type 9)
@@ -242,7 +233,7 @@ test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings"
     rig_obj(1066, [(5, Uint(1U)), (655, Uint(9U))]),
   ]
   let w3 : Set[String] = Set([])
-  validate_participant_warnings(objs3, w3)
+  ignore(index_components(objs3, frame_children(objs3), w3))
   inspect(w3.contains("LayoutParticipant"), content="true")
 
   // Misplaced 1068 on plain non-participating Shape
@@ -252,7 +243,7 @@ test "invalid hosts, duplicate 1066, bad props and misplaced 1068 emit warnings"
     rig_obj(1068, [(5, Uint(1U)), (1047, Uint(2U))]),
   ]
   let w4 : Set[String] = Set([])
-  validate_participant_warnings(objs4, w4)
+  ignore(index_components(objs4, frame_children(objs4), w4))
   inspect(w4.contains("GridItemPlacement"), content="true")
 }
 
@@ -261,7 +252,7 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
   // 1. Flex row 200x120: filling LayoutComponent 3 (auto flex-basis, child 50x20) +
   //    filling/y-hug Shape participant 7 (flex-basis 0pt, 260x180 rect).
   //    Remaining 150 splits 75/75 => Sibling 125x40, Participant [125, 0, 75, 120].
-  let flex_f = part_frame([
+  let flex_f = plain_frame([
     rig_board(200.0, 120.0),
     rig_item(0U, width=200.0, height=120.0, style=2U),
     rig_obj(420, [(5, Uint(1U))]),
@@ -273,12 +264,12 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
     rig_rect(7U, 260.0, 180.0),
     rig_participant(7U, 1U, 2U),
   ])
-  let flex_sol = flex_f.solve_layout(200.0, 120.0, [], Map([]))
+  let flex_sol = flex_f.static_scene().layout((200.0, 120.0), [], true)
   assert_eq(flex_sol.boxes.get(3), Some((0.0, 0.0, 125.0, 40.0)))
   assert_eq(flex_sol.boxes.get(7), Some((125.0, 0.0, 75.0, 120.0)))
 
   // 2. Grid 200x120: cols [60pt, 1fr], rows [40pt, 80pt] with 260x180 hug participant in col 1 -> [60, 0, 260, 40].
-  let grid_col_fr = part_frame([
+  let grid_col_fr = plain_frame([
     rig_board(200.0, 120.0),
     rig_item(0U, width=200.0, height=120.0, style=2U),
     rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
@@ -292,11 +283,11 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
     rig_rect(9U, 260.0, 180.0),
     rig_participant(9U, 2U, 2U),
   ])
-  let gsol = grid_col_fr.solve_layout(200.0, 120.0, [], Map([]))
+  let gsol = grid_col_fr.static_scene().layout((200.0, 120.0), [], true)
   assert_eq(gsol.boxes.get(9), Some((60.0, 0.0, 260.0, 40.0)))
 
   // 3. Grid minmax(auto, 100px) clamps a hug participant's track to 100px.
-  let grid_minmax = part_frame([
+  let grid_minmax = plain_frame([
     rig_board(200.0, 120.0),
     rig_item(0U, width=200.0, height=120.0, style=2U),
     rig_obj(420, [(5, Uint(1U)), (1059, Uint(1U))]),
@@ -311,7 +302,7 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
     rig_rect(5U, 260.0, 180.0),
     rig_participant(5U, 2U, 2U),
   ])
-  let mmsol = grid_minmax.solve_layout(200.0, 120.0, [], Map([]))
+  let mmsol = grid_minmax.static_scene().layout((200.0, 120.0), [], true)
   assert_eq(mmsol.boxes.get(5), Some((0.0, 0.0, 100.0, 40.0)))
 
   // 4. Text (134) accepts TranslationConstraint (87), while non-transform Fill (20) /
@@ -339,7 +330,7 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
 
   // 5. Filling NestedArtboardLayout (452) inside a filling column container does
   //    not leak its default child artboard height (235) into the parent's basis.
-  let col_f = part_frame([
+  let col_f = plain_frame([
     rig_board(500.0, 500.0, layout=1U),
     rig_obj(420, [
       (5, Uint(0U)),
@@ -377,7 +368,7 @@ test "flex fill auto-basis, grid intrinsic fr/auto/minmax tracks, and text/image
       (656, Uint(1U)),
     ]),
   ])
-  let col_sol = col_f.solve_layout(500.0, 500.0, [], Map([]))
+  let col_sol = col_f.static_scene().layout((500.0, 500.0), [], true)
   assert_eq(col_sol.boxes.get(2), Some((20.0, 20.0, 460.0, 115.0)))
   assert_eq(col_sol.boxes.get(5), Some((20.0, 135.0, 460.0, 345.0)))
 }

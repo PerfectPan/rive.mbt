@@ -163,25 +163,15 @@ fn Frame::hosted_mesh(
   size : (Double, Double)?,
   origin : (Double, Double)?,
 ) -> NestedMesh? {
-  let (w, h) = resolve_artboard_own_size(
-    inst.frame,
-    false,
+  let (w, h) = inst.scene.own_size(
     size,
-    inst.nested,
-    inst.nested_by_id,
-    inst.frame.compute_collapsed(),
-    inst.board.media,
-    inst.lists,
-    inst.lists_by_id,
+    inst.scene.frame.compute_collapsed(),
     true,
   )
   if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
     return None
   }
-  let (ox, oy) = match origin {
-    Some(pair) => pair
-    None => (inst.frame.num(0, 11, 0), inst.frame.num(0, 12, 0))
-  }
+  let (ox, oy) = inst.scene.frame.origin(origin)
   let (scale_x, scale_y) = f.authored_image_scale(id)
   let local_world = f.world_with(id, identity(), overrides).0
   let placed = match plan {

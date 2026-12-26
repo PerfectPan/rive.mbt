@@ -118,18 +118,12 @@ test "TextInputState supports word/subword boundaries, undo/redo, and obscured p
   assert_true(pst.handle_key(pf, 1, 262, 4, true, 0.0)) // Alt+Right skips all 5 bullets at once
   assert_eq(pst.cursor_end, 5)
   let draws : Array[Draw] = []
-  pf.text_input_draws(
-    1,
-    Some(pst),
-    identity(),
-    1.0,
-    [],
-    true,
-    Map([]),
-    Array::make(pf.objects.length(), false),
-    empty_layout_solution(),
-    draws,
+  let setup = static_setup(
+    pf,
+    collapsed=Array::make(pf.objects.length(), false),
   )
+  setup.scene.text_inputs[1] = pst
+  setup.draw_element(1, 1, [], { ..DisplayList::new(None), draws, })
   let mut saw_bullets = false
   for d in draws {
     if d.text is Some(td) {

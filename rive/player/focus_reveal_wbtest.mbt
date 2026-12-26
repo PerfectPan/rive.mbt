@@ -41,9 +41,9 @@ test "ScrollPhysicsRuntime::scroll_to_position primes constrained axes and retar
   runtime.scroll_to_position(
     0.0, -534.0, 0.0, -801.0, -578.0, -578.0, 0.0, 0.0, false, true,
   )
-  assert_false(runtime.has_target_x())
-  assert_true(runtime.has_target_y())
-  assert_eq(runtime.target_y(), -801.0)
+  assert_false(runtime.target(horizontal=true) is Some(_))
+  assert_true(runtime.target(horizontal=false) is Some(_))
+  assert_eq(runtime.target(horizontal=false).unwrap(), -801.0)
   assert_true(runtime.running())
 
   let (x1, y1) = runtime.advance(0.016, 0.016)
@@ -53,7 +53,7 @@ test "ScrollPhysicsRuntime::scroll_to_position primes constrained axes and retar
   runtime.scroll_to_position(
     x1, y1, x1, -534.0, -578.0, -578.0, 0.0, 0.0, false, true,
   )
-  assert_eq(runtime.target_y(), -534.0)
+  assert_eq(runtime.target(horizontal=false).unwrap(), -534.0)
   let (x2, y2) = runtime.advance(0.016, 0.032)
   assert_eq(x2, 0.0)
   assert_true((y2 - -582.7008).abs() < 1.0e-6)
@@ -161,7 +161,7 @@ test "scrollbar thumb/track sync with focus reveal, interrupt reveal, and preser
 
   // Hiding root-level focused Row1 via display:none clears focus and removes
   // Row1 from semantics; unhiding restores Row1 with only its authored 18U bits.
-  player.frame.pose[(8, 596)] = @rive.Uint(1U)
+  player.scene.frame.pose[(8, 596)] = @rive.Uint(1U)
   player.advance(0.0)
   assert_false(player.has_focus())
   let nh = player.semantic_nodes()
@@ -170,7 +170,7 @@ test "scrollbar thumb/track sync with focus reveal, interrupt reveal, and preser
     nh.iter().find_first(n => n.label == "Row2").unwrap().state_flags & 128U,
     0U,
   )
-  player.frame.pose[(8, 596)] = @rive.Uint(0U)
+  player.scene.frame.pose[(8, 596)] = @rive.Uint(0U)
   player.advance(0.0)
   assert_false(player.has_focus())
   assert_eq(

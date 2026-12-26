@@ -1,6 +1,11 @@
 ///|
+fn is_parametric_path(kind : Int32) -> Bool {
+  kind is (4 | 7 | 8 | 51 | 52)
+}
+
+///|
 fn is_path_kind(kind : Int32) -> Bool {
-  kind is (4 | 7 | 8 | 16 | 51 | 52 | 619)
+  kind is (16 | 619) || is_parametric_path(kind)
 }
 
 ///|
@@ -71,33 +76,9 @@ fn contour_pos_tan(mc : MeasuredContour, raw_dist : Double) -> (Point, Point) {
   if n == 0 {
     return (pt(0.0, 0.0), pt(0.0, 0.0))
   }
-  let mut idx = n - 1
-  for i in 0..<n {
-    if mc.edges[i].cum_end >= d {
-      idx = i
-      break
-    }
-  }
+  let idx = mc.edges.search_by(edge => edge.cum_end >= d).unwrap_or(n - 1)
   let edge = mc.edges[idx]
   edge_pos_tan(edge, d - (edge.cum_end - edge.len))
-}
-
-///|
-/// Measure all finite contours once so multi-item callers (such as
-/// `ListFollowPathConstraint`) avoid rebuilding arc-length tables per row.
-fn measure_follow_contours(
-  contours : Array[Contour],
-  tolerance~ : Double = 0.5,
-) -> (Array[MeasuredContour], Double) {
-  let measured : Array[MeasuredContour] = []
-  let mut total_length = 0.0
-  for c in contours {
-    if measure_contour_wang(c, tolerance~) is Some(mc) {
-      total_length += mc.length
-      measured.push(mc)
-    }
-  }
-  (measured, total_length)
 }
 
 ///|
@@ -334,7 +315,10 @@ fn apply_follow_path_constraint(
   } else if is_path_kind(target_kind) {
     f.collect_path_contour(target, worlds, contours)
   }
-  let (measured, total_length) = measure_follow_contours(contours)
+  let (measured, total_length) = measure_contour_list(
+    contours,
+    wang=FOLLOW_TOLERANCE,
+  )
   let tb = follow_path_target_transform(
     f, owner, target, target_kind, worlds, measured, total_length, contours, dist_pct,
     strength, orient, use_offset,

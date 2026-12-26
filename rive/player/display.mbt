@@ -415,29 +415,176 @@ fn Frame::world_with(
       }
     }
     alpha = alpha * f.num(at, 18, 1).clamp(min=0, max=1)
-    at = int_field(f.objects[at], 5, 0)
+    at = f.parents[at]
   }
   (offset.concat(matrix), alpha)
 }
 
 ///|
-fn Frame::draw_with(
+/// Why: a clockwise fill needs a second winding pass in shape space. Drawing
+/// and hit testing must use identical paths, including non-scaling strokes.
+/// The visitor can stop at the first hit.
+fn Frame::visit_shape_paints(
   f : Frame,
   id : Int32,
-  offset : Matrix,
-  parent_alpha : Double,
-  inherited_masks : Array[ClipPath],
-  is_root : Bool,
+  paths : Array[Contour],
+  inv_world : Matrix,
   overrides : Map[Int32, Matrix],
   collapsed : Array[Bool],
+  stroke_space : (Matrix, Matrix),
+  visit : (Paint) -> Bool,
   path_sizes? : Map[Int32, (Double, Double)],
-) -> Draw? {
-  let (local_world, own_alpha) = f.world_with(id, identity(), overrides)
-  let opacity = own_alpha * parent_alpha
-  if opacity <= 0 {
-    return None
+) -> Bool {
+  let mut cw_paths = None
+  for child in f.children[id] {
+    let kind = f.objects[child].kind
+    if is_collapsed(collapsed, child) || !(kind is (20 | 24)) {
+      continue
+    }
+    if kind == 20 && f.num(child, 40, 0) == 2 && cw_paths is None {
+      cw_paths = Some(
+        f.outline(
+          id,
+          identity(),
+          inv_world,
+          overrides,
+          collapsed,
+          path_sizes?,
+          clockwise_turn=false,
+          shape_inv=inv_world,
+        ),
+      )
+    }
+    if f.paint(child, id, paths, cw_paths?, stroke_space~) is Some(paint) &&
+      visit(paint) {
+      return true
+    }
   }
-  let transform = offset.concat(local_world)
+  false
+}
+
+///|
+/// One drawable in a solved artboard. A foreground paint uses its own
+/// component ID for clipping and events, and its parent's geometry.
+priv struct DrawContext {
+  setup : ArtboardSetup
+  id : Int32
+  source : Int32
+  local_world : Matrix
+  transform : Matrix
+  offset : Matrix
+  opacity : Double
+  inherited : Array[ClipPath]
+}
+
+///|
+fn DrawContext::masks(self : DrawContext) -> Array[ClipPath] {
+  self.setup.frame.ancestor_masks(
+    self.source,
+    self.offset,
+    self.inherited,
+    self.setup.overrides,
+  )
+}
+
+///|
+fn DrawContext::command(
+  self : DrawContext,
+  masks : Array[ClipPath],
+  paths~ : Array[Contour] = [],
+  paints~ : Array[Paint] = [],
+  text? : TextDraw,
+  image? : ImageDraw,
+  opacity? : Double,
+  transform? : Matrix,
+) -> Draw {
+  let id = if self.setup.scene.is_root { self.source } else { -1 }
+  {
+    id,
+    transform: transform.unwrap_or(self.transform),
+    opacity: opacity.unwrap_or(self.opacity),
+    paths,
+    paints,
+    masks,
+    text,
+    image,
+    surface: None,
+  }
+}
+
+///|
+fn ArtboardSetup::draw_element(
+  self : ArtboardSetup,
+  source : Int32,
+  alpha : Double,
+  inherited : Array[ClipPath],
+  target : DisplayList,
+  sized_root~ : Bool = false,
+) -> Unit {
+  let { frame, scene, layout, collapsed, overrides, .. } = self
+  let kind = frame.objects[source].kind
+  let id = if kind == 513 {
+    let parent = frame.parents[source]
+    guard parent > 0 &&
+      frame.objects.get(parent) is Some({ kind: 409, .. }) &&
+      !is_collapsed(collapsed, parent) &&
+      !layout.hidden.contains(parent) else {
+      return
+    }
+    parent
+  } else {
+    source
+  }
+  let offset = if id == 0 { self.bg_transform } else { self.content_transform }
+  let masks = if id == 0 {
+    inherited
+  } else {
+    frame.layout_masks(id, offset, inherited, overrides, layout)
+  }
+  if is_nested_host_kind(kind) || kind == 559 {
+    self.draw_host(id, alpha, masks, target)
+    return
+  }
+  let (local_world, own_alpha) = frame.world_with(id, identity(), overrides)
+  let opacity = own_alpha * alpha
+  if opacity <= 0 {
+    return
+  }
+  let ctx : DrawContext = {
+    setup: self,
+    id,
+    source,
+    local_world,
+    transform: offset.concat(local_world),
+    offset,
+    opacity,
+    inherited: masks,
+  }
+  let draw = match kind {
+    1 if sized_root => ctx.layout_draw(self.w, self.h)
+    1 | 3 => ctx.shape_draw()
+    100 => ctx.image_draw()
+    134 => ctx.text_draw()
+    409 | 513 => {
+      let (w, h) = frame.layout_size(id, layout)
+      ctx.layout_draw(w, h)
+    }
+    569 => {
+      ctx.text_input_draws(scene.text_inputs.get(id), target.draws)
+      return
+    }
+    _ => return
+  }
+  if draw is Some(value) {
+    target.draws.push(value)
+  }
+}
+
+///|
+fn DrawContext::shape_draw(self : DrawContext) -> Draw? {
+  let { setup, id, local_world, offset, .. } = self
+  let { frame: f, overrides, collapsed, layout, .. } = setup
+  let path_sizes = if id == 0 { None } else { Some(layout.path_sizes) }
   let inv_world = local_world.invert_or_identity()
   let paths = f.outline(
     id,
@@ -450,62 +597,25 @@ fn Frame::draw_with(
   if paths.is_empty() {
     return None
   }
-  let mut cw_paths : Array[Contour]? = None
   let paints : Array[Paint] = []
-  let masks = if id > 0 {
-    f.ancestor_masks(id, offset, inherited_masks, overrides)
-  } else {
-    inherited_masks.copy()
-  }
-  for child in f.children[id] {
-    if is_collapsed(collapsed, child) {
-      continue
-    }
-    match f.objects[child].kind {
-      20 | 24 => {
-        if f.objects[child].kind == 20 &&
-          f.num(child, 40, 0) == 2 &&
-          cw_paths is None {
-          cw_paths = Some(
-            f.outline(
-              id,
-              identity(),
-              inv_world,
-              overrides,
-              collapsed,
-              path_sizes?,
-              clockwise_turn=false,
-              shape_inv=inv_world,
-            ),
-          )
-        }
-        if f.paint(
-            child,
-            id,
-            paths,
-            cw_paths?,
-            stroke_space=(local_world, offset),
-          )
-          is Some(paint) {
-          paints.push(paint.project_feather(offset))
-        }
-      }
-      _ => ()
-    }
-  }
+  let masks = self.masks()
+  ignore(
+    f.visit_shape_paints(
+      id,
+      paths,
+      inv_world,
+      overrides,
+      collapsed,
+      (local_world, offset),
+      paint => {
+        paints.push(paint.project_feather(offset))
+        false
+      },
+      path_sizes?,
+    ),
+  )
   if paints.is_empty() {
     return None
   }
-  let out_id = if is_root { id } else { -1 }
-  Some({
-    id: out_id,
-    transform,
-    opacity,
-    paths,
-    paints,
-    masks,
-    text: None,
-    image: None,
-    surface: None,
-  })
+  Some(self.command(masks, paths~, paints~))
 }

@@ -168,12 +168,9 @@ test "a handle reads its artboardId from the pose: the cleared sentinel and valu
   ]
   let f = plain_frame(objects)
   let slot : TextStyleGlobalSlot = {
-    handle_id: 1,
-    text_id: 0,
-    authored_board: 1,
+    handle: { id: 1, text_id: 0, authored_board: 1, child: None, },
     instance: None,
     local_vm: None,
-    local_vm_spec: None,
   }
   // Unbound: the authored artboard.
   assert_eq(slot.requested_board(f), 1)
@@ -194,15 +191,15 @@ test "a handle reads its artboardId from the pose: the cleared sentinel and valu
 ///|
 test "a text style artboard is analyzed by its paint and by what its default state machine does" {
   let plain = board_from([rig_obj(1, [])], [])
-  assert_eq(analyze_text_style(plain).paint_id, -1)
-  assert_false(analyze_text_style(plain).has_machine)
-  assert_false(analyze_text_style(plain).listens)
+  assert_eq(plain.style_info.paint_id, -1)
+  assert_false(plain.style_info.has_machine)
+  assert_false(plain.style_info.listens)
 
   let paint : @rive.RivObject = rig_text_style(0U, 12.0, font=0U)
   let still = board_from([rig_obj(1, []), paint], [])
-  assert_eq(analyze_text_style(still).paint_id, 1)
-  assert_false(analyze_text_style(still).has_machine)
-  assert_false(analyze_text_style(still).listens)
+  assert_eq(still.style_info.paint_id, 1)
+  assert_false(still.style_info.has_machine)
+  assert_false(still.style_info.listens)
 
   // Only the artboard's default state machine speaks for the style.
   let with_default_machine : @rive.RivObject = rig_obj(1, [(236, Uint(0U))])
@@ -210,8 +207,8 @@ test "a text style artboard is analyzed by its paint and by what its default sta
     [with_default_machine, paint, ..style_machine_records(0)],
     [],
   )
-  assert_true(analyze_text_style(targeted).has_machine)
-  assert_false(analyze_text_style(targeted).listens)
+  assert_true(targeted.style_info.has_machine)
+  assert_false(targeted.style_info.listens)
 
   // The listener without a target stays registered for the style, without the
   // warning a board that cannot serve it keeps.
@@ -219,7 +216,7 @@ test "a text style artboard is analyzed by its paint and by what its default sta
     [with_default_machine, paint, ..style_machine_records(-1)],
     [],
   )
-  let info = analyze_text_style(listening)
+  let info = listening.style_info
   assert_true(info.has_machine)
   assert_true(info.listens)
   assert_eq(listening.machines[0].listener_defs.length(), 1)
@@ -232,7 +229,7 @@ test "a listener without a target is dropped outside a text style, keeping its w
   let elsewhere = board_from([rig_obj(1, []), ..style_machine_records(-1)], [])
   assert_eq(elsewhere.machines[0].listener_defs.length(), 0)
   assert_true(elsewhere.info.warnings.contains("Listener"))
-  assert_false(analyze_text_style(elsewhere).listens)
+  assert_false(elsewhere.style_info.listens)
 }
 
 ///|
@@ -274,7 +271,7 @@ test "run hit areas follow the advances the resolved styles are measured with" {
       1,
       identity(),
       {},
-      empty_layout_solution(),
+      Default::default(),
       pt(x, y),
       hits,
     )
@@ -612,7 +609,7 @@ test "a run bound to the stateful style its Text's handle shows draws its own in
   // The instance each style left behind is reclaimed with its view model
   // instance: swapping never grows the store.
   assert_eq(p.vm_store.live_count, base)
-  assert_eq(p.text_styles.on_demand.length(), 1)
+  assert_eq(p.scene.text_styles.on_demand.length(), 1)
   // Another player of the same movie keeps its own value and instances.
   peer.vm_set_artboard("style", 2)
   peer.advance(0.0)
@@ -695,7 +692,7 @@ test "a bound run's instance follows the handle's inputs only, keeps what it wri
 
   // What the instance writes itself stays, until the handle's value changes.
   let mut own = -1
-  for od in p.text_styles.on_demand {
+  for od in p.scene.text_styles.on_demand {
     if od.owner == 6 {
       own = od.instance.vm_inst_id
     }
@@ -771,7 +768,7 @@ test "two texts bound to one list item each start their own instance from their 
   let p = movie.play(board=0)
   // Draws come top-most first: Text 2, then Text 1.
   assert_eq(styled_sizes(p), [33.0, 48.0])
-  assert_eq(p.text_styles.on_demand.length(), 2)
+  assert_eq(p.scene.text_styles.on_demand.length(), 2)
   // [path, value, sizes of Text 2 and Text 1].
   let steps : Array[(String, Double, Array[Double])] = [
     ("left", 53.0, [33.0, 53.0]),

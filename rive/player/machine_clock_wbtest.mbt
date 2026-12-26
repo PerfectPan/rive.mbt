@@ -1,18 +1,7 @@
 ///|
 test "only the step crossing the working range leaves time for the next state" {
   let state = exit_state(0)
-  let clip : @rive.Clip = {
-    artboard: 0,
-    name: "Window",
-    fps: 20,
-    duration: 60,
-    loop_mode: 0,
-    speed: 1.0,
-    start_frame: 10,
-    end_frame: 30,
-    quantize: false,
-    tracks: [],
-  }
+  let clip = { ..rig_clip("Window"), fps: 20, start_frame: 10, end_frame: 30, }
   for speed in [2.0, -2.0] {
     let clips = [{ ..clip, speed, }]
     assert_eq(cursor_spilled_time(0.25, 0.375, state, clips), 0.125)
@@ -48,18 +37,7 @@ test "a bound duration is whole milliseconds and never negative" {
 ///|
 test "the mix accumulates in single precision and ends on the reference's frame" {
   let state = exit_state(0)
-  let clip : @rive.Clip = {
-    artboard: 0,
-    name: "Window",
-    fps: 60,
-    duration: 60,
-    loop_mode: 0,
-    speed: 1.0,
-    start_frame: 0,
-    end_frame: 30,
-    quantize: false,
-    tracks: [],
-  }
+  let clip = { ..rig_clip("Window"), end_frame: 30, }
   let arc = mix_arc(800.0)
   let layer : Layer = { states: [state], entry: 0, any: -1, durations: [], }
   let clips = [clip]
@@ -140,12 +118,9 @@ fn duration_store() -> VmStore {
     { kind: 534, props: Map([(756, Float32(0.25))]), },
     { kind: 534, props: Map([(756, Float32(0.5))]), },
     { kind: 447, props: Map([(586, Uint(756U)), (588, Blob(b"\x00\x01"))]), },
-    { kind: 435, props: Map([(557, Text("Root"))]), },
-    { kind: 431, props: Map([(557, Text("duration"))]), },
-    { kind: 431, props: Map([(557, Text("t"))]), },
-    { kind: 437, props: Map([(4, Text("First")), (566, Uint(0U))]), },
-    { kind: 442, props: Map([(554, Uint(0U)), (575, Float32(400.0))]), },
-    { kind: 442, props: Map([(554, Uint(1U)), (575, Float32(0.5))]), },
+    ..rig_vm_model("Root", [(431, "duration"), (431, "t")], instance="First"),
+    rig_vm_number(0U, 400),
+    rig_vm_number(1U, 0.5),
   ]
   VmStore::new(extract_vm_catalog(objects))
 }
@@ -159,15 +134,7 @@ fn duration_layer(conv : Int32) -> Layer {
     states,
     entry: 0,
     any: -1,
-    durations: [
-      {
-        slot: 0,
-        once: false,
-        flags: 0,
-        converter_id: conv,
-        source_path: [0, 0],
-      },
-    ],
+    durations: [{ flags: 0, converter_id: conv, path: [0, 0], }],
   }
 }
 
@@ -182,8 +149,8 @@ test "a bound duration steps its converter once per clock step and sees a source
     entry: 0,
     any: -1,
     durations: [
-      { slot: 0, once: false, flags: 0, converter_id: 0, source_path: [0, 0], },
-      { slot: 1, once: false, flags: 0, converter_id: 1, source_path: [0, 0], },
+      { flags: 0, converter_id: 0, path: [0, 0], },
+      { flags: 0, converter_id: 1, path: [0, 0], },
     ],
   }
   let c = Cursor::new(layer)
@@ -193,28 +160,28 @@ test "a bound duration steps its converter once per clock step and sees a source
   }
   // The first frames with time take the value as it is.
   frame(0.05)
-  assert_eq(c.bound_durations, [400.0, 400.0])
+  assert_eq(c.durations.map(slot => slot.ms), [400.0, 400.0])
   frame(0.05)
-  assert_eq(c.bound_durations, [400.0, 400.0])
+  assert_eq(c.durations.map(slot => slot.ms), [400.0, 400.0])
   // A new target shows from the next frame. Each chain advances once, by a
   // tenth and a fifth of the way.
   store.set_number(inst, "duration", 1000.0)
   frame(0.05)
-  assert_eq(c.bound_durations, [400.0, 400.0])
+  assert_eq(c.durations.map(slot => slot.ms), [400.0, 400.0])
   // Read again in the same step, both answer that value...
   c.refresh_durations(layer, store, context)
-  assert_eq(c.bound_durations, [400.0, 400.0])
+  assert_eq(c.durations.map(slot => slot.ms), [400.0, 400.0])
   // ...until the source changes in the step, as an action of an earlier
   // transition can change it. Each chain takes the new target and answers the
   // value of its one advance, and the next frames step from there: a second
   // advance in the step would answer 434 and 456 at once.
   store.set_number(inst, "duration", 200.0)
   c.refresh_durations(layer, store, context)
-  assert_eq(c.bound_durations, [460.0, 520.0])
+  assert_eq(c.durations.map(slot => slot.ms), [460.0, 520.0])
   frame(0.05)
-  assert_eq(c.bound_durations, [460.0, 520.0])
+  assert_eq(c.durations.map(slot => slot.ms), [460.0, 520.0])
   frame(0.05)
-  assert_eq(c.bound_durations, [434.0, 456.0])
+  assert_eq(c.durations.map(slot => slot.ms), [434.0, 456.0])
 }
 
 ///|
@@ -232,75 +199,36 @@ test "a bound duration takes a parameter changed in a step from its next read" {
   frame(0.05)
   store.set_number(inst, "duration", 1000.0)
   frame(0.05)
-  assert_eq(c.bound_durations[0], 400.0)
+  assert_eq(c.durations[0].ms, 400.0)
   // The parameter changes within the step. The chain runs again without
   // advancing and answers the value of the advance it made, 460.
   store.set_number(inst, "t", 0.1)
   c.refresh_durations(layer, store, context)
-  assert_eq(c.bound_durations[0], 460.0)
+  assert_eq(c.durations[0].ms, 460.0)
   // The next frame reads the new duration, and one more step ends the tween.
   frame(0.05)
-  assert_eq(c.bound_durations[0], 460.0)
+  assert_eq(c.durations[0].ms, 460.0)
   frame(0.05)
-  assert_eq(c.bound_durations[0], 1000.0)
+  assert_eq(c.durations[0].ms, 1000.0)
 }
 
 ///|
 /// A state playing `clip`, and the animation-less state of an entry.
 fn exit_state(clip : Int32) -> State {
-  {
-    kind: 61,
-    clip,
-    driver: -1,
-    driver_bindable: None,
-    speed: 1.0,
-    reset: false,
-    sources: [],
-    edges: [],
-    fire_actions: [],
-    actions: [],
-  }
+  { ..(Default::default() : State), kind: 61, clip, driver: -1, speed: 1.0, }
 }
 
 ///|
 /// Fifteen frames at sixty a second: a quarter of a second.
 fn exit_clip(loop_mode : Int32, speed~ : Double = 1.0) -> @rive.Clip {
-  {
-    artboard: 0,
-    name: "Clip",
-    fps: 60,
-    duration: 15,
-    loop_mode,
-    speed,
-    start_frame: 0,
-    end_frame: 15,
-    quantize: false,
-    tracks: [],
-  }
+  { ..rig_clip("Clip", duration=15), loop_mode, speed, }
 }
 
 ///|
 /// A transition that leaves once its state has played `exit` milliseconds.
 fn exit_arc(exit : Double, percentage~ : Bool = false) -> Arc {
-  {
-    to: 1,
-    flags: if percentage {
-      12
-    } else {
-      4
-    },
-    duration: 0.0,
-    duration_bind: None,
-    exit_time: exit,
-    exit_source: -1,
-    interpolator_id: -1,
-    interpolator: None,
-    conditions: [],
-    vm_conditions: [],
-    focus_conditions: [],
-    fire_actions: [],
-    actions: [],
-  }
+  let flags = if percentage { 12 } else { 4 }
+  { ..mix_arc(0), flags, exit_time: exit, exit_source: -1, }
 }
 
 ///|
@@ -419,7 +347,7 @@ test "a bound duration reads a cell the host synced in the same frame as the fra
     read(deferred)
   }
   frame([])
-  assert_eq(c.bound_durations[0], 400.0)
+  assert_eq(c.durations[0].ms, 400.0)
   // The host's value for the cell changes and a sync carries it in. The frame
   // of the sync still answers the value of the frame before, however often it
   // is read; the next frame answers the new one.
@@ -428,15 +356,15 @@ test "a bound duration reads a cell the host synced in the same frame as the fra
     { cell: (model, 0), seq: store.instances[model].cells[0].changed_seq, },
   ]
   frame(synced)
-  assert_eq(c.bound_durations[0], 400.0)
+  assert_eq(c.durations[0].ms, 400.0)
   read(synced)
-  assert_eq(c.bound_durations[0], 400.0)
+  assert_eq(c.durations[0].ms, 400.0)
   frame([])
-  assert_eq(c.bound_durations[0], 1000.0)
+  assert_eq(c.durations[0].ms, 1000.0)
   // A cell that changed in any other way is read at once.
   store.set_number(model, "duration", 200.0)
   frame([])
-  assert_eq(c.bound_durations[0], 200.0)
+  assert_eq(c.durations[0].ms, 200.0)
   // A bind that has not read its cell before takes the cell as it is.
   let fresh = Cursor::new(layer)
   store.set_number(model, "duration", 700.0)
@@ -444,7 +372,7 @@ test "a bound duration reads a cell the host synced in the same frame as the fra
   fresh.refresh_durations(layer, store, [model], deferred=[
     { cell: (model, 0), seq: store.instances[model].cells[0].changed_seq, },
   ])
-  assert_eq(fresh.bound_durations[0], 700.0)
+  assert_eq(fresh.durations[0].ms, 700.0)
   // Within one step the bind moves to another cell that carries the same
   // counter, as one just made does while the first was never written. The
   // read of the first cell does not stand for it: the new cell has no value
@@ -468,9 +396,9 @@ test "a bound duration reads a cell the host synced in the same frame as the fra
   }
   late.ease_clock.begin(Some(0.05), new_frame=true)
   moved_read(first)
-  assert_eq(moved.bound_durations[0], 400.0)
+  assert_eq(moved.durations[0].ms, 400.0)
   moved_read(second)
-  assert_eq(moved.bound_durations[0], 900.0)
+  assert_eq(moved.durations[0].ms, 900.0)
 }
 
 ///|
@@ -488,21 +416,21 @@ test "a rebind of the host keeps what the durations on an artboard's local model
   frame(kept, before, [])
   store.set_number(before, "duration", 1000.0)
   frame(kept, before, [])
-  assert_eq(kept.bound_durations[0], 400.0)
+  assert_eq(kept.durations[0].ms, 400.0)
   // The host rebinds: the model comes back as another instance that holds
   // the new host's value, and the frame of the rebind counts it as the host's
   // write. The tween is still on its way to the 1000 the frame before took.
   kept.park_durations()
-  assert_eq(kept.bound_durations[0], 0.0)
-  let state = kept.parked.unwrap()
-  kept.parked = None
-  kept.unpark_durations(state, [(before, after)])
+  assert_eq(kept.durations[0].ms, 0.0)
+  assert_true(kept.parked is Some(_))
+  kept.unpark_durations([(before, after)])
+  assert_true(kept.parked is None)
   frame(kept, after, [
     { cell: (after, 0), seq: store.instances[after].cells[0].changed_seq, },
   ])
-  assert_eq(kept.bound_durations[0], 460.0)
+  assert_eq(kept.durations[0].ms, 460.0)
   frame(kept, after, [])
-  assert_eq(kept.bound_durations[0], 520.0)
+  assert_eq(kept.durations[0].ms, 520.0)
   // A duration whose source the rebind replaced outright has nothing to come
   // back to and starts over.
   let replaced = Cursor::new(layer)
@@ -511,31 +439,17 @@ test "a rebind of the host keeps what the durations on an artboard's local model
   frame(replaced, before, [])
   store.set_number(before, "duration", 1000.0)
   frame(replaced, before, [])
-  assert_eq(replaced.bound_durations[0], 400.0)
+  assert_eq(replaced.durations[0].ms, 400.0)
   replaced.park_durations()
-  let lost = replaced.parked.unwrap()
-  replaced.parked = None
-  replaced.unpark_durations(lost, [])
-  assert_eq(replaced.bound_durations[0], 0.0)
-  assert_true(replaced.bound_eases[0] is None)
-  assert_true(replaced.bound_reads[0] is None)
+  assert_true(replaced.parked is Some(_))
+  replaced.unpark_durations([])
+  assert_true(replaced.parked is None)
+  assert_eq(replaced.durations[0].ms, 0.0)
+  assert_true(replaced.durations[0].ease is None)
+  assert_true(replaced.durations[0].read is None)
 }
 
 ///|
 fn mix_arc(duration : Double) -> Arc {
-  {
-    to: 1,
-    flags: 0,
-    duration,
-    duration_bind: None,
-    exit_time: 0.0,
-    exit_source: 0,
-    interpolator_id: -1,
-    interpolator: None,
-    conditions: [],
-    vm_conditions: [],
-    focus_conditions: [],
-    fire_actions: [],
-    actions: [],
-  }
+  { ..(Default::default() : Arc), to: 1, duration, interpolator_id: -1, }
 }

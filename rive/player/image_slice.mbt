@@ -14,11 +14,6 @@ const MAX_SLICE_TILES : Int32 = 10_000
 const MAX_SLICE_VERTICES : Int32 = 65_535
 
 ///|
-fn is_slice_part_kind(kind : Int32) -> Bool {
-  kind is (491 | 493 | 494 | 495)
-}
-
-///|
 priv enum SliceTile {
   Stretch
   Repeat
@@ -79,7 +74,7 @@ fn Frame::slice_spec(f : Frame, slicer : Int32, budget : Int32) -> SliceSpec? {
       modes[uint_field(mode, 672, 0U)] = slice_tile(uint_field(mode, 673, 0U))
     }
   }
-  let parent = int_field(f.objects[slicer], 5, 0)
+  let parent = f.parents[slicer]
   let nested = f.objects.get(parent) is Some({ kind: 92, .. })
   let spec : SliceSpec = { xs, ys, modes, budget, nested, }
   if spec.patches() > MAX_SLICE_PATCHES || spec.patches() * 4 > budget {

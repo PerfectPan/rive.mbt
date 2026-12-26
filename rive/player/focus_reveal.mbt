@@ -2,192 +2,56 @@
 /// Per-artboard geometry snapshot along the ancestor chain from the root board
 /// down to a focused target, used by `scroll_focus_into_view`.
 priv struct RevealBoardFrame {
-  frame : Frame
-  scrolls : Array[ScrollState]
-  lists : Array[ComponentListState]
-  lists_by_id : Map[Int32, Int32]
-  w : Double
-  h : Double
-  local_bg : Matrix
-  local_content : Matrix
+  setup : ArtboardSetup
   rel_to_parent : Matrix
   host_id_in_parent : Int32
-  collapsed : Array[Bool]
-  layout : LayoutSolution
-  overrides : Map[Int32, Matrix]
   layout_ready : Bool
 }
 
 ///|
-fn has_any_scrolls(
-  scrolls : Array[ScrollState],
-  nested : Array[NestedInstance],
-  lists~ : Array[ComponentListState] = [],
-) -> Bool {
-  if !scrolls.is_empty() {
-    return true
-  }
-  for inst in nested {
-    if has_any_scrolls(inst.scrolls, inst.nested, lists=inst.lists) {
-      return true
-    }
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) &&
-        has_any_scrolls(row.inst.scrolls, row.inst.nested, lists=row.inst.lists) {
-        return true
-      }
-    }
-  }
-  false
+fn Scene::has_scrolls(self : Scene) -> Bool {
+  !self.scrolls.is_empty() || self.any_child(inst => inst.scene.has_scrolls())
 }
 
 ///|
-fn find_reveal_chain(
-  scope_id : Int32,
+fn Scene::find_reveal_chain(
+  self : Scene,
   target_scope_id : Int32,
-  frame : Frame,
-  media : Media,
-  scrolls : Array[ScrollState],
-  scroll_bars : Array[ScrollBarState],
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  is_root : Bool,
-  origin_override : (Double, Double)?,
-  size_override : (Double, Double)?,
-  rel_to_parent : Matrix,
+  place : Placement,
   host_id_in_parent : Int32,
-  depth : Int32,
   out : Array[RevealBoardFrame],
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
   layout_ready~ : Bool = true,
-  layout_anim~ : LayoutAnimState? = None,
 ) -> Bool {
-  if depth > MAX_NESTED_DEPTH + 1 {
+  if out.length() > MAX_NESTED_DEPTH + 1 {
     return false
   }
-  let setup = artboard_setup(
-    frame,
-    nested,
-    nested_by_id,
-    identity(),
-    is_root,
-    origin_override,
-    size_override,
-    media,
-    media,
-    scrolls,
-    scroll_bars,
-    lists,
-    lists_by_id,
-    parent_is_ltr,
-    layout_anim,
-  )
-  let {
-    frame,
-    layout,
-    overrides,
-    collapsed,
-    w,
-    h,
-    bg_transform: local_bg,
-    content_transform: local_content,
-  } = setup
-  let entry : RevealBoardFrame = {
-    frame,
-    scrolls,
-    lists,
-    lists_by_id,
-    w,
-    h,
-    local_bg,
-    local_content,
-    rel_to_parent,
+  let setup = self.setup({ ..place, transform: identity(), })
+  out.push({
+    setup,
+    rel_to_parent: place.transform,
     host_id_in_parent,
-    collapsed,
-    layout,
-    overrides,
     layout_ready,
-  }
-  out.push(entry)
-  if scope_id == target_scope_id {
+  })
+  if self.scope_id == target_scope_id {
     return true
   }
-  for inst in nested {
-    let hid = inst.spec.id
-    if node_hidden_in_artboard(frame, layout, collapsed, hid) {
-      continue
-    }
-    let (nested_world, _) = frame.world_with(hid, local_content, overrides)
-    let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
-      frame, hid, inst, nested_world, layout,
-    )
-    if find_reveal_chain(
-        inst.focus_scope_id,
-        target_scope_id,
-        inst.frame,
-        inst.board.media,
-        inst.scrolls,
-        inst.scroll_bars,
-        inst.nested,
-        inst.nested_by_id,
-        false,
-        child_origin,
-        child_size,
-        child_transform,
-        hid,
-        depth + 1,
-        out,
-        lists=inst.lists,
-        lists_by_id=inst.lists_by_id,
-        layout_anim=inst.active_layout_anim(),
-      ) {
-      return true
+  fn visible(id : Int32) -> Int32? {
+    if node_hidden_in_artboard(setup.frame, setup.layout, setup.collapsed, id) {
+      None
+    } else {
+      Some(id)
     }
   }
-  for list_state in lists {
-    let hid = list_state.spec.id
-    if node_hidden_in_artboard(frame, layout, collapsed, hid) {
-      continue
-    }
-    let (list_world, _) = frame.world_with(hid, local_content, overrides)
-    for row_idx, row_opt in list_state.rows {
-      guard row_opt is Some(row) else { continue }
-      if layout.list_row_hidden.contains((hid, row_idx)) {
-        continue
-      }
-      let inst = row.inst
-      let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
-        hid, row_idx, inst, list_world, layout,
+  if setup.visit_placements(setup.frame, visible, (id, inst, child, row) => {
+      inst.scene.find_reveal_chain(
+        target_scope_id,
+        child,
+        id,
+        out,
+        layout_ready=row is None || inst.layout_ready,
       )
-      if find_reveal_chain(
-          inst.focus_scope_id,
-          target_scope_id,
-          inst.frame,
-          inst.board.media,
-          inst.scrolls,
-          inst.scroll_bars,
-          inst.nested,
-          inst.nested_by_id,
-          false,
-          None,
-          child_size,
-          child_transform,
-          hid,
-          depth + 1,
-          out,
-          lists=inst.lists,
-          lists_by_id=inst.lists_by_id,
-          parent_is_ltr=row_ltr,
-          layout_ready=inst.layout_ready,
-          layout_anim=inst.active_layout_anim(),
-        ) {
-        return true
-      }
-    }
+    }) {
+    return true
   }
   ignore(out.pop())
   false
@@ -208,23 +72,26 @@ fn find_closest_layout_ancestor(frame : Frame, start_id : Int32) -> Int32 {
     if cur == 0 {
       break
     }
-    cur = int_field(frame.objects[cur], 5, 0)
+    cur = frame.parents[cur]
     hops += 1
   }
   -1
 }
 
 ///|
-/// Transform reveal bounds across an artboard host boundary the way
-/// `FocusData::scrollIntoView` does (`host->worldTransformForArtboard` applied
-/// to the min/max corners). Why: unlike `mapped_rect`, a zero-area box stays
-/// valid, so an just-mounted row still reaches its enclosing scroll views.
-fn transform_reveal_bounds(m : Matrix, b : SemanticBounds) -> SemanticBounds {
-  guard b.valid else { return empty_semantic_bounds() }
-  let p0 = m.apply(pt(b.min_x, b.min_y))
-  let p1 = m.apply(pt(b.max_x, b.min_y))
-  let p2 = m.apply(pt(b.min_x, b.max_y))
-  let p3 = m.apply(pt(b.max_x, b.max_y))
+/// Why: focus and reveal accept finite zero-area boxes. A newly mounted
+/// row may still need to reach its enclosing scroll views before layout.
+fn Matrix::focus_rect(
+  m : Matrix,
+  x0 : Double,
+  y0 : Double,
+  x1 : Double,
+  y1 : Double,
+) -> SemanticBounds {
+  let p0 = m.apply(pt(x0, y0))
+  let p1 = m.apply(pt(x1, y0))
+  let p2 = m.apply(pt(x0, y1))
+  let p3 = m.apply(pt(x1, y1))
   let min_x = p0.x.min(p1.x).min(p2.x).min(p3.x)
   let min_y = p0.y.min(p1.y).min(p2.y).min(p3.y)
   let max_x = p0.x.max(p1.x).max(p2.x).max(p3.x)
@@ -233,7 +100,7 @@ fn transform_reveal_bounds(m : Matrix, b : SemanticBounds) -> SemanticBounds {
     min_y.is_finite() &&
     max_x.is_finite() &&
     max_y.is_finite() else {
-    return empty_semantic_bounds()
+    return Default::default()
   }
   { valid: true, min_x, min_y, max_x, max_y, }
 }
@@ -249,24 +116,20 @@ fn reveal_layout_bounds(
     // so an enclosing scroll waits rather than shifting prematurely.
     return { valid: true, min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0, }
   }
-  let k = level.frame.objects[layout_id].kind
-  if k == 1 {
-    return mapped_rect(level.local_bg, 0.0, 0.0, level.w, level.h)
+  let setup = level.setup
+  match setup.frame.objects[layout_id].kind {
+    1 => mapped_rect(setup.bg_transform, 0.0, 0.0, setup.w, setup.h)
+    409 => {
+      let (w, h) = setup.frame.layout_size(layout_id, setup.layout)
+      let (m, _) = setup.frame.world_with(
+        layout_id,
+        setup.content_transform,
+        setup.overrides,
+      )
+      mapped_rect(m, 0.0, 0.0, w, h)
+    }
+    _ => Default::default()
   }
-  if k != 409 {
-    return empty_semantic_bounds()
-  }
-  let (bw, bh) = match level.layout.boxes.get(layout_id) {
-    Some((_, _, w, h)) => (w, h)
-    None =>
-      (level.frame.num(layout_id, 7, 0.0), level.frame.num(layout_id, 8, 0.0))
-  }
-  let (m, _) = level.frame.world_with(
-    layout_id,
-    level.local_content,
-    level.overrides,
-  )
-  mapped_rect(m, 0.0, 0.0, bw, bh)
 }
 
 ///|
@@ -283,74 +146,69 @@ fn scroll_constraint_to_show_bounds(
   elem : SemanticBounds,
   now : Double,
 ) -> (Bool, Double, Double) {
-  if !scroll.is_active_in_frame(level.frame, level.layout, level.collapsed) {
+  let setup = level.setup
+  let { frame, layout, collapsed, .. } = setup
+  if !scroll.is_active_in_frame(frame, layout, collapsed) {
     return (false, 0.0, 0.0)
   }
-  let strength = level.frame
-    .num(scroll.spec.id, 172, 1.0)
-    .clamp(min=0.0, max=1.0)
+  let strength = frame.num(scroll.spec.id, 172, 1.0).clamp(min=0.0, max=1.0)
   if strength <= 0.0 {
     return (false, 0.0, 0.0)
   }
   let (vp_world_x, vp_world_y) = if scroll.spec.viewport == 0 {
-    (level.local_bg.x, level.local_bg.y)
+    (setup.bg_transform.x, setup.bg_transform.y)
   } else {
-    let (vp_m, _) = level.frame.world_with(
+    let (vp_m, _) = frame.world_with(
       scroll.spec.viewport,
-      level.local_content,
-      level.overrides,
+      setup.content_transform,
+      setup.overrides,
     )
     (vp_m.x, vp_m.y)
   }
   if !vp_world_x.is_finite() || !vp_world_y.is_finite() {
     return (false, 0.0, 0.0)
   }
-  let (vp_w, vp_h, _, _, max_x, max_y) = scroll.extents(
-    level.frame,
-    level.layout,
-  )
-  let cx = scroll.constrains_x(level.frame)
-  let cy = scroll.constrains_y(level.frame)
-  let eff_x = scroll.effective_offset_x()
-  let eff_y = scroll.effective_offset_y()
-  let (clamped_x, clamped_y) = scroll.clamped_offsets(level.frame, level.layout)
+  let (vp_w, vp_h, _, _, max_x, max_y) = scroll.extents(frame, layout)
+  let cx = scroll.constrains_x(frame)
+  let cy = scroll.constrains_y(frame)
+  let (eff_x, eff_y) = scroll.effective_offsets()
+  let (clamped_x, clamped_y) = scroll.clamped_offsets(frame, layout)
 
-  let mut vp_left = elem.min_x - vp_world_x
-  let mut vp_top = elem.min_y - vp_world_y
-  let mut vp_right = elem.max_x - vp_world_x
-  let mut vp_bottom = elem.max_y - vp_world_y
-  if cx {
-    let pending_x = eff_x - clamped_x
-    vp_left += pending_x
-    vp_right += pending_x
-  }
-  if cy {
-    let pending_y = eff_y - clamped_y
-    vp_top += pending_y
-    vp_bottom += pending_y
-  }
-
-  let mut delta_x = 0.0
-  let mut delta_y = 0.0
-  if cx && max_x < 0.0 {
-    let elem_w = vp_right - vp_left
-    if elem_w > vp_w {
-      delta_x = -vp_left
-    } else if vp_left < 0.0 {
-      delta_x = -vp_left
-    } else if vp_right > vp_w {
-      delta_x = -(vp_right - vp_w)
+  fn reveal_delta(
+    start : Double,
+    end : Double,
+    length : Double,
+    pending : Double,
+  ) -> Double {
+    let near = start + pending
+    let far = end + pending
+    if far - near > length || near < 0.0 {
+      -near
+    } else if far > length {
+      -(far - length)
+    } else {
+      0.0
     }
   }
-  if cy && max_y < 0.0 {
-    let elem_h = vp_bottom - vp_top
-    if elem_h > vp_h {
-      delta_y = -vp_top
-    } else if vp_top < 0.0 {
-      delta_y = -vp_top
-    } else if vp_bottom > vp_h {
-      delta_y = -(vp_bottom - vp_h)
-    }
+  let delta_x = if cx && max_x < 0.0 {
+    reveal_delta(
+      elem.min_x - vp_world_x,
+      elem.max_x - vp_world_x,
+      vp_w,
+      eff_x - clamped_x,
+    )
+  } else {
+    0.0
+  }
+  let delta_y = if cy && max_y < 0.0 {
+    reveal_delta(
+      elem.min_y - vp_world_y,
+      elem.max_y - vp_world_y,
+      vp_h,
+      eff_y - clamped_y,
+    )
+  } else {
+    0.0
   }
   if (delta_x == 0.0 && delta_y == 0.0) ||
     !delta_x.is_finite() ||
@@ -358,22 +216,14 @@ fn scroll_constraint_to_show_bounds(
     return (false, 0.0, 0.0)
   }
   let (snapped_x, snapped_y) = scroll.nearest_snap_offset_in_direction(
-    level.frame,
-    level.layout,
-    level.collapsed,
+    setup,
     eff_x,
     eff_y,
     eff_x + delta_x,
     eff_y + delta_y,
-    lists=level.lists,
-    lists_by_id=level.lists_by_id,
   )
   let moved = scroll.scroll_to_position(
-    level.frame,
-    level.layout,
-    snapped_x,
-    snapped_y,
-    now,
+    frame, layout, snapped_x, snapped_y, now,
   )
   // Why: ClampedScrollPhysics inherits the no-op ScrollPhysics::scrollToPosition,
   // so no shift occurs and enclosing scroll views keep the unshifted bounds.
@@ -398,30 +248,9 @@ fn Player::reveal_chain_for(
   self : Player,
   scope_id : Int32,
 ) -> Array[RevealBoardFrame]? {
-  guard has_any_scrolls(self.scrolls, self.nested, lists=self.lists) else {
-    return None
-  }
+  guard self.scene.has_scrolls() else { return None }
   let chain : Array[RevealBoardFrame] = []
-  if !find_reveal_chain(
-      0,
-      scope_id,
-      self.frame,
-      self.board.media,
-      self.scrolls,
-      self.scroll_bars,
-      self.nested,
-      self.nested_by_id,
-      true,
-      None,
-      None,
-      identity(),
-      -1,
-      0,
-      chain,
-      lists=self.lists,
-      lists_by_id=self.lists_by_id,
-      layout_anim=self.active_layout_anim(),
-    ) ||
+  if !self.scene.find_reveal_chain(scope_id, Placement::root(), -1, chain) ||
     chain.is_empty() {
     return None
   }
@@ -439,84 +268,66 @@ fn Player::scroll_focus_into_view(
   guard self.reveal_chain_for(scope_id) is Some(chain) else { return false }
   let inner_idx = chain.length() - 1
   let inner = chain[inner_idx]
-  let layout_id = find_closest_layout_ancestor(inner.frame, target_id)
+  let layout_id = find_closest_layout_ancestor(inner.setup.frame, target_id)
   guard layout_id >= 0 else { return false }
   let mut elem_bounds = reveal_layout_bounds(inner, layout_id)
   guard elem_bounds.valid else { return false }
   let mut moved_immediately = false
   for level_idx = inner_idx; level_idx >= 0; level_idx = level_idx - 1 {
     let level = chain[level_idx]
-    let start_comp = if level_idx == inner_idx {
+    let { frame, scene, layout, .. } = level.setup
+    let mut cur = if level_idx == inner_idx {
       target_id
     } else {
-      let child_host = chain[level_idx + 1].host_id_in_parent
-      if child_host > 0 && child_host < level.frame.objects.length() {
-        child_host
-      } else {
-        -1
-      }
+      chain[level_idx + 1].host_id_in_parent
     }
-    if !level.scrolls.is_empty() && start_comp >= 0 {
-      let mut prev_comp = -1
-      let mut cur = start_comp
-      let mut hops = 0
-      while cur >= 0 && cur < level.frame.objects.length() && hops < 128 {
-        if prev_comp > 0 && prev_comp < level.frame.objects.length() {
-          let prev_kind = level.frame.objects[prev_comp].kind
-          let is_direct_scroll_child = is_layout_provider_kind(prev_kind) ||
-            level.frame.participant_of(prev_comp) >= 0 ||
-            prev_kind == 559
-          if is_direct_scroll_child {
-            for s in level.scrolls {
-              // ScrollConstraint only constrains direct layout-provider children
-              // of its content (`buildDependencies`), never content itself or
-              // nodes separated by a plain Node group.
-              if s.spec.content == cur &&
-                !(level_idx == inner_idx && cur == layout_id) {
-                let (moved, sx, sy) = scroll_constraint_to_show_bounds(
-                  level,
-                  s,
-                  elem_bounds,
-                  self.scroll_clock,
-                )
-                if moved {
-                  moved_immediately = true
-                }
-                if sx != 0.0 || sy != 0.0 {
-                  let content_world = world_of(
-                    level.frame,
-                    s.spec.content,
-                    level.layout.transforms,
-                  )
-                  let dx = content_world.a * sx + content_world.c * sy
-                  let dy = content_world.b * sx + content_world.d * sy
-                  if dx.is_finite() && dy.is_finite() {
-                    elem_bounds = {
-                      valid: elem_bounds.valid,
-                      min_x: elem_bounds.min_x + dx,
-                      min_y: elem_bounds.min_y + dy,
-                      max_x: elem_bounds.max_x + dx,
-                      max_y: elem_bounds.max_y + dy,
-                    }
-                  }
-                }
-              }
+    // Only a direct layout provider can move. A plain group interrupts
+    // that relationship, even when a deeper descendant participates.
+    if !scene.scrolls.is_empty() {
+      for _ in 1..<128 {
+        guard cur > 0 && frame.objects.get(cur) is Some(obj) else { break }
+        let child = cur
+        cur = int_field(obj, 5, 0)
+        if cur < 0 || cur >= frame.objects.length() {
+          break
+        }
+        if !frame.is_scroll_child(child) ||
+          (level_idx == inner_idx && cur == layout_id) {
+          continue
+        }
+        for s in scene.scrolls {
+          guard s.spec.content == cur else { continue }
+          let (moved, sx, sy) = scroll_constraint_to_show_bounds(
+            level,
+            s,
+            elem_bounds,
+            self.scroll_clock,
+          )
+          if moved {
+            moved_immediately = true
+          }
+          if sx == 0.0 && sy == 0.0 {
+            continue
+          }
+          let shift = world_of(frame, cur, layout.transforms).apply_dir(
+            pt(sx, sy),
+          )
+          if shift.x.is_finite() && shift.y.is_finite() {
+            elem_bounds = {
+              ..elem_bounds,
+              min_x: elem_bounds.min_x + shift.x,
+              min_y: elem_bounds.min_y + shift.y,
+              max_x: elem_bounds.max_x + shift.x,
+              max_y: elem_bounds.max_y + shift.y,
             }
           }
         }
-        if cur == 0 {
-          break
-        }
-        prev_comp = cur
-        cur = int_field(level.frame.objects[cur], 5, 0)
-        hops += 1
       }
     }
     if level_idx > 0 {
-      elem_bounds = transform_reveal_bounds(level.rel_to_parent, elem_bounds)
-      if !elem_bounds.valid {
-        break
-      }
+      let { min_x, min_y, max_x, max_y, .. } = elem_bounds
+      elem_bounds = level.rel_to_parent.focus_rect(min_x, min_y, max_x, max_y)
+      guard elem_bounds.valid else { break }
     }
   }
   moved_immediately
@@ -529,9 +340,7 @@ fn Player::process_focus_reveals(self : Player) -> Bool {
   guard !self.focus.pending_reveals.is_empty() else { return false }
   let batch = self.focus.pending_reveals.copy()
   self.focus.pending_reveals.clear()
-  guard has_any_scrolls(self.scrolls, self.nested, lists=self.lists) else {
-    return false
-  }
+  guard self.scene.has_scrolls() else { return false }
   let mut moved = false
   for item in batch {
     let (scope_id, target_id) = item
@@ -576,22 +385,19 @@ fn board_may_hold_focus(
 /// visible and eligible for focus traversal (non-collapsed, not display:none,
 /// not hidden, positive render opacity).
 fn component_shown_in_level(level : RevealBoardFrame, comp_id : Int32) -> Bool {
-  guard comp_id >= 0 && comp_id < level.frame.objects.length() else {
+  guard comp_id >= 0 && comp_id < level.setup.frame.objects.length() else {
     return false
   }
-  if level.frame.num(0, 18, 1.0) <= 0.0 {
+  if level.setup.frame.num(0, 18, 1.0) <= 0.0 {
     return false
   }
-  if is_collapsed(level.collapsed, comp_id) ||
-    level.layout.hidden.contains(comp_id) ||
-    is_layout_display_none_in_chain(level.frame, comp_id) ||
-    level.frame.is_hidden_in_chain(comp_id) {
+  if level.setup.hidden_for_focus(comp_id) {
     return false
   }
-  let (_, alpha) = level.frame.world_with(
+  let (_, alpha) = level.setup.frame.world_with(
     comp_id,
-    level.local_content,
-    level.overrides,
+    level.setup.content_transform,
+    level.setup.overrides,
   )
   alpha > 0.0
 }
@@ -618,9 +424,9 @@ fn Player::reveal_virtual_focus_row(
     }
     guard component_shown_in_level(lv, check_id) else { return false }
   }
-  let inner = chain[chain.length() - 1]
-  guard inner.lists_by_id.get(host_id) is Some(lidx) else { return false }
-  let ls = inner.lists[lidx]
+  let inner = chain[chain.length() - 1].setup
+  guard inner.scene.lists_by_id.get(host_id) is Some(lidx) else { return false }
+  let ls = inner.scene.lists[lidx]
   guard ls.virtualized && row_idx >= 0 && row_idx < ls.items.length() else {
     return false
   }
@@ -629,23 +435,23 @@ fn Player::reveal_virtual_focus_row(
   }
   guard row_idx < ls.item_boards.length() else { return false }
   let bid = ls.item_boards[row_idx]
-  guard bid >= 0 && board_may_hold_focus(self.boards, bid, Set([])) else {
+  guard bid >= 0 && board_may_hold_focus(self.mounts.boards, bid, Set([])) else {
     return false
   }
-  guard find_list_virtual_scroll(inner.frame, inner.scrolls, host_id)
+  guard find_list_virtual_scroll(inner.frame, inner.scene.scrolls, host_id)
     is Some(scroll) else {
     return false
   }
   if !scroll.is_active_in_frame(inner.frame, inner.layout, inner.collapsed) {
     return false
   }
-  if !scroll.virtual_valid {
+  if scroll.virtual_layout is None {
     scroll.refresh_virtual_layout(
       inner.frame,
       inner.layout,
       inner.collapsed,
-      inner.lists,
-      inner.lists_by_id,
+      inner.scene.lists,
+      inner.scene.lists_by_id,
     )
   }
   let (raw_sx, raw_sy) = scroll.virtual_item_position(host_id, row_idx)
@@ -664,38 +470,29 @@ fn Player::reveal_virtual_focus_row(
     (!scrolls_y && (sy >= vp_h || sy + sh <= 0.0)) {
     return false
   }
-  if !begin {
-    return true
-  }
-  let cur_x = scroll.effective_offset_x()
-  let cur_y = scroll.effective_offset_y()
-  let mut target_x = cur_x
-  let mut target_y = cur_y
-  if scrolls_x {
-    if sx + target_x < 0.0 || sw > vp_w {
-      target_x = -sx
-    } else if sx + sw + target_x > vp_w {
-      target_x = vp_w - sx - sw
+  guard begin else { return true }
+  let (cur_x, cur_y) = scroll.effective_offsets()
+  fn reveal_position(
+    enabled : Bool,
+    current : Double,
+    start : Double,
+    size : Double,
+    length : Double,
+  ) -> Double {
+    guard enabled else { return current }
+    if start + current < 0.0 || size > length {
+      -start
+    } else if start + size + current > length {
+      length - start - size
+    } else {
+      current
     }
   }
-  if scrolls_y {
-    if sy + target_y < 0.0 || sh > vp_h {
-      target_y = -sy
-    } else if sy + sh + target_y > vp_h {
-      target_y = vp_h - sy - sh
-    }
-  }
+  let target_x = reveal_position(scrolls_x, cur_x, sx, sw, vp_w)
+  let target_y = reveal_position(scrolls_y, cur_y, sy, sh, vp_h)
   if target_x != cur_x || target_y != cur_y {
     let (snapped_x, snapped_y) = scroll.nearest_snap_offset_in_direction(
-      inner.frame,
-      inner.layout,
-      inner.collapsed,
-      cur_x,
-      cur_y,
-      target_x,
-      target_y,
-      lists=inner.lists,
-      lists_by_id=inner.lists_by_id,
+      inner, cur_x, cur_y, target_x, target_y,
     )
     ignore(
       scroll.scroll_to_position(

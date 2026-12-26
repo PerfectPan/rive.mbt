@@ -114,7 +114,7 @@ fn index_text_modifiers(
   children : Array[Array[Int32]],
   warnings : Set[String],
 ) -> TextPathTargets {
-  let plan = TextPathTargets::new()
+  let plan : TextPathTargets = Default::default()
   let counts : Map[Int32, Int32] = Map([])
   for i in 1..<objects.length() {
     let kind = objects[i].kind

@@ -4,17 +4,12 @@ fn FocusManager::sorted_by_tab_index(
   ids : Array[Int32],
 ) -> Array[Int32] {
   let out = ids.copy()
-  // Insertion sort is stable so equal tab_index preserves scene hierarchy order.
-  for i in 1..<out.length() {
-    let key = out[i]
-    let key_tab = self.nodes[key].tab_index
-    let mut j = i - 1
-    while j >= 0 && self.nodes[out[j]].tab_index > key_tab {
-      out[j + 1] = out[j]
-      j -= 1
-    }
-    out[j + 1] = key
-  }
+  // Equal tab indices keep scene hierarchy order.
+  out
+  .mut_view()
+  .stable_sort_by((a, b) => {
+    self.nodes[a].tab_index.compare(self.nodes[b].tab_index)
+  })
   out
 }
 
@@ -218,30 +213,18 @@ fn FocusManager::collect_stops_rec(
 }
 
 ///|
-fn calc_overlap(
-  a_min : Double,
-  a_max : Double,
-  b_min : Double,
-  b_max : Double,
-) -> Double {
-  let lo = a_min.max(b_min)
-  let hi = a_max.min(b_max)
-  (hi - lo).max(0.0)
-}
-
-///|
 /// Mirrors CSS Spatial Navigation scoring in `FocusManager::scoreCandidateBounds`.
 /// `dir`: 0 = left, 1 = right, 2 = up, 3 = down.
 fn score_candidate_bounds(
-  cur : FocusNode,
-  cand : FocusNode,
+  cur : SemanticBounds,
+  cand : SemanticBounds,
   dir : Int32,
 ) -> Double? {
   let horizontal = dir == 0 || dir == 1
   let (cur_min_p, cur_max_p, cand_min_p, cand_max_p) = if horizontal {
-    (cur.bounds_min_x, cur.bounds_max_x, cand.bounds_min_x, cand.bounds_max_x)
+    (cur.min_x, cur.max_x, cand.min_x, cand.max_x)
   } else {
-    (cur.bounds_min_y, cur.bounds_max_y, cand.bounds_min_y, cand.bounds_max_y)
+    (cur.min_y, cur.max_y, cand.min_y, cand.max_y)
   }
   let disp = if dir == 0 || dir == 2 {
     cur_min_p - cand_max_p
@@ -252,26 +235,20 @@ fn score_candidate_bounds(
     return None
   }
   let (cur_min_o, cur_max_o, cand_min_o, cand_max_o) = if horizontal {
-    (cur.bounds_min_y, cur.bounds_max_y, cand.bounds_min_y, cand.bounds_max_y)
+    (cur.min_y, cur.max_y, cand.min_y, cand.max_y)
   } else {
-    (cur.bounds_min_x, cur.bounds_max_x, cand.bounds_min_x, cand.bounds_max_x)
+    (cur.min_x, cur.max_x, cand.min_x, cand.max_x)
   }
   let ortho = (cand_min_o - cur_max_o).max(cur_min_o - cand_max_o).max(0.0)
-  let overlap = calc_overlap(cur_min_o, cur_max_o, cand_min_o, cand_max_o)
+  let overlap = (cur_max_o.min(cand_max_o) - cur_min_o.max(cand_min_o)).max(0.0)
   let weight = if horizontal { 30.0 } else { 2.0 }
   Some(disp + weight * ortho - overlap.sqrt())
 }
 
 ///|
-fn score_candidate_point(
-  cx : Double,
-  cy : Double,
-  tx : Double,
-  ty : Double,
-  dir : Int32,
-) -> Double? {
-  let dx = tx - cx
-  let dy = ty - cy
+fn score_candidate_point(from : Point, to : Point, dir : Int32) -> Double? {
+  let dx = to.x - from.x
+  let dy = to.y - from.y
   let (primary, ortho, weight) = match dir {
     0 => (-dx, dy.abs(), 30.0)
     1 => (dx, dy.abs(), 30.0)
@@ -288,48 +265,20 @@ fn score_candidate_point(
 /// Spatial directional focus navigation: `dir` = 0 left, 1 right, 2 up, 3 down.
 fn FocusManager::focus_direction(self : FocusManager, dir : Int32) -> Bool {
   ignore(self.drop_focus_if_target_hidden())
-  if self.primary < 0 {
-    return false
-  }
-  let cur = self.nodes[self.primary]
-  if !cur.has_bounds && !cur.has_pos {
+  guard self.nodes.get(self.primary) is Some({ location: Some(cur), .. }) else {
     return false
   }
   let candidates : Array[Int32] = []
   self.collect_stops_rec(self.roots, candidates)
   let mut best = -1
   let mut best_score = 1.0e308
-  let cur_x = if cur.has_bounds {
-    (cur.bounds_min_x + cur.bounds_max_x) * 0.5
-  } else {
-    cur.pos_x
-  }
-  let cur_y = if cur.has_bounds {
-    (cur.bounds_min_y + cur.bounds_max_y) * 0.5
-  } else {
-    cur.pos_y
-  }
   for cid in candidates {
-    if cid == self.primary {
+    guard cid != self.primary && self.nodes[cid].location is Some(cand) else {
       continue
     }
-    let cand = self.nodes[cid]
-    let score = if cur.has_bounds && cand.has_bounds {
-      score_candidate_bounds(cur, cand, dir)
-    } else if cand.has_bounds || cand.has_pos {
-      let tx = if cand.has_bounds {
-        (cand.bounds_min_x + cand.bounds_max_x) * 0.5
-      } else {
-        cand.pos_x
-      }
-      let ty = if cand.has_bounds {
-        (cand.bounds_min_y + cand.bounds_max_y) * 0.5
-      } else {
-        cand.pos_y
-      }
-      score_candidate_point(cur_x, cur_y, tx, ty, dir)
-    } else {
-      None
+    let score = match (cur, cand) {
+      (FocusBox(a), FocusBox(b)) => score_candidate_bounds(a, b, dir)
+      _ => score_candidate_point(cur.center(), cand.center(), dir)
     }
     if score is Some(s) && s < best_score {
       best_score = s
@@ -447,9 +396,7 @@ fn Player::resolve_virtual_reveal(self : Player, end_of_frame : Bool) -> Bool {
     self.focus.set_focus_traversing(stop)
     return true
   }
-  if !end_of_frame {
-    return false
-  }
+  guard end_of_frame else { return false }
   if self.is_latent_focus_node(target_nid) {
     self.focus.reveal_frames += 1
     if self.focus.reveal_frames > MAX_REVEAL_FRAMES {
@@ -546,8 +493,8 @@ pub fn Player::focus_target(
   let scope_id = if path == "" {
     0
   } else {
-    match resolve_nested_path(self.frame, self.nested, path) {
-      Some((_, inst)) => inst.focus_scope_id
+    match self.scene.nested_path(path) {
+      Some((_, inst)) => inst.scene.scope_id
       None => return false
     }
   }
@@ -578,12 +525,9 @@ fn Player::focus_in_scope(
 /// focused element, or an empty array when nothing with layout bounds is
 /// focused. Read-only: never advances time or dispatches events.
 pub fn Player::focus_bounds(self : Player) -> Array[Double] {
-  if self.focus.primary < 0 {
+  guard self.focus.nodes.get(self.focus.primary)
+    is Some({ location: Some(FocusBox(b)), .. }) else {
     return []
   }
-  let node = self.focus.nodes[self.focus.primary]
-  if !node.has_bounds {
-    return []
-  }
-  [node.bounds_min_x, node.bounds_min_y, node.bounds_max_x, node.bounds_max_y]
+  [b.min_x, b.min_y, b.max_x, b.max_y]
 }

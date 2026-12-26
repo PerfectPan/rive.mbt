@@ -2,7 +2,7 @@
 /// Scalar `ViewModelInstanceValue` child owned by an artboard-local `437`
 /// `ViewModelInstance` under a `NestedArtboard`.
 priv struct NestedVmPropSpec {
-  comp_id : Int32
+  target : (Int32, Int32)
   prop_id : Int32
   kind : Int32
   write_back : Bool
@@ -33,12 +33,19 @@ priv struct NestedHostVmSpec {
 priv struct NestedVmRuntime {
   spec : NestedVmSpec
   inst_id : Int32
-  synced_vals : Array[@rive.RivValue?]
-  synced_seqs : Array[UInt64]
-  /// The clock step in which a sync from the parent last changed each cell,
-  /// zero until one does.
-  synced_steps : Array[UInt64]
-  wrote_parent : Array[Bool]
+  slots : Array[NestedVmSlot]
+}
+
+///|
+/// One scalar projection. The parent value and the cell sequence are the
+/// two baselines used to distinguish a host update from a child write.
+priv struct NestedVmSlot {
+  prop : NestedVmPropSpec
+  mut value : @rive.RivValue?
+  mut seq : UInt64
+  /// Clock step of the last host update, zero before the first change.
+  mut step : UInt64
+  mut wrote_parent : Bool
 }
 
 ///|
@@ -64,9 +71,9 @@ fn NestedVmRuntime::host_syncs(
   step : UInt64,
   out : HostSyncs,
 ) -> Unit {
-  for i, p in self.spec.props {
-    if self.synced_steps[i] == step {
-      out.push({ cell: (self.inst_id, p.prop_id), seq: self.synced_seqs[i], })
+  for slot in self.slots {
+    if slot.step == step {
+      out.push({ cell: (self.inst_id, slot.prop.prop_id), seq: slot.seq, })
     }
   }
 }
@@ -75,8 +82,8 @@ fn NestedVmRuntime::host_syncs(
 /// A rebind of the host: the values the new host holds for this model's cells
 /// count as written by it in the first evaluation after clock step `step`.
 fn NestedVmRuntime::rebound(self : NestedVmRuntime, step : UInt64) -> Unit {
-  for i, _ in self.spec.props {
-    self.synced_steps[i] = step + 1UL
+  for slot in self.slots {
+    slot.step = step + 1UL
   }
 }
 
@@ -93,11 +100,6 @@ fn nested_vm_prop_key(kind : Int32) -> Int32 {
     587 => 824
     _ => -1
   }
-}
-
-///|
-fn is_supported_nested_vm_prop_kind(kind : Int32) -> Bool {
-  nested_vm_prop_key(kind) >= 0
 }
 
 ///|
@@ -119,7 +121,7 @@ fn extract_nested_vms(
 ) -> (Map[Int32, NestedHostVmSpec], Set[(Int32, Int32)]) {
   let to_source_targets : Set[(Int32, Int32)] = Set([])
   for bind in bindings {
-    if bind.writes_source() {
+    if bind.source.writes_source() {
       to_source_targets.insert((bind.target, bind.property))
     }
   }
@@ -127,9 +129,7 @@ fn extract_nested_vms(
   let writeback_targets : Set[(Int32, Int32)] = Set([])
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if !is_nested_host_kind(obj.kind) {
-      continue
-    }
+    guard is_nested_host_kind(obj.kind) else { continue }
     let mut active : NestedVmSpec? = None
     let globals : Array[NestedVmSpec] = []
     let mut extra_standard = false
@@ -179,15 +179,16 @@ fn nested_vm_spec_from_child(
     guard prop_key >= 0 else { continue }
     let prop_id = int_field(sub, 554, -1)
     guard prop_id >= 0 else { continue }
+    let target = (sub_id, prop_key)
     let write_back = match writeback {
-      Some((targets, written)) if targets.contains((sub_id, prop_key)) => {
+      Some((targets, written)) if targets.contains(target) => {
         has_write_back = true
-        written.insert((sub_id, prop_key))
+        written.insert(target)
         true
       }
       _ => false
     }
-    props.push({ comp_id: sub_id, prop_id, kind: sub.kind, write_back, })
+    props.push({ target, prop_id, kind: sub.kind, write_back, })
   }
   { vm_id, props, has_write_back, }
 }
@@ -195,12 +196,7 @@ fn nested_vm_spec_from_child(
 ///|
 fn read_cell_vm_prop_value(cell : VmCell, kind : Int32) -> @rive.RivValue? {
   match kind {
-    442 =>
-      if cell.number.is_finite() {
-        Some(@rive.Float32(cell.number))
-      } else {
-        None
-      }
+    442 if cell.number.is_finite() => Some(@rive.Float32(cell.number))
     433 => Some(@rive.Text(cell.text))
     449 => Some(@rive.Flag(cell.boolean))
     426 => Some(@rive.Color(cell.color))
@@ -217,16 +213,14 @@ fn read_parent_vm_prop_value(
   parent_frame : Frame,
   prop : NestedVmPropSpec,
 ) -> @rive.RivValue {
+  let (id, key) = prop.target
   match prop.kind {
-    442 => @rive.Float32(parent_frame.num(prop.comp_id, 575, 0.0))
-    433 => @rive.Text(parent_frame.str(prop.comp_id, 561, ""))
-    449 => @rive.Flag(parent_frame.num(prop.comp_id, 593, 0.0) != 0.0)
-    426 => @rive.Color(color_argb(parent_frame.prop(prop.comp_id, 555)))
-    432 => @rive.Uint(parent_frame.uint(prop.comp_id, 560, 0U))
-    501 => @rive.Uint(parent_frame.uint(prop.comp_id, 687, 0U))
-    566 => @rive.Uint(parent_frame.uint(prop.comp_id, 814, 0U))
-    587 => @rive.Uint(parent_frame.uint(prop.comp_id, 824, EMPTY_ASSET_ID))
-    _ => @rive.Uint(0U)
+    442 => @rive.Float32(parent_frame.num(id, key, 0.0))
+    433 => @rive.Text(parent_frame.str(id, key, ""))
+    449 => @rive.Flag(parent_frame.num(id, key, 0.0) != 0.0)
+    426 => @rive.Color(color_argb(parent_frame.prop(id, key)))
+    587 => @rive.Uint(parent_frame.uint(id, key, EMPTY_ASSET_ID))
+    _ => @rive.Uint(parent_frame.uint(id, key, 0U))
   }
 }
 
@@ -238,42 +232,18 @@ fn apply_parent_vm_prop_to_cell(
   val : @rive.RivValue,
   bump_seq~ : Bool,
 ) -> Unit {
-  let changed = match (kind, val) {
-    (442, @rive.Float32(v)) if v.is_finite() && cell.number != v => {
+  match (kind, val) {
+    (442, @rive.Float32(v)) if v.is_finite() && cell.number != v =>
       cell.number = v
-      true
-    }
-    (433, @rive.Text(s)) if cell.text != s => {
-      cell.text = s
-      true
-    }
-    (449, @rive.Flag(b)) if cell.boolean != b => {
-      cell.boolean = b
-      true
-    }
-    (426, @rive.Color(c)) if cell.color != c => {
-      cell.color = c
-      true
-    }
-    (432, @rive.Uint(u)) => {
-      let idx = u.reinterpret_as_int()
-      if cell.enum_index != idx {
-        cell.enum_index = idx
-        true
-      } else {
-        false
-      }
-    }
-    (501, @rive.Uint(u)) if cell.trigger_count != u => {
-      cell.trigger_count = u
-      true
-    }
-    (566, @rive.Uint(u)) if cell.symbol_index != u => {
-      cell.symbol_index = u
-      true
-    }
-    (587, @rive.Uint(u)) => {
-      store.assign_image(
+    (433, @rive.Text(s)) if cell.text != s => cell.text = s
+    (449, @rive.Flag(b)) if cell.boolean != b => cell.boolean = b
+    (426, @rive.Color(c)) if cell.color != c => cell.color = c
+    (432, @rive.Uint(u)) if cell.enum_index.reinterpret_as_uint() != u =>
+      cell.enum_index = u.reinterpret_as_int()
+    (501, @rive.Uint(u)) if cell.trigger_count != u => cell.trigger_count = u
+    (566, @rive.Uint(u)) if cell.symbol_index != u => cell.symbol_index = u
+    (587, @rive.Uint(u)) =>
+      return store.assign_image(
         cell,
         store.image_slot(u),
         if bump_seq {
@@ -282,11 +252,9 @@ fn apply_parent_vm_prop_to_cell(
           Initialize
         },
       )
-      false
-    }
-    _ => false
+    _ => return
   }
-  if changed && bump_seq {
+  if bump_seq {
     store.cell_changed(cell)
   }
 }
@@ -298,29 +266,26 @@ fn sync_nested_vm_from_parent(
   store : VmStore,
 ) -> Unit {
   guard store.get_inst(rt.inst_id) is Some(inst) else { return }
-  for i, p in rt.spec.props {
+  for slot in rt.slots {
+    let p = slot.prop
     guard inst.cells.get(p.prop_id) is Some(cell) else { continue }
     let cur = read_parent_vm_prop_value(parent_frame, p)
-    let is_initial = rt.synced_vals[i] is None
-    let changed = match rt.synced_vals[i] {
-      None => true
-      Some(prev) => prev != cur
+    if slot.value is Some(prev) && prev == cur {
+      continue
     }
-    if changed {
-      rt.synced_vals[i] = Some(cur)
-      rt.wrote_parent[i] = false
-      let seq_before = cell.changed_seq
-      apply_parent_vm_prop_to_cell(
-        store,
-        cell,
-        p.kind,
-        cur,
-        bump_seq=!is_initial,
-      )
-      rt.synced_seqs[i] = cell.changed_seq
-      if cell.changed_seq != seq_before {
-        rt.synced_steps[i] = store.ease_clock.step
-      }
+    let before = cell.changed_seq
+    apply_parent_vm_prop_to_cell(
+      store,
+      cell,
+      p.kind,
+      cur,
+      bump_seq=slot.value is Some(_),
+    )
+    slot.value = Some(cur)
+    slot.wrote_parent = false
+    slot.seq = cell.changed_seq
+    if slot.seq != before {
+      slot.step = store.ease_clock.step
     }
   }
 }
@@ -335,31 +300,25 @@ fn sync_nested_vm_to_parent(
   parent_frame : Frame,
   store : VmStore,
 ) -> Bool {
-  if !rt.spec.has_write_back {
+  guard rt.spec.has_write_back && store.get_inst(rt.inst_id) is Some(inst) else {
     return false
   }
-  guard store.get_inst(rt.inst_id) is Some(inst) else { return false }
   let mut wrote = false
-  for i, p in rt.spec.props {
-    if !p.write_back || rt.synced_vals[i] is None {
+  for slot in rt.slots {
+    let p = slot.prop
+    guard p.write_back &&
+      slot.value is Some(_) &&
+      inst.cells.get(p.prop_id) is Some(cell) &&
+      cell.changed_seq != slot.seq &&
+      parent_frame.objects.get(p.target.0) is Some(_) &&
+      read_cell_vm_prop_value(cell, p.kind) is Some(cur) else {
       continue
     }
-    guard inst.cells.get(p.prop_id) is Some(cell) else { continue }
-    if cell.changed_seq == rt.synced_seqs[i] {
-      continue
-    }
-    let prop_key = nested_vm_prop_key(p.kind)
-    if prop_key < 0 ||
-      p.comp_id < 0 ||
-      p.comp_id >= parent_frame.objects.length() {
-      continue
-    }
-    guard read_cell_vm_prop_value(cell, p.kind) is Some(cur) else { continue }
-    rt.synced_seqs[i] = cell.changed_seq
-    rt.synced_vals[i] = Some(cur)
+    slot.seq = cell.changed_seq
+    slot.value = Some(cur)
     if read_parent_vm_prop_value(parent_frame, p) != cur {
-      parent_frame.pose[(p.comp_id, prop_key)] = cur
-      rt.wrote_parent[i] = true
+      parent_frame.pose[p.target] = cur
+      slot.wrote_parent = true
       wrote = true
     }
   }
@@ -371,16 +330,11 @@ fn clear_nested_vm_parent_writebacks(
   rt : NestedVmRuntime,
   parent_frame : Frame,
 ) -> Unit {
-  if !rt.spec.has_write_back {
-    return
-  }
-  for i, p in rt.spec.props {
-    if rt.wrote_parent[i] {
-      let prop_key = nested_vm_prop_key(p.kind)
-      if prop_key >= 0 {
-        parent_frame.pose.remove((p.comp_id, prop_key))
-      }
-      rt.wrote_parent[i] = false
+  guard rt.spec.has_write_back else { return }
+  for slot in rt.slots {
+    if slot.wrote_parent {
+      parent_frame.pose.remove(slot.prop.target)
+      slot.wrote_parent = false
     }
   }
 }
@@ -390,22 +344,16 @@ fn clear_nested_vm_parent_writebacks(
 /// preserving live bound target values (`bind_sync`, `applied_once`, and local
 /// `437` VM slots) so pose reconstruction is never mistaken for a target write.
 /// Any track active at the new seek time still overwrites its animated keys.
-fn clear_pose_for_seek(
-  board : Board,
-  frame : Frame,
-  nested : Array[NestedInstance],
-  applied_once : Set[Int32],
-  bind_sync : Map[Int32, BindSync],
-) -> Unit {
+fn Scene::clear_pose_for_seek(self : Scene, board : Board) -> Unit {
+  let { frame, nested, .. } = self
+  let { applied_once, bind_sync, .. } = frame
   if frame.pose.is_empty() {
     return
   }
-  let kept : Array[((Int32, Int32), @rive.RivValue)] = []
-  let seen : Set[(Int32, Int32)] = Set([])
+  let kept : Map[(Int32, Int32), @rive.RivValue] = Map([])
   fn keep_key(key : (Int32, Int32)) -> Unit {
-    if !seen.contains(key) && frame.pose.get(key) is Some(v) {
-      seen.insert(key)
-      kept.push((key, v))
+    if frame.pose.get(key) is Some(v) {
+      kept[key] = v
     }
   }
   fn keep_binding(idx : Int32) -> Unit {
@@ -415,10 +363,7 @@ fn clear_pose_for_seek(
   }
   fn keep_runtime(rt : NestedVmRuntime) -> Unit {
     for p in rt.spec.props {
-      let prop_key = nested_vm_prop_key(p.kind)
-      if prop_key >= 0 {
-        keep_key((p.comp_id, prop_key))
-      }
+      keep_key(p.target)
     }
   }
   for idx, _ in bind_sync {
@@ -441,9 +386,7 @@ fn clear_pose_for_seek(
     keep_key((id, 870))
   }
   frame.pose.clear()
-  for item in kept {
-    frame.pose[item.0] = item.1
-  }
+  frame.pose.merge_in_place(kept)
 }
 
 ///|
@@ -456,10 +399,13 @@ fn nested_vm_runtime(
   let rt : NestedVmRuntime = {
     spec,
     inst_id,
-    synced_vals: Array::make(spec.props.length(), None),
-    synced_seqs: Array::make(spec.props.length(), 0UL),
-    synced_steps: Array::make(spec.props.length(), 0UL),
-    wrote_parent: Array::make(spec.props.length(), false),
+    slots: spec.props.map(prop => {
+      prop,
+      value: None,
+      seq: 0UL,
+      step: 0UL,
+      wrote_parent: false,
+    }),
   }
   sync_nested_vm_from_parent(rt, parent_frame, store)
   rt
@@ -471,14 +417,9 @@ fn alloc_nested_vm_runtime(
   parent_frame : Frame,
   store : VmStore,
 ) -> NestedVmRuntime? {
-  let present_ids : Array[Int32] = []
-  for p in spec.props {
-    present_ids.push(p.prop_id)
-  }
+  let present_ids = spec.props.map(p => p.prop_id)
   let inst_id = store.instantiate_sparse_override(spec.vm_id, present_ids)
-  if inst_id < 0 {
-    return None
-  }
+  guard inst_id >= 0 else { return None }
   Some(nested_vm_runtime(spec, inst_id, parent_frame, store))
 }
 
@@ -518,77 +459,36 @@ fn NestedInstance::sync_local_vms(
 
 ///|
 /// Bottom-up flush of local `437` scalar writebacks from nested instances back
-/// onto `parent_frame`. Intermediate boards re-run their own bindings when a
+/// onto their host frames. Intermediate boards re-run their own bindings when a
 /// grandchild writes into their frame so multi-level chains propagate cleanly.
-fn flush_nested_local_vm_writebacks_tree(
-  parent_frame : Frame,
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
+fn Scene::flush_writebacks(
+  self : Scene,
   store : VmStore,
   parent_ctx : Array[Int32],
 ) -> Bool {
   let mut any_wrote = false
-  for inst in nested {
-    flush_child_vm_writebacks(inst, store, parent_ctx)
-    match inst.local_active_vm {
-      Some(rt) =>
-        if sync_nested_vm_to_parent(rt, parent_frame, store) {
-          any_wrote = true
-        }
-      None => ()
+  self.each_child((inst, is_row) => {
+    let ctx = inst.effective_vm_context(store, parent_ctx)
+    if inst.scene.flush_writebacks(store, ctx) {
+      inst.scene.frame.apply_bindings(inst.board, store, ctx)
     }
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        flush_child_vm_writebacks(row.inst, store, parent_ctx)
-      }
+    if !is_row &&
+      inst.local_active_vm is Some(rt) &&
+      sync_nested_vm_to_parent(rt, self.frame, store) {
+      any_wrote = true
     }
-  }
+  })
   any_wrote
 }
 
 ///|
 /// Recursively synchronize artboard-local `437` instances before component lists
 /// or bindings evaluate their effective ViewModel contexts.
-fn sync_nested_local_vms_tree(
-  parent_frame : Frame,
-  nested : Array[NestedInstance],
-  lists : Array[ComponentListState],
-  store : VmStore,
-) -> Unit {
-  for inst in nested {
-    inst.sync_local_vms(parent_frame, store)
-    sync_child_local_vms(inst, store)
-  }
-  for list_state in lists {
-    for row_opt in list_state.rows {
-      if row_opt is Some(row) {
-        sync_child_local_vms(row.inst, store)
-      }
+fn Scene::sync_local_vms(self : Scene, store : VmStore) -> Unit {
+  self.each_child((inst, is_row) => {
+    if !is_row {
+      inst.sync_local_vms(self.frame, store)
     }
-  }
-}
-
-///|
-fn flush_child_vm_writebacks(
-  inst : NestedInstance,
-  store : VmStore,
-  parent_ctx : Array[Int32],
-) -> Unit {
-  let child_ctx = inst.effective_vm_context(store, parent_ctx)
-  if flush_nested_local_vm_writebacks_tree(
-      inst.frame,
-      inst.nested,
-      inst.lists,
-      store,
-      child_ctx,
-    ) {
-    inst.apply_bindings(store, child_ctx)
-  }
-}
-
-///|
-fn sync_child_local_vms(inst : NestedInstance, store : VmStore) -> Unit {
-  sync_nested_local_vms_tree(inst.frame, inst.nested, inst.lists, store)
+    inst.scene.sync_local_vms(store)
+  })
 }

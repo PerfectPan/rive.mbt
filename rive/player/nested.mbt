@@ -48,16 +48,6 @@ priv struct NestedSpec {
 }
 
 ///|
-priv struct NestedMachineState {
-  machine : Machine
-  cursors : Array[Cursor]
-  values : Array[Double]
-  vm_listener_consumed : Ref[UInt64]
-  synced_inputs : Map[Int32, Double]
-  held_events : HeldEvents
-}
-
-///|
 priv struct NestedSimpleState {
   clip_index : Int32
   clock : ClipClock
@@ -65,7 +55,7 @@ priv struct NestedSimpleState {
 
 ///|
 priv enum NestedAnimRuntime {
-  Machine(NestedMachineState)
+  Machine(MachineInstance)
   Simple(NestedSimpleState)
   Remap(NestedRemapState)
   Inactive
@@ -82,39 +72,23 @@ priv struct NestedInstance {
   spec : NestedSpec
   name : String
   board : Board
-  frame : Frame
-  pointer_state : PointerState
-  nested : Array[NestedInstance]
-  nested_by_id : Map[Int32, Int32]
-  lists : Array[ComponentListState]
-  lists_by_id : Map[Int32, Int32]
+  scene : Scene
   animations : Array[NestedAnimState]
-  scrolls : Array[ScrollState]
-  scroll_bars : Array[ScrollBarState]
-  text_inputs : Map[Int32, TextInputState]
-  joystick_overrides : Map[Int32, (Double, Double)]
   host_vm_spec : NestedHostVmSpec?
   data_bind_path_relative : Bool
   mut local_active_vm : NestedVmRuntime?
   local_global_vms : Array[NestedVmRuntime]
-  held_vms : Map[Int32, HeldVms]
   mut vm_inst_id : Int32
   list_row_key : Int32
   /// A bound instance runs the selected board's first machine even if the
   /// same board was already present as a static child.
   bound : Bool
-  applied_once : Set[Int32]
-  bind_sync : Map[Int32, BindSync]
   mut cumulated_seconds : Double
-  focus_scope_id : Int32
-  focus : FocusManager
   /// Why: freshly created virtualized rows have not run a layout pass when
   /// same-frame focus reveal queries their bounds, whereas rows taking a
   /// recycled pool slot already had solved bounds. Clearing this until end of
   /// first frame matches upstream timing without reusing dirty row instances.
   mut layout_ready : Bool
-  layout_anim : LayoutAnimState
-  text_styles : TextStyles
 }
 
 ///|
@@ -130,15 +104,13 @@ fn extract_nested(
   let swaps : Array[NestedSpec] = []
   let artboard_bound : Set[Int32] = Set([])
   for bind in bindings {
-    if bind.property == 197 && bind.writes_target() {
+    if bind.property == 197 && bind.source.writes_target() {
       artboard_bound.insert(bind.target)
     }
   }
   for id in 1..<objects.length() {
     let obj = objects[id]
-    if !is_nested_host_kind(obj.kind) {
-      continue
-    }
+    guard is_nested_host_kind(obj.kind) else { continue }
     let data_bind_path = match nested_paths.get(id) {
       Some(p) => p
       None => prop_path_bytes(obj, 582)
@@ -232,34 +204,62 @@ fn extract_nested(
 }
 
 ///|
-/// Isolate explicit out-of-range NestedArtboard references (`artboard_id >= count`)
-/// before graph traversal or any board-array read, matching BackboardImporter's
-/// skip-when-missing lookup without fabricating content or mapping to board 0.
-/// Unassigned slots have no edge and were excluded during extraction.
-fn filter_missing_nested_refs(
-  boards : Array[Board],
-  extra_warnings : Array[Array[String]],
-) -> Unit {
-  let count = boards.length()
-  for i in 0..<count {
-    let nested = boards[i].nested
-    if nested.is_empty() {
-      continue
-    }
-    let valid : Array[NestedSpec] = []
-    let mut missing = false
-    for spec in nested {
-      if spec.artboard_id < 0 || spec.artboard_id >= count {
-        missing = true
-      } else {
-        valid.push(spec)
+/// Check input types against the selected child's machine. Trigger inputs
+/// participate in validation but do not push a scalar value every frame.
+fn NestedInputSpec::matches(self : NestedInputSpec, machine : Machine) -> Bool {
+  guard machine.inputs.get(self.input_id) is Some(info) else { return false }
+  match self.kind {
+    122 => info.kind == "trigger"
+    123 => info.kind == "boolean"
+    124 => info.kind == "number"
+    _ => false
+  }
+}
+
+///|
+/// Validate the authored animations and report whether this host can play
+/// the child. A remap samples its clip without advancing a clock.
+fn NestedSpec::check_animations(
+  self : NestedSpec,
+  host : Frame,
+  target : Board,
+  warnings : Array[String],
+) -> Bool {
+  let mut playing = false
+  for anim in self.animations {
+    match anim.kind {
+      StateMachine => {
+        guard target.machines.get(anim.animation_id) is Some(machine) else {
+          warnings.push("NestedStateMachine")
+          continue
+        }
+        if !machine.unsupported.is_empty() {
+          warnings.push(machine.unsupported)
+          continue
+        }
+        playing = true
+        for input in anim.inputs {
+          if !input.matches(machine) {
+            warnings.push(
+              if input.kind == 122 {
+                "NestedTrigger"
+              } else {
+                "NestedInput"
+              },
+            )
+          }
+        }
       }
-    }
-    if missing {
-      extra_warnings[i].push("NestedArtboardMissing")
-      boards[i] = { ..boards[i], nested: valid, }
+      Simple | Remap(_) =>
+        if target.clips.get(anim.animation_id) is None {
+          warnings.push("NestedAnimation")
+        } else if anim.kind is Simple &&
+          number(host.objects[anim.id].props.get(201), 0) != 0 {
+          playing = true
+        }
     }
   }
+  playing
 }
 
 ///|
@@ -273,20 +273,21 @@ fn validate_nesting(
 ) -> (Array[Bool], Array[Array[String]]) raise {
   let count = boards.length()
   let extra_warnings : Array[Array[String]] = Array::makei(count, fn(_) { [] })
-  filter_missing_nested_refs(boards, extra_warnings)
-  for i in 0..<count {
-    for spec in boards[i].nested {
-      let target = spec.artboard_id
-      guard target >= 0 && target < count else {
-        fail("nested artboard reference out of range")
-      }
+  // The lists of static edges are private to this import. Unassigned hosts
+  // and the independent list of swappable slots must never be pruned here.
+  for i, board in boards {
+    let before = board.nested.length()
+    board.nested.retain(spec => {
+      spec.artboard_id >= 0 && spec.artboard_id < count
+    })
+    if before != board.nested.length() {
+      extra_warnings[i].push("NestedArtboardMissing")
     }
   }
   // Tarjan's SCC over artboard reference graph: an edge (u -> v) lies on a
   // cycle (self-loop or mutual cycle) iff u and v belong to the same SCC.
   let disc : Array[Int32] = Array::make(count, -1)
   let low : Array[Int32] = Array::make(count, 0)
-  let on_stack : Array[Bool] = Array::make(count, false)
   let stack : Array[Int32] = []
   let scc : Array[Int32] = Array::make(count, -1)
   let next_disc : Ref[Int32] = Ref(0)
@@ -297,26 +298,19 @@ fn validate_nesting(
     disc[v] = idx
     low[v] = idx
     stack.push(v)
-    on_stack[v] = true
     for spec in boards[v].nested {
       let w = spec.artboard_id
       if disc[w] < 0 {
         strongconnect(w)
-        if low[w] < low[v] {
-          low[v] = low[w]
-        }
-      } else if on_stack[w] {
-        if disc[w] < low[v] {
-          low[v] = disc[w]
-        }
+        low[v] = low[v].min(low[w])
+      } else if scc[w] < 0 {
+        low[v] = low[v].min(disc[w])
       }
     }
     if low[v] == disc[v] {
       let cid = next_scc.val
       next_scc.val += 1
-      while true {
-        guard stack.pop() is Some(w) else { break }
-        on_stack[w] = false
+      while stack.pop() is Some(w) {
         scc[w] = cid
         if w == v {
           break
@@ -329,25 +323,18 @@ fn validate_nesting(
       strongconnect(i)
     }
   }
-  for i in 0..<count {
-    let kept : Array[NestedSpec] = []
-    let mut pruned = false
-    for spec in boards[i].nested {
-      if scc[i] == scc[spec.artboard_id] {
-        pruned = true
-      } else {
-        kept.push(spec)
-      }
-    }
-    if pruned {
+  for i, board in boards {
+    let before = board.nested.length()
+    board.nested.retain(spec => scc[i] != scc[spec.artboard_id])
+    if before != board.nested.length() {
       extra_warnings[i].push("NestedArtboardCycle")
-      boards[i] = { ..boards[i], nested: kept, }
     }
   }
 
   let visiting : Array[Bool] = Array::make(count, false)
   let memo : Array[(Int32, Int32)?] = Array::make(count, None)
-  let animated : Array[Bool?] = Array::make(count, None)
+  // An unassigned slot can start a child machine after selection.
+  let animated = boards.map(b => !b.swaps.is_empty())
   fn dfs(board_idx : Int32, depth : Int32) -> (Int32, Int32) raise {
     guard depth <= MAX_NESTED_DEPTH else {
       fail("nested artboard depth limit exceeded")
@@ -362,19 +349,18 @@ fn validate_nesting(
     visiting[board_idx] = true
     let mut total = 0
     let mut height = 0
-    for spec in boards[board_idx].nested {
+    let board = boards[board_idx]
+    for spec in board.nested {
       let target = spec.artboard_id
-      guard target >= 0 && target < count else {
-        fail("nested artboard reference out of range")
-      }
-      guard !visiting[target] else { fail("nested artboard cycle detected") }
       let (sub_total, sub_height) = dfs(target, depth + 1)
-      let branch_height = 1 + sub_height
-      if branch_height > height {
-        height = branch_height
-      }
-      guard depth + height <= MAX_NESTED_DEPTH else {
-        fail("nested artboard depth limit exceeded")
+      height = height.max(1 + sub_height)
+      let playing = spec.check_animations(
+        board.frame,
+        boards[target],
+        extra_warnings[board_idx],
+      )
+      if playing || animated[target] {
+        animated[board_idx] = true
       }
       guard sub_total < MAX_NESTED_INSTANCES_HARD &&
         total <= MAX_NESTED_INSTANCES_HARD - 1 - sub_total else {
@@ -391,13 +377,12 @@ fn validate_nesting(
     let stack : Array[Int32] = [root]
     seen[root] = true
     let mut edges = 0
-    while !stack.is_empty() {
-      let cur = stack.unsafe_pop()
+    while stack.pop() is Some(cur) {
       let nested_list = boards[cur].nested
       edges += nested_list.length()
       for spec in nested_list {
         let target = spec.artboard_id
-        if target >= 0 && target < count && !seen[target] {
+        if !seen[target] {
           seen[target] = true
           stack.push(target)
         }
@@ -409,91 +394,15 @@ fn validate_nesting(
     let (total, _) = dfs(i, 0)
     if total > MAX_NESTED_INSTANCES_BASE {
       let decl_edges = count_reachable_decl_edges(i)
-      let linear_cap = if decl_edges >
-        MAX_NESTED_INSTANCES_HARD / MAX_NESTED_EXPANSION_RATIO {
-        MAX_NESTED_INSTANCES_HARD
-      } else {
-        (decl_edges * MAX_NESTED_EXPANSION_RATIO).max(MAX_NESTED_INSTANCES_BASE)
-      }
+      // Each declared edge belongs to one of at most MAX_TOTAL_COMPONENTS
+      // records. The hard cap is already enforced during expansion above.
+      let linear_cap = decl_edges * MAX_NESTED_EXPANSION_RATIO
       guard total <= linear_cap else {
         fail("nested artboard instance limit exceeded")
       }
     }
   }
-  for i in 0..<count {
-    let host = boards[i]
-    for spec in host.nested {
-      let target_board = boards[spec.artboard_id]
-      for anim in spec.animations {
-        match anim.kind {
-          StateMachine =>
-            match target_board.machines.get(anim.animation_id) {
-              Some(m) if m.unsupported == "" =>
-                for inp in anim.inputs {
-                  match m.inputs.get(inp.input_id) {
-                    Some(info) =>
-                      if inp.kind == 122 {
-                        if info.kind != "trigger" {
-                          extra_warnings[i].push("NestedTrigger")
-                        }
-                      } else {
-                        let ok = (inp.kind == 123 && info.kind == "boolean") ||
-                          (inp.kind == 124 && info.kind == "number")
-                        if !ok {
-                          extra_warnings[i].push("NestedInput")
-                        }
-                      }
-                    None =>
-                      if inp.kind == 122 {
-                        extra_warnings[i].push("NestedTrigger")
-                      } else {
-                        extra_warnings[i].push("NestedInput")
-                      }
-                  }
-                }
-              Some(m) => extra_warnings[i].push(m.unsupported)
-              None => extra_warnings[i].push("NestedStateMachine")
-            }
-          Simple | Remap(_) =>
-            if target_board.clips.get(anim.animation_id) is None {
-              extra_warnings[i].push("NestedAnimation")
-            }
-        }
-      }
-    }
-  }
-  fn check_animated(board_idx : Int32) -> Bool {
-    if animated[board_idx] is Some(v) {
-      return v
-    }
-    let board = boards[board_idx]
-    // Why: an unassigned slot can start a child machine after selection.
-    let mut has_anim = !board.swaps.is_empty()
-    for spec in board.nested {
-      let target_board = boards[spec.artboard_id]
-      for anim in spec.animations {
-        match anim.kind {
-          StateMachine =>
-            if target_board.machines.get(anim.animation_id) is Some(m) &&
-              m.unsupported == "" {
-              has_anim = true
-            }
-          Simple =>
-            if target_board.clips.get(anim.animation_id) is Some(_) &&
-              number(board.frame.objects[anim.id].props.get(201), 0) != 0 {
-              has_anim = true
-            }
-          Remap(_) => ()
-        }
-      }
-      if check_animated(spec.artboard_id) {
-        has_anim = true
-      }
-    }
-    animated[board_idx] = Some(has_anim)
-    has_anim
-  }
-  (Array::makei(count, fn(i) { check_animated(i) }), extra_warnings)
+  (animated, extra_warnings)
 }
 
 ///|
@@ -510,29 +419,18 @@ fn make_nested_instance(
   vm_inst_id~ : Int32 = -1,
   list_row_key~ : Int32 = -1,
   bound~ : Bool = false,
-  text_styles~ : TextStyles = empty_text_styles(),
+  text_styles~ : TextStyles = Default::default(),
 ) -> NestedInstance {
-  let frame = target_board.frame.instantiate()
-  let (lists, lists_by_id) = build_component_list_states(target_board)
+  let machines : Array[MachineInstance] = []
   let animations : Array[NestedAnimState] = []
   for anim_spec in spec.animations {
     let runtime = match anim_spec.kind {
       StateMachine =>
         match target_board.machines.get(anim_spec.animation_id) {
           Some(m) if m.unsupported == "" => {
-            // Every layer of the state machine instance shares the interpolators
-            // of its bindables.
-            let eases : Map[(Int32, Int32, Int32, Int32), EaseSite] = Map([])
-            Machine({
-              machine: m,
-              cursors: m.layers.map(layer => {
-                Cursor::new(layer, focus~, scope=focus_scope_id, eases~)
-              }),
-              values: m.inputs.map(input => input.initial),
-              vm_listener_consumed: Ref(0UL),
-              synced_inputs: Map([]),
-              held_events: HeldEvents::new(),
-            })
+            let sm = m.instantiate(focus~, scope=focus_scope_id)
+            machines.push(sm)
+            Machine(sm)
           }
           _ => Inactive
         }
@@ -563,130 +461,180 @@ fn make_nested_instance(
     spec,
     name,
     board: target_board,
-    frame,
-    pointer_state: PointerState::new(),
-    nested: children,
-    nested_by_id: children_by_id,
-    lists,
-    lists_by_id,
+    scene: target_board.new_scene(
+      children,
+      children_by_id,
+      machines,
+      text_styles,
+      scope=focus_scope_id,
+    ),
     animations,
-    scrolls: build_scroll_states(target_board),
-    scroll_bars: build_scroll_bar_states(target_board),
-    text_inputs: build_text_input_states(frame),
-    joystick_overrides: Map([]),
     host_vm_spec,
     data_bind_path_relative,
     local_active_vm: None,
     local_global_vms: [],
-    held_vms: Map([]),
     vm_inst_id,
     list_row_key,
     bound,
-    applied_once: Set([]),
-    bind_sync: Map([]),
     cumulated_seconds: 0.0,
-    focus_scope_id,
-    focus,
     layout_ready: true,
-    layout_anim: LayoutAnimState::new(),
-    text_styles,
   }
 }
 
 ///|
-/// Why: list rows and bound artboards can exhaust the budget partway
-/// through a subtree. Neither the reservation nor any scope can leak on failure.
-fn mount_subtree(
-  boards : Array[Board],
-  target_board : Board,
+/// Scope and row identifiers belong to one player. Its root board is free.
+/// All descendants, including the ones introduced by swaps, spend one slot.
+priv struct Mounts {
+  boards : Array[Board]
+  focus : FocusManager
+  mut used : Int32
+  mut next_scope : Int32
+  mut next_row_key : Int32
+}
+
+///|
+fn Mounts::new(boards : Array[Board], focus : FocusManager) -> Mounts {
+  { boards, focus, used: 0, next_scope: 1, next_row_key: 1, }
+}
+
+///|
+priv enum MountSite {
+  Slot(Board, bound~ : Bool)
+  Row(vm~ : Int32, key~ : Int32)
+}
+
+///|
+fn Mounts::children(
+  self : Mounts,
+  host : Board,
   depth : Int32,
-  budget : Ref[Int32],
-  focus : FocusManager,
-  next_scope : Ref[Int32],
-  ancestors~ : Array[Int32] = [],
-) -> (Int32, Array[NestedInstance], Map[Int32, Int32])? {
-  if depth >= MAX_NESTED_DEPTH || budget.val >= MAX_NESTED_INSTANCES_HARD {
-    return None
+  ancestors : Array[Int32],
+) -> (Array[NestedInstance], Map[Int32, Int32]) raise {
+  let by_id : Map[Int32, Int32] = Map([])
+  let children = host.nested.mapi((i, spec) => {
+    by_id[spec.id] = i
+    self.build(spec, Slot(host, bound=false), depth, ancestors)
+  })
+  (children, by_id)
+}
+
+///|
+/// A row uses the board's designated default. A replacement always requests
+/// machine zero. An unsupported or missing machine leaves the new board static.
+fn Board::hosted_animations(
+  self : Board,
+  machine : Int32,
+) -> Array[NestedAnimSpec] {
+  guard self.machines.get(machine) is Some(m) && m.unsupported == "" else {
+    return []
   }
-  let saved_budget = budget.val
-  let saved_scope = next_scope.val
-  budget.val += 1
-  let focus_scope_id = next_scope.val
-  next_scope.val += 1
-  let (children, children_by_id) = build_nested_instances(
-    boards,
-    target_board,
-    depth + 1,
-    budget,
-    focus,
-    next_scope,
-    ancestors~,
-  ) catch {
+  [{ id: -1, kind: StateMachine, animation_id: machine, inputs: [], }]
+}
+
+///|
+fn Mounts::build(
+  self : Mounts,
+  spec : NestedSpec,
+  site : MountSite,
+  depth : Int32,
+  ancestors : Array[Int32],
+) -> NestedInstance raise {
+  guard depth < MAX_NESTED_DEPTH else {
+    fail("nested artboard depth limit exceeded")
+  }
+  guard self.used < MAX_NESTED_INSTANCES_HARD else {
+    fail("nested artboard instance limit exceeded")
+  }
+  self.used += 1
+  let scope = self.next_scope
+  self.next_scope += 1
+  guard self.boards.get(spec.artboard_id) is Some(target) else {
+    fail("nested artboard reference out of range")
+  }
+  let chain = [..ancestors, spec.artboard_id]
+  // Why: a row begins a fresh chain for its children. The row's own text
+  // styles still need to exclude the board providing that row.
+  let lineage = if site is Row(..) { [] } else { chain }
+  let (children, by_id) = self.children(target, depth + 1, lineage)
+  let text_styles = TextStyles::new(self.boards, ancestors=chain, board=target)
+  match site {
+    Row(vm~, key~) =>
+      make_nested_instance(
+        {
+          ..spec,
+          animations: target.hosted_animations(
+            target.info.default_machine.max(0),
+          ),
+        },
+        target.info.name,
+        target,
+        children,
+        by_id,
+        self.focus,
+        scope,
+        vm_inst_id=vm,
+        list_row_key=key,
+        text_styles~,
+      )
+    Slot(host, bound~) => {
+      // Why: only a matching replacement borrows the local child. A different
+      // model takes its own defaults while retaining the host's global overrides.
+      let host_vm_spec = match host.nested_vms.get(spec.id) {
+        Some(hs) if bound &&
+          hs.active is Some(child) &&
+          child.vm_id != target.view_model_id => Some({ ..hs, active: None, })
+        vm => vm
+      }
+      let mounted = if bound {
+        { ..spec, animations: target.hosted_animations(0), }
+      } else {
+        spec
+      }
+      make_nested_instance(
+        mounted,
+        text(host.frame.objects[spec.id], 4),
+        target,
+        children,
+        by_id,
+        self.focus,
+        scope,
+        host_vm_spec~,
+        bound~,
+        text_styles~,
+        data_bind_path_relative=host.nested_path_relative.contains(spec.id),
+      )
+    }
+  }
+}
+
+///|
+/// Why: loading an authored tree reports a failure, while a failed dynamic
+/// mount leaves the current tree live. Roll back the entire attempted subtree,
+/// including its focus scopes. A row key names an attempt and is never reused.
+fn Mounts::try_build(
+  self : Mounts,
+  spec : NestedSpec,
+  site : MountSite,
+  depth : Int32,
+  ancestors : Array[Int32],
+) -> NestedInstance? {
+  // A saturated list can request many more rows in the same pass.
+  guard self.used < MAX_NESTED_INSTANCES_HARD else { return None }
+  let used = self.used
+  let next = self.next_scope
+  let child = self.build(spec, site, depth, ancestors) catch {
     _ => {
-      budget.val = saved_budget
-      next_scope.val = saved_scope
+      self.used = used
+      self.next_scope = next
       return None
     }
   }
-  Some((focus_scope_id, children, children_by_id))
+  Some(child)
 }
 
 ///|
-fn build_nested_instances(
-  boards : Array[Board],
-  host_board : Board,
-  depth : Int32,
-  budget : Ref[Int32],
-  focus : FocusManager,
-  next_scope : Ref[Int32],
-  ancestors~ : Array[Int32] = [],
-) -> (Array[NestedInstance], Map[Int32, Int32]) raise {
-  let instances : Array[NestedInstance] = []
-  let by_id : Map[Int32, Int32] = Map([])
-  for spec in host_board.nested {
-    guard depth < MAX_NESTED_DEPTH else {
-      fail("nested artboard depth limit exceeded")
-    }
-    guard budget.val < MAX_NESTED_INSTANCES_HARD else {
-      fail("nested artboard instance limit exceeded")
-    }
-    budget.val += 1
-    let focus_scope_id = next_scope.val
-    next_scope.val += 1
-    guard boards.get(spec.artboard_id) is Some(target_board) else {
-      fail("nested artboard reference out of range")
-    }
-    let chain : Array[Int32] = ancestors.copy()
-    chain.push(spec.artboard_id)
-    let (children, children_by_id) = build_nested_instances(
-      boards,
-      target_board,
-      depth + 1,
-      budget,
-      focus,
-      next_scope,
-      ancestors=chain,
-    )
-    let idx = instances.length()
-    instances.push(
-      make_nested_instance(
-        spec,
-        text(host_board.frame.objects[spec.id], 4),
-        target_board,
-        children,
-        children_by_id,
-        focus,
-        focus_scope_id,
-        host_vm_spec=host_board.nested_vms.get(spec.id),
-        data_bind_path_relative=host_board.nested_path_relative.contains(
-          spec.id,
-        ),
-        text_styles=TextStyles::new(boards, ancestors=chain, board=target_board),
-      ),
-    )
-    by_id[spec.id] = idx
-  }
-  (instances, by_id)
+fn Mounts::release(self : Mounts, inst : NestedInstance) -> Unit {
+  self.used = (self.used - count_instance_tree(inst)).max(0)
 }
 
 ///|
@@ -739,24 +687,14 @@ fn global_to_local_seconds(clip : @rive.Clip, seconds : Double) -> Double {
 fn sync_nested_inputs(
   parent_frame : Frame,
   spec : NestedAnimSpec,
-  sm : NestedMachineState,
+  sm : MachineInstance,
 ) -> Unit {
   for inp in spec.inputs {
-    guard sm.machine.inputs.get(inp.input_id) is Some(info) else { continue }
-    let matches = (inp.kind == 123 && info.kind == "boolean") ||
-      (inp.kind == 124 && info.kind == "number")
-    if !matches {
-      continue
-    }
+    guard inp.kind != 122 && inp.matches(sm.machine) else { continue }
     let raw = parent_frame.num(inp.id, inp.prop, 0.0)
-    let val = if inp.kind == 123 {
-      if raw != 0.0 {
-        1.0
-      } else {
-        0.0
-      }
-    } else {
-      raw
+    let val = match inp.kind {
+      123 => if raw != 0.0 { 1.0 } else { 0.0 }
+      _ => raw
     }
     // Only push parent NestedBool/NestedNumber into the child machine on initial
     // mount or when the parent value actually changes, so child-internal pointer
@@ -782,14 +720,7 @@ fn NestedInstance::effective_vm_context(
     if self.vm_inst_id >= 0 {
       ctx.push(self.vm_inst_id)
     }
-    for cid in parent_ctx {
-      if !ctx.contains(cid) {
-        ctx.push(cid)
-      }
-    }
-    return ctx
-  }
-  if self.borrows_child() {
+  } else if self.borrows_child() {
     if self.local_active_vm is Some(active) && active.inst_id >= 0 {
       ctx.push(active.inst_id)
     }
@@ -803,13 +734,9 @@ fn NestedInstance::effective_vm_context(
       ctx.push(resolved)
     }
   } else if self.board.view_model_id >= 0 {
-    let mut parent_has = false
-    for cid in parent_ctx {
-      if store.get_inst(cid) is Some(ci) && ci.vm_id == self.board.view_model_id {
-        parent_has = true
-        break
-      }
-    }
+    let parent_has = parent_ctx.any(id => {
+      store.get_inst(id) is Some(vm) && vm.vm_id == self.board.view_model_id
+    })
     if !parent_has {
       if self.vm_inst_id < 0 {
         self.vm_inst_id = store.instantiate_default(self.board.view_model_id)
@@ -819,9 +746,11 @@ fn NestedInstance::effective_vm_context(
       }
     }
   }
-  for g in self.local_global_vms {
-    if g.inst_id >= 0 && !ctx.contains(g.inst_id) {
-      ctx.push(g.inst_id)
+  if self.list_row_key < 0 {
+    for g in self.local_global_vms {
+      if g.inst_id >= 0 && !ctx.contains(g.inst_id) {
+        ctx.push(g.inst_id)
+      }
     }
   }
   for cid in parent_ctx {
@@ -833,175 +762,48 @@ fn NestedInstance::effective_vm_context(
 }
 
 ///|
-fn evaluate_nested_machine(
-  board : Board,
-  frame : Frame,
-  sm : NestedMachineState,
-  nested : Array[NestedInstance],
-  source_path : String,
-  tick : Double?,
-  scrubbing : Bool,
-  store : VmStore,
-  vm_context : Array[Int32],
-  queue : EventQueue?,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-  deferred~ : HostSyncs = [],
-) -> Unit {
-  if tick is Some(_) && !scrubbing {
-    if queue is Some(q) {
-      release_held_events(store, sm.held_events, local_pending)
-      ignore(
-        check_vm_listeners(
-          board,
-          frame,
-          sm.machine,
-          sm.values,
-          nested,
-          source_path,
-          store,
-          vm_context,
-          sm.vm_listener_consumed,
-          q,
-          local_pending,
-          bubble_out,
-        ),
-      )
-    }
-  }
-  evaluate_machine_pose(
-    board,
-    frame,
-    sm.machine,
-    sm.cursors,
-    sm.values,
-    nested,
-    source_path,
-    scrubbing,
-    tick,
-    None,
-    None,
-    None,
-    store,
-    vm_context,
-    queue,
-    local_pending,
-    bubble_out,
-    held=sm.held_events,
-    deferred~,
-  )
-  if tick is Some(_) {
-    if queue is Some(q) && !scrubbing {
-      ignore(
-        ListenerContext::new(
-          board,
-          frame,
-          sm.machine,
-          sm.values,
-          nested,
-          source_path,
-          store,
-          vm_context,
-          q,
-          local_pending~,
-          bubble_out~,
-        ).apply_local(),
-      )
-    }
-    for i, input in sm.machine.inputs {
-      if input.kind == "trigger" {
-        sm.values[i] = 0.0
-      }
-    }
-  }
-}
-
-///|
-fn NestedInstance::calculate_local_dt(
+fn NestedInstance::local_time(
   self : NestedInstance,
-  parent_frame : Frame,
-  dt : Double,
-) -> (Double, Bool) {
-  let host_speed = parent_frame.num(self.spec.id, 907, 1.0)
-  let mult = if host_speed >= 0.0 { host_speed } else { 1.0 }
-  let mut local_dt = dt * mult
-  let quantize = parent_frame.num(self.spec.id, 908, -1.0)
-  if quantize >= 0.0 {
-    self.cumulated_seconds += local_dt
-    let quantized_seconds = 1.0 / quantize
-    if self.cumulated_seconds > quantized_seconds {
-      local_dt = (self.cumulated_seconds / quantized_seconds).floor() *
-        quantized_seconds
-      self.cumulated_seconds -= local_dt
-    } else {
-      local_dt = 0.0
-    }
-    if local_dt == 0.0 {
-      return (0.0, true)
+  host : Frame,
+  seconds : Double,
+  seek~ : Bool = false,
+) -> Double? {
+  let speed = host.num(self.spec.id, 907, 1)
+  let delta = if speed >= 0 { seconds * speed } else { seconds }
+  let rate = host.num(self.spec.id, 908, -1)
+  if rate < 0 {
+    return Some(delta)
+  }
+  let elapsed = if seek { delta } else { self.cumulated_seconds + delta }
+  self.cumulated_seconds = elapsed
+  if seek && rate == 0 {
+    return None
+  }
+  let step = 1.0 / rate
+  // Why: an exact boundary remains in the accumulator for the next update.
+  if elapsed > step {
+    let dt = (elapsed / step).floor() * step
+    self.cumulated_seconds -= dt
+    if dt != 0 {
+      return Some(dt)
     }
   }
-  (local_dt, false)
-}
-
-///|
-fn apply_nested_simple(
-  board : Board,
-  frame : Frame,
-  parent_frame : Frame,
-  nested : Array[NestedInstance],
-  source_path : String,
-  spec : NestedAnimSpec,
-  simple : NestedSimpleState,
-  local_dt : Double,
-  queue : EventQueue?,
-  local_pending : Array[EventRecord],
-  bubble_out : Array[EventRecord],
-  store? : VmStore,
-  vm_context~ : Array[Int32] = [],
-) -> Unit {
-  if board.clips.get(simple.clip_index) is Some(clip) {
-    let is_playing = parent_frame.num(spec.id, 201, 0.0) != 0.0
-    let anim_speed = parent_frame.num(spec.id, 199, 1.0)
-    let dt = if is_playing { local_dt } else { 0.0 }
-    advance_clip_clock_callbacks(
-      simple.clock,
-      board,
-      frame,
-      nested,
-      source_path,
-      simple.clip_index,
-      dt,
-      anim_speed,
-      queue,
-      local_pending,
-      bubble_out,
-      nested_simple=true,
-    )
-    apply_nested_simple_pose(
-      board,
-      frame,
-      parent_frame,
-      spec,
-      simple,
-      clip,
-      store?,
-      vm_context~,
-    )
-  }
+  None
 }
 
 ///|
 /// Why: replaying the pose must not advance the clock or emit a callback.
-fn apply_nested_simple_pose(
-  board : Board,
-  frame : Frame,
+fn NestedInstance::apply_simple_pose(
+  self : NestedInstance,
   parent_frame : Frame,
   spec : NestedAnimSpec,
   simple : NestedSimpleState,
-  clip : @rive.Clip,
-  store? : VmStore,
-  vm_context~ : Array[Int32] = [],
+  store : VmStore,
+  vm_context : Array[Int32],
 ) -> Unit {
+  let board = self.board
+  let frame = self.scene.frame
+  let clip = board.clips[simple.clip_index]
   let mix = parent_frame.num(spec.id, 200, 1.0).clamp(min=0.0, max=1.0)
   guard mix > 0.0 else { return }
   let position = simple.clock.position(clip)
@@ -1015,261 +817,187 @@ fn apply_nested_simple_pose(
     mix,
     position?,
     key_binds?=board.clip_key_binds.get(simple.clip_index),
-    store?,
+    store~,
     vm_context~,
     eases=Some(frame.key_eases(nested_ease_site(spec.id), simple.clip_index)),
   )
 }
 
 ///|
-/// Mirror StateMachineInstance::advanceAndApply's non-NewFrame settle pass:
-/// advance nested state machines only when a state transition is ready (such as
-/// leaving Entry on frame 0 even when quantization suppressed the NewFrame pass).
-fn NestedInstance::settle(
-  self : NestedInstance,
-  parent_frame : Frame,
-  parent_path : String,
-  store : VmStore,
-  parent_ctx : Array[Int32],
-  queue : EventQueue?,
-) -> Array[EventRecord] {
-  let bubble_out : Array[EventRecord] = []
-  if parent_frame.num(self.spec.id, 895, 0.0) != 0.0 {
-    return bubble_out
-  }
-  self.sync_local_vms(parent_frame, store)
-  let child_ctx = self.effective_vm_context(store, parent_ctx)
-  self.apply_bindings(store, child_ctx)
-  sync_text_inputs(self.frame, self.text_inputs)
-  let prev_scope = enter_focus_scope(queue, self.focus_scope_id)
-  let my_path = self.source_path(parent_path)
-  let local_pending : Array[EventRecord] = []
-  let mut active_sm : NestedMachineState? = None
-  self.adopt_remap_time(parent_frame)
-  let reapply_from = self.reapply_start(parent_frame)
-  for anim in self.animations {
-    if anim.runtime is Machine(sm) {
-      active_sm = Some(sm)
-      sync_nested_inputs(parent_frame, anim.spec, sm)
-      if machine_can_transition(
-          self.board,
-          self.frame,
-          sm.machine,
-          sm.cursors,
-          sm.values,
-          self.board.clips,
-          store,
-          child_ctx,
-        ) {
-        self.evaluate_machine(
-          sm,
-          my_path,
-          Some(0.0),
-          false,
-          store,
-          child_ctx,
-          queue,
-          local_pending,
-          bubble_out,
-        )
-      }
-    }
-  }
-  if reapply_from is Some(first) {
-    self.replay_from(parent_frame, first, store, child_ctx)
-  }
-  let own_collapsed = self.frame.compute_collapsed()
-  let (sm_opt, sm_vals) = match active_sm {
-    Some(sm) => (Some(sm.machine), sm.values)
-    None => (None, [])
-  }
-  ignore(
-    run_children(
-      self.board,
-      self.frame,
-      sm_opt,
-      sm_vals,
-      self.nested,
-      self.lists,
-      my_path,
-      SettleChildren,
-      own_collapsed,
-      store,
-      child_ctx,
-      queue,
-      local_pending,
-      bubble_out,
-    ),
-  )
-  restore_focus_scope(queue, prev_scope)
-  self.flush_writebacks(store, child_ctx)
-  self.apply_bindings(store, child_ctx)
-  if !self.board.joysticks.is_empty() {
-    self.apply_joystick_bindings(store, child_ctx, refresh_remaps=true)
-  }
-  sync_text_inputs(self.frame, self.text_inputs)
-  self.frame.update_text_paths(self.board.media)
-  bubble_out
+/// Settle can leave Entry while the frame clock is quantized. It samples
+/// neither a new time nor a new joystick position. A zero tick does both.
+priv enum NestedStep {
+  Settle
+  Advance(Double, settle~ : Bool, deferred~ : HostSyncs)
+  Seek(Double, settle~ : Bool)
 }
 
 ///|
-fn NestedInstance::advance(
+/// Why: a host writes local model cells after its children's duration reads
+/// upstream. Pass the cells written this step down the direct chain only.
+fn NestedInstance::duration_syncs(
   self : NestedInstance,
-  parent_frame : Frame,
-  parent_path : String,
-  dt : Double,
-  settle : Bool,
-  store : VmStore,
-  parent_ctx : Array[Int32],
-  queue : EventQueue?,
-  deferred~ : HostSyncs = [],
-) -> Array[EventRecord] {
-  let bubble_out : Array[EventRecord] = []
-  let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
-  if is_paused {
-    return bubble_out
-  }
-  // Why: upstream takes the host's values into an artboard's local view
-  // models in the host's update pass, after the machines the artboard hosts
-  // have read their durations. The cells a sync wrote in this evaluation
-  // join those the hosts passed down, for this artboard's machine and for
-  // all it hosts.
-  let syncs : HostSyncs = deferred.copy()
-  self.sync_local_vms(parent_frame, store)
-  let step = store.ease_clock.step
-  match self.local_active_vm {
-    Some(runtime) => runtime.host_syncs(step, syncs)
-    None => ()
+  step : UInt64,
+  inherited : HostSyncs,
+) -> HostSyncs {
+  let syncs = inherited.copy()
+  if self.local_active_vm is Some(active) {
+    active.host_syncs(step, syncs)
   }
   for runtime in self.local_global_vms {
     runtime.host_syncs(step, syncs)
   }
-  let child_ctx = self.effective_vm_context(store, parent_ctx)
-  self.apply_bindings(store, child_ctx)
-  sync_text_inputs(self.frame, self.text_inputs)
-  stage_nested_remaps(self.nested, self.frame)
-  let prev_scope = enter_focus_scope(queue, self.focus_scope_id)
-  let my_path = self.source_path(parent_path)
-  let local_pending : Array[EventRecord] = []
-  let seq_before_joysticks = store.seq
-  let mut axes_after_first : Array[(Double, Double)] = []
-  let (local_dt, quantized_skip) = self.calculate_local_dt(parent_frame, dt)
-  if !quantized_skip {
-    if local_dt > 0.0 {
-      advance_text_inputs_blink(self.text_inputs, local_dt)
-    }
-    let mut active_sm : NestedMachineState? = None
-    for anim in self.animations {
-      match anim.runtime {
-        Machine(sm) => {
-          active_sm = Some(sm)
-          sync_nested_inputs(parent_frame, anim.spec, sm)
-          self.evaluate_machine(
-            sm,
-            my_path,
-            Some(local_dt),
-            false,
-            store,
-            child_ctx,
-            queue,
-            local_pending,
-            bubble_out,
-            deferred=syncs,
-          )
-        }
-        Simple(simple) =>
-          apply_nested_simple(
-            self.board,
-            self.frame,
-            parent_frame,
-            self.nested,
-            my_path,
-            anim.spec,
-            simple,
-            local_dt,
-            queue,
-            local_pending,
-            bubble_out,
-            store~,
-            vm_context=child_ctx,
-          )
-        Remap(state) =>
-          if store.ease_clock.live() || state.pending is Unapplied {
-            let keyed = parent_frame.num(anim.spec.id, 202, 0.0)
-            if keyed != state.before_keys {
-              state.time = keyed
-            }
-            self.apply_remap(parent_frame, anim.spec, state, store, child_ctx)
-          }
-        Inactive => ()
+  syncs
+}
+
+///|
+fn NestedInstance::settle_machines(
+  self : NestedInstance,
+  host : Frame,
+  events : EventPass,
+  store : VmStore,
+  ctx : Array[Int32],
+) -> MachineInstance? {
+  self.adopt_remap_time(host)
+  let first = self.reapply_start(host)
+  let mut active = None
+  for anim in self.animations {
+    if anim.runtime is Machine(sm) {
+      active = Some(sm)
+      sync_nested_inputs(host, anim.spec, sm)
+      let step = events.machine(sm, store, ctx)
+      if step.can_transition() {
+        step.advance_hosted(0)
       }
     }
-    self.apply_joysticks(store, child_ctx, refresh_remaps=false)
-    stage_nested_remaps(self.nested, self.frame, ids=self.board.joystick_remaps)
-    if !self.board.joysticks.is_empty() {
-      axes_after_first = snapshot_joystick_axes(self.board, self.frame)
-    }
-    let own_collapsed = self.frame.compute_collapsed()
-    let (sm_opt, sm_vals) = match active_sm {
-      Some(sm) => (Some(sm.machine), sm.values)
-      None => (None, [])
-    }
-    ignore(
-      run_children(
-        self.board,
-        self.frame,
-        sm_opt,
-        sm_vals,
-        self.nested,
-        self.lists,
-        my_path,
-        AdvanceChildren,
-        own_collapsed,
-        store,
-        child_ctx,
-        queue,
-        local_pending,
-        bubble_out,
-        dt=local_dt,
-        deferred=syncs,
-      ),
-    )
   }
-  restore_focus_scope(queue, prev_scope)
-  self.flush_writebacks(store, child_ctx)
-  self.apply_bindings(store, child_ctx)
-  if !self.board.joysticks.is_empty() &&
-    (
-      quantized_skip ||
-      store.seq != seq_before_joysticks ||
-      !self.board.joysticks_before_update ||
-      joystick_axes_changed(self.board, self.frame, axes_after_first)
-    ) {
-    self.apply_joystick_bindings(store, child_ctx, refresh_remaps=false)
+  if first is Some(index) {
+    self.replay_from(host, index, store, ctx)
   }
-  if !self.board.joysticks.is_empty() {
+  active
+}
+
+///|
+/// Every pass reads its own VM context. Descendants finish before writeback,
+/// then binding and text resolution can see what the children changed.
+fn NestedInstance::evaluate(
+  self : NestedInstance,
+  host : Frame,
+  path : String,
+  store : VmStore,
+  parent_ctx : Array[Int32],
+  queue : EventQueue?,
+  step : NestedStep,
+) -> Array[EventRecord] {
+  if host.num(self.spec.id, 895, 0.0) != 0.0 {
+    return []
+  }
+  let { scene, board, .. } = self
+  let { frame, nested, lists, text_inputs, .. } = scene
+  self.sync_local_vms(host, store)
+  let syncs = match step {
+    Advance(_, deferred~, ..) =>
+      self.duration_syncs(store.ease_clock.step, deferred)
+    _ => []
+  }
+  let ctx = self.effective_vm_context(store, parent_ctx)
+  frame.apply_bindings(board, store, ctx)
+  let seek = step is Seek(_, ..)
+  let live = step is Advance(_, ..)
+  if !seek {
+    sync_text_inputs(frame, text_inputs)
+  }
+  if live {
+    stage_nested_remaps(nested, frame)
+  }
+  let previous = queue.map(q => q.enter_focus(self.scene.scope_id))
+  let source = if seek { "" } else { self.source_path(path) }
+  let events = EventPass::new(board, frame, nested, source, queue)
+  let mut sampled : JoystickSample? = None
+  match step {
+    Settle => {
+      let active = self.settle_machines(host, events, store, ctx)
+      ignore(
+        events.run_children(
+          lists,
+          active,
+          SettleChildren,
+          frame.compute_collapsed(),
+          store,
+          ctx,
+        ),
+      )
+    }
+    Advance(time, ..) | Seek(time, ..) => {
+      let sequence = store.seq
+      if self.local_time(host, time, seek~) is Some(dt) {
+        if live && dt > 0.0 {
+          advance_text_inputs_blink(text_inputs, dt)
+        }
+        let active = self.sample_animations(
+          host,
+          events,
+          dt,
+          store,
+          ctx,
+          seek~,
+          deferred=syncs,
+        )
+        sampled = scene.sample_joysticks(
+          board,
+          store,
+          ctx,
+          sequence,
+          stage=live,
+        )
+        let flags = frame.compute_collapsed()
+        if seek {
+          scene.seek_children(dt, active is Some(_), flags, store, ctx)
+        } else {
+          ignore(
+            events.run_children(
+              lists,
+              active,
+              AdvanceChildren(dt, syncs),
+              flags,
+              store,
+              ctx,
+            ),
+          )
+        }
+      }
+    }
+  }
+  if queue is Some(q) && previous is Some(scope) {
+    q.restore_focus(scope)
+  }
+  self.flush_writebacks(store, ctx)
+  scene.finish_bindings(board, store, ctx, sampled, refresh_remaps=!live)
+  let settle_after = match step {
+    Seek(_, settle~) | Advance(_, settle~, ..) => settle
+    Settle => false
+  }
+  if live && !board.joysticks.is_empty() {
     settle_joystick_remaps(
-      self.frame,
-      self.nested,
-      self.board.joystick_remaps,
+      frame,
+      nested,
+      board.joystick_remaps,
       store,
-      child_ctx,
-      settle~,
+      ctx,
+      settle=settle_after,
     )
   }
-  sync_text_inputs(self.frame, self.text_inputs)
-  if settle {
-    let settled = self.settle(
-      parent_frame, parent_path, store, parent_ctx, queue,
-    )
-    for ev in settled {
-      bubble_out.push(ev)
-    }
+  sync_text_inputs(frame, text_inputs)
+  if settle_after {
+    let extra = self.evaluate(host, path, store, parent_ctx, queue, Settle)
+    events.bubble_out.append(extra)
   } else {
-    self.adopt_remap_time(parent_frame)
-    self.frame.update_text_paths(self.board.media)
+    if live {
+      self.adopt_remap_time(host)
+    }
+    frame.update_text_paths(board.media)
   }
-  bubble_out
+  events.bubble_out
 }
 
 ///|
@@ -1288,15 +1016,13 @@ fn NestedInstance::keep_durations(
     None => -1
   }
   let globals = self.local_global_vms.map(fn(runtime) { runtime.inst_id })
-  for anim in self.animations {
-    if anim.runtime is Machine(sm) {
-      for c in sm.cursors {
-        c.park_durations()
-      }
+  for sm in self.scene.machines {
+    for c in sm.cursors {
+      c.park_durations()
     }
   }
-  by_scope[self.focus_scope_id] = { active, globals, }
-  for child in self.nested {
+  by_scope[self.scene.scope_id] = { active, globals, }
+  for child in self.scene.nested {
     child.keep_durations(by_scope)
   }
 }
@@ -1309,7 +1035,7 @@ fn NestedInstance::restore_durations(
 ) -> Unit {
   // Why: rebinding may replace, add or remove a sibling. Only a surviving
   // instance keeps its focus scope and its in-progress transitions.
-  guard by_scope.get(self.focus_scope_id) is Some(kept) else { return }
+  guard by_scope.get(self.scene.scope_id) is Some(kept) else { return }
   let remap : Array[(Int32, Int32)] = []
   let step = store.ease_clock.step
   // Why: each model is paired with what it was by its role. By position, an
@@ -1330,60 +1056,39 @@ fn NestedInstance::restore_durations(
       runtime.rebound(step)
     }
   }
-  for anim in self.animations {
-    if anim.runtime is Machine(sm) {
-      for c in sm.cursors {
-        match c.parked {
-          Some(state) => {
-            c.unpark_durations(state, remap)
-            c.parked = None
-          }
-          None => ()
-        }
-      }
+  for sm in self.scene.machines {
+    for c in sm.cursors {
+      c.unpark_durations(remap)
     }
   }
-  for child in self.nested {
+  for child in self.scene.nested {
     child.restore_durations(store, by_scope)
   }
 }
 
 ///|
 fn NestedInstance::reset(self : NestedInstance) -> Unit {
-  clear_pose_for_seek(
-    self.board,
-    self.frame,
-    self.nested,
-    self.applied_once,
-    self.bind_sync,
-  )
+  self.scene.clear_pose_for_seek(self.board)
   // A restarted instance binds anew, which starts every interpolator over.
-  self.frame.eases.clear()
-  restore_joystick_overrides(self.frame, self.joystick_overrides)
-  self.pointer_state.clear()
-  for scroll in self.scrolls {
-    scroll.clear_gesture(self.frame, 0.0)
-  }
-  for bar in self.scroll_bars {
-    bar.clear_gesture()
-  }
-  for _, st in self.text_inputs {
-    st.dragging = false
-  }
-  restore_text_inputs_pose(self.frame, self.text_inputs)
-  self.layout_anim.reset()
+  self.scene.frame.eases.clear()
+  self.scene.restore_joystick_overrides()
+  self.scene.pointer_state.clear()
+  self.scene.clear_scroll_input(0.0)
+  self.scene.restore_text_inputs()
+  self.scene.layout_anim.reset()
   self.cumulated_seconds = 0.0
   for anim in self.animations {
     match anim.runtime {
       Machine(sm) => {
         for i, layer in sm.machine.layers {
-          sm.cursors[i].restart_eases()
+          let current = sm.cursors[i]
+          current.restart_eases()
           sm.cursors[i] = Cursor::new(
             layer,
-            focus=self.focus,
-            scope=self.focus_scope_id,
-            eases=sm.cursors[i].eases,
-            changes=self.frame.triggers.clock,
+            focus=current.focus,
+            scope=current.focus_scope,
+            eases=current.eases,
+            changes=self.scene.frame.triggers.clock,
           )
         }
         for i, inp in sm.machine.inputs {
@@ -1395,195 +1100,7 @@ fn NestedInstance::reset(self : NestedInstance) -> Unit {
       Remap(_) | Inactive => ()
     }
   }
-  for child in self.nested {
-    child.reset()
-  }
-  reset_component_lists(self.lists)
-}
-
-///|
-// Why: a fresh store reuses instance IDs and change counters. Old bindings
-// could read another instance or suppress the first trigger after a rebind.
-fn NestedInstance::release_view_models(
-  self : NestedInstance,
-  budget : Ref[Int32],
-  parent_frame~ : Frame? = None,
-) -> Unit {
-  if self.local_active_vm is Some(rt) && parent_frame is Some(pf) {
-    clear_nested_vm_parent_writebacks(rt, pf)
-  }
-  self.vm_inst_id = -1
-  self.local_active_vm = None
-  self.local_global_vms.clear()
-  self.held_vms.clear()
-  self.applied_once.clear()
-  self.bind_sync.clear()
-  self.frame.reset_bindings()
-  for anim in self.animations {
-    if anim.runtime is Machine(sm) {
-      sm.vm_listener_consumed.val = 0UL
-      for c in sm.cursors {
-        c.vm_consumed.clear()
-        c.forget_durations()
-        c.restart_eases()
-      }
-    }
-  }
-  for child in self.nested {
-    child.release_view_models(budget, parent_frame=Some(self.frame))
-  }
-  self.text_styles.release()
-  self.frame.styled_runs.clear()
-  release_component_lists_view_models(self.lists, budget)
-}
-
-///|
-/// Repeatable seek for nested artboards: reset to a clean baseline and evaluate
-/// deterministically at `seconds`, preserving the quantization remainder in
-/// `cumulated_seconds` so subsequent `advance` calls resume seamlessly.
-fn NestedInstance::seek(
-  self : NestedInstance,
-  parent_frame : Frame,
-  seconds : Double,
-  settle : Bool,
-  parent_collapsed : Array[Bool],
-  store : VmStore,
-  parent_ctx : Array[Int32],
-) -> Unit {
-  self.reset()
-  if is_collapsed(parent_collapsed, self.spec.id) {
-    return
-  }
-  let is_paused = parent_frame.num(self.spec.id, 895, 0.0) != 0.0
-  if is_paused {
-    return
-  }
-  self.sync_local_vms(parent_frame, store)
-  let child_ctx = self.effective_vm_context(store, parent_ctx)
-  self.apply_bindings(store, child_ctx)
-  let host_speed = parent_frame.num(self.spec.id, 907, 1.0)
-  let mult = if host_speed >= 0.0 { host_speed } else { 1.0 }
-  let raw_sec = seconds * mult
-  let mut local_sec = raw_sec
-  let mut quantized_skip = false
-  let quantize = parent_frame.num(self.spec.id, 908, -1.0)
-  if quantize > 0.0 {
-    let step = 1.0 / quantize
-    if raw_sec > step {
-      local_sec = (raw_sec / step).floor() * step
-      self.cumulated_seconds = raw_sec - local_sec
-    } else {
-      local_sec = 0.0
-      self.cumulated_seconds = raw_sec
-      quantized_skip = true
-    }
-  } else if quantize == 0.0 {
-    local_sec = 0.0
-    self.cumulated_seconds = raw_sec
-    quantized_skip = true
-  }
-  let mut axes_after_first : Array[(Double, Double)] = []
-  let seq_before_joysticks = store.seq
-  if !quantized_skip {
-    let mut has_machine = false
-    let empty_pending : Array[EventRecord] = []
-    let empty_bubble : Array[EventRecord] = []
-    for anim in self.animations {
-      match anim.runtime {
-        Machine(sm) => {
-          has_machine = true
-          sync_nested_inputs(parent_frame, anim.spec, sm)
-          // Resolve entry transitions at t=0, then position active states at local_sec.
-          self.evaluate_machine(
-            sm,
-            "",
-            Some(0.0),
-            true,
-            store,
-            child_ctx,
-            None,
-            empty_pending,
-            empty_bubble,
-          )
-          if local_sec > 0.0 {
-            self.evaluate_machine(
-              sm,
-              "",
-              Some(local_sec),
-              true,
-              store,
-              child_ctx,
-              None,
-              empty_pending,
-              empty_bubble,
-            )
-          }
-        }
-        Simple(simple) =>
-          apply_nested_simple(
-            self.board,
-            self.frame,
-            parent_frame,
-            self.nested,
-            "",
-            anim.spec,
-            simple,
-            local_sec,
-            None,
-            empty_pending,
-            empty_bubble,
-            store~,
-            vm_context=child_ctx,
-          )
-        Remap(state) => {
-          state.time = parent_frame.num(anim.spec.id, 202, 0.0)
-          self.apply_remap(parent_frame, anim.spec, state, store, child_ctx)
-        }
-        Inactive => ()
-      }
-    }
-    self.apply_joysticks(store, child_ctx, refresh_remaps=false)
-    if !self.board.joysticks.is_empty() {
-      axes_after_first = snapshot_joystick_axes(self.board, self.frame)
-    }
-    let own_collapsed = self.frame.compute_collapsed()
-    for child in self.nested {
-      child.seek(
-        self.frame,
-        local_sec,
-        has_machine,
-        own_collapsed,
-        store,
-        child_ctx,
-      )
-    }
-    seek_component_lists(
-      self.frame,
-      self.lists,
-      local_sec,
-      has_machine,
-      own_collapsed,
-      store,
-      child_ctx,
-    )
-  }
-  self.flush_writebacks(store, child_ctx)
-  self.apply_bindings(store, child_ctx)
-  if !self.board.joysticks.is_empty() &&
-    (
-      quantized_skip ||
-      store.seq != seq_before_joysticks ||
-      !self.board.joysticks_before_update ||
-      joystick_axes_changed(self.board, self.frame, axes_after_first)
-    ) {
-    self.apply_joystick_bindings(store, child_ctx, refresh_remaps=true)
-  }
-  sync_text_inputs(self.frame, self.text_inputs)
-  if settle {
-    ignore(self.settle(parent_frame, "", store, parent_ctx, None))
-  } else {
-    self.frame.update_text_paths(self.board.media)
-  }
+  self.scene.each_child((child, _) => child.reset())
 }
 
 ///|
@@ -1613,19 +1130,15 @@ fn clip_rect(w : Double, h : Double, m : Matrix) -> ClipPath {
 }
 
 ///|
-
-///|
 /// Resolve child transform, origin override and layout size override for a
 /// NestedArtboard (92), NestedArtboardLeaf (451), or NestedArtboardLayout (452).
-/// Shared between `display_nested_host` and `dispatch_pointer_artboard` so
-/// rendered geometry and pointer hit coordinates stay identical.
 fn resolve_nested_host_transform(
   f : Frame,
   id : Int32,
   inst : NestedInstance,
   nested_world : Matrix,
   layout : LayoutSolution,
-) -> (Matrix, (Double, Double)?, (Double, Double)?) {
+) -> Placement {
   let kind = f.objects[id].kind
   let child_origin = if inst.spec.origin_override >= 0 {
     let oid = inst.spec.origin_override
@@ -1633,10 +1146,7 @@ fn resolve_nested_host_transform(
   } else {
     None
   }
-  let (ox, oy) = match child_origin {
-    Some(pair) => pair
-    None => (inst.frame.num(0, 11, 0), inst.frame.num(0, 12, 0))
-  }
+  let (ox, oy) = inst.scene.frame.origin(child_origin)
   let mut child_transform = nested_world
   let mut child_size : (Double, Double)? = None
   if kind == 452 {
@@ -1649,12 +1159,12 @@ fn resolve_nested_host_transform(
       })
     }
   } else if kind == 451 {
-    let parent_id = int_field(f.objects[id], 5, 0)
+    let parent_id = f.parents[id]
     let fit = f.num(id, 538, 0.0).to_int()
     let ax = f.num(id, 644, 0.0)
     let ay = f.num(id, 645, 0.0)
-    let cw = inst.frame.num(0, 7, 0.0)
-    let ch = inst.frame.num(0, 8, 0.0)
+    let cw = inst.scene.frame.num(0, 7, 0.0)
+    let ch = inst.scene.frame.num(0, 8, 0.0)
     let (pw, ph) = match layout.boxes.get(parent_id) {
       Some((_, _, bw, bh)) => (bw, bh)
       None => (cw, ch)
@@ -1673,81 +1183,85 @@ fn resolve_nested_host_transform(
         .concat({ ..identity(), x: ox * cw, y: oy * ch, })
     }
   }
-  (child_transform, child_origin, child_size)
+  {
+    transform: child_transform,
+    origin: child_origin,
+    size: child_size,
+    ltr: true,
+  }
 }
 
 ///|
-fn display_nested_host(
-  f : Frame,
+fn DisplayList::new(store : VmStore?) -> DisplayList {
+  { draws: [], bones: [], layouts: [], store, }
+}
+
+///|
+fn ArtboardSetup::draw_host(
+  setup : ArtboardSetup,
   id : Int32,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  content_transform : Matrix,
   board_alpha : Double,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
-  vm_store : VmStore?,
-  out : Array[Draw],
-  bones_out : Array[Bone],
-  layouts_out : Array[LayoutBox],
-  media : Media,
+  masks : Array[ClipPath],
+  target : DisplayList,
 ) -> Unit {
-  guard nested_by_id.get(id) is Some(idx) else { return }
-  let inst = nested[idx]
-  let (nested_world, nested_alpha) = f.world_with(
-    id, content_transform, overrides,
-  )
-  let combined_alpha = board_alpha * nested_alpha
-  if combined_alpha <= 0.0 {
+  let { frame: f, content_transform, overrides, layout, .. } = setup
+  let { media, lists, lists_by_id, nested, nested_by_id, .. } = setup.scene
+  let is_list = f.objects[id].kind == 559
+  let lookup = if is_list { lists_by_id } else { nested_by_id }
+  guard lookup.get(id) is Some(idx) else { return }
+  if is_list && lists[idx].rows.is_empty() {
     return
   }
-  let child_masks = f.ancestor_masks(
-    id, content_transform, effective_masks, overrides,
-  )
-  let (child_transform, child_origin, child_size) = resolve_nested_host_transform(
-    f, id, inst, nested_world, layout,
-  )
-  fn emit(
-    transform : Matrix,
-    opacity : Double,
-    masks : Array[ClipPath],
-    draws : Array[Draw],
-    bones : Array[Bone],
-    boxes : Array[LayoutBox],
-  ) -> Unit {
-    display_artboard(
-      inst.frame,
-      inst.nested,
-      inst.nested_by_id,
-      transform,
-      opacity,
-      masks,
-      false,
-      child_origin,
-      draws,
-      bones,
-      media=inst.board.media,
-      order=inst.board.order,
-      size_override?=child_size,
-      scroll=inst.scrolls,
-      scroll_bars=inst.scroll_bars,
-      text_inputs=inst.text_inputs,
-      lists=inst.lists,
-      lists_by_id=inst.lists_by_id,
-      vm_store?,
-      layouts_out=boxes,
-      layout_anim=inst.active_layout_anim(),
-    )
+  let (world, alpha) = f.world_with(id, content_transform, overrides)
+  let combined_alpha = board_alpha * alpha
+  if combined_alpha <= 0 {
+    return
   }
+  let child_masks = f.ancestor_masks(id, content_transform, masks, overrides)
+  if is_list {
+    let list = lists[idx]
+    for i in ordered_list_row_indices(list, target.store) {
+      guard list.rows[i] is Some(row) &&
+        !layout.list_row_hidden.contains((id, i)) else {
+        continue
+      }
+      let place = resolve_list_row_transform(
+        id,
+        i,
+        row.inst,
+        world,
+        layout,
+        apply_row_rotation=true,
+      )
+      row.inst.scene.draw(
+        target,
+        place~,
+        parent_alpha=combined_alpha,
+        parent_masks=child_masks,
+      )
+    }
+    return
+  }
+  let inst = nested[idx]
+  let child = resolve_nested_host_transform(f, id, inst, world, layout)
   guard media.meshes.get(id) is Some(plan) else {
-    emit(
-      child_transform, combined_alpha, child_masks, out, bones_out, layouts_out,
+    inst.scene.draw(
+      target,
+      place=child,
+      parent_alpha=combined_alpha,
+      parent_masks=child_masks,
     )
     return
   }
   guard f.hosted_mesh(
-      id, inst, plan, media, content_transform, overrides, child_size, child_origin,
+      id,
+      inst,
+      plan,
+      media,
+      content_transform,
+      overrides,
+      child.size,
+      child.origin,
     )
     is Some(placement) &&
     !placement.mesh.triangles.is_empty() else {
@@ -1756,35 +1270,30 @@ fn display_nested_host(
   let (w, h) = placement.size
   let (ox, oy) = placement.origin
   let offset = pt(ox * w, oy * h)
-  let draws : Array[Draw] = []
-  let bones : Array[Bone] = []
-  let boxes : Array[LayoutBox] = []
-  emit(
-    { ..identity(), x: offset.x, y: offset.y, },
-    1.0,
-    [],
-    draws,
-    bones,
-    boxes,
-  )
+  let surface = DisplayList::new(target.store)
+  let surface_place = {
+    ..child,
+    transform: { ..identity(), x: offset.x, y: offset.y, },
+  }
+  inst.scene.draw(surface, place=surface_place)
   // Why: repeated tiles have no unique projected joint or layout position.
   // Keep debug overlays in the same root space as the undeformed board.
-  let to_parent = child_transform.concat({
+  let to_parent = child.transform.concat({
     ..identity(),
     x: -offset.x,
     y: -offset.y,
   })
-  for bone in bones {
+  for bone in surface.bones {
     let at = to_parent.apply(pt(bone.x, bone.y))
     let tip = to_parent.apply(pt(bone.tip_x, bone.tip_y))
-    bones_out.push({ x: at.x, y: at.y, tip_x: tip.x, tip_y: tip.y, })
+    target.bones.push({ x: at.x, y: at.y, tip_x: tip.x, tip_y: tip.y, })
   }
-  for box in boxes {
+  for box in surface.layouts {
     let at = to_parent.apply(pt(box.x, box.y))
-    layouts_out.push({ ..box, x: at.x, y: at.y, })
+    target.layouts.push({ ..box, x: at.x, y: at.y, })
   }
-  if !draws.is_empty() {
-    out.push({
+  if !surface.draws.is_empty() {
+    target.draws.push({
       masks: child_masks,
       id: -1,
       transform: placement.transform,
@@ -1798,314 +1307,80 @@ fn display_nested_host(
         height: h,
         mesh: placement.mesh,
         blend: f.num(id, 23, 3).to_int(),
-        draws,
+        draws: surface.draws,
       }),
     })
   }
 }
 
 ///|
-fn display_component_list_host(
-  f : Frame,
-  id : Int32,
-  lists : Array[ComponentListState],
-  lists_by_id : Map[Int32, Int32],
-  content_transform : Matrix,
-  board_alpha : Double,
-  effective_masks : Array[ClipPath],
-  overrides : Map[Int32, Matrix],
-  layout : LayoutSolution,
-  vm_store : VmStore?,
-  out : Array[Draw],
-  bones_out : Array[Bone],
-  layouts_out : Array[LayoutBox],
+fn Scene::draw(
+  self : Scene,
+  target : DisplayList,
+  place~ : Placement = Placement::root(),
+  parent_alpha~ : Double = 1.0,
+  parent_masks~ : Array[ClipPath] = [],
 ) -> Unit {
-  guard lists_by_id.get(id) is Some(lidx) else { return }
-  let list_state = lists[lidx]
-  if list_state.rows.is_empty() {
-    return
-  }
-  let (list_world, list_alpha) = f.world_with(id, content_transform, overrides)
-  let combined_alpha = board_alpha * list_alpha
-  if combined_alpha <= 0.0 {
-    return
-  }
-  let list_masks = f.ancestor_masks(
-    id, content_transform, effective_masks, overrides,
-  )
-  for row_idx in ordered_list_row_indices(list_state, vm_store) {
-    guard list_state.rows[row_idx] is Some(row) else { continue }
-    if layout.list_row_hidden.contains((id, row_idx)) {
-      continue
-    }
-    let (child_transform, child_size, row_ltr) = resolve_list_row_transform(
-      id,
-      row_idx,
-      row.inst,
-      list_world,
-      layout,
-      apply_row_rotation=true,
-    )
-    display_artboard(
-      row.inst.frame,
-      row.inst.nested,
-      row.inst.nested_by_id,
-      child_transform,
-      combined_alpha,
-      list_masks,
-      false,
-      None,
-      out,
-      bones_out,
-      media=row.inst.board.media,
-      order=row.inst.board.order,
-      size_override?=child_size,
-      scroll=row.inst.scrolls,
-      scroll_bars=row.inst.scroll_bars,
-      text_inputs=row.inst.text_inputs,
-      lists=row.inst.lists,
-      lists_by_id=row.inst.lists_by_id,
-      parent_is_ltr=row_ltr,
-      vm_store?,
-      layouts_out~,
-      layout_anim=row.inst.active_layout_anim(),
-    )
-  }
-}
-
-///|
-fn display_artboard(
-  f : Frame,
-  nested : Array[NestedInstance],
-  nested_by_id : Map[Int32, Int32],
-  parent_transform : Matrix,
-  parent_alpha : Double,
-  parent_masks : Array[ClipPath],
-  is_root : Bool,
-  origin_override : (Double, Double)?,
-  out : Array[Draw],
-  bones_out : Array[Bone],
-  media~ : Media = empty_media(),
-  order~ : DrawOrderPlan = empty_draw_order(),
-  size_override? : (Double, Double),
-  scroll~ : Array[ScrollState] = [],
-  scroll_bars~ : Array[ScrollBarState] = [],
-  text_inputs~ : Map[Int32, TextInputState] = Map([]),
-  lists~ : Array[ComponentListState] = [],
-  lists_by_id~ : Map[Int32, Int32] = Map([]),
-  parent_is_ltr~ : Bool = true,
-  vm_store? : VmStore,
-  layouts_out~ : Array[LayoutBox] = [],
-  layout_anim~ : LayoutAnimState? = None,
-) -> Unit {
-  let board_alpha = parent_alpha * f.num(0, 18, 1).clamp(min=0, max=1)
+  let board_alpha = parent_alpha * self.frame.num(0, 18, 1).clamp(min=0, max=1)
   if board_alpha <= 0.0 {
     return
   }
-  let collapsed = f.compute_collapsed()
-  let (w, h) = resolve_artboard_own_size(
-    f, is_root, size_override, nested, nested_by_id, collapsed, media, lists, lists_by_id,
-    parent_is_ltr,
-  )
-  let (ox, oy) = match origin_override {
-    Some(pair) => pair
-    None => (f.num(0, 11, 0), f.num(0, 12, 0))
-  }
-  let bg_transform = if is_root {
-    parent_transform
-  } else {
-    parent_transform.concat({ ..identity(), x: -ox * w, y: -oy * h, })
-  }
-  let content_transform = if is_root {
-    parent_transform.concat({ ..identity(), x: ox * w, y: oy * h, })
-  } else {
-    parent_transform
-  }
-  let layout = f.solve_layout(
-    w,
-    h,
-    nested,
-    nested_by_id,
-    collapsed~,
-    media~,
-    scroll~,
-    scroll_bars~,
-    lists~,
-    lists_by_id~,
-    parent_is_ltr~,
-    anim=layout_anim,
-  )
-  let (f, overrides) = f.solve_geometry(layout, collapsed, lists~)
+  let setup = self.setup(place)
+  let { frame: f, layout, overrides, collapsed, content_transform, .. } = setup
+  let { is_root, order, .. } = self
+  let { bones: bones_out, layouts: layouts_out, .. } = target
   f.collect_bones(
     content_transform, board_alpha, overrides, collapsed, bones_out,
   )
   if !layout.boxes.is_empty() {
     for id in 1..<f.objects.length() {
       let k = f.objects[id].kind
-      if (k == 409 || k == 452 || is_participant_host_kind(k)) &&
+      guard (is_layout_provider_kind(k) || is_participant_host_kind(k)) &&
         !layout.hidden.contains(id) &&
-        !is_collapsed(collapsed, id) {
-        if layout.boxes.get(id) is Some((bx, by, bw, bh)) {
-          let (lx, ly) = if k == 409 || k == 452 {
-            let (world_m, _) = f.world_with(id, content_transform, overrides)
-            (world_m.x, world_m.y)
-          } else {
-            let slot = match layout.slot_origins.get(id) {
-              Some(p) => p
-              None => parent_world_of(f, id, overrides).apply(pt(bx, by))
-            }
-            let tl = content_transform.apply(slot)
-            (tl.x, tl.y)
-          }
-          layouts_out.push({
-            id: if is_root {
-              id
-            } else {
-              -1
-            },
-            name: text(f.objects[id], 4),
-            x: lx,
-            y: ly,
-            width: bw,
-            height: bh,
-          })
-        }
+        !is_collapsed(collapsed, id) &&
+        layout.boxes.get(id) is Some((bx, by, bw, bh)) else {
+        continue
       }
+      let (lx, ly) = if is_layout_provider_kind(k) {
+        let (world_m, _) = f.world_with(id, content_transform, overrides)
+        (world_m.x, world_m.y)
+      } else {
+        let slot = match layout.slot_origins.get(id) {
+          Some(p) => p
+          None => parent_world_of(f, id, overrides).apply(pt(bx, by))
+        }
+        let tl = content_transform.apply(slot)
+        (tl.x, tl.y)
+      }
+      layouts_out.push({
+        id: if is_root {
+          id
+        } else {
+          -1
+        },
+        name: text(f.objects[id], 4),
+        x: lx,
+        y: ly,
+        width: bw,
+        height: bh,
+      })
     }
   }
-  let effective_masks = parent_masks.copy()
-  if !is_root && w > 0.0 && h > 0.0 && f.num(0, 196, 1) != 0 {
-    effective_masks.push(clip_rect(w, h, bg_transform))
-  }
-  let bg_draw = if size_override is Some(_) {
-    f.layout_draw_with(
-      0, w, h, bg_transform, board_alpha, effective_masks, is_root, overrides,
-    )
-  } else {
-    f.draw_with(
-      0, bg_transform, board_alpha, effective_masks, is_root, overrides, collapsed,
-    )
-  }
-  if bg_draw is Some(bg) {
-    out.push(bg)
-  }
+  let effective_masks = setup.masks(parent_masks)
+  setup.draw_element(
+    0,
+    board_alpha,
+    effective_masks,
+    target,
+    sized_root=place.size is Some(_),
+  )
   for id in f.ordered_drawables(order) {
     if is_collapsed(collapsed, id) ||
       layout.hidden.contains(id) ||
       (int_field(f.objects[id], 129, 0) & 1) != 0 {
       continue
     }
-    let masks = f.layout_masks(
-      id, content_transform, effective_masks, overrides, layout,
-    )
-    let draw = match f.objects[id].kind {
-      3 =>
-        f.draw_with(
-          id,
-          content_transform,
-          board_alpha,
-          masks,
-          is_root,
-          overrides,
-          collapsed,
-          path_sizes=layout.path_sizes,
-        )
-      100 =>
-        f.image_draw(
-          id,
-          content_transform,
-          board_alpha,
-          masks,
-          is_root,
-          media,
-          overrides,
-          scale?=layout.image_scales.get(id),
-        )
-      134 =>
-        f.text_draw_with(
-          id,
-          content_transform,
-          board_alpha,
-          masks,
-          is_root,
-          overrides,
-          layout_slot?=layout.text_slots.get(id),
-          path_sizes=layout.path_sizes,
-          media~,
-          fonts=layout.font_tables,
-        )
-      409 => {
-        let (bw, bh) = match layout.boxes.get(id) {
-          Some((_, _, bw, bh)) => (bw, bh)
-          None => (f.num(id, 7, 0.0), f.num(id, 8, 0.0))
-        }
-        f.layout_draw_with(
-          id, bw, bh, content_transform, board_alpha, masks, is_root, overrides,
-        )
-      }
-      513 => {
-        let parent_id = int_field(f.objects[id], 5, -1)
-        if parent_id <= 0 ||
-          parent_id >= f.objects.length() ||
-          f.objects[parent_id].kind != 409 ||
-          is_collapsed(collapsed, parent_id) ||
-          layout.hidden.contains(parent_id) {
-          None
-        } else {
-          let (bw, bh) = match layout.boxes.get(parent_id) {
-            Some((_, _, bw, bh)) => (bw, bh)
-            None => (f.num(parent_id, 7, 0.0), f.num(parent_id, 8, 0.0))
-          }
-          let anc_masks = f.layout_masks(
-            parent_id, content_transform, effective_masks, overrides, layout,
-          )
-          f.layout_draw_with(
-            parent_id,
-            bw,
-            bh,
-            content_transform,
-            board_alpha,
-            anc_masks,
-            is_root,
-            overrides,
-            paint_source=id,
-          )
-        }
-      }
-      569 => {
-        f.text_input_draws(
-          id,
-          text_inputs.get(id),
-          content_transform,
-          board_alpha,
-          masks,
-          is_root,
-          overrides,
-          collapsed,
-          layout,
-          out,
-        )
-        None
-      }
-      92 | 451 | 452 => {
-        display_nested_host(
-          f, id, nested, nested_by_id, content_transform, board_alpha, masks, overrides,
-          layout, vm_store, out, bones_out, layouts_out, media,
-        )
-        None
-      }
-      559 => {
-        display_component_list_host(
-          f, id, lists, lists_by_id, content_transform, board_alpha, masks, overrides,
-          layout, vm_store, out, bones_out, layouts_out,
-        )
-        None
-      }
-      _ => None
-    }
-    if draw is Some(item) {
-      out.push(item)
-    }
+    setup.draw_element(id, board_alpha, effective_masks, target)
   }
 }
 
@@ -2122,22 +1397,6 @@ fn EventQueue::restore_focus(self : EventQueue, prev : Int32) -> Unit {
 }
 
 ///|
-fn enter_focus_scope(queue : EventQueue?, scope : Int32) -> Int32 {
-  match queue {
-    Some(q) => q.enter_focus(scope)
-    None => 0
-  }
-}
-
-///|
-fn restore_focus_scope(queue : EventQueue?, prev : Int32) -> Unit {
-  match queue {
-    Some(q) => q.restore_focus(prev)
-    None => ()
-  }
-}
-
-///|
 fn NestedInstance::source_path(
   self : NestedInstance,
   parent_path : String,
@@ -2150,103 +1409,90 @@ fn NestedInstance::source_path(
 }
 
 ///|
-fn NestedInstance::apply_bindings(
-  self : NestedInstance,
-  store : VmStore,
-  context : Array[Int32],
-) -> Unit {
-  apply_board_bindings(
-    self.board,
-    self.frame,
-    store,
-    context,
-    self.applied_once,
-    self.bind_sync,
-  )
-}
-
-///|
-fn NestedInstance::apply_joysticks(
-  self : NestedInstance,
-  store : VmStore,
-  context : Array[Int32],
-  refresh_remaps~ : Bool,
-) -> Unit {
-  apply_board_joysticks(
-    self.board,
-    self.frame,
-    self.nested,
-    self.nested_by_id,
-    self.scrolls,
-    self.scroll_bars,
-    self.lists,
-    self.lists_by_id,
-    store,
-    context,
-    self.applied_once,
-    self.bind_sync,
-    refresh_remaps~,
-  )
-}
-
-///|
-fn NestedInstance::apply_joystick_bindings(
-  self : NestedInstance,
-  store : VmStore,
-  context : Array[Int32],
-  refresh_remaps~ : Bool,
-) -> Unit {
-  self.apply_joysticks(store, context, refresh_remaps~)
-  self.apply_bindings(store, context)
-}
-
-///|
 fn NestedInstance::flush_writebacks(
   self : NestedInstance,
   store : VmStore,
   context : Array[Int32],
 ) -> Unit {
   if self.board.has_nested_vm_writeback &&
-    (!self.nested.is_empty() || !self.lists.is_empty()) {
-    ignore(
-      flush_nested_local_vm_writebacks_tree(
-        self.frame,
-        self.nested,
-        self.lists,
-        store,
-        context,
-      ),
-    )
+    (!self.scene.nested.is_empty() || !self.scene.lists.is_empty()) {
+    ignore(self.scene.flush_writebacks(store, context))
   }
 }
 
 ///|
-fn NestedInstance::evaluate_machine(
+fn NestedInstance::sample_animations(
   self : NestedInstance,
-  sm : NestedMachineState,
-  path : String,
-  tick : Double?,
-  scrubbing : Bool,
+  host : Frame,
+  events : EventPass,
+  time : Double,
   store : VmStore,
   context : Array[Int32],
-  queue : EventQueue?,
-  pending : Array[EventRecord],
-  bubble : Array[EventRecord],
+  seek~ : Bool = false,
   deferred~ : HostSyncs = [],
-) -> Unit {
-  evaluate_nested_machine(
-    self.board,
-    self.frame,
-    sm,
-    self.nested,
-    path,
-    tick,
-    scrubbing,
-    store,
-    context,
-    queue,
-    pending,
-    bubble,
-    deferred~,
-  )
+) -> MachineInstance? {
+  let board = self.board
+  let mut active = None
+  for anim in self.animations {
+    let spec = anim.spec
+    match anim.runtime {
+      Machine(sm) => {
+        active = Some(sm)
+        sync_nested_inputs(host, spec, sm)
+        let step = events.machine(sm, store, context)
+        if seek {
+          // Why: entry transitions resolve at zero before positioning the active states.
+          step.advance_hosted(0, scrubbing=true)
+          if time > 0 {
+            step.advance_hosted(time, scrubbing=true)
+          }
+        } else {
+          step.advance_hosted(time, deferred~)
+        }
+      }
+      Simple(simple) => {
+        guard board.clips.get(simple.clip_index) is Some(_) else { continue }
+        let playing = host.num(spec.id, 201, 0) != 0
+        let speed = host.num(spec.id, 199, 1)
+        let dt = if playing { time } else { 0.0 }
+        events.advance_clip(
+          simple.clock,
+          simple.clip_index,
+          dt,
+          speed,
+          nested_simple=true,
+        )
+        self.apply_simple_pose(host, spec, simple, store, context)
+      }
+      Remap(state) =>
+        if seek || store.ease_clock.live() || state.pending is Unapplied {
+          let keyed = host.num(spec.id, 202, 0)
+          if seek || keyed != state.before_keys {
+            state.time = keyed
+          }
+          self.apply_remap(host, spec, state, store, context)
+        }
+      Inactive => ()
+    }
+  }
+  active
+}
+
+///|
+/// A trigger lookup skips same-name values. Reads and writes take the first
+/// declared input of any kind.
+fn NestedInstance::input_named(
+  self : NestedInstance,
+  name : String,
+  trigger_only~ : Bool = false,
+) -> (MachineInstance, NestedAnimSpec, Int32)? {
+  for anim in self.animations {
+    guard anim.runtime is Machine(sm) else { continue }
+    for i, info in sm.machine.inputs {
+      if info.name == name && (!trigger_only || info.kind == "trigger") {
+        return Some((sm, anim.spec, i))
+      }
+    }
+  }
+  None
 }

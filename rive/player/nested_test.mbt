@@ -370,7 +370,6 @@ test "quantized seek preserves remainder for subsequent advance and picture stay
   p.seek(0.15)
   let at_seek = p.picture()
   assert_true((at_seek.draws[0].transform.x - 10.0).abs() < 0.01)
-  // Calling picture() repeatedly must never mutate state.
   assert_eq(p.picture().draws[0].transform.x, at_seek.draws[0].transform.x)
 
   // Advancing 0.06s adds to the 0.05s remainder -> 0.11s > 0.10s -> steps to 0.20s (x=20).
@@ -378,8 +377,13 @@ test "quantized seek preserves remainder for subsequent advance and picture stay
   let after_adv = p.picture()
   assert_true((after_adv.draws[0].transform.x - 20.0).abs() < 0.01)
 
-  // Seeking again to 0.15s must be completely repeatable.
   p.seek(0.15)
+  assert_true((p.picture().draws[0].transform.x - 10.0).abs() < 0.01)
+
+  // Why: exactly one period stays pending until elapsed time exceeds it.
+  p.seek(0.1)
+  assert_eq(p.picture().draws[0].transform.x, 0.0)
+  p.advance(0.001)
   assert_true((p.picture().draws[0].transform.x - 10.0).abs() < 0.01)
 }
 

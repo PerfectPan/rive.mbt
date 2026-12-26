@@ -1,14 +1,10 @@
 ///|
 /// Why: a view model rebind replaces the store and its change sequence.
 /// Component triggers belong to the artboard and survive that replacement.
+#derive(Default)
 priv struct TriggerChanges {
   mut clock : UInt64
   latest : Map[Int32, UInt64]
-}
-
-///|
-fn TriggerChanges::new() -> TriggerChanges {
-  { clock: 0UL, latest: Map([]), }
 }
 
 ///|
@@ -25,20 +21,6 @@ fn Frame::component_trigger_fired(
   baseline : UInt64,
 ) -> Bool {
   self.triggers.latest.get(id) is Some(at) && at > baseline
-}
-
-///|
-fn Frame::find_component_trigger(self : Frame, name : String) -> Int32? {
-  if name == "" {
-    return None
-  }
-  for id in 1..<self.objects.length() {
-    let obj = self.objects[id]
-    if obj.kind == 613 && text(obj, 4) == name {
-      return Some(id)
-    }
-  }
-  None
 }
 
 ///|
@@ -77,8 +59,8 @@ fn apply_trigger_relay(
   guard synced is Some(s) else {
     return trigger_relay_sync(cell.changed_seq, target_count, step)
   }
-  let to_target = bind.writes_target() && (bind.flags & 4) == 0
-  let to_source = bind.writes_source()
+  let to_target = bind.source.writes_target() && (bind.source.flags & 4) == 0
+  let to_source = bind.source.writes_source()
   let source_fired = cell.changed_seq != s.source_seq
   let target_fired = @rive.Uint(target_count) != s.target_value
   // Why: when both sides fire, bit 3 gives the model priority. Relaying
@@ -87,7 +69,7 @@ fn apply_trigger_relay(
     (
       to_target && source_fired,
       to_source && target_fired,
-      (bind.flags & 8) == 0,
+      (bind.source.flags & 8) == 0,
     ) {
     (true, false, _) | (true, true, false) => {
       frame.fire_component_trigger(bind.target)

@@ -26,21 +26,17 @@ test "number-to-list clamps huge/invalid doubles and reclaims shrunk VM instance
     spec: {
       id: 1,
       name: "List",
-      bind_source_path: [],
-      bind_converter_id: -1,
-      bind_flags: 0,
+      binding: None,
       map_rules: Map([]),
       overrides: [],
       follow_constraints: [],
-      has_valid_bind: false,
     },
     items: [],
     item_boards: [],
     item_sizes: [],
     rows: [],
     virtualized: false,
-    window_order: [],
-    window_visible: Set([]),
+    window: Map([]),
     num_to_list_vm_id: -1,
     num_to_list_items: [],
   }
@@ -133,9 +129,7 @@ test "extract_component_lists preserves warnings for unsupported list setups" {
     {
       target: 2,
       property: 800,
-      flags: 0,
-      converter_id: 0,
-      source_path: [0, 0],
+      source: { flags: 0, converter_id: 0, path: [0, 0], },
     },
   ]
   let w_ok : Set[String] = Set([])
@@ -239,13 +233,13 @@ test "virtualizing a list suspends its path without discarding the rule" {
   list_state.rows = [Some(mount_test_row(row_board, 1, 8, 1, 1UL))]
 
   list_state.virtualized = true
-  let sol_virt = empty_layout_solution()
+  let sol_virt : LayoutSolution = Default::default()
   host.frame.solve_list_constraints(sol_virt, Map([]), [], lists)
   assert_true(sol_virt.list_row_transforms.is_empty())
 
   // Turning virtualization off applies the same 625 constraint dynamically.
   list_state.virtualized = false
-  let sol_plain = empty_layout_solution()
+  let sol_plain : LayoutSolution = Default::default()
   host.frame.solve_list_constraints(sol_plain, Map([]), [], lists)
   guard sol_plain.list_row_transforms.get((8, 0)) is Some(m) else {
     fail("expected path transform when virtualization is off")

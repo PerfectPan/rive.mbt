@@ -512,7 +512,7 @@ test "one converter used by two binds captures separately for each" {
     _ => fail("copy is not text")
   }
   // One entry per board binding, although both use the same template slot.
-  let sites = player.frame.template_once
+  let sites = player.scene.frame.template_once
     .keys()
     .map(fn(key) { key.0 })
     .to_array()
@@ -863,12 +863,12 @@ test "reading a frame does not change captured template state" {
   ]
   let player = tpl_play(file)
   assert_eq(tpl_result(player), "once once")
-  let captured = player.frame.template_once.keys().to_array()
+  let captured = player.scene.frame.template_once.keys().to_array()
   assert_eq(captured.length(), 1)
   player.vm_set_string("player", "later")
   for _ in 0..<3 {
     player.advance(0.0)
     assert_eq(tpl_result(player), "once once")
-    assert_eq(player.frame.template_once.keys().to_array(), captured)
+    assert_eq(player.scene.frame.template_once.keys().to_array(), captured)
   }
 }

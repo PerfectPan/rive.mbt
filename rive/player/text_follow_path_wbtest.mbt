@@ -178,9 +178,9 @@ test "dense contours are sampled without exceeding the budget" {
     let segments = Array::makei(n + 1, i => {
       [2.0 * i.to_double(), if i % 2 == 0 { 0.0 } else { 40.0 }]
     })
-    let (measured, length) = measure_follow_contours(
+    let (measured, length) = measure_contour_list(
       [{ segments, closed: false, }],
-      tolerance=0.1,
+      wang=0.1,
     )
     let spans = text_path_spans(measured, length)
     let count = spans.fold(init=0, (sum, s) => sum + s.samples.length())
