@@ -181,11 +181,10 @@ async function decodeBinary(bytes, mime) {
 
 export class ImageStore {
   #assets;
-  #entries = new Map(); // id -> { state, bitmap, owned, width, height, error, token, promise, external }
+  #entries = new Map();
   #listeners = new Set();
   #cachedPixels = 0;
   #disposed = false;
-  #nextToken = 1;
 
   constructor(assets = [], readBytes = null, overrides = null) {
     this.#assets = Array.isArray(assets) ? assets : [];
@@ -201,40 +200,48 @@ export class ImageStore {
       if (info.bytes > 0 && typeof readBytes === "function") {
         const raw = readBytes(id);
         if (raw instanceof Uint8Array && raw.byteLength > 0) {
-          this.#startBinaryDecode(id, raw, false);
+          this.#startBinaryDecode(id, raw);
           continue;
         }
       }
-      const size = { width: info.width || 0, height: info.height || 0 };
-      this.#entries.set(id, this.#entry("missing", this.#nextToken++, Promise.resolve(null), size));
+      this.#put(id, "missing", { width: info.width || 0, height: info.height || 0 });
     }
   }
 
-  // Every entry carries every field. `error` defaults to the state's own name,
-  // so only loading and ready entries pass an empty one.
-  #entry(state, token, promise, fields) {
-    return {
-      state, token, promise, bitmap: null, owned: false, width: 0, height: 0, error: state,
-      external: false, ...fields,
-    };
+  #put(id, state, { width = 0, height = 0, error = "", bitmap = null }) {
+    const promise = state === "loading" ? null : Promise.resolve(bitmap);
+    const entry = { state, promise, bitmap, owned: false, width, height, error: state === "missing" ? state : error };
+    this.#entries.set(id, entry);
+    return entry;
   }
 
-  #rejectEntry(id, token, fields) {
-    this.#entries.set(id, this.#entry("error", token, Promise.resolve(null), fields));
+  #loading(id, meta) {
+    return this.#put(id, "loading", {
+      width: meta?.width || this.#assets[id]?.width || 0,
+      height: meta?.height || this.#assets[id]?.height || 0,
+    });
+  }
+
+  #rejectEntry(id, error, width = 0, height = 0) {
+    this.#put(id, "error", { error, width, height });
     this.#notify(id);
   }
 
-  // Mark the entry that still owns `token` as failed when its source rejects. A
-  // decode that lost its slot to a newer source, or its store, is dropped
-  // without a notification.
-  #decodeFailed(id, token, error) {
-    const current = this.#entries.get(id);
-    if (!this.#disposed && current?.token === token) {
-      current.state = "error";
-      current.error = error;
-      this.#notify(id);
-    }
-    return null;
+  // The entry itself owns its pending work. Only a bitmap decoded by this
+  // store needs releasing when the source was replaced before it arrived.
+  #watch(id, entry, task, commit, discard) {
+    entry.promise = task.then(value => {
+      if (!this.#disposed && this.#entries.get(id) === entry) return commit(value);
+      discard?.(value);
+      return null;
+    }).catch(() => {
+      if (!this.#disposed && this.#entries.get(id) === entry) {
+        entry.state = "error";
+        entry.error = "decode-failed";
+        this.#notify(id);
+      }
+      return null;
+    });
   }
 
   #lookupOverride(overrides, id, info) {
@@ -272,50 +279,33 @@ export class ImageStore {
     }
   }
 
-  #startBinaryDecode(id, bytes, external) {
+  #startBinaryDecode(id, bytes) {
     this.#releaseEntry(this.#entries.get(id));
-    const token = this.#nextToken++;
     const meta = inspectImageBytes(bytes);
-    if (!meta || !meta.mime || meta.error) {
-      this.#rejectEntry(id, token, { error: meta?.error || "unsupported-format", external });
-      return;
+    if (!meta?.mime || meta.error) {
+      return this.#rejectEntry(id, meta?.error || "unsupported-format");
     }
     if ((meta.width > 0 || meta.height > 0) && !validDimensions(meta.width, meta.height)) {
-      this.#rejectEntry(id, token, {
-        width: meta.width, height: meta.height, error: "oversize-dimensions", external,
-      });
-      return;
+      return this.#rejectEntry(id, "oversize-dimensions", meta.width, meta.height);
     }
-    const entry = this.#entry("loading", token, null, {
-      width: meta.width || this.#assets[id]?.width || 0, height: meta.height || this.#assets[id]?.height || 0,
-      error: "", external,
-    });
-    this.#entries.set(id, entry);
-    entry.promise = decodeBinary(bytes, meta.mime)
-      .then(({ bitmap, owned }) => {
-        const current = this.#entries.get(id);
-        if (this.#disposed || !current || current.token !== token) {
-          if (owned) closeOwned(bitmap);
-          return null;
-        }
-        const { w, h } = sourceSize(bitmap);
-        if (!validDimensions(w, h) || (owned && this.#cachedPixels + w * h > MAX_CACHE_PIXELS)) {
-          if (owned) closeOwned(bitmap);
-          current.state = "error";
-          current.error = validDimensions(w, h) ? "cache-limit" : "oversize-dimensions";
-          this.#notify(id);
-          return null;
-        }
-        current.state = "ready";
-        current.bitmap = bitmap;
-        current.owned = owned;
-        current.width = w;
-        current.height = h;
-        if (owned) this.#cachedPixels += w * h;
+    const entry = this.#loading(id, meta);
+    const discard = ({ bitmap, owned }) => { if (owned) closeOwned(bitmap); };
+    this.#watch(id, entry, decodeBinary(bytes, meta.mime), decoded => {
+      const { bitmap, owned } = decoded;
+      const { w, h } = sourceSize(bitmap);
+      const valid = validDimensions(w, h);
+      if (!valid || (owned && this.#cachedPixels + w * h > MAX_CACHE_PIXELS)) {
+        discard(decoded);
+        entry.state = "error";
+        entry.error = valid ? "cache-limit" : "oversize-dimensions";
         this.#notify(id);
-        return bitmap;
-      })
-      .catch(() => this.#decodeFailed(id, token, "decode-failed"));
+        return null;
+      }
+      Object.assign(entry, { state: "ready", bitmap, owned, width: w, height: h });
+      if (owned) this.#cachedPixels += w * h;
+      this.#notify(id);
+      return bitmap;
+    }, discard);
   }
 
   set(id, source) {
@@ -324,8 +314,7 @@ export class ImageStore {
     const prev = this.#entries.get(id);
     if (source === null || source === undefined) {
       this.#releaseEntry(prev);
-      const size = { width: this.#assets[id]?.width || 0, height: this.#assets[id]?.height || 0 };
-      this.#entries.set(id, this.#entry("missing", this.#nextToken++, Promise.resolve(null), size));
+      this.#put(id, "missing", { width: this.#assets[id]?.width || 0, height: this.#assets[id]?.height || 0 });
       this.#notify(id);
       return;
     }
@@ -334,38 +323,24 @@ export class ImageStore {
     }
     if (typeof source?.then === "function") {
       this.#releaseEntry(prev);
-      const token = this.#nextToken++;
-      const entry = this.#entry("loading", token, null, {
-        width: this.#assets[id]?.width || 0, height: this.#assets[id]?.height || 0, error: "", external: true,
+      const entry = this.#loading(id);
+      this.#watch(id, entry, Promise.resolve(source), resolved => {
+        if (resolved === null || resolved === undefined) {
+          entry.state = entry.error = "missing";
+          this.#notify(id);
+          return null;
+        }
+        this.set(id, resolved);
+        const current = this.#entries.get(id);
+        return current?.promise ?? current?.bitmap ?? null;
       });
-      this.#entries.set(id, entry);
-      entry.promise = Promise.resolve(source)
-        .then((resolved) => {
-          const current = this.#entries.get(id);
-          if (this.#disposed || !current || current.token !== token) return null;
-          if (resolved === null || resolved === undefined) {
-            current.state = "missing";
-            current.error = "missing";
-            this.#notify(id);
-            return null;
-          }
-          this.set(id, resolved);
-          return this.#entries.get(id)?.promise ?? this.#entries.get(id)?.bitmap ?? null;
-        })
-        .catch(() => this.#decodeFailed(id, token, "decode-failed"));
       return;
     }
     if (source instanceof ArrayBuffer) {
-      this.#startBinaryDecode(id, new Uint8Array(source), true);
-      return;
+      return this.#startBinaryDecode(id, new Uint8Array(source));
     }
     if (ArrayBuffer.isView(source)) {
-      this.#startBinaryDecode(
-        id,
-        new Uint8Array(source.buffer, source.byteOffset, source.byteLength),
-        true,
-      );
-      return;
+      return this.#startBinaryDecode(id, new Uint8Array(source.buffer, source.byteOffset, source.byteLength));
     }
     if (typeof Blob !== "undefined" && source instanceof Blob) {
       this.set(id, source.arrayBuffer().then((buf) => new Uint8Array(buf)));
@@ -374,14 +349,8 @@ export class ImageStore {
     if (isDrawableSource(source)) {
       this.#releaseEntry(prev);
       const { w, h } = sourceSize(source);
-      const token = this.#nextToken++;
-      if (!validDimensions(w, h)) {
-        this.#rejectEntry(id, token, { width: w, height: h, error: "oversize-dimensions", external: true });
-        return;
-      }
-      this.#entries.set(id, this.#entry("ready", token, Promise.resolve(source), {
-        bitmap: source, width: w, height: h, error: "", external: true,
-      }));
+      if (!validDimensions(w, h)) return this.#rejectEntry(id, "oversize-dimensions", w, h);
+      this.#put(id, "ready", { bitmap: source, width: w, height: h });
       this.#notify(id);
       return;
     }
@@ -422,7 +391,6 @@ export class ImageStore {
   }
 
   async ready() {
-    if (this.#disposed) return;
     while (!this.#disposed) {
       const pending = [];
       for (const entry of this.#entries.values()) {
@@ -442,7 +410,6 @@ export class ImageStore {
   dispose() {
     if (this.#disposed) return;
     this.#disposed = true;
-    this.#nextToken++;
     for (const entry of this.#entries.values()) {
       this.#releaseEntry(entry);
     }
