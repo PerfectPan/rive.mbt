@@ -38,40 +38,43 @@ Corrupt parent-child links reject the file because they break tree traversal. Mi
 
 ## Who owns playback state
 
-`Movie` holds shared definitions. Each player allocates its own runtime state, and rebinding builds a new store before replacing the old one.
+`Movie` shares immutable definitions. [Component indices](../../rive/player/values.mbt) resolve parent links, layout styles, participants and Solo options once per artboard. Bindings still read values from the current pose. Each `Player` owns the active selection, view model store, focus and event queue. Rebinding builds the replacement store before switching to it.
 
 | Concern | Owning code | Invariant and hard boundary |
 | --- | --- | --- |
-| Shared definitions | [Playback](../../rive/player/playback.mbt), [assets](../../rive/player/assets.mbt) | Players never write runtime values back into shared artboards or resources |
-| Models and rebinding | [Viewmodel store](../../rive/player/viewmodel.mbt), [nested swap](../../rive/player/nested_swap.mbt), [nested context](../../rive/player/nested_vm.mbt) | New stores clear remembered instance numbers, listeners and transition progress. Lookup separates a missing property from an explicit empty value |
-| Triggers and reports | [Component triggers](../../rive/player/component_trigger.mbt), [events](../../rive/player/events.mbt), [viewmodel store](../../rive/player/viewmodel.mbt) | Machine-held events release next advance. Store reports dispatch next frame with a fresh sequence. Counts and cursors are per board instance |
+| Mounted artboards | [Scenes](../../rive/player/scene.mbt), [mounts](../../rive/player/nested.mbt) | Each live artboard owns a scene. A row keeps its pose, machines, text styles and input state when it moves. Direct children, replacement boards and rows share one instance limit per player |
+| Machine execution | [State machine](../../rive/player/machine.mbt), [interaction](../../rive/player/interaction.mbt) | Each `MachineInstance` owns its inputs, layer cursors and held events. An `InputScope` routes a delivery to the current mount with its source path and model context |
+| Models and rebinding | [Viewmodel store](../../rive/player/viewmodel.mbt), [nested swap](../../rive/player/nested_swap.mbt), [nested context](../../rive/player/nested_vm.mbt) | A replacement clears binding history and keeps playback time, inputs and queued events. Only surviving local models recover their bound duration state. Lookup distinguishes a missing property from an explicit empty value |
+| Triggers and reports | [Component triggers](../../rive/player/component_trigger.mbt), [events](../../rive/player/events.mbt), [viewmodel store](../../rive/player/viewmodel.mbt) | An `EventPass` delivers reports to the parent immediately. Machine-held events release on the next advance. Store reports dispatch next frame with a fresh sequence. Each board instance owns its counters |
 | Clocks and interpolation | [Clip clock](../../rive/player/clip_clock.mbt), [machine](../../rive/player/machine.mbt), [interpolator](../../rive/player/interpolator.mbt), [remapping](../../rive/player/nested_remap.mbt) | Each use site consumes elapsed time once. Weights use pre-step values while conditions read post-step values. Loop exits use accumulated travel |
-| Lists and virtualization | [List store](../../rive/player/viewmodel_list.mbt), [row sync](../../rive/player/component_list_sync.mbt), [virtual layout](../../rive/player/scroll_virtual.mbt) | Identity is item and instance, never a recycled index. Mounting happens only during input and advance, never on a frame read |
+| Lists and virtualization | [List store](../../rive/player/viewmodel_list.mbt), [row sync](../../rive/player/component_list_sync.mbt), [virtual windows](../../rive/player/scroll_virtual_sync.mbt) | Match a row by item and instance identity. Recycle departing rows before mounting arrivals in screen order. A frame read leaves the window unchanged |
 | Geometry | [Display list](../../rive/player/nested.mbt), [pointer dispatch](../../rive/player/events.mbt), [layout](../../rive/player/layout.mbt) | Draw and hit share collapsed branches, constraints, nested size, origin, clip and transforms. Draw walks in display order and hit testing in reverse |
 
-[Converters](../../rive/player/formula.mbt) compile ordered instructions and record every read dependency. [Shape length](../../rive/player/shape_length.mbt) writes after regular bindings and solves geometry once per frame.
+[Bindings](../../rive/player/binding.mbt) keep the source path, flags and converter together. [Formulas](../../rive/player/formula.mbt) compile to ordered instructions. Each binding pass shares the geometry used to write [shape lengths](../../rive/player/shape_length.mbt) after ordinary bindings.
 
-[String templates](../../rive/player/string_template.mbt) scope `Once` parameters to the board instance. [Manifests](../../rive/player/manifest.mbt) decode both tables before joining names. Local model writeback updates parents from the inside out with a change sequence, and seeking rebuilds a pose while keeping targets and sync records.
+[String templates](../../rive/player/string_template.mbt) read all bound arguments before expanding the first placeholder. Each artboard instance keeps its own `Once` values. [Manifests](../../rive/player/manifest.mbt) decode both tables before resolving references. Nested model writes flow back to the parent from the deepest child first, carrying a change sequence. Seeking rebuilds the pose while retaining binding targets and synchronization state.
 
 ## Time and events
 
 [Clip clocks](../../rive/player/clip_clock.mbt) are separate for standalone timelines, single-animation states and nested animations. [Keyframe binding](../../rive/player/keyframe_bind.mbt) keeps a source index through track removal and sorting. [State machines](../../rive/player/machine.mbt) re-check immediate transitions within the same advance after a model write, consuming no extra time, and reverse conditions keep interpolating.
 
-Handle operations differ: a read returns the current picture without side effects, an advance clears the previous event batch before applying input and time, and a seek rebuilds the pose while keeping inputs and clearing old events. Input between frames may run a zero-time chain without starting a new frame.
+Reading returns the current picture without side effects. Advancing clears the previous event batch before applying input and time. Seeking rebuilds the pose, keeps inputs and clears old events. Input between frames may run a zero-time update without starting a new frame.
 
-[Pointer dispatch](../../rive/player/events.mbt) and [listener groups](../../rive/player/pointer_groups.mbt) run each shared ancestor listener once per round.
+[Pointer dispatch](../../rive/player/events.mbt) and [listener groups](../../rive/player/pointer_groups.mbt) run each shared ancestor listener once per pass. Import builds a `PointerPlan` after filtering unsupported targets. Each mount tracks its own hover, pressed buttons and drag state.
 
-[Focus](../../rive/player/focus_tree.mbt), [keyboard](../../rive/player/keyboard.mbt), [text input](../../rive/player/text_input_state.mbt), [gamepad](../../rive/player/gamepad_batch.mbt) and [semantic actions](../../rive/player/semantic_action.mbt) isolate browser state from player state. Gamepad batches validate before dispatch, and semantic actions resolve the visible target again.
+[Focus](../../rive/player/focus_tree.mbt), [keyboard](../../rive/player/keyboard.mbt), [text input](../../rive/player/text_input_state.mbt), [gamepad](../../rive/player/gamepad_batch.mbt) and [semantic actions](../../rive/player/semantic_action.mbt) isolate browser state from player state. Pending focus requests and captured keys identify a component within a mounted scope. A row reorder preserves them. Removing the scope discards them. Gamepad batches validate before dispatch, and semantic actions resolve the visible target again.
 
 ## Drawing and hit testing share coordinates
 
-Both paths use the same [layout](../../rive/player/layout.mbt), [constraints](../../rive/player/constraints.mbt), nested clipping and transforms. A non-scaling stroke [evaluates the paint](../../rive/player/display.mbt) in artboard units, and pointer queries convert into stroke space. Compiled named clicks hit the filled outline union instead of strokes or boxes.
+Both paths use the same [layout](../../rive/player/layout.mbt), [constraints](../../rive/player/constraints.mbt), nested clipping and transforms. Resolved layout styles belong to one calculation on one board. Each [draw context](../../rive/player/display.mbt) carries the solved geometry and the source component used for clipping. [Input geometry](../../rive/player/input_geometry.mbt) maps a point through that placement. [List rows](../../rive/player/component_list.mbt) can rotate along a path when drawn while their logical hit areas follow the translation alone.
+
+A non-scaling stroke [evaluates the paint](../../rive/player/display.mbt) in artboard units, and pointer queries convert into stroke space. Compiled named clicks use the union of the filled outlines.
 
 [Feather offsets](../../rive/player/feather.mbt) follow paint axes. Canvas exposes no glyph outlines, so the [Canvas host](../../packages/host/feather.mjs) composes glyphs in a temporary canvas and clips the filter region.
 
 [Text measurement](../../rive/player/text_measure.mbt) uses [embedded font metrics](../../rive/player/font_metrics.mbt), while the [host engine](../../packages/host/text.mjs) wraps and draws. Layout interpolation keeps target sizes for wrapping and the [displayed size](../../rive/player/layout_interpolation.mbt) for drawing, hits, focus and semantics.
 
-[Text modifiers](../../rive/player/text_modifier.mbt) and [text on path](../../rive/player/text_follow_path.mbt) resolve the same runs that layout and hit testing read.
+[Global text styles](../../rive/player/text_style_global.mbt) share a plan of handles and bindings. Every mount owns its live style instances and their input state. [Text modifiers](../../rive/player/text_modifier.mbt) and [text on path](../../rive/player/text_follow_path.mbt) resolve the same runs that layout and hit testing read.
 
 [Node slicing](../../rive/player/node_slice.mbt) transforms vertices into slice space so drawing, masks, [path following](../../rive/player/follow_path.mbt) and hit testing see one path. [Image fit](../../rive/player/participant.mbt) keeps the placement matrix and image scale separate.
 
@@ -79,11 +82,11 @@ Both paths use the same [layout](../../rive/player/layout.mbt), [constraints](..
 
 ## Host, preview, and runtime selection
 
-[Common exports](../../rive/bridge/exports.mbt) resolve handles through target aliases. [JS](../../rive/bridge/exports_js.mbt) passes handles and bytes, [Wasm-GC](../../rive/bridge/exports_wasm.mbt) passes indices through linear memory, and [the host adapter](../../packages/host/wasm-bridge.mjs) keeps function names identical. The runtime selects a backend from environment, page parameter or automatic detection: automatic mode tries Wasm-GC and falls back to JS, while an explicit unavailable backend reports an error.
+[Common exports](../../rive/bridge/exports.mbt) resolve handles through target aliases and call the player. [Handle selection](../../rive/bridge/bridge.mbt) replaces the active player only after the new selection succeeds. [JS](../../rive/bridge/exports_js.mbt) passes handles and bytes, [Wasm-GC](../../rive/bridge/exports_wasm.mbt) uses indexed handles and linear memory, and [the host adapter](../../packages/host/wasm-bridge.mjs) keeps function names identical. Environment variables or page parameters can request a backend explicitly. Automatic selection tries Wasm-GC first and falls back to JS. An explicit request for an unavailable backend reports an error.
 
 [The preview page](../../app/preview/app.mjs) chooses an initial mode and refreshes after edits, because listeners can write bindings while paused. [The input proxy](../../app/preview/preview-input.mjs) keeps focus and composition until commit, and [the semantic panel](../../app/preview/semantic-panel.mjs) binds buttons to node key and selection id.
 
-Only pure vector frames with identical draw commands and feathering are reused. A replacement loads and draws before old resources are released, and [the build](../../tools/build.mjs) rejects third-party JavaScript and external resource access.
+An [image request](../../packages/host/images.mjs) can update only its own cache entry. A stale decode releases any bitmap the store created. Only pure vector frames with identical draw commands and feathering are reused. A replacement loads and draws before old resources are released, and [the build](../../tools/build.mjs) rejects third-party JavaScript and external resource access.
 
 ## Replay, search, and terminal
 
