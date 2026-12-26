@@ -30,65 +30,13 @@ priv struct FormulaDef {
 }
 
 ///|
-/// Operations a formula has not emitted yet, innermost last. An entry is an
-/// open parenthesis (0), an arithmetic operation (1) or a function (2).
-priv struct FormulaPending {
-  kind : Array[Int32]
-  value : Array[Int32]
-  /// Arguments seen so far; only a function's is used.
-  args : Array[Int32]
-}
-
-///|
-/// `DataConverterFormula::getPrecedence`. Only a function and an operation
-/// are compared: a parenthesis and a function rank 1, add and subtract 2,
-/// multiply and divide 3, and any other operation 0.
-fn formula_precedence(kind : Int32, value : Int32) -> Int32 {
-  if kind != 1 {
-    1
-  } else {
-    match value {
-      0 | 1 => 2
-      2 | 3 => 3
-      _ => 0
-    }
-  }
-}
-
-///|
-fn FormulaPending::length(self : FormulaPending) -> Int32 {
-  self.kind.length()
-}
-
-///|
-fn FormulaPending::top(self : FormulaPending) -> Int32 {
-  self.kind[self.kind.length() - 1]
-}
-
-///|
-fn FormulaPending::push(
-  self : FormulaPending,
-  kind : Int32,
-  value : Int32,
-  args : Int32,
-) -> Unit {
-  self.kind.push(kind)
-  self.value.push(value)
-  self.args.push(args)
-}
-
-///|
-/// Remove the innermost entry. An open parenthesis only grouped what it held,
-/// so it is dropped.
-fn FormulaPending::pop(self : FormulaPending) -> FormulaOp? {
-  let kind = self.kind.pop()
-  let value = self.value.pop()
-  let args = self.args.pop()
-  match (kind, value, args) {
-    (Some(1), Some(operation), _) => Some(FormulaOperation(operation))
-    (Some(2), Some(function), Some(count)) =>
-      Some(FormulaFunction(function, count))
-    _ => None
+/// Upstream ranks functions above modulo and unknown operators.
+fn FormulaOp::precedence(self : FormulaOp) -> Int32 {
+  match self {
+    FormulaOperation(0 | 1) => 2
+    FormulaOperation(2 | 3) => 3
+    FormulaOperation(_) => 0
+    _ => 1
   }
 }
 
@@ -100,15 +48,20 @@ fn FormulaPending::pop(self : FormulaPending) -> FormulaOp? {
 fn compile_formula(tokens : Array[FormulaToken]) -> FormulaDef {
   let ops : Array[FormulaOp] = []
   let values : Array[Double] = []
-  let pending : FormulaPending = { kind: [], value: [], args: [], }
+  // None is a parenthesis. Functions hold their argument count until emitted.
+  let pending : Array[FormulaOp?] = []
   let mut unsupported = false
 
-  // Emit every operation waiting above the innermost parenthesis or function.
-  fn flush() -> Unit {
-    while pending.length() > 0 && pending.top() != 0 && pending.top() != 2 {
-      if pending.pop() is Some(op) {
-        ops.push(op)
+  // A comma or a close stops at the nearest call. An incoming operator
+  // instead emits everything above an open parenthesis of at least its rank.
+  fn flush(rank : Int32?) -> Unit {
+    while pending.last() is Some(Some(op)) {
+      match rank {
+        Some(minimum) => if op.precedence() < minimum { break }
+        None => if op is FormulaFunction(_, _) { break }
       }
+      ignore(pending.pop())
+      ops.push(op)
     }
   }
 
@@ -120,19 +73,9 @@ fn compile_formula(tokens : Array[FormulaToken]) -> FormulaDef {
         values.push(value)
       }
       TokenOperation(operation) => {
-        let precedence = formula_precedence(1, operation)
-        while pending.length() > 0 &&
-              pending.top() != 0 &&
-              formula_precedence(
-                pending.top(),
-                pending.value[pending.length() - 1],
-              ) >=
-              precedence {
-          if pending.pop() is Some(op) {
-            ops.push(op)
-          }
-        }
-        pending.push(1, operation, 0)
+        let op = FormulaOperation(operation)
+        flush(Some(op.precedence()))
+        pending.push(Some(op))
       }
       TokenFunction(function) => {
         if function == 16 {
@@ -144,32 +87,25 @@ fn compile_formula(tokens : Array[FormulaToken]) -> FormulaDef {
         } else {
           1
         }
-        pending.push(2, function, arguments)
+        pending.push(Some(FormulaFunction(function, arguments)))
       }
-      TokenOpen => pending.push(0, 0, 0)
+      TokenOpen => pending.push(None)
       TokenClose => {
-        flush()
-        // Nothing is left for an unmatched closing parenthesis.
-        if pending.pop() is Some(op) {
+        flush(None)
+        if pending.pop() is Some(Some(op)) {
           ops.push(op)
         }
       }
-      TokenSeparator =>
-        if pending.length() > 0 {
-          // Another argument for the innermost function.
-          let mut at = pending.length() - 1
-          while at > 0 && pending.kind[at] == 1 {
-            at -= 1
-          }
-          if pending.kind[at] != 1 {
-            pending.args[at] += 1
-          }
-          flush()
+      TokenSeparator => {
+        flush(None)
+        if pending.last() is Some(Some(FormulaFunction(id, n))) {
+          pending[pending.length() - 1] = Some(FormulaFunction(id, n + 1))
         }
+      }
     }
   }
-  while pending.length() > 0 {
-    if pending.pop() is Some(op) {
+  while pending.pop() is Some(entry) {
+    if entry is Some(op) {
       ops.push(op)
     }
   }
@@ -210,8 +146,8 @@ fn formula_call(
 ) -> Float {
   let available = arguments.clamp(min=0, max=stack.length())
   let base = stack.length() - available
-  let first = if available > 0 { stack[base] } else { 0.0 }
-  let second = if available > 1 { stack[base + 1] } else { 0.0 }
+  guard available > 0 else { return 0.0 }
+  let first = stack[base]
   let result : Float = match function {
     0 | 1 => {
       let mut extreme = first
@@ -221,31 +157,25 @@ fn formula_call(
           extreme = stack[i]
         }
       }
-      if available > 0 {
-        extreme
-      } else {
-        0.0
-      }
+      extreme
     }
-    2 => if available > 0 { first.round() } else { 0.0 }
-    3 => if available > 0 { first.ceil() } else { 0.0 }
-    4 => if available > 0 { first.floor() } else { 0.0 }
-    5 => if available > 0 { first.sqrt() } else { 0.0 }
-    6 => if available > 1 { @math.powf(first, second) } else { 0.0 }
-    7 => if available > 0 { @math.expf(first) } else { 0.0 }
-    8 => if available > 0 { @math.lnf(first) } else { 0.0 }
-    9 => if available > 0 { @math.cosf(first) } else { 0.0 }
-    10 => if available > 0 { @math.sinf(first) } else { 0.0 }
-    11 => if available > 0 { @math.tanf(first) } else { 0.0 }
-    12 => if available > 0 { @math.acosf(first) } else { 0.0 }
-    13 => if available > 0 { @math.asinf(first) } else { 0.0 }
-    14 => if available > 0 { @math.atanf(first) } else { 0.0 }
-    15 => if available > 1 { @math.atan2f(first, second) } else { 0.0 }
+    2 => first.round()
+    3 => first.ceil()
+    4 => first.floor()
+    5 => first.sqrt()
+    6 => if available > 1 { @math.powf(first, stack[base + 1]) } else { 0.0 }
+    7 => @math.expf(first)
+    8 => @math.lnf(first)
+    9 => @math.cosf(first)
+    10 => @math.sinf(first)
+    11 => @math.tanf(first)
+    12 => @math.acosf(first)
+    13 => @math.asinf(first)
+    14 => @math.atanf(first)
+    15 => if available > 1 { @math.atan2f(first, stack[base + 1]) } else { 0.0 }
     _ => 0.0
   }
-  for _ in 0..<available {
-    ignore(stack.pop())
-  }
+  stack.truncate(base)
   result
 }
 
@@ -262,21 +192,17 @@ fn eval_formula(
   let stack : Array[Float] = []
   let input_value = Float::from_double(input)
   for op in formula.ops {
-    if scope is Some(sc) {
-      if !sc.spend(1) {
-        return input
-      }
+    if scope is Some(sc) && !sc.spend(1) {
+      return input
     }
     match op {
       FormulaInput => stack.push(input_value)
       FormulaValue(index) => stack.push(Float::from_double(values[index]))
       FormulaOperation(operation) =>
         if stack.length() > 1 {
-          let right = stack.pop()
-          let left = stack.pop()
-          stack.push(
-            formula_operation(left.unwrap(), right.unwrap(), operation),
-          )
+          let right = stack.pop().unwrap()
+          let left = stack.pop().unwrap()
+          stack.push(formula_operation(left, right, operation))
         }
       FormulaFunction(function, arguments) =>
         stack.push(formula_call(stack, function, arguments))
