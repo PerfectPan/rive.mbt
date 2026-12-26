@@ -1,4 +1,18 @@
 ///|
+fn parse_string_template(
+  text : String,
+  open : String,
+  close : String,
+) -> Array[TemplateSegment] {
+  let out = []
+  scan_template(text, open, close, segment => {
+    out.push(segment)
+    true
+  })
+  out
+}
+
+///|
 fn tpl_describe(
   text : String,
   open~ : String = "${",
@@ -6,29 +20,22 @@ fn tpl_describe(
 ) -> String {
   let out = StringBuilder()
   for seg in parse_string_template(text, open, close) {
-    match seg.kind {
-      Literal => {
+    let (name, spec) = match seg {
+      Literal(s) => {
         out.write_char('<')
-        out.write_string(seg.text)
+        out.write_string(s)
         out.write_char('>')
         continue
       }
-      Position => {
-        out.write_string("[#")
-        out.write_string(seg.index.to_string())
-      }
-      Next => {
-        out.write_string("[+")
-        out.write_string(seg.index.to_string())
-      }
-      Name => {
-        out.write_char('[')
-        out.write_string(seg.text)
-      }
+      Position(index, spec) => ("#" + index.to_string(), spec)
+      Next(index, spec) => ("+" + index.to_string(), spec)
+      Name(name, spec) => (name, spec)
     }
-    if seg.spec != "" {
+    out.write_char('[')
+    out.write_string(name)
+    if spec != "" {
       out.write_char(':')
-      out.write_string(seg.spec)
+      out.write_string(spec)
     }
     out.write_char(']')
   }
@@ -224,14 +231,19 @@ test "string template parsing stops at the segment limit" {
   let segments = parse_string_template("{}".repeat(5000), "{", "}")
   // 4096 placeholders, then the rest of the text as one literal.
   assert_eq(segments.length(), MAX_TEMPLATE_SEGMENTS + 1)
-  assert_true(segments[0].kind is Next)
-  assert_eq(
-    segments[MAX_TEMPLATE_SEGMENTS - 1].index,
-    MAX_TEMPLATE_SEGMENTS - 1,
-  )
-  let rest = segments[MAX_TEMPLATE_SEGMENTS]
-  assert_true(rest.kind is Literal)
-  assert_eq(rest.text, "{}".repeat(5000 - MAX_TEMPLATE_SEGMENTS))
+  assert_true(segments[0] is Next(0, ""))
+  guard segments[MAX_TEMPLATE_SEGMENTS - 1] is Next(index, "") else {
+    fail("lost sequential argument")
+  }
+  assert_eq(index, MAX_TEMPLATE_SEGMENTS - 1)
+  guard segments[MAX_TEMPLATE_SEGMENTS] is Literal(text) else {
+    fail("expected literal suffix")
+  }
+  assert_eq(text, "{}".repeat(5000 - MAX_TEMPLATE_SEGMENTS))
+
+  let clamped = parse_string_template("🥕%%", "%", "%")
+  assert_true(clamped[0] is Literal(""))
+  assert_true(clamped[1] is Next(0, ""))
 }
 
 ///|
@@ -258,6 +270,12 @@ test "string template number formatting mirrors printf on 32-bit floats" {
   assert_eq(format(1500000.0, "%e"), "1.500000e+06")
   assert_eq(format(1500000.0, "%.2E"), "1.50E+06")
   assert_eq(format(0.0001, "%g"), "0.0001")
+  // Why: rounding can cross either exponent cutoff for the general format.
+  assert_eq(format(99.5, "%.2g"), "1e+02")
+  assert_eq(format(0.00009999999, "%#.3g"), "0.000100")
+  assert_eq(format(-0.0, "%#.3g"), "-0.00")
+  let smallest = Float::reinterpret_from_uint(1U).to_double()
+  assert_eq(format(smallest, "%.8e"), "1.40129846e-45")
   assert_eq(format(2.5, "%F"), "2.500000")
 
   // Integers round rather than truncate.
