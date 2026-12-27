@@ -1,13 +1,10 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import * as v from "valibot";
-import { backend, captureFramePair, withFrames } from "./backend.mjs";
-import { pixelDifference } from "../pixels.mjs";
+import { backend, withFrames } from "./backend.mjs";
 import { gateBytes } from "../artboards/gate.mjs";
-import { search } from "../../packages/lab/search.mjs";
 import { compare } from "../../packages/lab/compare.mjs";
 import { explore, limit, sweep } from "../../packages/lab/explore.mjs";
-import { collectEdgeHints } from "../../packages/lab/edges.mjs";
 import { replay } from "../../packages/lab/session.mjs";
 import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../packages/lab/trace.mjs";
 import { MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
@@ -15,6 +12,7 @@ import { pulseBytes } from "../artboards/pulse.mjs";
 import { skyBytes } from "../artboards/sky.mjs";
 import { session } from "./agent.mjs";
 import { failure, readBytes, saveTrace, saveTraces, send } from "./io.mjs";
+import { runAllDiff, searchDiffPair } from "./all.mjs";
 
 const engine = v.picklist(["moonbit", "official", "aot"]);
 const number = v.pipe(v.string(), v.decimal(), v.transform(Number));
@@ -49,19 +47,32 @@ const probeOptions = {
 };
 const commands = {
   diff: {
-    summary: "Search two assets for a repeatable difference and shrink the steps. The second positional argument is the new asset.",
+    summary: "Compare the original asset with its replacement and reduce a repeatable difference to the steps that expose it.",
     options: {
       ...probeOptions, save,
+      all: option(v.boolean(), "Check every artboard selection. Cannot combine with --board, --machine, --clip, --watch, --save, --save-peer or a trace record."),
+      "total-budget": option(number, "Limit comparison probes across all selections with --all (1..4096, default 512)."),
       "save-peer": option(path, "Save the matching trace bound to the second asset."),
       against: option(engine, "Right runtime. Defaults to the left runtime."),
       bounds: option(number, "Include semantic bounds with this absolute tolerance."),
       pixels: option(v.boolean(), "Also compare exact Canvas RGBA at 160x100 and report changed pixels, max channel delta and bounds rectangle."),
     },
+    notes: [
+      "Check each board's machines or, without machines, its clips or static pose.",
+      "Pair by index, kind and name. Read mismatch for incompatible selections and inputs.",
+      "Use reduced.trace for the original and peerTrace for the candidate.",
+      "Initial checks, failed opens, reduction and verification count against --total-budget. Exhaustion appears in limitedBy.",
+      "Incomplete cases take precedence (exit 2). Otherwise a difference exits 1 and no difference exits 0.",
+    ].join(" "),
     example: "node tools/lab.mjs diff @gate @gate-next --runtime official",
   },
   reach: {
     summary: "Find a repeatable trace to an observable goal.",
-    options: { ...probeOptions, save, goal: option(path, "Required JSON expect step. The op key can be omitted.") },
+    options: {
+      ...probeOptions, save,
+      goal: option(path, "Required JSON expect step. The op key can be omitted."),
+      "assert-goal": option(v.boolean(), "Append an expect step to the saved trace when the goal is reached. Requires --save."),
+    },
     example: `node tools/lab.mjs reach @sky --goal '{"kind":"selected","target":{"label":"Night"},"equals":true}'`,
   },
   coverage: {
@@ -163,7 +174,7 @@ function help(command) {
       return [name, { ...details, options: describe(options) }];
     })),
     limits: `16 MiB asset (1 MiB for AOT), 1 MiB trace, ${MAX_STEPS} steps, 30 s per command; interactive tui has no wrapper timeout. Session allows 5 min, 4096 lines and 1 MiB of stdin. Output is limited to 16 MiB.`,
-    exit: { 0: "success", 1: "observed difference, goal not found or missed mutation", 2: "invalid request, inconclusive search, no-sites mutation or runtime failure" },
+    exit: { 0: "success", 1: "observed difference, goal not found or missed mutation", 2: "invalid request, inconclusive or failed run, no-sites mutation or runtime failure" },
   };
 }
 
@@ -198,6 +209,18 @@ function options() {
   const flags = parsed.output;
   if (flags.machine !== undefined && flags.clip !== undefined) throw Error("Choose --machine or --clip");
   if (command === "reach" && !flags.goal) throw Error("Missing --goal");
+  if (command === "reach" && flags["assert-goal"] && !flags.save) {
+    throw Error("--assert-goal requires --save");
+  }
+  if (command === "diff" && flags.all) {
+    for (const name of ["board", "machine", "clip", "watch", "save", "save-peer"]) {
+      if (flags[name] !== undefined) throw Error("diff --all cannot be combined with --" + name);
+    }
+    if (file !== undefined) throw Error("diff --all does not accept a trace record");
+  }
+  if (command === "diff" && flags["total-budget"] !== undefined && !flags.all) {
+    throw Error("--total-budget requires --all");
+  }
   if (command === "diff" && flags.save && flags.save === flags["save-peer"]) {
     throw Error("--save and --save-peer must name different files");
   }
@@ -362,57 +385,22 @@ async function canvasFactory() {
   return (await import("@napi-rs/canvas")).createCanvas;
 }
 
-async function localizeFrame(left, right, canvas, result) {
-  const endpoint = result.reduced?.first;
-  const leftTrace = result.reduced?.trace;
-  const rightTrace = result.peerTrace;
-  if (!endpoint || endpoint.field !== "frame" || !leftTrace || !rightTrace) {
-    throw Error("Reduced frame difference was not confirmed at the reported endpoint");
-  }
-  const captured = await captureFramePair(left, right, canvas, leftTrace, rightTrace);
-  if (captured.left.frame !== result.first.left || captured.right.frame !== result.first.right ||
-      captured.left.frame !== endpoint.left || captured.right.frame !== endpoint.right) {
-    throw Error("Frame difference was not repeatable on fresh instances");
-  }
-  if (captured.left.width !== captured.right.width || captured.left.height !== captured.right.height) {
-    throw Error("Frame dimensions differ");
-  }
-  const diff = pixelDifference(
-    captured.left.rgba, captured.right.rgba, captured.left.width, captured.left.height,
-  );
-  if (!diff.changedPixels) throw Error("Frame hashes differ without a pixel difference");
-  return {
-    width: captured.left.width, height: captured.left.height,
-    changedPixels: diff.changedPixels, maxChannelDelta: diff.maxChannelDelta, bounds: diff.bounds,
-  };
-}
-
 async function runSearch({ command, flags, peer, probe }, left, trace, canvas, bytes) {
   const peerBytes = peer ? source(peer).bytes : undefined;
-  const rhs = peer ? await backend(flags.against ?? left.runtime, peerBytes, trace) : undefined;
-  const right = canvas && rhs ? withFrames(rhs, canvas) : rhs;
-  const { hitEdges: requested, ...options } = probe;
-  let hitEdges;
-  if (requested && options.depth > 0) {
-    const sources = [{ bytes, sha256: left.sha256 }];
-    if (peerBytes) sources.push({ bytes: peerBytes, sha256: rhs.sha256 });
-    hitEdges = await collectEdgeHints(sources, trace);
-  }
-  const result = await search(canvas ? withFrames(left, canvas) : left, trace, {
-    ...options, right, ...(hitEdges ? { hitEdges } : {}),
+  const { rhs, result, pixels } = await searchDiffPair({
+    flags, probe, left, trace, canvas, bytes, peerBytes,
   });
-  let pixels;
-  if (command === "diff" && flags.pixels && result.status === "different" && result.first?.field === "frame") {
-    pixels = await localizeFrame(left, rhs, canvas, result);
-  }
   const { steps, ...selection } = trace;
   const witness = result.reduced?.trace ?? result.trace;
+  // Why: callers use the reported trace to reproduce the original search endpoint.
+  const savedWitness = command === "reach" && flags["assert-goal"] &&
+    result.status === "reached" ? { ...witness, steps: [...witness.steps, probe.goal] } : witness;
   const [saved, savedPeer] = saveTraces([
-    { path: flags.save, trace: witness },
+    { path: flags.save, trace: savedWitness },
     { path: flags["save-peer"], trace: result.peerTrace },
   ]);
   await send({
-    ...selection, command, runtime: left.runtime, against: right?.runtime, candidateSha256: right?.sha256,
+    ...selection, command, runtime: left.runtime, against: rhs?.runtime, candidateSha256: rhs?.sha256,
     ...result, ...(pixels ? { pixels } : {}), saved, savedPeer,
   });
   if (result.status === "different" || result.status === "not-found") process.exitCode = 1;
@@ -450,6 +438,9 @@ async function run() {
   if (command === "mutate") return runMutate(request, mutateFlags(flags));
   const searchCommand = ["diff", "reach", "coverage"].includes(command);
   if (searchCommand) request.probe = probeFlags(flags);
+  if (command === "diff" && flags.all) {
+    return runAllDiff(request, { source, listBoards, canvasFactory });
+  }
   const { bytes, boards, trace } = await load(request);
   const runtime = flags.runtime ?? (command === "sweep" ? "official" : "moonbit");
   let canvas;

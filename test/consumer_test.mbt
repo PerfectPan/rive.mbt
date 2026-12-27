@@ -1,6 +1,8 @@
 ///|
 test "the standalone package exposes the tuner example" {
-  let pic = tune(@hex.decode(radio))
+  let data = @hex.decode(radio)
+  assert_true(first_frame(data, 0, 0).draws.length() > 0)
+  let pic = tune(data)
   assert_eq(pic.contributions.length(), 3)
   assert_eq(pic.contributions[0].weight, 0.5)
   assert_eq(pic.contributions[1].weight, 0.5)
@@ -264,6 +266,7 @@ test "raw inspection survives a drawable rejected by the playback API" {
   let bytes = @hex.decode(solar_system)
   let file = @rive.decode(bytes)
   assert_eq(file.major, 7)
+  assert_eq(describe_riv(bytes), file.summary())
   let error = try {
     ignore(@player.load(bytes))
     ""
@@ -650,6 +653,7 @@ test "neutral vector extraction leaves the live state machine untouched" {
 ///|
 test "a terminal host reads RGB cells without emitting escape codes" {
   let rgba : Bytes = [255, 0, 0, 255, 0, 0, 0, 0]
+  assert_eq(host_rows(rgba, 1, 1).length(), 1)
   let frame = @tui.Grid::new(rgba, 1, 1, background=0x112233).unwrap()
   assert_eq(frame.cell(0, 0), Some((0xFF0000, 0x112233)))
   assert_eq(frame.cell(1, 0), None)

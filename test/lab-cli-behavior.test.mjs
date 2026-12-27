@@ -278,3 +278,71 @@ test("tui --once prints a console frame without save and interactive mode needs 
 
   assert.match(failure(["tui", "@sky"]), /TTY|tty|terminal|interactive/);
 });
+
+test("reach --assert-goal saves the validated goal only after a confirmed hit", t => {
+  const dir = directory(t);
+  const witness = join(dir, "event-goal.json");
+  const report = json([
+    "reach", "@gate", "--goal", '{"kind":"event","name":"Success"}',
+    "--depth", "2", "--budget", "64", "--number", "0:0.75",
+    "--assert-goal", "--save", witness,
+  ]);
+  assert.equal(report.status, "reached");
+  assert.equal(report.saved, witness);
+  const saved = JSON.parse(readFileSync(witness, "utf8"));
+  assert.deepEqual(saved.steps.at(-1), { op: "expect", kind: "event", name: "Success", equals: true });
+  assert.equal(saved.sha256, report.sha256);
+  assert.deepEqual(saved.steps.slice(0, -1), report.trace.steps);
+  assert.equal(report.trace.steps.some(step => step.op === "expect"), false);
+  const replay = json(["replay", "@gate", witness]);
+  assert.equal(replay.position, saved.steps.length);
+  assert.equal(replay.snapshot.events.includes("Success"), true);
+
+  const plain = join(dir, "plain.json");
+  const plainReport = json([
+    "reach", "@gate", "--goal", '{"kind":"input","index":0,"equals":0.75}',
+    "--depth", "1", "--budget", "16", "--number", "0:0.75", "--save", plain,
+  ]);
+  const plainSaved = JSON.parse(readFileSync(plain, "utf8"));
+  assert.deepEqual(plainSaved.steps, plainReport.trace.steps);
+  assert.equal(plainSaved.steps.some(step => step.op === "expect"), false);
+});
+
+test("reach --assert-goal is reach-only and requires --save", () => {
+  const help = json(["--help"]);
+  assert.ok(help.reach.options["--assert-goal"]);
+  assert.match(help.reach.options["--assert-goal"], /--save/);
+  assert.equal(help.diff.options["--assert-goal"], undefined);
+  assert.equal(help.coverage.options["--assert-goal"], undefined);
+  assert.match(failure([
+    "reach", "@gate", "--goal", '{"kind":"event","name":"Success"}', "--assert-goal",
+  ]), /--save/);
+  failure(["diff", "@gate", "@gate-next", "--assert-goal"]);
+  failure(["coverage", "@gate", "--assert-goal"]);
+});
+
+test("reach --assert-goal writes nothing when the goal is absent or not reached", t => {
+  const dir = directory(t);
+  const control = boardFile(dir, "control.riv");
+  const missing = join(dir, "missing.json");
+  const report = json([
+    "reach", control, "--goal", '{"kind":"event","name":"Success"}',
+    "--depth", "2", "--assert-goal", "--save", missing,
+  ], 1);
+  assert.equal(report.status, "not-found");
+  assert.equal(report.saved, null);
+  assert.equal(existsSync(missing), false);
+
+  const existing = join(dir, "existing.json");
+  writeFileSync(existing, "keep\n");
+  const kept = json([
+    "reach", control, "--goal", '{"kind":"event","name":"Success"}',
+    "--depth", "2", "--assert-goal", "--save", existing,
+  ], 1);
+  assert.equal(kept.saved, null);
+  assert.equal(readFileSync(existing, "utf8"), "keep\n");
+
+  const noGoal = join(dir, "no-goal.json");
+  assert.match(failure(["reach", "@gate", "--assert-goal", "--save", noGoal]), /--goal/);
+  assert.equal(existsSync(noGoal), false);
+});

@@ -48,8 +48,14 @@ import {
 } for "test"
 `);
   // Why: the tests call the functions defined by the published Markdown examples.
-  copyFileSync(join(root, "README.md"), join(client, "README.mbt.md"));
-  copyFileSync(join(root, "docs/guides/host-input.md"), join(client, "host-input.mbt.md"));
+  for (const [guide, name] of [
+    ["README.md", "README"],
+    ["rive/README.md", "module"],
+    ["docs/guides/host-input.md", "host-input"],
+    ["docs/guides/terminal-binding.md", "terminal-binding"],
+  ]) {
+    copyFileSync(join(root, guide), join(client, name + ".mbt.md"));
+  }
   copyFileSync(join(root, "test/consumer_test.mbt"), join(client, "consumer_test.mbt"));
   const files = {
     radio: readFileSync(join(root, "examples/radio.riv")),

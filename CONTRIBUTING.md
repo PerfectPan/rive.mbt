@@ -2,9 +2,7 @@
 
 ## Development Setup
 
-Work from the root of a Git checkout. The repository has one root npm project with scripts and `package-lock.json` (there is no npm workspaces field) and a MoonBit workspace in `moon.work` with one member, `./rive`. The module remains `PerfectPan/rive`, package paths stay unchanged, and downstream workspaces point at `./rive.mbt/rive`.
-
-Use the pinned MoonBit `1.0.0-rc2+ca74ebe6d`, Node.js 26 for checks as in CI, a C compiler and Python 3.9 or later for the schema check and POSIX PTY script. The package keeps its Node.js 20 runtime floor. [The CI workflow](.github/workflows/ci.yml) pins the Linux compiler and core library.
+Use a Git checkout, [the MoonBit toolchain pinned by CI](.github/workflows/ci.yml), Node.js 26, a C compiler and Python 3.9 or newer. The preview and host support Node.js 20 and newer. Install the [GitHub CLI extension](https://github.com/PerfectPan/gh-repo-checks) once per machine, then run these commands at the repository root.
 
 ```sh
 gh extension install PerfectPan/gh-repo-checks
@@ -13,7 +11,7 @@ npm ci --ignore-scripts
 npm run verify
 ```
 
-Install the GitHub CLI extension once per machine. The first full run obtains the pinned Rive sources in a separate checkout. See [verification](docs/development/verification.md) to reuse a local checkout, update reference data or diagnose a failed gate. `npm run verify:core` iterates offline without npm packages or an upstream checkout. Use `npm run build` after editing the preview page or original examples. Run `moon -C rive doc` for API docs, and `moon -C rive package --list` to inspect the standalone module package, which contains the module and notices.
+The first full run may fetch external fixtures. See [verification](docs/development/verification.md) for local checkouts and offline checks.
 
 ## Contribution Flow
 
@@ -38,29 +36,20 @@ Review the design before implementation. When the last change lands, follow [pla
 
 ## Adding a Conformance Case
 
-1. Identify the failing layer using the [architecture overview](docs/architecture/overview.md). For a pinned runtime file, find the matching C++ assertion under `tests/unit_tests/runtime`. Record the file, board, input order, time steps and expected observation, and retain the failing output before changing code.
-2. Put a portable algorithm test beside its MoonBit package under `rive/`. For a real file, use the `load` argument of a verifier under [test/upstream](test/upstream/) and register a group in [test/official.test.mjs](test/official.test.mjs). For a synthetic JS case, use the [sample writer](tools/artboards/format.mjs) where it supports the required field types. Keep downloaded assets and generated files out of the repository.
-3. Assert what a caller observes. A layout-only export may have no pixels, so compare solved boxes. For visible output, use the [Canvas comparison](test/reference.mjs) with matching clocks, inputs and binding state. For a new public API, exercise the module boundary in [the downstream test](test/consumer_test.mbt).
-4. Rebuild the bridge before running a Node test directly. For example, this sequence exercises only the upstream view-model group.
-
-```sh
-npm run fixtures
-npm run build
-node --test --test-name-pattern='view models' test/official.test.mjs
-```
-
-Rerun the same failing case after the fix and check adjacent unsupported or invalid inputs. Keep changes to the [unsupported-machine inventory](docs/development/verification.md#unsupported-state-machines) tied to a positive interaction test. Compare the two frames before changing a pixel tolerance.
+1. Identify the [owning layer](docs/architecture/overview.md). Record the failing asset, artboard, input order, time steps and expected observation. For upstream files, locate the corresponding C++ assertion under `tests/unit_tests/runtime`.
+2. Keep portable algorithm tests beside the MoonBit package. For upstream behavior, use the verifier’s `load` argument in [test/upstream](test/upstream/) and register the group in [the official runner](test/official.test.mjs). Prefer the [sample writer](tools/artboards/format.mjs) for synthetic cases. Keep downloaded and generated assets out of Git.
+3. Assert observable behavior. Compare layout boxes for invisible exports and [Canvas frames](test/reference.mjs) with matching clocks, inputs and bindings for visible output. Exercise new public APIs from [the downstream test](test/consumer_test.mbt).
+4. Rebuild before running Node tests. Reproduce the failure before and after the fix, then cover nearby invalid inputs. Check [unsupported state machines](docs/development/verification.md#unsupported-state-machines) before changing the inventory. Compare the frames before adjusting any tolerance.
 
 ## Required Checks
 
-- Run `npm run verify:core` to iterate offline across JS, Wasm-GC and Native. It needs neither npm packages nor a Rive checkout. Review and stage intentional `rive/**/pkg.generated.mbti` changes from `moon info`, and keep the license and notice parity check in [check-interfaces.mjs](tools/check-interfaces.mjs) passing.
-- Run `npm run check:docs` to verify paired English and Simplified Chinese documents with the shared agent-kit checker, comparing headings, code blocks, tables, lists and link order.
-- Run `gh repo-checks repository` and `npm run verify` before pushing. The full suite includes `check:docs` and the core checks. [Verification](docs/development/verification.md) explains each comparison and when to test in a browser.
+- Run `npm run verify:core` for offline changes and `npm run check:docs` for documentation pairs. Review and stage intentional generated interface changes with their sources.
+- Before pushing, run `gh repo-checks repository` and `npm run verify`. Use the [check matrix](docs/development/verification.md#check-matrix) for focused runs and manual browser checks.
 - Inspect `git status --short --branch` and `git diff --cached --check`. Keep credentials, private configuration, machine-specific paths, logs, generated previews, reports and downloaded fixtures out of commits.
 
 ### Local Git Hooks
 
-The [pre-commit hook](.githooks/pre-commit) checks staged whitespace and repository hygiene. If the extension is missing, the hook warns and skips the repository check. It runs `node scripts/check-doc-translations.mjs` unconditionally on the working tree, like agent-kit, using the same comparisons as `npm run check:docs`. Staging MoonBit sources, `moon.work`, `rive/moon.mod` or package manifests also triggers a JS type check of the **working tree** that leaves generated interfaces untouched. The [installer](scripts/install-git-hooks.sh) preserves a different hooks path. Use `--force` only after confirming it can be replaced.
+The [installer](scripts/install-git-hooks.sh) preserves a different hooks path. Confirm it can be replaced before using `--force`. The [pre-commit hook](.githooks/pre-commit) reads the working tree for documentation and MoonBit checks. It can skip the repository check if the extension is missing, so run the required checks independently.
 
 ## CI Execution Policy
 
@@ -70,9 +59,9 @@ Use [gh-repo-checks](https://github.com/PerfectPan/gh-repo-checks) for shared ch
 
 ## Documentation Standards
 
-Follow [docs/AGENTS.md](docs/AGENTS.md) for placement and writing. English is the source for the root README and `docs/guides`, `docs/reference`, `docs/development` and `docs/architecture`, plus the module README under `rive/`. Each source has an adjacent `<basename>.zh-CN.md` at the same depth, a language toggle at the top, localized links to the paired edition, and matching headings, code blocks, tables, lists and links. Run `npm run check:docs` after editing a pair. `docs/README.md` is a single bilingual index, while `AGENTS.md`, `CONTRIBUTING.md`, `docs/AGENTS.md` and plan templates remain English.
+Follow [docs/AGENTS.md](docs/AGENTS.md) and register new pages in the [index](docs/README.md#index). English is canonical. Pair the root and module READMEs and pages under guides, reference, development and architecture with adjacent `.zh-CN.md` translations. Keep the language switch, localized links, headings, tables, lists and code blocks aligned. The index is bilingual. Contributor guides, agent rules and plan templates stay in English.
 
-Update affected behavior, commands, interfaces and architecture in the same change. Register new pages in the [documentation index](docs/README.md#index). Keep the [README](README.md) example runnable because the downstream test compiles its MoonBit code. Use `moon -C rive doc` to check public API documentation.
+Update affected docs in the same change. The [consumer check](tools/check-consumer.mjs) compiles the examples in both READMEs and the host input and terminal guides. Verify public API docs with `moon -C rive doc`.
 
 ## Pull Request Expectations
 
@@ -93,7 +82,7 @@ Refresh the description after substantial revisions, rebases or new validation. 
 
 ## Release Notes and License
 
-The repository uses the [MIT license](LICENSE). Keep [third-party notices](THIRD_PARTY_NOTICES.md) current when importing upstream material. The npm manifest is private and drives development and the preview build. Use GitHub Releases for release notes. Check the actual package contents with `moon -C rive package --list` before publishing any artifact.
+Follow [the release guide](docs/development/release.md) and use GitHub Releases for release notes. Respect the [MIT license](LICENSE) and update [third-party notices](THIRD_PARTY_NOTICES.md) when importing upstream material.
 
 ## Repository Setup
 

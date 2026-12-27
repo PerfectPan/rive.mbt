@@ -143,6 +143,7 @@ export async function reduceTrace(trace, first, probe, budget, { signal } = {}) 
         diff = await probe({ ...trace, steps: candidate });
       } catch (error) {
         if (signal?.aborted) abort();
+        if (error?.code === "work-budget") throw error;
         failed++;
         i += size;
         continue;
@@ -165,6 +166,7 @@ export async function reduceTrace(trace, first, probe, budget, { signal } = {}) 
       result = await probe(reduced);
     } catch (error) {
       if (signal?.aborted) abort();
+      if (error?.code === "work-budget") throw error;
       throw new Error("Replay failed while verifying the reduced witness: " + error.message, { cause: error });
     }
     if (signature(result) !== target || result?.index !== reduced.steps.length) {

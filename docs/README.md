@@ -1,22 +1,27 @@
 # Documentation / 文档
 
-English documentation is canonical, with paired Simplified Chinese translations. / 英文文档为原文，中文为对应翻译。
-
 ## Index
 
-| Topic / 主题 | English | 简体中文 |
+| Task / 任务 | English | 简体中文 |
 | --- | --- | --- |
-| Quick start / 快速开始 | [README](../README.md) | [简体中文](../README.zh-CN.md) |
-| MoonBit module usage / MoonBit 模块使用 | [rive/README](../rive/README.md) | [简体中文](../rive/README.zh-CN.md) |
-| Replay interactions in Rive Lab / 在 Rive Lab 重放交互 | [Runtime Lab](guides/runtime-lab.md) | [简体中文](guides/runtime-lab.zh-CN.md) |
-| Host pointer, wheel and canvas input / 宿主指针、滚轮与画布输入 | [Host input](guides/host-input.md) | [简体中文](guides/host-input.zh-CN.md) |
-| Terminal grid and TUI binding / 终端网格与 TUI 绑定 | [Terminal binding](guides/terminal-binding.md) | [简体中文](guides/terminal-binding.zh-CN.md) |
-| Check assets before an official SDK upgrade / 升级官方 SDK 前检查素材 | [SDK upgrade](guides/sdk-upgrade.md) | [简体中文](guides/sdk-upgrade.zh-CN.md) |
-| Interaction records and CLI / 交互记录与命令行 | [Interaction records](reference/interaction-records.md) | [简体中文](reference/interaction-records.zh-CN.md) |
-| Compile standalone modules / 编译独立矢量模块 | [Compiled modules](reference/compiled-modules.md) | [简体中文](reference/compiled-modules.zh-CN.md) |
-| Runtime API and support / 运行时接口与支持范围 | [Runtime](reference/runtime.md) | [简体中文](reference/runtime.zh-CN.md) |
-| From file to interactive frame / 从文件到交互画面 | [Architecture overview](architecture/overview.md) | [简体中文](architecture/overview.zh-CN.md) |
-| Compatibility verification / 兼容性验证 | [Verification](development/verification.md) | [简体中文](development/verification.zh-CN.md) |
+| Start here / 开始使用 | [Quick start](../README.md) | [快速开始](../README.zh-CN.md) |
+| Check a replacement file / 替换素材 | [Compare two assets](guides/compare-assets.md) | [比较两版素材](guides/compare-assets.zh-CN.md) |
+| Reproduce a bug / 复现问题 | [Rive Lab](guides/runtime-lab.md) | [交互工作台](guides/runtime-lab.zh-CN.md) |
+| Automate tests / 自动化测试 | [CLI and recordings](reference/interaction-records.md) | [命令行与记录](reference/interaction-records.zh-CN.md) |
+| Change SDK versions / 更换 SDK | [SDK upgrade checks](guides/sdk-upgrade.md) | [升级检查](guides/sdk-upgrade.zh-CN.md) |
+| Embed a control / 嵌入控件 | [Standalone modules](reference/compiled-modules.md) | [独立控件](reference/compiled-modules.zh-CN.md) |
+| Use MoonBit / 接入 MoonBit | [Module setup](../rive/README.md) | [模块用法](../rive/README.zh-CN.md) |
+| Build a renderer / 实现渲染器 | [Playback and limits](reference/runtime.md) | [播放与限制](reference/runtime.zh-CN.md) |
+| Send input / 处理输入 | [Host input](guides/host-input.md) | [宿主输入](guides/host-input.zh-CN.md) |
+| Use a terminal / 终端交互 | [Terminal view](guides/terminal-binding.md) | [终端视图](guides/terminal-binding.zh-CN.md) |
+
+### Maintainers / 维护者
+
+| Task / 任务 | English | 简体中文 |
+| --- | --- | --- |
+| Understand the design / 理解设计 | [Architecture](architecture/overview.md) | [架构](architecture/overview.zh-CN.md) |
+| Check a change / 验证改动 | [Verification](development/verification.md) | [验证](development/verification.zh-CN.md) |
+| Prepare a release / 准备发布 | [Release a module](development/release.md) | [发布模块](development/release.zh-CN.md) |
 
 ## Policy and plans / 规范与计划
 

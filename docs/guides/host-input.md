@@ -1,16 +1,12 @@
-# Sending host input to the artboard
+# Send input to an artboard
 
 English | [简体中文](host-input.zh-CN.md)
 
-First import the player as shown in the [MoonBit example](../../README.md#use-in-moonbit). This guide assumes the host centers the whole artboard, preserves its aspect ratio, and leaves margins around it. The goal is for wheel and pointer input to act on the positions the user sees.
-
-## Choose an interactive instance
-
-After loading the file, find the target artboard in `movie.info.boards` and check that the state machine to play has an empty `unsupported` list. Create a player with `movie.play(board=i, machine=j)` and keep that instance for later input. When one file has several preview windows, call `play` once per window.
+Keep one [player](../../README.md#use-in-moonbit) per interactive view. Use the same transform for drawing and hit testing. This example centers the artboard without cropping it.
 
 ## Convert positions and deltas
 
-Subtract the canvas top-left position from the event position to get canvas-local coordinates. Use one pixel unit for canvas size, coordinates, and wheel deltas. In browsers, CSS pixels work. When a wheel event uses lines or pages, convert it first using the host's line height or page size.
+Subtract the canvas origin from the pointer position. Use the same units for that position, canvas size and wheel deltas. Convert line or page scrolling to pixels first. The wheel moves content in the opposite direction.
 
 ```mbt check
 ///|
@@ -33,23 +29,12 @@ fn scroll_canvas(
 }
 ```
 
-For example, a 500 × 500 artboard on a 1,200 × 1,000 canvas scales by 2 with 100 pixels of margin on each side. Scrolling 100 pixels downward at the canvas center sends position `(250, 250)` and content displacement `(0, -50)` to the artboard. Return `true` to prevent the page's default scroll, and return `false` to hand the event back to the host.
+A 500 × 500 artboard centered on a 1,200 × 1,000 canvas leaves 100 pixels on each side. Scrolling down 100 pixels at the center sends `(250, 250)` and `(0, -50)`. Suppress page scrolling only when the player accepts the gesture.
 
-Pointer down, move, and up also use the `x` and `y` computed above. After a drag starts, keep delivering the matching up or cancel event even when the pointer leaves the artboard. On release, the player decides whether it was a drag or a click. The complete browser flow is in [pointer and wheel handling](../../packages/host/preview-logic.mjs).
+After a press, send the matching release or cancellation even outside the artboard. See the [browser pointer adapter](../../packages/host/preview-logic.mjs).
 
-## Send keys and text
+## Keep focus and text in sync
 
-| Topic | Rule |
-| --- | --- |
-| Focus navigation | After the user enters the artboard, navigate with `focus_next()` or `focus_previous()`. Return `false` means hand navigation back to the page. Call `clear_focus()` when the user leaves the artboard. |
-| Virtual list focus | In a [virtual list](../reference/runtime.md#virtual-lists), the target may still be outside the viewport. Keep advancing frame by frame instead of repeatedly sending Tab while waiting for focus bounds. When the user leaves, clear focus even without focus bounds so a later refocus does not inherit it. |
-| Event order and text | Forward events in received order. Use `key_input` for press, repeat, and release, and `text_input` for committed text. Send each character once and leave text still being composed by the input method in the host. Pressing A may trigger a shortcut or enter differently cased text, so do not infer text from the key code. See [text input](../reference/runtime.md#text-input) for return values and platform differences. |
-| Composition and paste | Browsers may report the same text again after `compositionend`. Merge duplicate notifications only within one commit. When `beforeinput` does not provide pasted content, let the browser write into the input first, then read and clear it in `input`. See [offline preview event handling](../../app/preview/preview-input.mjs). |
-
-## Show results
-
-1. Call `picture()` to redraw immediately. This also shows a new scroll position while paused.
-2. Read `take_events()` and hand events that need to be preserved to the host. The next advance clears the previous event batch.
-3. While playing, call `advance(dt)` with the actual frame interval, then read the picture. Drag speed, bounce, and snapping depend on these intervals in seconds.
-
-Keyboard events dispatch along the focus path. For semantic actions, take the node key from the current instance and pass it directly to `semantic_action`. Deliver each action once. Other coordinates, key values, and return values are in the [runtime interface](../reference/runtime.md).
+- If focus navigation returns `false`, hand control back to the page. A virtual row may need more frames before its bounds appear. Clear focus when leaving the artboard.
+- Forward key events in order. Send only committed text, once per edit. Keep unfinished composition in the host and handle duplicate browser notifications as in the [input proxy](../../app/preview/preview-input.mjs).
+- While paused, read `picture()` to redraw. During playback, use real frame intervals for inertia and snapping. [Drain events](../reference/runtime.md#time-and-events) before the next step.

@@ -50,17 +50,46 @@ function matches(snapshot, goal) {
   return sameValue(readExpected(snapshot, goal), goal.equals);
 }
 
-function incompatible(message) {
-  return codedError("incompatible", message);
+function incompatible(message, detail) {
+  const error = codedError("incompatible", message);
+  if (detail) error.detail = detail;
+  return error;
+}
+
+function inputMismatch(left, right) {
+  const length = Math.max(left.length, right.length);
+  const observed = value => value ? { name: value.name, kind: value.kind } : null;
+  for (let i = 0; i < length; i++) {
+    const a = left[i], b = right[i];
+    if (!a || !b) {
+      return {
+        index: i, reason: "missing", missing: !a ? "left" : "right",
+        left: observed(a), right: observed(b),
+      };
+    }
+    if (a.name !== b.name) {
+      return { index: i, reason: "renamed", left: observed(a), right: observed(b) };
+    }
+    if (a.kind !== b.kind) {
+      return { index: i, reason: "incompatible", left: observed(a), right: observed(b) };
+    }
+  }
+  return null;
 }
 
 function checkPair(a, b) {
   if (a.width !== b.width || a.height !== b.height) {
-    throw incompatible("Incompatible artboard dimensions");
+    throw incompatible("Incompatible artboard dimensions", {
+      field: "dimensions", index: null, reason: "incompatible",
+      left: { width: a.width, height: a.height },
+      right: { width: b.width, height: b.height },
+    });
   }
-  if (a.inputs.length !== b.inputs.length || a.inputs.some(({ name, kind }, i) =>
-    name !== b.inputs[i].name || kind !== b.inputs[i].kind)) {
-    throw incompatible("Incompatible input names, kinds or order");
+  const mismatch = inputMismatch(a.inputs, b.inputs);
+  if (mismatch) {
+    throw incompatible("Incompatible input names, kinds or order", {
+      field: "inputs", ...mismatch,
+    });
   }
 }
 
@@ -176,7 +205,7 @@ function coverage(inputs, cuts) {
 
 export async function search(left, input, {
   right, goal: rawGoal, depth = 2, budget = 64, grid = 0, numbers = [], waits = [],
-  bounds, signal, reduceBudget = 128, hitEdges,
+  bounds, signal, reduceBudget = 128, hitEdges, work,
 } = {}) {
   limit("depth", depth, 0, 8);
   limit("budget", budget, 1, 512);
@@ -269,6 +298,11 @@ export async function search(left, input, {
 
   async function probe(sequence, path) {
     signal?.throwIfAborted();
+    if (work) {
+      if (!Number.isInteger(work.remaining) || work.remaining < 0) throw TypeError("Invalid work budget");
+      if (work.remaining === 0) throw codedError("work-budget", "Aggregate work budget exhausted");
+      work.remaining--;
+    }
     const a = await left.open(trace);
     let b;
     try {
@@ -356,6 +390,12 @@ export async function search(left, input, {
   });
 
   for (const path of queue) {
+    if (work?.remaining === 0) {
+      if (path.initial) throw codedError("work-budget", "Aggregate work budget exhausted");
+      cuts.add("total-budget");
+      seen.uncovered("total-budget", path.action);
+      break;
+    }
     let attemptRecord = null;
     if (!path.initial) {
       attempts++;
@@ -368,6 +408,13 @@ export async function search(left, input, {
       first = await probe(sequence, path);
     } catch (error) {
       if (signal?.aborted || error?.name === "AbortError") throw error;
+      if (error?.code === "work-budget") {
+        if (path.initial) throw error;
+        cuts.add("total-budget");
+        seen.uncovered("total-budget", path.action);
+        seen.finish(attemptRecord, "limited");
+        break;
+      }
       if (path.initial) {
         if (error?.code === "capabilities" || error?.code === "incompatible") throw error;
         throw new Error("Replay failed: " + error.message, { cause: error });
@@ -388,7 +435,14 @@ export async function search(left, input, {
     seen.finish(attemptRecord, first ? "witness" : "completed");
     if (!first) continue;
     if (right) {
-      const reduced = await reduceTrace(sequence, first, probe, reduceBudget, { signal });
+      let reduced;
+      try {
+        reduced = await reduceTrace(sequence, first, probe, reduceBudget, { signal });
+      } catch (error) {
+        if (error?.code !== "work-budget") throw error;
+        cuts.add("total-budget");
+        return { ...summary(), status: "inconclusive" };
+      }
       const peerTrace = { ...reduced.trace, sha256: right.sha256 };
       return { ...summary(), status: "different", first, reduced, peerTrace };
     }
