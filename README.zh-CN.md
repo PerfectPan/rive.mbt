@@ -2,9 +2,9 @@
 
 [English](README.md) | 简体中文
 
-**rive.mbt** 是用 MoonBit 编写的 Rive 动画播放器和调试工具，支持交互式 `.riv` 文件。
+**rive.mbt** 是一套以 MoonBit 为核心的 Rive 动画运行时与工具链。
 
-在 Rive Lab 里录下点击或拖动，让 MoonBit 播放器和 Rive 官方 Web SDK 并排重放同一段操作，就能看到差异出现在哪一步。
+运行时支持 JS、Wasm-GC 和 Native，可以解析 `.riv` 文件、播放时间轴动画并驱动状态机。借助 Rive Lab 和命令行工具，你可以重放交互、与 Rive 官方 Web SDK 对照并自动执行回归测试。编译器还能将支持的矢量控件预编译为独立的 JavaScript 模块或 HTML 页面。
 
 [在线打开 Rive Lab][lab] · [下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
 
@@ -12,11 +12,11 @@
 
 ## 功能
 
+- **在 MoonBit 应用中集成运行时**，[读取动画数据](rive/README.zh-CN.md)、向状态机发送输入，用自己的渲染器绘制画面，或[在终端显示](docs/guides/terminal-binding.zh-CN.md)。
 - **离线预览动画**，在浏览器里查看时间轴和骨骼，文件留在本机。
 - **录制并重放交互**，把[操作记录](docs/guides/runtime-lab.zh-CN.md)保存为单个 HTML 文件分享给同事，或在每次重放时[检查预期事件](docs/reference/interaction-records.zh-CN.md)。
 - **对比版本**，找出能复现[两版素材](docs/guides/compare-assets.zh-CN.md)或[两个 SDK 版本](docs/guides/sdk-upgrade.zh-CN.md)之间行为差异的操作。
 - **导出独立控件**，将[支持的矢量控件](docs/reference/compiled-modules.zh-CN.md)编译成 JavaScript 模块或 HTML 页面，运行时无需 Rive SDK。
-- **用 MoonBit 播放动画**，[读取动画数据](rive/README.zh-CN.md)、驱动状态机，用自己的渲染器绘制画面，或[在终端显示](docs/guides/terminal-binding.zh-CN.md)。
 
 ## 安装
 
@@ -28,7 +28,7 @@
 
 ### MoonBit 库
 
-要在自己的应用里使用播放器，请在 MoonBit 模块目录中运行以下命令。
+要在自己的应用中集成运行时，请在 MoonBit 模块目录中运行以下命令。
 
 ```sh
 moon add PerfectPan/rive

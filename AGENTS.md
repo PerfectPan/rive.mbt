@@ -56,6 +56,7 @@ Read [verification](docs/development/verification.md) before changing a referenc
 
 ## Documentation and delivery
 
+- Describe `rive.mbt` as a MoonBit runtime and toolchain in project introductions. The [Mooncakes module](rive/README.md) provides the runtime. Reserve “player” for the playback component or an individual playback instance.
 - Read [docs/AGENTS.md](docs/AGENTS.md) before changing documentation, choosing a document or a `Why:` comment, or retiring a Plan. Update the [index](docs/README.md#index) and affected guidance in the same change, and retire an active Plan per [`docs/AGENTS.md` §4](docs/AGENTS.md#4-retiring-a-plan).
 - Follow [documentation standards](CONTRIBUTING.md#documentation-standards) for English sources, paired translations and `npm run check:docs`. Update both editions in the same change.
 - Preserve other contributors' work and do not discard existing user changes unless requested. Inspect `git status --short --branch`, the staged diff and new files for secrets, private tokens, internal hostnames, private repository names, machine paths and artifacts. Run `gh repo-checks repository` and the full suite before delivery.

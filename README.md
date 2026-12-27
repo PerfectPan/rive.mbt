@@ -2,9 +2,9 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**rive.mbt** is a MoonBit player and debugging toolkit for interactive Rive animations (`.riv`).
+**rive.mbt** is a MoonBit runtime and toolchain for interactive Rive animations.
 
-Record a click or drag in Rive Lab. Replay it side by side in the MoonBit player and the official Rive Web SDK to see where their behavior differs.
+The runtime decodes `.riv` files, plays timelines and runs state machines on JS, Wasm-GC and Native. Use Rive Lab and the CLI to replay interactions, compare behavior with the official Rive Web SDK and automate regression tests. The compiler turns supported vector controls into standalone JavaScript modules or HTML pages.
 
 [Open Rive Lab online][lab] · [Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
 
@@ -12,11 +12,11 @@ Record a click or drag in Rive Lab. Replay it side by side in the MoonBit player
 
 ## Features
 
+- **Embed the runtime** in a MoonBit application. [Inspect animation data](rive/README.md), send input to state machines and draw frames with a custom renderer or in [a terminal](docs/guides/terminal-binding.md).
 - **Preview animations offline** and inspect timelines and bones in your browser. Files stay on your machine.
 - **Record and replay interactions** to [share a recording](docs/guides/runtime-lab.md) as a single HTML file or [check expected events](docs/reference/interaction-records.md) on each replay.
 - **Compare versions** to find inputs that expose a difference between [two assets](docs/guides/compare-assets.md) or [two SDK versions](docs/guides/sdk-upgrade.md).
 - **Export standalone controls** by compiling [supported vector controls](docs/reference/compiled-modules.md) into JavaScript or HTML that runs without the Rive SDK.
-- **Play animations in MoonBit** to [inspect files](rive/README.md), drive state machines and draw frames in a custom renderer or [a terminal](docs/guides/terminal-binding.md).
 
 ## Installation
 
@@ -28,7 +28,7 @@ For the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in th
 
 ### MoonBit library
 
-To add the player to your own application, run this in your MoonBit module.
+To add the runtime to your application, run this in your MoonBit module.
 
 ```sh
 moon add PerfectPan/rive

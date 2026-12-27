@@ -10,4 +10,4 @@ license = "MIT"
 
 preferred_target = "js"
 
-description = "Rive 7.x decoder and animation player in MoonBit for custom renderers"
+description = "MoonBit runtime for interactive Rive 7.x animations with state machines and drawing commands for custom renderers"
