@@ -2,7 +2,7 @@
 
 English | [简体中文](runtime-lab.zh-CN.md)
 
-With the [development tools](../../README.md#try-a-regression-check) installed, run `npm run lab` and open `_build/lab/index.html`. This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player.
+Open `_build/lab/index.html` after unzipping the toolkit or [building from source](../../README.md#build-from-source). This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player.
 
 ## Compare the same click
 

@@ -2,7 +2,7 @@
 
 English | [简体中文](terminal-binding.zh-CN.md)
 
-After the [build](../../README.md#try-a-regression-check), try a still frame or an interactive session.
+After the [build](../../README.md#build-from-source), try a still frame or an interactive session.
 
 ```sh
 node tools/lab.mjs tui @sky --once --cols 64 --rows 20

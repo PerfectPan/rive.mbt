@@ -6,7 +6,7 @@ Use ahead-of-time compilation (AOT) for a fixed vector control. The output plays
 
 ## Generate and use
 
-After the [build](../../README.md#try-a-regression-check), choose the output you need. The compiler only creates new files.
+After the [build](../../README.md#build-from-source), choose the output you need. The compiler only creates new files.
 
 ```sh
 node tools/compile.mjs examples/signal.riv --machine 0 -o _build/switch.mjs

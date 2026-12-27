@@ -6,7 +6,7 @@ Keep the asset, selection and time steps fixed. Both sides run the official Web 
 
 ## Start with a control
 
-After [building](../../README.md#try-a-regression-check), compare the installed SDK with itself. Omitting `--candidate` selects the installed copy. This example should report `equal` for the final frame.
+After [building](../../README.md#build-from-source), compare the installed SDK with itself. Omitting `--candidate` selects the installed copy. This example should report `equal` for the final frame.
 
 ```sh
 node tools/upgrade.mjs layout examples/signal.riv --base node_modules/@rive-app/canvas-advanced

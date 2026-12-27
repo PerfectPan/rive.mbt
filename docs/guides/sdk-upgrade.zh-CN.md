@@ -6,7 +6,7 @@
 
 ## 先做同版对照
 
-[构建完成](../../README.zh-CN.md#试一次交互回归检查)后，先让已安装的 SDK 与自身比较。省略 `--candidate` 时默认使用已安装版本。这个例子的末帧对照应返回 `equal`。
+[构建完成](../../README.zh-CN.md#从源码构建)后，先让已安装的 SDK 与自身比较。省略 `--candidate` 时默认使用已安装版本。这个例子的末帧对照应返回 `equal`。
 
 ```sh
 node tools/upgrade.mjs layout examples/signal.riv --base node_modules/@rive-app/canvas-advanced

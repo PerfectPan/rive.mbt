@@ -2,31 +2,52 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Test how a Rive 7.x `.riv` file responds to input. Compare two versions on the same Web SDK, save the steps that expose a change, or use the [MoonBit module](rive/README.md) to drive your own renderer.
+**rive.mbt** is a toolkit for playing and debugging interactive Rive animations (`.riv`).
 
-## Try a regression check
+In Rive Lab, open a file in your browser and record a click or drag. Replay the same actions in the MoonBit player and the official Rive Web SDK to compare the results side by side.
 
-To build from source, install [MoonBit](https://www.moonbitlang.com/download/) and Node.js 20 or later. The [project checks](CONTRIBUTING.md#development-setup) use Node.js 26. Run these commands from the repository root.
+[Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [All guides](docs/README.md)
+
+## Try it in your browser
+
+Unzip the toolkit and open `_build/lab/index.html`. In the lake scene, turn on **并排对照** (side by side), then click the moon icon. Both scenes should switch from dawn to night.
+
+![Rive Lab showing the lake scene, recorded clicks and the paths between Dawn, Day and Night](docs/reference/lab.webp)
+
+## What can you do with a Rive file?
+
+| Task | How |
+| --- | --- |
+| Preview an animation | Drop a file into `index.html` to scrub the timeline and inspect bones. Files stay local. |
+| Share a reproduction | [Rive Lab](docs/guides/runtime-lab.md) can save the animation and your actions in a single HTML file that a teammate can open and replay. |
+| Compare two versions | [Find a sequence of actions](docs/guides/compare-assets.md) that triggers an event in one version but not the other. |
+| Check an SDK upgrade | Run the [same file on two SDK versions](docs/guides/sdk-upgrade.md) to locate changes in click targets or layout. |
+| Embed a control on a web page | [Compile supported vector controls](docs/reference/compiled-modules.md) into a JavaScript module or an HTML page that runs without the Rive SDK. |
+| Automate a check | [Record an expected result](docs/reference/interaction-records.md) and verify it on every replay. |
+| Inspect a file in MoonBit | [Read the animation data](rive/README.md), drive state machines, or [render a frame in the terminal](docs/guides/terminal-binding.md). |
+
+## Build from source
+
+Install [MoonBit](https://www.moonbitlang.com/download/) and Node.js 20 or later, then build the preview and Rive Lab from the repository root.
 
 ```sh
 npm ci --ignore-scripts
-npm run build
+npm run lab
+```
+
+### Compare two versions of a submit button
+
+`@gate` and `@gate-next` are two versions of the same submit button. They look identical, but the minimum progress for submission changed from 75% to 90%.
+
+```sh
 node tools/lab.mjs diff @gate @gate-next --runtime official
 ```
 
-**Expect exit code 1.** Both controls load. At 75% progress, submitting fires `Success` in the first version and no event in the second. Look at `reduced.trace.steps` in the JSON for the three operations that reproduce it.
-
-To check your own files, follow [Compare two assets](docs/guides/compare-assets.md). Add `--all` to include other artboards. A clean result only applies to the selections and inputs tested.
-
-## Preview locally
-
-If your download includes the pages, skip the build. Open `index.html` and drop in a local file up to 16 MiB. The preview works offline, skips embedded scripts and never downloads missing fonts or images. For side-by-side playback and shareable recordings, run `npm run lab` and open [Rive Lab](docs/guides/runtime-lab.md) at `_build/lab/index.html`.
-
-![Koi with the bone overlay enabled](docs/reference/koi.webp)
+At **75%**, the old button fires `Success` and the new one sends no event. Exit code `1` means the tool found a difference. The three steps in `reduced.trace.steps` reproduce it. Add `--all` to check every artboard.
 
 ## Use in MoonBit
 
-[Set up the module](rive/README.md) and import `"PerfectPan/rive/player"`. Given the bytes of `examples/radio.riv`, this sets the frequency to 93 MHz and advances one frame.
+Run `moon add PerfectPan/rive` and import `"PerfectPan/rive/player"` in `moon.pkg`. This example tunes the radio in `examples/radio.riv` to 93 MHz and advances one frame.
 
 ```mbt check
 ///|
@@ -39,10 +60,6 @@ fn tune(data : Bytes) -> @player.Picture raise {
 }
 ```
 
-Your renderer draws `Picture.draws` in order. See [host input](docs/guides/host-input.md) for coordinate conversion and the [runtime guide](docs/reference/runtime.md) for playback limits.
+Your renderer draws `Picture.draws` in order. See [host input](docs/guides/host-input.md) for pointer coordinates and [playback limits](docs/reference/runtime.md) for Rive 7.x support. Embedded scripts do not run.
 
-## More tasks
-
-[CLI and recordings](docs/reference/interaction-records.md) · [SDK upgrades](docs/guides/sdk-upgrade.md) · [Standalone controls](docs/reference/compiled-modules.md) · [Terminal](docs/guides/terminal-binding.md)
-
-[Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

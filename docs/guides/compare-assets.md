@@ -2,7 +2,7 @@
 
 English | [简体中文](compare-assets.zh-CN.md)
 
-Run the [quick start](../../README.md#try-a-regression-check) once. Keep the SDK fixed so that a difference points to the file change. To change SDK versions instead, use [SDK upgrade checks](sdk-upgrade.md).
+After [building from source](../../README.md#build-from-source) or running `npm ci --ignore-scripts` in the full download, run the examples from the project root. Keep the SDK fixed so that a difference points to the file change. To change SDK versions instead, use [SDK upgrade checks](sdk-upgrade.md).
 
 ## Choose what to check
 

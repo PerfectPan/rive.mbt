@@ -2,7 +2,7 @@
 
 [English](compare-assets.md) | 简体中文
 
-先完成[快速开始](../../README.zh-CN.md#试一次交互回归检查)。固定 SDK，便于把差异定位到素材改动。要比较 SDK 版本，请看 [SDK 升级检查](sdk-upgrade.zh-CN.md)。
+使用源码时请先[构建项目](../../README.zh-CN.md#从源码构建)。使用完整下载包时，在解压目录执行 `npm ci --ignore-scripts` 即可。固定 SDK，便于把差异定位到素材改动。要比较 SDK 版本，请看 [SDK 升级检查](sdk-upgrade.zh-CN.md)。
 
 ## 选择检查范围
 

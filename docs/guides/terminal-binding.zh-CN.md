@@ -2,7 +2,7 @@
 
 [English](terminal-binding.md) | 简体中文
 
-[构建完成](../../README.zh-CN.md#试一次交互回归检查)后，可以输出单帧，也可以进入交互模式。
+[构建完成](../../README.zh-CN.md#从源码构建)后，可以输出单帧，也可以进入交互模式。
 
 ```sh
 node tools/lab.mjs tui @sky --once --cols 64 --rows 20

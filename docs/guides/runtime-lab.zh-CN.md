@@ -2,7 +2,7 @@
 
 [English](runtime-lab.md) | 简体中文
 
-[安装开发工具](../../README.zh-CN.md#试一次交互回归检查)后，运行 `npm run lab` 并打开 `_build/lab/index.html`。这个页面内置官方 SDK，可离线对照。根目录的 `index.html` 是只使用 MoonBit 播放器的预览页。
+解压工具包或[从源码构建](../../README.zh-CN.md#从源码构建)后，打开 `_build/lab/index.html`。这个页面内置官方 SDK，可离线对照。根目录的 `index.html` 是只使用 MoonBit 播放器的预览页。
 
 ## 对照同一次点击
 

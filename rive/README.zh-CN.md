@@ -2,21 +2,19 @@
 
 [English](README.md) | 简体中文
 
-用 MoonBit 读取 Rive 7.x 文件。可以检查原始记录，也可以推进状态机，把绘制指令交给自己的渲染器。核心仅依赖 MoonBit 标准库，支持 JS、Wasm-GC 和 Native。
+**PerfectPan/rive** 是一个用于读取和播放 Rive 动画（`.riv`）的 MoonBit 库。它根据时间和用户输入更新动画状态，把每一帧的绘制指令交给你的渲染器。
 
-## 引入模块
+这个库支持 JS、Wasm-GC 和 Native，仅依赖 MoonBit 标准库。需要浏览器工作台或命令行对照工具时，请[下载完整工具包](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip)。
 
-**使用源码或 ZIP**　把模块放在 `rive.mbt/rive/` 下，让 `rive.mbt/` 与 `app/` 同级。在上层 `moon.work` 设置 `members = ["./app", "./rive.mbt/rive"]`。把下面的依赖加入 `app/moon.mod`，版本号与[模块清单](moon.mod)保持一致。
+## 安装
 
-```text
-import {
-  "PerfectPan/rive@0.1.0",
-}
+在应用模块目录中运行以下命令，从 [Mooncakes](https://mooncakes.io/docs/PerfectPan/rive) 安装。
+
+```sh
+moon add PerfectPan/rive
 ```
 
-**使用 Mooncakes**　当[注册表](https://mooncakes.io/user/PerfectPan)已列出该模块时，也可直接在应用目录运行 `moon add PerfectPan/rive` 安装。
-
-在使用这些包的 `moon.pkg` 中按需导入。
+在 `moon.pkg` 中导入示例用到的两个包。
 
 ```text
 import {
@@ -25,9 +23,9 @@ import {
 }
 ```
 
-## 检查文件或播放场景
+## 查看文件信息或获取第一帧
 
-第一个函数只读原始记录。第二个函数要求所选画板上有可播放的状态机。两个索引都从 0 开始。
+把 Rive 7.x 文件的字节传给 `describe_riv`，可以得到文件版本和对象数量。要获取第一帧，请指定画板和状态机的索引，两者都从 0 开始。
 
 ```mbt check
 ///|
@@ -44,6 +42,16 @@ fn first_frame(data : Bytes, board : Int32, machine : Int32) -> @player.Picture 
 }
 ```
 
-连续播放时请复用同一个播放器。把经过的秒数传给 `advance`，在下一步之前读取事件，再按顺序绘制 `picture().draws`。播放器不执行嵌入脚本。解码成功的文件仍可能无法播放。
+连续播放时请复用同一个播放器。把经过的秒数传给 `advance`，在下一步之前读取事件，再按顺序绘制 `picture().draws`。有些文件能解码但无法播放。播放器不执行嵌入脚本。
 
-详见[解码接口](pkg.generated.mbti)、[播放接口](player/pkg.generated.mbti)和[使用指南](https://github.com/PerfectPan/rive.mbt/tree/main/docs)。命令行、浏览器预览和比较工具随 Git 仓库提供。[MIT 许可证](LICENSE)。
+## 使用本地源码
+
+让 `rive.mbt/` 与 `app/` 同级，模块放在 `rive.mbt/rive/` 下。在上层 `moon.work` 设置 `members = ["./app", "./rive.mbt/rive"]`。在 `app/moon.mod` 中声明依赖，版本与[模块清单](moon.mod)一致。
+
+```text
+import {
+  "PerfectPan/rive@0.1.1",
+}
+```
+
+[解码接口](https://mooncakes.io/docs/PerfectPan/rive) · [播放器接口](https://mooncakes.io/docs/PerfectPan/rive/player) · [终端接口](https://mooncakes.io/docs/PerfectPan/rive/tui) · [使用指南](https://github.com/PerfectPan/rive.mbt/tree/main/docs) · [MIT 许可证](LICENSE)

@@ -6,7 +6,7 @@
 
 ## 生成和使用
 
-完成[构建](../../README.zh-CN.md#试一次交互回归检查)后，按需选择输出格式。编译器只创建新文件。
+完成[构建](../../README.zh-CN.md#从源码构建)后，按需选择输出格式。编译器只创建新文件。
 
 ```sh
 node tools/compile.mjs examples/signal.riv --machine 0 -o _build/switch.mjs

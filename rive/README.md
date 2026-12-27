@@ -2,21 +2,19 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Decode Rive 7.x files in MoonBit. Inspect the records, or advance a state machine and send its draw commands to your renderer. The core uses only the MoonBit standard library and runs on JS, Wasm-GC and Native.
+**PerfectPan/rive** is a MoonBit library for reading and playing interactive Rive animations (`.riv`). It handles animation timing, state machines and user input. Your renderer draws the resulting frames.
 
-## Add the module
+The library runs on JS, Wasm-GC and Native and depends only on the MoonBit standard library. For the browser workbench and command-line comparison tools, [download the full toolkit](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip).
 
-**Local source or ZIP.** Put the module under `rive.mbt/rive/` next to your `app/` directory. In the parent `moon.work`, set `members = ["./app", "./rive.mbt/rive"]`. Add the dependency in `app/moon.mod`, matching the version in [the module manifest](moon.mod).
+## Install
 
-```text
-import {
-  "PerfectPan/rive@0.1.0",
-}
+Run this in your application module to install from [Mooncakes](https://mooncakes.io/docs/PerfectPan/rive).
+
+```sh
+moon add PerfectPan/rive
 ```
 
-**From Mooncakes.** When the module is [listed in the registry](https://mooncakes.io/user/PerfectPan), run `moon add PerfectPan/rive` in your application instead.
-
-Import only the packages you need in `moon.pkg`.
+In `moon.pkg`, import the packages used in the example.
 
 ```text
 import {
@@ -25,9 +23,9 @@ import {
 }
 ```
 
-## Inspect a file or play a scene
+## Inspect a file or get the first frame
 
-The first function works on raw records. The second requires a playable state machine on the selected artboard. Both indices start at zero.
+Pass the bytes of a Rive 7.x file to `describe_riv` for its version and object count. To get a frame, choose an artboard and state machine by index. Both indices start at zero.
 
 ```mbt check
 ///|
@@ -44,6 +42,16 @@ fn first_frame(data : Bytes, board : Int32, machine : Int32) -> @player.Picture 
 }
 ```
 
-For animation, keep the player alive. Pass elapsed seconds to `advance`, read events before the next step and draw `picture().draws` in order. Embedded scripts do not run. A successful decode alone does not guarantee playback.
+For playback, keep the player between frames. Pass elapsed seconds to `advance`, read events before the next step, and draw `picture().draws` in order. Some files can be decoded but cannot play. Embedded scripts do not run.
 
-See the [decoder interface](pkg.generated.mbti), [player interface](player/pkg.generated.mbti) and [project guides](https://github.com/PerfectPan/rive.mbt/tree/main/docs). The CLI, browser preview and comparison tools live in the Git repository. [MIT license](LICENSE).
+## Use a local copy
+
+Place `rive.mbt/` alongside your `app/` directory, with the module in `rive.mbt/rive/`. Set `members = ["./app", "./rive.mbt/rive"]` in the parent `moon.work`. Declare the dependency in `app/moon.mod` using the version in the [module manifest](moon.mod).
+
+```text
+import {
+  "PerfectPan/rive@0.1.1",
+}
+```
+
+[Decoder API](https://mooncakes.io/docs/PerfectPan/rive) · [Player API](https://mooncakes.io/docs/PerfectPan/rive/player) · [Terminal API](https://mooncakes.io/docs/PerfectPan/rive/tui) · [Guides](https://github.com/PerfectPan/rive.mbt/tree/main/docs) · [MIT license](LICENSE)
