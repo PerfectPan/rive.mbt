@@ -11,9 +11,10 @@ await writeFile(
   new URL("_build/wasm-gc/bridge.wasm.js", base),
   `export default ${JSON.stringify(wasm.toString("base64"))};\n`,
 );
-const [source, css, notices, bundled] = await Promise.all([
+const [source, css, license, notices, bundled] = await Promise.all([
   readFile(new URL("app/preview/index.html", base), "utf8"),
   readFile(new URL("app/preview/style.css", base), "utf8"),
+  readFile(new URL("LICENSE", base), "utf8"),
   readFile(new URL("THIRD_PARTY_NOTICES.md", base), "utf8"),
   build({
     absWorkingDir: fileURLToPath(base),
@@ -45,7 +46,7 @@ const js = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
 const output = source.replace(/\/\* (STYLE|BUNDLE) \*\/|<\/body>/g, (marker, name) => {
   if (name === "STYLE") return css;
   if (name === "BUNDLE") return js;
-  return `<!--\n${notices}-->\n${marker}`;
+  return `<!--\n${license}\n${notices}-->\n${marker}`;
 });
 await writeFile(new URL("index.html", base), output);
 console.log("Offline preview built at index.html");

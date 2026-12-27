@@ -95,6 +95,7 @@ test("the built replay opens the same trace as the CLI without a server or a pre
     assert.equal(page.match(/<\/script>/gi).length, 2);
     assert.doesNotMatch(page, /<script\s[^>]*src=/i);
     assert.ok(page.includes("Copyright (c) Fabian Hiller"));
+    assert.ok(page.includes("Copyright (c) 2020-2021 Rive"));
   }
   const { pulseBytes } = await import("../tools/artboards/pulse.mjs");
   const item = { id: "pulse", bytes: pulseBytes() };

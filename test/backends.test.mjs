@@ -97,6 +97,9 @@ test("the page reads the backend from its query string", () => {
 test("the built page inlines the Wasm-GC module and no third-party script", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   assert.match(html, /<script type="module">/);
+  for (const name of ["LICENSE", "THIRD_PARTY_NOTICES.md"]) {
+    assert.ok(html.includes(readFileSync(new URL("../" + name, import.meta.url), "utf8")), name);
+  }
   assert.ok(Buffer.byteLength(html) <= 2.9 * 1024 * 1024);
   const encoded = readFileSync(
     new URL("../_build/wasm-gc/bridge.wasm.js", import.meta.url),
