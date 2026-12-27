@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 **PerfectPan/rive** is a MoonBit library for reading and playing interactive Rive animations (`.riv`). It handles animation timing, state machines and user input. Your renderer draws the resulting frames.
 
-The library runs on JS, Wasm-GC and Native and depends only on the MoonBit standard library. For the browser workbench and command-line comparison tools, [download the full toolkit](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip).
+The library runs on JS, Wasm-GC and Native and depends only on the MoonBit standard library. For the browser workbench and command-line comparison tools, [download the full toolkit](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip).
 
 ## Install
 
@@ -50,7 +50,7 @@ Place `rive.mbt/` alongside your `app/` directory, with the module in `rive.mbt/
 
 ```text
 import {
-  "PerfectPan/rive@0.1.1",
+  "PerfectPan/rive@0.1.2",
 }
 ```
 

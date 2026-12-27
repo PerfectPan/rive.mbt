@@ -4,7 +4,7 @@
 
 **PerfectPan/rive** 是一个用于读取和播放 Rive 动画（`.riv`）的 MoonBit 库。它根据时间和用户输入更新动画状态，把每一帧的绘制指令交给你的渲染器。
 
-这个库支持 JS、Wasm-GC 和 Native，仅依赖 MoonBit 标准库。需要浏览器工作台或命令行对照工具时，请[下载完整工具包](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip)。
+这个库支持 JS、Wasm-GC 和 Native，仅依赖 MoonBit 标准库。需要浏览器工作台或命令行对照工具时，请[下载完整工具包](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip)。
 
 ## 安装
 
@@ -50,7 +50,7 @@ fn first_frame(data : Bytes, board : Int32, machine : Int32) -> @player.Picture 
 
 ```text
 import {
-  "PerfectPan/rive@0.1.1",
+  "PerfectPan/rive@0.1.2",
 }
 ```
 

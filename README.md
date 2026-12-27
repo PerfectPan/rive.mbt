@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 In Rive Lab, open a file in your browser and record a click or drag. Replay the same actions in the MoonBit player and the official Rive Web SDK to compare the results side by side.
 
-[Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [All guides](docs/README.md)
+[Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [All guides](docs/README.md)
 
 ## Try it in your browser
 
@@ -28,12 +28,15 @@ Unzip the toolkit and open `_build/lab/index.html`. In the lake scene, turn on *
 
 ## Build from source
 
-Install [MoonBit](https://www.moonbitlang.com/download/) and Node.js 20 or later, then build the preview and Rive Lab from the repository root.
+Install [MoonBit](https://www.moonbitlang.com/download/) with `moonc` 1.0.0-rc3 or newer and Node.js 20 or later, then build the preview and Rive Lab from the repository root.
 
 ```sh
+moon version --all
 npm ci --ignore-scripts
 npm run lab
 ```
+
+To check the core with just the MoonBit toolchain, run `moon test --target wasm-gc`. For the [full test suite](docs/development/verification.md), follow the [development setup](CONTRIBUTING.md#development-setup) and run `npm run verify` with Node.js 26.
 
 ### Compare two versions of a submit button
 

@@ -6,7 +6,7 @@
 
 在浏览器里用 Rive Lab 打开 `.riv` 文件，录下点击和拖动。让 MoonBit 播放器和 Rive 官方 Web SDK 并排重放同一段操作，就能看到差异出现在哪一步。
 
-[下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.1/rive.mbt-0.1.1.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [全部指南](docs/README.md)
+[下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [全部指南](docs/README.md)
 
 ## 在浏览器里试一试
 
@@ -28,12 +28,15 @@
 
 ## 从源码构建
 
-安装 [MoonBit](https://www.moonbitlang.com/download/) 和 Node.js 20 或更高版本，在仓库根目录构建预览页和 Rive Lab。
+安装 [MoonBit](https://www.moonbitlang.com/download/)（`moonc` 1.0.0-rc3 或更高版本）和 Node.js 20 或更高版本，然后在仓库根目录构建预览页和 Rive Lab。
 
 ```sh
+moon version --all
 npm ci --ignore-scripts
 npm run lab
 ```
+
+只安装了 MoonBit 也可以用 `moon test --target wasm-gc` 检查核心功能。要运行[完整测试](docs/development/verification.zh-CN.md)，请按[开发环境说明](CONTRIBUTING.md#development-setup)配置环境，再用 Node.js 26 运行 `npm run verify`。
 
 ### 改版后，提交按钮还管用吗？
 
