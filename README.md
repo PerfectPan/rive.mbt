@@ -2,33 +2,39 @@
 
 English | [简体中文](README.zh-CN.md)
 
-**rive.mbt** is a toolkit for playing and debugging interactive Rive animations (`.riv`).
+**rive.mbt** is a MoonBit player and debugging toolkit for interactive Rive animations (`.riv`).
 
-In Rive Lab, open a file in your browser and record a click or drag. Replay the same actions in the MoonBit player and the official Rive Web SDK to compare the results side by side.
+Record a click or drag in Rive Lab. Replay it side by side in the MoonBit player and the official Rive Web SDK to see where their behavior differs.
 
-[Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [All guides](docs/README.md)
+[Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
 
-## Try it in your browser
+![Rive Lab showing the lake scene, recorded clicks and paths between Dawn, Day and Night](docs/reference/lab.webp)
 
-Unzip the toolkit and open `_build/lab/index.html`. In the lake scene, turn on **并排对照** (side by side), then click the moon icon. Both scenes should switch from dawn to night.
+## Features
 
-![Rive Lab showing the lake scene, recorded clicks and the paths between Dawn, Day and Night](docs/reference/lab.webp)
+- **Preview animations offline** and inspect timelines and bones in your browser. Files stay on your machine.
+- **Record and replay interactions** to [share a recording](docs/guides/runtime-lab.md) as a single HTML file or [check expected events](docs/reference/interaction-records.md) on each replay.
+- **Compare versions** to find inputs that expose a difference between [two assets](docs/guides/compare-assets.md) or [two SDK versions](docs/guides/sdk-upgrade.md).
+- **Export standalone controls** by compiling [supported vector controls](docs/reference/compiled-modules.md) into JavaScript or HTML that runs without the Rive SDK.
+- **Play animations in MoonBit** to [inspect files](rive/README.md), drive state machines and draw frames in a custom renderer or [a terminal](docs/guides/terminal-binding.md).
 
-## What can you do with a Rive file?
+## Installation
 
-| Task | How |
-| --- | --- |
-| Preview an animation | Drop a file into `index.html` to scrub the timeline and inspect bones. Files stay local. |
-| Share a reproduction | [Rive Lab](docs/guides/runtime-lab.md) can save the animation and your actions in a single HTML file that a teammate can open and replay. |
-| Compare two versions | [Find a sequence of actions](docs/guides/compare-assets.md) that triggers an event in one version but not the other. |
-| Check an SDK upgrade | Run the [same file on two SDK versions](docs/guides/sdk-upgrade.md) to locate changes in click targets or layout. |
-| Embed a control on a web page | [Compile supported vector controls](docs/reference/compiled-modules.md) into a JavaScript module or an HTML page that runs without the Rive SDK. |
-| Automate a check | [Record an expected result](docs/reference/interaction-records.md) and verify it on every replay. |
-| Inspect a file in MoonBit | [Read the animation data](rive/README.md), drive state machines, or [render a frame in the terminal](docs/guides/terminal-binding.md). |
+### Browser tools and CLI
 
-## Build from source
+Unzip the toolkit, open `index.html` and drop a `.riv` file to preview it. See [Quick start](#quick-start) for Rive Lab. For the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted folder.
 
-Install [MoonBit](https://www.moonbitlang.com/download/) with `moonc` 1.0.0-rc3 or newer and Node.js 20 or later, then build the preview and Rive Lab from the repository root.
+### MoonBit library
+
+To add the player to your own application, run this in your MoonBit module.
+
+```sh
+moon add PerfectPan/rive
+```
+
+### Build from source
+
+To build the browser tools and CLI yourself, install [MoonBit](https://www.moonbitlang.com/download/) (`moonc` 1.0.0-rc3 or later) and Node.js 20 or later. Run these commands from the repository root.
 
 ```sh
 moon version --all
@@ -36,11 +42,17 @@ npm ci --ignore-scripts
 npm run lab
 ```
 
-To check the core with just the MoonBit toolchain, run `moon test --target wasm-gc`. For the [full test suite](docs/development/verification.md), follow the [development setup](CONTRIBUTING.md#development-setup) and run `npm run verify` with Node.js 26.
+The build creates `index.html` for the preview and `_build/lab/index.html` for Rive Lab.
+
+## Quick start
+
+Open `_build/lab/index.html` in your browser. In the default lake scene (山湖天色), enable **并排对照** (side by side) and click the moon icon below the lake. The MoonBit player and the official player should both switch from `Dawn` to `Night`.
+
+## Usage
 
 ### Compare two versions of a submit button
 
-`@gate` and `@gate-next` are two versions of the same submit button. They look identical, but the minimum progress for submission changed from 75% to 90%.
+The built-in `@gate` and `@gate-next` buttons look identical. The minimum progress for submitting changed from 75% to 90%.
 
 ```sh
 node tools/lab.mjs diff @gate @gate-next --runtime official
@@ -48,9 +60,9 @@ node tools/lab.mjs diff @gate @gate-next --runtime official
 
 At **75%**, the old button fires `Success` and the new one sends no event. Exit code `1` means the tool found a difference. The three steps in `reduced.trace.steps` reproduce it. Add `--all` to check every artboard.
 
-## Use in MoonBit
+### Use in MoonBit
 
-Run `moon add PerfectPan/rive` and import `"PerfectPan/rive/player"` in `moon.pkg`. This example tunes the radio in `examples/radio.riv` to 93 MHz and advances one frame.
+Import `"PerfectPan/rive/player"` in `moon.pkg`. Pass the bytes of `examples/radio.riv` from the toolkit to tune the radio to 93 MHz and advance one frame.
 
 ```mbt check
 ///|
@@ -65,4 +77,10 @@ fn tune(data : Bytes) -> @player.Picture raise {
 
 Your renderer draws `Picture.draws` in order. See [host input](docs/guides/host-input.md) for pointer coordinates and [playback limits](docs/reference/runtime.md) for Rive 7.x support. Embedded scripts do not run.
 
-[Contributing](CONTRIBUTING.md) · [MIT license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+## Contributing
+
+Run `moon test --target wasm-gc` to check the core with just MoonBit. For the [full test suite](docs/development/verification.md), follow the [contribution guide](CONTRIBUTING.md) and run `npm run verify` with Node.js 26.
+
+## License
+
+rive.mbt is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the Rive runtime and Web SDK.
