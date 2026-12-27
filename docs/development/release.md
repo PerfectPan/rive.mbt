@@ -37,3 +37,7 @@ moon add PerfectPan/rive
 ```
 
 Record the tested commit and artifact versions in the [release notes](https://github.com/PerfectPan/rive.mbt/releases). For an offline demo, run `npm run lab` and distribute `index.html` and `_build/lab/` separately from the module, with their license notices. Test the pages offline before uploading.
+
+## Publish the Pages demo
+
+The browser demo is published separately from Mooncakes and GitHub Releases. Run `gh workflow run ci.yml --ref main -f deploy_pages=true` from the repository directory. Deployment happens only when this flag is selected manually on `main` and the full CI check passes. Regular CI and pull requests never deploy.

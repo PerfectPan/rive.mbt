@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 Record a click or drag in Rive Lab. Replay it side by side in the MoonBit player and the official Rive Web SDK to see where their behavior differs.
 
-[Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
+[Open Rive Lab online][lab] · [Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
 
 ![Rive Lab showing the lake scene, recorded clicks and paths between Dawn, Day and Night](docs/reference/lab.webp)
 
@@ -22,7 +22,9 @@ Record a click or drag in Rive Lab. Replay it side by side in the MoonBit player
 
 ### Browser tools and CLI
 
-Unzip the toolkit, open `index.html` and drop a `.riv` file to preview it. See [Quick start](#quick-start) for Rive Lab. For the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted folder.
+Drop a `.riv` file into the [online preview](https://perfectpan.github.io/rive.mbt/preview/). To work offline, unzip the toolkit and open `index.html`. See [Quick start](#quick-start) for Rive Lab.
+
+For the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted folder.
 
 ### MoonBit library
 
@@ -46,7 +48,7 @@ The build creates `index.html` for the preview and `_build/lab/index.html` for R
 
 ## Quick start
 
-Open `_build/lab/index.html` in your browser. In the default lake scene (山湖天色), enable **并排对照** (side by side) and click the moon icon below the lake. The MoonBit player and the official player should both switch from `Dawn` to `Night`.
+Open [Rive Lab online][lab] or use `_build/lab/index.html` from the toolkit. In the default lake scene (山湖天色), enable **并排对照** (side by side) and click the moon icon below the lake. The MoonBit player and the official player should both switch from `Dawn` to `Night`.
 
 ## Usage
 
@@ -84,3 +86,5 @@ Run `moon test --target wasm-gc` to check the core with just MoonBit. For the [f
 ## License
 
 rive.mbt is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the Rive runtime and Web SDK.
+
+[lab]: https://perfectpan.github.io/rive.mbt/

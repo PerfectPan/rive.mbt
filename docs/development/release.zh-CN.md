@@ -37,3 +37,7 @@ moon add PerfectPan/rive
 ```
 
 在[发布说明](https://github.com/PerfectPan/rive.mbt/releases)中列出已验证的提交和各产物版本。如需离线演示，运行 `npm run lab`，把 `index.html` 和 `_build/lab/` 连同许可声明单独分发。上传前离线验证页面。
+
+## 发布 Pages 演示
+
+浏览器演示与 Mooncakes 和 GitHub Release 分开发布。在仓库目录运行 `gh workflow run ci.yml --ref main -f deploy_pages=true`。只有在 `main` 上手动选择该开关并通过全套测试后才会部署，普通 CI 和 PR 均不会部署。

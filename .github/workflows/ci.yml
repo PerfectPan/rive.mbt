@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      deploy_pages:
+        description: Deploy Rive Lab and the preview to GitHub Pages
+        type: boolean
+        default: false
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
@@ -44,3 +49,35 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Verify the runtime, generated files, host and upstream comparisons
         run: npm run verify
+      - name: Assemble the Pages site
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages == true && github.ref == 'refs/heads/main'
+        run: |
+          site="$RUNNER_TEMP/rive-pages"
+          mkdir "$site"
+          mkdir -p "$site/preview" "$site/licenses/moonbitlang-core"
+          cp _build/lab/index.html "$site/index.html"
+          cp index.html "$site/preview/index.html"
+          cp "$HOME/.moon/lib/core/LICENSE" "$HOME/.moon/lib/core/NOTICE" "$site/licenses/moonbitlang-core/"
+      - uses: actions/upload-pages-artifact@v5
+        if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages == true && github.ref == 'refs/heads/main'
+        with:
+          path: ${{ runner.temp }}/rive-pages
+
+  deploy:
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

@@ -6,7 +6,7 @@
 
 在 Rive Lab 里录下点击或拖动，让 MoonBit 播放器和 Rive 官方 Web SDK 并排重放同一段操作，就能看到差异出现在哪一步。
 
-[下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
+[在线打开 Rive Lab][lab] · [下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
 
 ![Rive Lab 中的山湖动画、点击记录和清晨、白天、夜晚之间的切换路径](docs/reference/lab.webp)
 
@@ -22,7 +22,9 @@
 
 ### 浏览器工具和命令行
 
-解压工具包后，打开 `index.html` 并拖入 `.riv` 文件即可预览，工作台见[快速开始](#快速开始)。使用命令行还需要安装 Node.js 20 或更高版本，并在解压目录运行 `npm ci --ignore-scripts`。
+将 `.riv` 文件拖入[在线预览页](https://perfectpan.github.io/rive.mbt/preview/)即可播放。要离线使用，请解压工具包并打开 `index.html`。工作台用法见[快速开始](#快速开始)。
+
+使用命令行需要安装 Node.js 20 或更高版本，并在解压目录运行 `npm ci --ignore-scripts`。
 
 ### MoonBit 库
 
@@ -46,7 +48,7 @@ npm run lab
 
 ## 快速开始
 
-在浏览器里打开 `_build/lab/index.html`。在默认的「山湖天色」样本中勾选「并排对照」，再点击湖面下方的月亮图标。两个播放器都应从清晨（`Dawn`）切换到夜晚（`Night`）。
+打开[在线工作台][lab]，或使用工具包中的 `_build/lab/index.html`。在默认的「山湖天色」样本中勾选「并排对照」，再点击湖面下方的月亮图标。两个播放器都应从清晨（`Dawn`）切换到夜晚（`Night`）。
 
 ## 用法
 
@@ -84,3 +86,5 @@ fn tune(data : Bytes) -> @player.Picture raise {
 ## 许可证
 
 rive.mbt 采用 [MIT 许可证](LICENSE)。Rive 运行时和 Web SDK 的许可信息见[第三方声明](THIRD_PARTY_NOTICES.md)。
+
+[lab]: https://perfectpan.github.io/rive.mbt/
