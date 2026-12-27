@@ -34,35 +34,35 @@ priv struct LayerOutput {
 ///|
 /// Playback state for one selected artboard. Create separate players from a movie
 /// for independent inputs, clocks, poses and event queues.
-pub struct Player {
+struct Player {
   /// The mount table survives a view model reset. Its live count also covers
   /// rows that get released when bindings change.
-  priv mounts : Mounts
-  priv board : Board
+  mounts : Mounts
+  board : Board
   /// A root scene plays at most one machine. A nested scene can run several.
-  priv scene : Scene
-  priv board_index : Int32
-  priv clip : Int32
+  scene : Scene
+  board_index : Int32
+  clip : Int32
   /// Wall time drives direct samples. The clip clock also tracks loop
   /// direction and callback boundaries across advances.
-  priv mut clock : Double
-  priv clip_clock : ClipClock
-  priv mut scrubbing : Bool
-  priv output : LayerOutput
-  priv has_swaps : Bool
+  mut clock : Double
+  clip_clock : ClipClock
+  mut scrubbing : Bool
+  output : LayerOutput
+  has_swaps : Bool
   /// Why: a target id is local to one artboard. Queued focus changes keep
   /// the original scope and target even when list edits rebuild the focus
   /// tree and assign different node indices.
-  priv events : EventQueue
-  priv focus : FocusManager
-  priv gamepads : Map[Int32, GamepadSnapshot]
+  events : EventQueue
+  focus : FocusManager
+  gamepads : Map[Int32, GamepadSnapshot]
   /// Whether the board, a nested artboard or a list row may own text styles.
-  priv uses_text_styles : Bool
-  priv mut scroll_clock : Double
-  priv mut vm_store : VmStore
-  priv mut vm_root : Int32
-  priv mut vm_globals : Array[Int32]
-  priv mut in_tick : Bool
+  uses_text_styles : Bool
+  mut scroll_clock : Double
+  mut vm_store : VmStore
+  mut vm_root : Int32
+  mut vm_globals : Array[Int32]
+  mut in_tick : Bool
 }
 
 ///|

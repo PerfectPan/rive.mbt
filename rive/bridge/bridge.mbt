@@ -1,8 +1,12 @@
+// Why: JS passes Handle directly. Wasm-GC passes indices, but MoonBit
+// callers on both targets can refer to the public Handle type.
+
 ///|
 /// A caller may load and inspect a second document before replacing a playing one.
-pub struct Handle {
-  priv movie : Result[@player.Movie, String]
-  priv mut active : @player.Player?
+#warnings("-missing_priv")
+struct Handle {
+  movie : Result[@player.Movie, String]
+  mut active : @player.Player?
 }
 
 ///|

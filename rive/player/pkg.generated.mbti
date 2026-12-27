@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "PerfectPan/rive/player"
 
 import {
@@ -244,9 +244,7 @@ pub struct Picture {
   contributions : Array[Contribution]
 }
 
-pub struct Player {
-  // private fields
-}
+type Player
 pub fn Player::advance(Self, Double) -> Unit raise
 pub fn Player::clear_focus(Self) -> Unit
 pub fn Player::component_prop_json(Self, String, Int32, path? : String) -> @json.Json

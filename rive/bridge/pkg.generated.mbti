@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "PerfectPan/rive/bridge"
 
 // Values
@@ -123,9 +123,7 @@ pub fn vm_trigger(Handle, String) -> String
 // Errors
 
 // Types and methods
-pub struct Handle {
-  // private fields
-}
+type Handle
 
 // Type aliases
 
