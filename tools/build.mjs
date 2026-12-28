@@ -1,6 +1,8 @@
 import { build } from "esbuild";
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { featuredSamples } from "./artboards/featured.mjs";
+
 const base = new URL("../", import.meta.url);
 const wasm = await readFile(
   new URL("_build/wasm-gc/release/build/bridge/bridge.wasm", base),
@@ -11,9 +13,25 @@ await writeFile(
   new URL("_build/wasm-gc/bridge.wasm.js", base),
   `export default ${JSON.stringify(wasm.toString("base64"))};\n`,
 );
-const [source, css, license, notices, bundled] = await Promise.all([
+
+const featured = featuredSamples();
+if (
+  !Array.isArray(featured) ||
+  featured.map((sample) => sample.id).join(",") !== "aurora,reef,foundry"
+) {
+  throw Error("Featured preview samples must be aurora, reef, foundry in that order.");
+}
+const previewFeatured = featured.map(({ id, name, topic, bytes }) => {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0 || bytes.length > 1024 * 1024) {
+    throw Error(`Invalid featured sample bytes for ${id}.`);
+  }
+  return { id, name, topic, data: Buffer.from(bytes).toString("base64") };
+});
+
+const [source, css, pickerCss, license, notices, bundled] = await Promise.all([
   readFile(new URL("app/preview/index.html", base), "utf8"),
   readFile(new URL("app/preview/style.css", base), "utf8"),
+  readFile(new URL("app/shared/picker.css", base), "utf8"),
   readFile(new URL("LICENSE", base), "utf8"),
   readFile(new URL("THIRD_PARTY_NOTICES.md", base), "utf8"),
   build({
@@ -26,8 +44,15 @@ const [source, css, license, notices, bundled] = await Promise.all([
     target: "es2022",
     loader: { ".riv": "binary" },
     metafile: true,
+    define: { PREVIEW_FEATURED: JSON.stringify(previewFeatured) },
   }),
 ]);
+if (
+  !pickerCss.includes(".rv-picker-trigger") ||
+  !pickerCss.includes(".rv-picker-menu")
+) {
+  throw Error("The shared custom picker stylesheet is missing required rules.");
+}
 if (Object.keys(bundled.metafile.inputs).some((p) => p.includes("node_modules/"))) {
   throw Error("The local player must not bundle the reference runtime or third-party JS.");
 }
@@ -43,8 +68,9 @@ for (const [marker, location] of [
   }
 }
 const js = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
+const styles = `${css}\n${pickerCss}`;
 const output = source.replace(/\/\* (STYLE|BUNDLE) \*\/|<\/body>/g, (marker, name) => {
-  if (name === "STYLE") return css;
+  if (name === "STYLE") return styles;
   if (name === "BUNDLE") return js;
   return `<!--\n${license}\n${notices}-->\n${marker}`;
 });

@@ -68,6 +68,7 @@
       >
       <div class="notice" id="alert" role="alert" hidden><span id="message"></span><button id="dismiss" class="icon" aria-label="关闭消息"><svg><use href="#close"/></svg></button></div>
     </div>
+    <div class="gesture-hint" id="gestureHint">按住 Alt/Option + 滚轮滚动画板 · 普通滚轮浏览页面</div>
     <section class="transport" aria-label="播放控制">
       <div id="progress">
         <div class="track"><i id="played"></i></div>
@@ -82,29 +83,33 @@
         <output id="stamp">0.00 <span>/ 0.00 s</span></output>
         <span class="stretch"></span>
         <span class="frame" id="frame"></span>
-        <label class="speed">
+        <div class="speed">
           <select id="speed" aria-label="播放速度">
             <option value=".25">0.25×</option><option value=".5">0.5×</option>
             <option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option>
-          </select><svg><use href="#arrow"/></svg>
-        </label>
+          </select>
+        </div>
       </div>
     </section>
   </section>
   <aside>
     <section class="library">
-      <h2>示例文件</h2>
-      <div id="samples"></div>
+      <div class="library-head"><h2>精选样本</h2><span class="library-note">原创交互作品</span></div>
+      <div id="featured" class="featured"></div>
+      <details id="classicSamples" class="classic-samples">
+        <summary>经典示例</summary>
+        <div id="samples"></div>
+      </details>
     </section>
     <section class="panel">
       <h2><svg><use href="#sliders"/></svg>播放设置</h2>
       <div class="pick">
         <label for="boards">画板</label>
-        <div class="dropdown"><select id="boards"></select><svg><use href="#arrow"/></svg></div>
+        <div class="dropdown"><select id="boards"></select></div>
       </div>
       <div class="pick">
         <label for="tracks">播放内容</label>
-        <div class="dropdown"><select id="tracks"></select><svg><use href="#arrow"/></svg></div>
+        <div class="dropdown"><select id="tracks"></select></div>
       </div>
       <div id="inputs"></div>
       <div id="textRunsPanel" hidden>

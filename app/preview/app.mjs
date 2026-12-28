@@ -1,4 +1,5 @@
 import { MAX_FILE_BYTES, Movie, seekSeconds } from "../../packages/host/runtime.mjs";
+import { decodeBase64 } from "../../packages/host/asset.mjs";
 import { drawBones, drawFrame, hit } from "../../packages/host/canvas.mjs";
 import { supportsFeather } from "../../packages/host/feather.mjs";
 import { prepareFonts } from "../../packages/host/text.mjs";
@@ -27,24 +28,42 @@ import {
 } from "./preview-input.mjs";
 import { fallbackMode, modeFromValue, modeNotice, modeValue, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
 import { createSemanticPanel } from "./semantic-panel.mjs";
+import { previewSamples } from "./catalog.mjs";
+import {
+  allowsBoardWheel,
+  touchIntent,
+  touchReleaseIsTap,
+} from "./gesture.mjs";
+import { enhanceSelect } from "../shared/picker.mjs";
 import koi from "../../examples/koi.riv";
 import airship from "../../examples/airship.riv";
 import orbit from "../../examples/orbit.riv";
 import radio from "../../examples/radio.riv";
 import signal from "../../examples/signal.riv";
 
-const examples = [
-  { title: "锦鲤游弋", name: "koi.riv", bytes: koi },
-  { title: "调频电台", name: "radio.riv", bytes: radio, auto: 8 },
-  { title: "飞艇巡航", name: "airship.riv", bytes: airship, auto: 5 },
-  { title: "环星轨道", name: "orbit.riv", bytes: orbit },
-  { title: "脉冲开关", name: "signal.riv", bytes: signal, auto: 1.6 },
+const legacySamples = [
+  { id: "koi", title: "锦鲤游弋", name: "koi.riv", bytes: koi },
+  { id: "radio", title: "调频电台", name: "radio.riv", bytes: radio, auto: 8 },
+  { id: "airship", title: "飞艇巡航", name: "airship.riv", bytes: airship, auto: 5 },
+  { id: "orbit", title: "环星轨道", name: "orbit.riv", bytes: orbit },
+  { id: "signal", title: "脉冲开关", name: "signal.riv", bytes: signal, auto: 1.6 },
 ];
+const embeddedFeatured = (typeof PREVIEW_FEATURED === "undefined"
+  ? []
+  : PREVIEW_FEATURED).map((sample) => ({
+  ...sample,
+  bytes: decodeBase64(sample.data),
+}));
+const { featured: featuredExamples, legacy: legacyExamples, all: examples } =
+  previewSamples(embeddedFeatured, legacySamples);
 const get = (id) => document.getElementById(id);
 const ui = Object.fromEntries(Array.from(document.querySelectorAll("[id]"), (e) => [e.id, e]));
 const ctx = ui.canvas.getContext("2d");
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const choices = ui.samples.children;
+const exampleButtons = new Map();
+enhanceSelect(ui.speed);
+const boardsPicker = enhanceSelect(ui.boards);
+const tracksPicker = enhanceSelect(ui.tracks);
 let file, movie, board, track, mode, activePicture, activeFonts = null, playing = false, requestNumber = 0;
 let lastTime = 0, autoClock = 0, selectedTrack = -2, trackRate = 0;
 let showBones = false, hasBones = false;
@@ -145,16 +164,19 @@ function select(doc, artboard, what) {
   return doc.picture();
 }
 function library() {
-  examples.forEach((entry) => {
+  const add = (entry, parent) => {
     const doc = new Movie(entry.bytes);
     const frame = select(doc, 0, firstMode(doc.info.boards[0]));
     const button = document.createElement("button");
-    button.className = "example";
-    button.title = entry.name;
+    button.type = "button";
+    button.className = "example" + (entry.featured ? " featured" : "");
+    button.dataset.id = entry.id || entry.name;
+    button.title = entry.title;
+    button.setAttribute("aria-label", entry.title);
     button.innerHTML =
       '<canvas aria-hidden="true" width="240" height="150"></canvas><span><strong></strong><small></small></span><svg aria-hidden="true"><use href="#tick"/></svg>';
     button.querySelector("strong").textContent = entry.title;
-    button.querySelector("small").textContent = entry.name;
+    button.querySelector("small").textContent = entry.topic || entry.name;
     drawFrame(button.firstChild.getContext("2d"), doc.board, frame);
     doc.ready().then(() => {
       if (doc.info.assets?.some((a) => a.image)) {
@@ -169,8 +191,13 @@ function library() {
         open(entry);
       }),
     );
-    ui.samples.append(button);
-  });
+    parent.append(button);
+    exampleButtons.set(entry, button);
+  };
+  for (const entry of featuredExamples) add(entry, ui.featured);
+  for (const entry of legacyExamples) add(entry, ui.samples);
+  if (!featuredExamples.length) ui.featured.hidden = true;
+  if (!legacyExamples.length) ui.classicSamples.hidden = true;
 }
 function open(entry) {
   // Validate a replacement first. A failed drop keeps the previous animation live.
@@ -207,9 +234,10 @@ function open(entry) {
   ui.version.textContent = "v" + movie.info.version;
   ui.boards.replaceChildren(...movie.info.boards.map((b, i) => option(b.name || "画板 " + (i + 1), i)));
   ui.boards.disabled = movie.info.boards.length < 2;
-  Array.from(choices).forEach((btn, i) =>
-    btn.setAttribute("aria-pressed", String(examples[i] === entry))
-  );
+  boardsPicker.sync();
+  for (const [sample, button] of exampleButtons) {
+    button.setAttribute("aria-pressed", String(sample === entry));
+  }
   applySelection(first, picture);
 }
 function clearEventLog() {
@@ -272,6 +300,7 @@ function applyBindingChange(kind, path, value) {
   return applied;
 }
 function buildBindings() {
+  for (const item of vmControls) item.picker?.destroy();
   vmControls = [];
   ui.bindings.replaceChildren();
   const fields = collectViewModelFields(movie);
@@ -370,11 +399,7 @@ function buildBindings() {
           syncBindings(true);
         }
       }));
-      const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-      use.setAttribute("href", "#arrow");
-      arrow.append(use);
-      box.append(sel, arrow);
+      box.append(sel);
       finish(sel, box);
     } else if (field.kind === "trigger") {
       const btn = document.createElement("button");
@@ -387,15 +412,20 @@ function buildBindings() {
       finish(btn);
     }
     ui.bindings.append(row);
+    if (field.kind === "enum" || field.kind === "artboard" || field.kind === "image") {
+      const item = vmControls[vmControls.length - 1];
+      item.picker = enhanceSelect(item.control);
+    }
   });
 }
 function syncBindings(force = false) {
   if (!movie || vmControls.length === 0) return;
   const active = document.activeElement;
   for (const item of vmControls) {
-    const { field, control, alphaInput, alphaReadout } = item;
+    const { field, control, alphaInput, alphaReadout, picker } = item;
     if (field.kind === "trigger") continue;
-    if (!force && (active === control || (alphaInput && active === alphaInput))) {
+    if (!force && (active === control || (alphaInput && active === alphaInput) ||
+        (picker && (picker.isOpen || active === picker.trigger)))) {
       continue;
     }
     let val;
@@ -423,7 +453,7 @@ function syncBindings(force = false) {
         alphaReadout.textContent = Math.round((alpha / 255) * 100) + "%";
       }
     } else if (field.kind === "enum" || field.kind === "artboard" || field.kind === "image") {
-      syncDropdownControl(control, field, val, option);
+      if (syncDropdownControl(control, field, val, option)) picker?.sync();
     }
   }
 }
@@ -522,6 +552,7 @@ function applySelection(what, picture) {
   }
   ui.tracks.value = what;
   ui.tracks.disabled = ui.tracks.length < 2;
+  tracksPicker.sync();
   ui.size.textContent = Math.round(board.width) + " × " + Math.round(board.height);
   ui.shapes.textContent = board.shapes;
   ui.clips.textContent = board.timelines.length;
@@ -739,8 +770,83 @@ const pointerBridge = createPointerBridge({
     show(reduced && kind === "up" ? movie.picture(1) : movie.picture());
   },
 });
-ui.canvas.onpointermove = guard((e) => pointerBridge.move(e));
+let pendingTouch = null;
+function ownsTouch(event) {
+  return Boolean(
+    pendingTouch &&
+    (event?.pointerId ?? 0) === pendingTouch.pointerId
+  );
+}
+function focusTouchPointer(touch) {
+  if (touch.primary) focusCanvasByPointer();
+}
+function touchMove(e) {
+  const touch = pendingTouch;
+  if (!touch || e.pointerId !== touch.pointerId) return;
+  if (touch.committed) {
+    pointerBridge.move(e);
+    return;
+  }
+  const intent = touchIntent(touch.start, e);
+  if (intent === "pending") return;
+  if (intent === "vertical") {
+    pendingTouch = null;
+    return;
+  }
+  touch.committed = true;
+  focusTouchPointer(touch);
+  const before = snapshotSceneFocus();
+  pointerBridge.down(touch.start);
+  pointerBridge.move(e);
+  if (movie && board && snapshotSceneFocus() !== before) show(movie.picture());
+}
+function touchUp(e) {
+  const touch = pendingTouch;
+  if (!touch || e.pointerId !== touch.pointerId) return;
+  pendingTouch = null;
+  if (!touch.committed) {
+    if (!touchReleaseIsTap(touch.start, e)) {
+      // A quick horizontal drag without an intermediate move still belongs to
+      // the scene; a vertical pan stays native and unrecorded.
+      if (touchIntent(touch.start, e) !== "horizontal") return;
+      focusTouchPointer(touch);
+      const before = snapshotSceneFocus();
+      pointerBridge.down(touch.start);
+      pointerBridge.move(e);
+      pointerBridge.up(e);
+      if (movie && board && snapshotSceneFocus() !== before) show(movie.picture());
+      return;
+    }
+    focusTouchPointer(touch);
+    const before = snapshotSceneFocus();
+    pointerBridge.down(touch.start);
+    pointerBridge.up(e);
+    if (movie && board && snapshotSceneFocus() !== before) show(movie.picture());
+    return;
+  }
+  const before = snapshotSceneFocus();
+  pointerBridge.up(e);
+  if (movie && board && snapshotSceneFocus() !== before) show(movie.picture());
+}
+ui.canvas.onpointermove = guard((e) => {
+  if (e.pointerType === "touch") {
+    touchMove(e);
+    return;
+  }
+  pointerBridge.move(e);
+});
 ui.canvas.onpointerdown = guard((e) => {
+  if (e.pointerType === "touch") {
+    if (e.isPrimary !== false && (e.button === 0 || e.button === undefined)) {
+      pendingTouch = {
+        pointerId: e.pointerId ?? 0,
+        start: e,
+        committed: false,
+        primary: e.isPrimary !== false,
+      };
+    }
+    return;
+  }
   if (e.isPrimary !== false && e.button === 0) focusCanvasByPointer();
   const before = snapshotSceneFocus();
   pointerBridge.down(e);
@@ -749,21 +855,46 @@ ui.canvas.onpointerdown = guard((e) => {
   }
 });
 ui.canvas.onpointerup = guard((e) => {
+  if (e.pointerType === "touch") {
+    touchUp(e);
+    return;
+  }
   const before = snapshotSceneFocus();
   pointerBridge.up(e);
   if (movie && board && snapshotSceneFocus() !== before) {
     show(movie.picture());
   }
 });
-ui.canvas.onpointercancel = guard((e) => pointerBridge.cancel(e));
-ui.canvas.onpointerleave = guard(() => pointerBridge.leave());
+ui.canvas.onpointercancel = guard((e) => {
+  if (e.pointerType === "touch") {
+    if (!ownsTouch(e)) return;
+    const touch = pendingTouch;
+    pendingTouch = null;
+    if (touch.committed) pointerBridge.cancel(e);
+    return;
+  }
+  pointerBridge.cancel(e);
+});
+ui.canvas.onpointerleave = guard((e) => {
+  if (e.pointerType === "touch") return;
+  pointerBridge.leave();
+});
 ui.canvas.onlostpointercapture = guard((e) => {
+  if (e.pointerType === "touch") {
+    if (!ownsTouch(e)) return;
+    const touch = pendingTouch;
+    pendingTouch = null;
+    if (touch.committed) pointerBridge.cancel(e);
+    return;
+  }
   if (e.buttons === 0) pointerBridge.reset();
 });
 ui.canvas.addEventListener(
   "wheel",
   guard((e) => {
-    if (!movie || !board) return;
+    // Ordinary wheel/trackpad scrolls the page. Only the explicit modifier
+    // gesture reaches a Rive board that actually accepts the scroll.
+    if (!allowsBoardWheel(e) || !movie || !board) return;
     const mapped = wheelToBoardScroll(
       e,
       ui.canvas.getBoundingClientRect(),
