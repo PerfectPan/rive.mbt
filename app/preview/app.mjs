@@ -95,23 +95,46 @@ function refreshNote() {
     ...new Set([...board.warnings, ...(activeFonts?.warnings ?? [])]),
   ].filter((warning) => !reasons.has(warning));
   const issues = movie?.imageIssues() ?? [];
-  const missing = issues.filter((i) => i.state === "missing").length;
-  const broken = issues.filter((i) => i.state === "error").length;
+  const missingIssues = issues.filter((i) => i.state === "missing");
+  const brokenIssues = issues.filter((i) => i.state === "error");
+  const missing = missingIssues.length;
+  const broken = brokenIssues.length;
+  const namesOf = (list) => {
+    const names = list.slice(0, 3).map((item) => item.name || "图片 " + item.id);
+    return names.length ? "（" + names.join("、") + (list.length > 3 ? " 等" : "") + "）" : "";
+  };
   const parts = [];
-  if (!picture.draws.length) parts.push("这个画板没有可显示的图形。");
+  if (!picture.draws.length) {
+    parts.push("当前帧没有可显示的图形。可播放或拖动时间轴查看其他帧，也可在“播放设置”里切换画板、播放模式。");
+  }
   const guidance = modeNotice(board, modeFromValue(mode), movie.info.boards.indexOf(board));
   if (guidance) parts.push(guidance);
+  if (reduced) {
+    parts.push("系统已开启减少动效，打开样本时不会自动播放。点击播放按钮仍可手动播放。");
+  }
   if (warnings.length) {
     parts.push(
-      "预览已跳过部分功能 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : ""),
+      "预览已跳过部分功能：" + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : "") + "。其余内容仍可查看。",
     );
   }
-  if (featherUnavailable) parts.push("当前浏览器不支持画布滤镜，羽化部分按普通画笔显示。");
+  if (featherUnavailable) {
+    parts.push("当前浏览器不支持画布滤镜，羽化部分会按普通画笔显示。可换用支持画布滤镜的浏览器查看完整效果。");
+  }
   if (missing || broken) {
     const detail = [];
-    if (missing) detail.push("缺少 " + missing + " 张外置图片（离线不联网）");
-    if (broken) detail.push(broken + " 张图片损坏或超限");
-    parts.push("图片资源异常 · " + detail.join("，"));
+    if (missing) {
+      detail.push(
+        "缺少 " + missing + " 张外置图片" + namesOf(missingIssues) +
+        "，离线预览不联网，无法加载。请改用内嵌图片的 .riv 文件",
+      );
+    }
+    if (broken) {
+      detail.push(
+        broken + " 张图片损坏、格式不支持或超出大小限制" + namesOf(brokenIssues) +
+        "。请重新导出或换用更小的图片",
+      );
+    }
+    parts.push("图片资源异常。" + detail.join("。") + "。");
   }
   ui.note.hidden = !parts.length;
   ui.note.textContent = parts.join(" ");
@@ -126,23 +149,35 @@ function announce(message) {
   ui.message.textContent = message;
   ui.alert.hidden = !message;
 }
-function issue(error) {
-  const raw = String(error.message || error).replace(/^Failure: .*FAILED: /, "");
-  const text = raw.includes("header magic")
-    ? "文件头不正确，请选择 Rive 导出的 .riv 文件。"
-    : raw.includes("unsupported RIVE major")
-    ? "仅支持 Rive 7.x 文件，请检查导出版本。"
-    : raw.includes("unexpected EOF")
-    ? "文件在读取时提前结束，请确认文件完整。"
-    : raw;
-  announce("无法预览 · " + text);
+function issue(error, context = "operation") {
+  const raw = String(error?.message || error).replace(/^Failure: .*FAILED: /, "").trim();
+  const detail = raw ? "（原始错误：" + raw + "）" : "";
+  let fileText = null;
+  if (raw.includes("header magic")) {
+    fileText = "文件头不正确，请选择由 Rive 导出的 .riv 文件。";
+  } else if (raw.includes("unsupported RIVE major")) {
+    fileText = "仅支持 Rive 7.x 文件，请检查导出版本后重新导出。";
+  } else if (raw.includes("unexpected EOF")) {
+    fileText = "文件在读取时提前结束，请确认文件完整后重新导出或重新下载。";
+  } else if (raw.includes("16 MiB")) {
+    fileText = "文件超过 16 MiB 上限，请导出或压缩到 16 MiB 以内再试。";
+  }
+  if (fileText) {
+    announce("无法预览 · " + fileText);
+  } else if (context === "load") {
+    announce("无法预览 · 文件未能读取，请确认文件完整后重试，或换一个 .riv 文件。" + detail);
+  } else if (context === "playback") {
+    announce("播放出错，已暂停。请重试或重新打开 .riv 文件。" + detail);
+  } else {
+    announce("操作未能完成，请重试。" + detail);
+  }
 }
-function guard(fn) {
+function guard(fn, context = "operation") {
   return (...args) => {
     try {
       fn(...args);
     } catch (e) {
-      issue(e);
+      issue(e, context);
     }
   };
 }
@@ -189,7 +224,7 @@ function library() {
       guard(() => {
         requestNumber++;
         open(entry);
-      }),
+      }, "load"),
     );
     parent.append(button);
     exampleButtons.set(entry, button);
@@ -406,6 +441,7 @@ function buildBindings() {
       btn.type = "button";
       btn.id = cid;
       btn.textContent = "触发";
+      btn.setAttribute("aria-label", "触发 " + (field.label || "绑定"));
       btn.addEventListener("click", guard(() => {
         applyBindingChange("trigger", field.path, 1);
       }));
@@ -540,12 +576,12 @@ function applySelection(what, picture) {
   selectedTrack = -2;
   ui.tracks.replaceChildren();
   board.machines.forEach((m, i) => {
-    const label = (m.name || "状态机 " + (i + 1)) + " · 状态机";
+    const label = m.name ? m.name + " · 状态机" : "状态机 " + (i + 1);
     const detail = m.unsupported ? "（" + unsupportedLabel(m.unsupported) + "，暂不可用）" : "";
     ui.tracks.append(option(label + detail, "m" + i, !!m.unsupported));
   });
   board.timelines.forEach((t, i) =>
-    ui.tracks.append(option((t.name || "动画 " + (i + 1)) + " · 时间线", "c" + i))
+    ui.tracks.append(option(t.name ? t.name + " · 时间线" : "时间线 " + (i + 1), "c" + i))
   );
   if (previewHasStaticOption(board)) {
     ui.tracks.append(option(board.nested_playing ? "嵌套画板" : "静态画板", "static"));
@@ -563,7 +599,7 @@ function applySelection(what, picture) {
     : "自动触发输入";
   ui.auto.checked = !reduced && !ui.autoRow.hidden;
   autoClock = 0;
-  ui.canvas.title = movie.machine?.listeners.length ? "点击画面中的交互图形" : "";
+  ui.canvas.title = movie.machine?.listeners.length ? "点击画面中的交互控件" : "";
   ui.canvas.style.cursor = "";
   ui.canvas.setAttribute("aria-label", board.name || file.name);
   ui.mix.dataset.clips = "";
@@ -594,12 +630,14 @@ function buildInputs() {
     const row = document.createElement("div");
     row.className = "row";
     const label = document.createElement("label");
-    label.textContent = input.name || "输入 " + (i + 1);
+    const labelText = input.name || "输入 " + (i + 1);
+    label.textContent = labelText;
     const control = document.createElement(input.kind === "trigger" ? "button" : "input");
     control.id = "param-" + i;
     label.htmlFor = control.id;
     if (input.kind === "trigger") {
       control.textContent = "触发";
+      control.setAttribute("aria-label", "触发 " + labelText);
       control.addEventListener("click", guard(() => setInput(i, 1)));
     } else if (input.kind === "number" && input.range?.length === 2 && input.range[1] > input.range[0]) {
       const [min, max] = input.range;
@@ -1052,7 +1090,7 @@ function loop(now) {
     if (ended()) setPlaying(false);
   } catch (e) {
     setPlaying(false);
-    issue(e);
+    issue(e, "playback");
   }
 }
 function ended() {
@@ -1120,7 +1158,7 @@ ui.auto.onchange = () => {
   autoClock = 0;
   if (ui.auto.checked) setPlaying(true);
 };
-ui.download.setAttribute("aria-label", "下载源文件");
+ui.download.setAttribute("aria-label", "下载 .riv 原文件");
 ui.download.onclick = () => {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([file.bytes], { type: "application/octet-stream" }));
@@ -1132,11 +1170,11 @@ async function pick(f) {
   if (!f) return;
   const n = ++requestNumber;
   try {
-    if (f.size > MAX_FILE_BYTES) throw Error("文件不能超过 16 MiB。");
+    if (f.size > MAX_FILE_BYTES) throw Error("文件超过 16 MiB 上限。");
     const bytes = new Uint8Array(await f.arrayBuffer());
     if (n === requestNumber) open({ bytes, name: f.name });
   } catch (e) {
-    if (n === requestNumber) issue(e);
+    if (n === requestNumber) issue(e, "load");
   }
 }
 ui.upload.onclick = () => ui.picker.click();
@@ -1205,4 +1243,4 @@ guard(() => {
   library();
   open(examples[0]);
   requestAnimationFrame(loop);
-})();
+}, "load")();

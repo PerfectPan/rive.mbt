@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="theme-color" content="#f5f6fa">
-  <title>rive.mbt · 动画预览</title>
+  <title>rive.mbt · 离线预览</title>
   <style>/* STYLE */</style>
 </head>
 <body>
@@ -36,9 +36,9 @@
     </svg>
     <h1>rive<span>.mbt</span></h1>
   </div>
-  <span class="divider"></span><span class="subtitle">动画预览</span>
+  <span class="divider"></span><span class="subtitle">离线预览</span>
   <div class="tools">
-    <button class="secondary" id="download"><svg><use href="#save"/></svg><span>下载源文件</span></button>
+    <button class="secondary" id="download"><svg><use href="#save"/></svg><span>下载 .riv 原文件</span></button>
     <button id="upload" class="primary"><svg><use href="#open"/></svg>打开 .riv</button>
     <input type="file" id="picker" hidden accept=".riv">
   </div>
@@ -68,7 +68,7 @@
       >
       <div class="notice" id="alert" role="alert" hidden><span id="message"></span><button id="dismiss" class="icon" aria-label="关闭消息"><svg><use href="#close"/></svg></button></div>
     </div>
-    <div class="gesture-hint" id="gestureHint">按住 Alt/Option + 滚轮滚动画板 · 普通滚轮浏览页面</div>
+    <div class="gesture-hint" id="gestureHint">默认滚动页面。要滚动画板，请按住 Alt/Option 再滚动。</div>
     <section class="transport" aria-label="播放控制">
       <div id="progress">
         <div class="track"><i id="played"></i></div>
@@ -76,7 +76,7 @@
         <input id="time" type="range" min="0" max="360" value="0" step="1" aria-label="帧位置">
       </div>
       <div class="controls">
-        <button class="icon" aria-label="回到起点" title="回到起点" id="reset"><svg><use href="#replay"/></svg></button>
+        <button class="icon" aria-label="回到起点并清空事件" title="回到起点并清空事件" id="reset"><svg><use href="#replay"/></svg></button>
         <button class="icon" aria-label="上一帧" title="上一帧  ←" id="prev"><svg><use href="#before"/></svg></button>
         <button id="toggle" class="primary" aria-label="暂停" title="播放或暂停  空格"><svg><use id="toggleIcon" href="#pause"/></svg></button>
         <button class="icon" aria-label="下一帧" title="下一帧  →" id="next"><svg><use href="#after"/></svg></button>
@@ -94,7 +94,7 @@
   </section>
   <aside>
     <section class="library">
-      <div class="library-head"><h2>精选样本</h2><span class="library-note">原创交互作品</span></div>
+      <div class="library-head"><h2>精选样本</h2><span class="library-note">可交互样本</span></div>
       <div id="featured" class="featured"></div>
       <details id="classicSamples" class="classic-samples">
         <summary>经典示例</summary>
@@ -108,7 +108,7 @@
         <div class="dropdown"><select id="boards"></select></div>
       </div>
       <div class="pick">
-        <label for="tracks">播放内容</label>
+        <label for="tracks">播放模式</label>
         <div class="dropdown"><select id="tracks"></select></div>
       </div>
       <div id="inputs"></div>
@@ -129,7 +129,7 @@
     <section class="panel-sub" id="bindingsPanel" hidden>
       <div class="section-head">
         <h2>数据绑定</h2>
-        <button type="button" class="ghost-btn" id="vmReset">复原</button>
+        <button type="button" class="ghost-btn" id="vmReset" title="恢复默认绑定值并关闭自动触发">复原绑定</button>
       </div>
       <p class="panel-hint" id="vmPrivacyNote" hidden>数据绑定可能显示输入原文，请勿输入真实密码。</p>
       <div id="bindings"></div>
@@ -143,7 +143,7 @@
     <section class="panel-sub" id="eventsPanel" hidden>
       <div class="section-head">
         <h2>最新事件</h2>
-        <button type="button" class="ghost-btn" id="eventsClear">清空</button>
+        <button type="button" class="ghost-btn" id="eventsClear" title="只清空事件列表，不影响当前画面">清空事件</button>
       </div>
       <ul id="eventList" aria-live="polite"></ul>
     </section>
@@ -153,7 +153,7 @@
     </section>
   </aside>
 </main>
-<footer><span><i></i> MoonBit 本地运行</span><span>将 .riv 文件拖入窗口即可预览</span></footer>
+<footer><span><i></i> MoonBit 本地运行，文件只在本机处理</span><span>将 .riv 文件拖入窗口即可预览</span></footer>
 <div id="drop" hidden>松开以打开 .riv 文件</div>
 <script type="module">/* BUNDLE */</script>
 </body>
