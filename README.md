@@ -6,9 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 The runtime decodes `.riv` files, plays timelines and runs state machines on JS, Wasm-GC and Native. Use Rive Lab and the CLI to replay interactions, compare behavior with the official Rive Web SDK and automate regression tests. The compiler turns supported vector controls into standalone JavaScript modules or HTML pages.
 
-[Interactive demo](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
-
-![Rive Lab showing the lake scene, recorded clicks and paths between Dawn, Day and Night](docs/reference/lab.webp)
+[Interactive demo](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [Download the 0.1.3 toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
 
 ## Features
 
@@ -22,7 +20,7 @@ The runtime decodes `.riv` files, plays timelines and runs state machines on JS,
 
 ### Browser tools and CLI
 
-Drop a `.riv` file into the [online preview](https://perfectpan.github.io/rive.mbt/preview/). To work offline, unzip the toolkit and open `index.html`. See [Quick start](#quick-start) for Rive Lab.
+Drop a `.riv` file into the [online preview](https://perfectpan.github.io/rive.mbt/preview/). The 0.1.3 ZIP contains the earlier Lab and preview; build from source below for the current workbench, featured samples and offline tools. See [Quick start](#quick-start) for Rive Lab.
 
 For the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted folder.
 
@@ -48,7 +46,7 @@ The build creates `index.html` for the preview and `_build/lab/index.html` for R
 
 ## Quick start
 
-Open [Rive Lab online][lab] or use `_build/lab/index.html` from the toolkit. In the default lake scene (山湖天色), enable **并排对照** (side by side) and click the moon icon below the lake. The MoonBit player and the official player should both switch from `Dawn` to `Night`.
+Open [Rive Lab online][lab], or build from source and open `_build/lab/index.html`. In `极光观测站`, choose `爆发` to watch the scene change. Then open **工具 → AOT 编译** and choose **编译当前控件** to download a standalone JavaScript module; the result reports the compiled size and time.
 
 ## Usage
 

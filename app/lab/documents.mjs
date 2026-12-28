@@ -41,6 +41,15 @@ export function selection(asset, board = 0, mode = playbackFor(asset.boards[boar
   }
 }
 
+// Workbench compiles the current selection without installing an AOT view or
+// mutating the selected asset. The existing AOT runtime path stays separate.
+export function compileAot(asset, trace) {
+  if (asset.bytes.length > 1024 * 1024) throw Error("AOT 编译上限 1 MiB");
+  const { board, machine, clip } = trace;
+  const { contents, info } = generate(asset.bytes, compileTarget(trace), prelude);
+  return { contents, info, mode: [board, machine, clip] };
+}
+
 async function compile(asset, trace) {
   const { board, machine, clip } = trace;
   if (!asset.artifact || ![board, machine, clip].every((v, i) => v === asset.artifact.mode[i])) {

@@ -13,10 +13,18 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { skyBytes } from "./artboards/sky.mjs";
 import { pulseBytes } from "./artboards/pulse.mjs";
+import { featuredSamples } from "./artboards/featured.mjs";
+import { gateBytes } from "./artboards/gate.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const file = (path, encoding) => readFile(new URL("../" + path, import.meta.url), encoding);
-const assets = [
+const featured = featuredSamples();
+const expectedFeatured = ["aurora", "reef", "foundry"];
+if (!Array.isArray(featured) ||
+    featured.map(item => item?.id).join(",") !== expectedFeatured.join(",")) {
+  throw Error("featuredSamples() must return aurora, reef, foundry in order");
+}
+const legacy = [
   ["sky", "山湖天色", "语义选择", skyBytes()],
   ["pulse", "脉冲信标", "动态命中", pulseBytes()],
   ["signal", "轻触开关", "触发器"],
@@ -25,6 +33,22 @@ const assets = [
   ["orbit", "环星轨道", "动画时钟"],
   ["koi", "锦鲤游弋", "骨骼变形"],
 ];
+const assets = [];
+const seen = new Set();
+for (const item of featured) {
+  if (!item || typeof item.id !== "string" || !item.id || seen.has(item.id) ||
+      !item.name || !item.topic || !(item.bytes instanceof Uint8Array) || !item.bytes.length) {
+    throw Error("Invalid featured sample: " + String(item?.id));
+  }
+  seen.add(item.id);
+  assets.push({ ...item, featured: true, emit: false });
+}
+for (const [id, name, topic, embedded] of legacy) {
+  if (seen.has(id)) throw Error("Duplicate sample id: " + id);
+  seen.add(id);
+  const bytes = embedded ?? await file("examples/" + id + ".riv");
+  assets.push({ id, name, topic, bytes, featured: false, emit: Boolean(embedded) });
+}
 
 function thumbnail(bytes) {
   const movie = new Movie(bytes);
@@ -40,9 +64,12 @@ function thumbnail(bytes) {
 }
 
 const catalog = [];
-for (const [id, name, topic, embedded] of assets) {
-  const bytes = embedded ?? await file("examples/" + id + ".riv");
-  catalog.push({ id, name, topic, image: thumbnail(bytes), data: Buffer.from(bytes).toString("base64") });
+for (const { id, name, topic, bytes, featured } of assets) {
+  catalog.push({
+    id, name, topic, featured,
+    image: thumbnail(bytes),
+    data: Buffer.from(bytes).toString("base64"),
+  });
 }
 
 // The browser cannot run native esbuild. Bind the same fixed helper set once
@@ -55,18 +82,30 @@ const { outputFiles } = await build({
   minify: true, bundle: true, write: false, target: "es2020",
 });
 const header = outputFiles[0].text + "\nconst {" + Object.values(helpers).join(",") + "}=support;\n";
-const [template, css, notices, validation, license] = await Promise.all([
+const [template, baseCss, pickerCss, workbenchCss, notices, validation, license] = await Promise.all([
   file("app/lab/index.html", "utf8"), file("app/lab/style.css", "utf8"),
+  file("app/shared/picker.css", "utf8"), file("app/lab/workbench.css", "utf8"),
   file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
   file("LICENSE", "utf8"),
 ]);
+for (const marker of ["/* STYLE */", "/* SCRIPT */", 'id="workbench"']) {
+  if (!template.includes(marker)) throw Error("Missing Lab template marker: " + marker);
+}
+const css = [baseCss, pickerCss, workbenchCss].join("\n");
 const shell = template.replace("/* STYLE */", () => css)
-  .replace("</body>", () => "<!--\n" + [license, notices, "Valibot", validation].join("\n") + "\n-->\n</body>");
+  .replace("</body>", () => "<!--\n" + [license, notices, "Valibot", validation].join("\n") + "\n--></body>");
+const gatePair = [gateBytes(.75), gateBytes(.9)]
+  .map(bytes => Buffer.from(bytes).toString("base64"));
 const bundle = await build({
   absWorkingDir: root,
   entryPoints: ["app/lab/app.mjs"], bundle: true, minify: true, write: false,
   format: "esm", target: "es2022", platform: "browser",
-  define: { LAB_SHELL: JSON.stringify(shell), LAB_EXAMPLES: JSON.stringify(catalog), LAB_PRELUDE: JSON.stringify("/*!\n" + license + "\n*/\n" + header) },
+  define: {
+    LAB_SHELL: JSON.stringify(shell),
+    LAB_EXAMPLES: JSON.stringify(catalog),
+    LAB_GATE_PAIR: JSON.stringify(gatePair),
+    LAB_PRELUDE: JSON.stringify("/*!\n" + license + "\n*/\n" + header),
+  },
   loader: { ".wasm": "binary" },
 });
 const js = bundle.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
@@ -77,8 +116,8 @@ if (!output.includes('id="program"') || !output.includes('id="recording">null'))
 const destination = root + "_build/lab/";
 await mkdir(destination, { recursive: true });
 await writeFile(destination + "index.html", output);
-for (const [id, , , bytes] of assets) {
-  if (bytes) await writeFile(destination + id + ".riv", bytes);
+for (const { id, bytes, emit } of assets) {
+  if (emit) await writeFile(destination + id + ".riv", bytes);
 }
 
 const { code } = await compile(skyBytes());

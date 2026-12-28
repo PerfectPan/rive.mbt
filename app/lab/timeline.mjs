@@ -100,11 +100,13 @@ export function checkSelection(asset, trace, runtime = "moonbit") {
 export function playback(current, go, send, error) {
   let frame = 0;
   const toggle = $("play");
+  const toggleLabel = $("playLabel");
   function pause() {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     toggle.title = "播放";
     toggle.setAttribute("aria-label", "播放");
+    toggleLabel.textContent = "播放";
     toggle.firstElementChild.firstElementChild.setAttribute("d", "M8 5l11 7-11 7Z");
   }
   function start(limit = Infinity) {
@@ -113,6 +115,7 @@ export function playback(current, go, send, error) {
     const reviewing = current().position < current().log.steps.length;
     toggle.title = "暂停";
     toggle.setAttribute("aria-label", "暂停");
+    toggleLabel.textContent = "暂停";
     toggle.firstElementChild.firstElementChild.setAttribute("d", "M7 5h3v14H7zM14 5h3v14h-3z");
     function tick(now) {
       try {

@@ -1,32 +1,85 @@
 import { standalonePage } from "../../packages/aot/page.mjs";
 import { backend } from "../../packages/host/runtime.mjs";
-import { MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
+import { decodeBase64, MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
 import { fallbackMode, modeNotice, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
 import { mountControls } from "../../packages/lab/controls.mjs";
 import { MAX_STEPS, MAX_TRACE_BYTES, parseTrace } from "../../packages/lab/trace.mjs";
 import { hint, installAnalysis } from "./analysis.mjs";
-import { examples, describeAsset, selection, engineFor, titles, download } from "./documents.mjs";
+import { examples, describeAsset, selection, engineFor, titles, download, compileAot } from "./documents.mjs";
 import { byId as $, button, tag, size } from "./elements.mjs";
 import { inputControls, showValues } from "./inputs.mjs";
 import { stage } from "./stage.mjs";
 import { showPixels } from "./pixels.mjs";
 import { checkedTrace, packPage, unpackPage } from "./reproduction.mjs";
 import { canAutoFallback, checkSelection, drawTimeline, labMode, playback } from "./timeline.mjs";
+import { mountWorkbench } from "./workbench.mjs";
+import { enhanceSelect, syncPicker } from "../shared/picker.mjs";
+import { toggleClassicList } from "./sample-disclosure.mjs";
 
 let live, busy = false;
+let workbench = null;
+let workbenchUpdate = 0;
+const gatePair = (typeof LAB_GATE_PAIR !== "undefined" ? LAB_GATE_PAIR : []).map(decodeBase64);
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const controls = mountControls($("controls"), send);
 const { pause, animate } = playback(() => live, seek, send, showError);
 const scene = () => ({ primary: live.views[0], trace: live.views[0].trace() });
+enhanceSelect($("board"));
+enhanceSelect($("mode"));
 
 function showError(error) {
   $("errorText").textContent = error.message || String(error);
   $("alert").hidden = false;
 }
 
+function workbenchSnapshot() {
+  return {
+    asset: live?.asset ?? null,
+    trace: live?.log ?? { version: 1, board: 0, machine: 0, clip: -1, watch: [], steps: [] },
+    position: live?.position ?? 0,
+    runtime: live?.runtime ?? "moonbit",
+    pair: live?.pair ?? false,
+    backup: Boolean(live?.backup),
+    busy,
+  };
+}
+
+function workbenchFailure(error) {
+  const root = $("workbench");
+  if (!root) return;
+  const note = tag("p", "验证工具暂时不可用 · " + (error?.message || String(error)), "workbench-error");
+  note.setAttribute("role", "alert");
+  root.replaceChildren(note);
+}
+
+function updateWorkbench(immediate = false) {
+  if (!workbench) return;
+  const apply = () => {
+    if (!workbench) return;
+    try {
+      workbench.update(workbenchSnapshot());
+    } catch (error) {
+      workbench = null;
+      workbenchFailure(error);
+    }
+  };
+  if (immediate) {
+    clearTimeout(workbenchUpdate);
+    workbenchUpdate = 0;
+    apply();
+    return;
+  }
+  // Continuous playback can update the scene many times per second. Keep
+  // the workbench current without rebuilding focused controls every tick.
+  if (workbenchUpdate) return;
+  workbenchUpdate = setTimeout(() => { workbenchUpdate = 0; apply(); }, 120);
+}
+
 async function task(fn, caption = "加载中") {
   if (busy) return;
   pause();
   busy = true;
+  updateWorkbench(true);
   $("alert").hidden = true;
   $("busy").textContent = caption;
   document.querySelector("main").inert = true;
@@ -43,6 +96,7 @@ async function task(fn, caption = "加载中") {
     document.querySelector("main").inert = false;
     $("busy").textContent = "";
     busy = false;
+    updateWorkbench(true);
   }
 }
 
@@ -53,7 +107,10 @@ function syncNavigation() {
   $("meta").textContent = board.width + " × " + board.height + "  ·  " + size(asset.bytes.length);
   $("board").replaceChildren(...asset.boards.map((b, i) => new Option(b.name || "画板 " + (i + 1), String(i))));
   $("board").value = log.board;
-  $("board").hidden = asset.boards.length === 1;
+  const singleBoard = asset.boards.length === 1;
+  $("board").hidden = singleBoard;
+  $("boardField").hidden = singleBoard;
+  syncPicker($("board"));
   const moonbit = runtime === "moonbit";
   $("mode").replaceChildren(
     ...board.machines.map((m, i) => {
@@ -66,6 +123,7 @@ function syncNavigation() {
     ...board.timelines.map((c, i) => new Option("时间线 · " + c.name, "c" + i)),
     new Option("静态画板", "static"));
   $("mode").value = log.machine >= 0 ? "m" + log.machine : log.clip >= 0 ? "c" + log.clip : "static";
+  syncPicker($("mode"));
   const notice = moonbit ? modeNotice(board, { machine: log.machine, clip: log.clip }, log.board) : "";
   $("modeNotice").textContent = notice;
   $("modeNotice").hidden = !notice;
@@ -74,7 +132,7 @@ function syncNavigation() {
   $("settleControl").hidden = !views[0].driver.inputs.length;
   $("hoverControl").hidden = !views.every(v => v.driver.capabilities.includes("pointerMove"));
   for (const el of $("engines").children) el.setAttribute("aria-pressed", String(el.dataset.engine === runtime));
-  for (const el of $("samples").children) el.setAttribute("aria-pressed", String(el.dataset.id === asset.id));
+  for (const el of $("samples").querySelectorAll(".sample")) el.setAttribute("aria-pressed", String(el.dataset.id === asset.id));
   const details = {
     moonbit: "MoonBit · " + (backend === "wasm-gc" ? "Wasm-GC" : "JavaScript"),
     official: "Rive Canvas Advanced · 2.59.0",
@@ -92,6 +150,12 @@ function refresh() {
   controls.update(first);
   showValues(live.views[0].driver, first, peer);
   drawTimeline(live, seek);
+  const interactionCount = $("controls").children.length + $("inputs").children.length;
+  $("responseHint").hidden = interactionCount === 0;
+  if (interactionCount) {
+    $("responseJump").textContent = "交互 " + interactionCount + " ↓";
+    $("responseJump").setAttribute("aria-label", "查看语义与输入（" + interactionCount + " 项）");
+  }
 }
 
 async function install({ asset, log, runtime, pair = false, position = log.steps.length, backup = null }) {
@@ -127,6 +191,7 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
   syncNavigation();
   inputControls(views[0].driver, send);
   refresh();
+  updateWorkbench(true);
 }
 
 function seek(position) {
@@ -159,7 +224,8 @@ function send(steps, playing = false) {
     if (count > live.log.steps.length) live.log.steps.push(...steps);
     live.position = count;
     refresh();
-    if (!playing && $("settle").checked && !$("settleControl").hidden &&
+    updateWorkbench(!playing);
+    if (!playing && !reducedMotion && $("settle").checked && !$("settleControl").hidden &&
         steps.some(s => s.op === "input" || s.op === "pointerUp")) animate();
     return handled !== false;
   } catch (error) {
@@ -180,28 +246,44 @@ async function selectAsset(item) {
   hint(asset.id);
 }
 
+async function openSample(id) {
+  const item = examples.find(entry => entry.id === id);
+  if (!item) throw Error("找不到样本：" + id);
+  await task(() => selectAsset(item));
+}
+
 function sampleButton(item) {
   const b = button("", () => task(() => selectAsset(item)), "sample");
   b.dataset.id = item.id;
-  b.setAttribute("aria-label", item.name);
+  b.setAttribute("aria-label", item.name + " · " + item.topic);
   if (item.image) {
     const img = tag("img");
     img.src = item.image;
     img.alt = "";
     b.append(img);
   } else b.append(tag("span", ".riv", "own"));
+  const check = tag("span", "✓", "sample-check");
+  check.setAttribute("aria-hidden", "true");
   const text = tag("div");
   text.append(tag("b", item.name), tag("small", item.topic));
-  b.append(text);
+  b.append(check, text);
   return b;
+}
+
+function syncSampleCount() {
+  const featured = $("featured").querySelectorAll(".sample:not([data-id=\"local\"])").length;
+  const classic = $("classicList").children.length;
+  const local = $("featured").querySelector('[data-id="local"]') ? " · 本地文件" : "";
+  $("total").textContent = featured + " 个精选 · " + classic + " 个经典" + local;
 }
 
 function insertLocal(item) {
   $("samples").querySelector('[data-id="local"]')?.remove();
   const b = sampleButton(item);
+  for (const el of $("samples").querySelectorAll(".sample")) el.setAttribute("aria-pressed", "false");
   b.setAttribute("aria-pressed", "true");
-  $("samples").prepend(b);
-  $("total").textContent = $("samples").children.length;
+  $("featured").prepend(b);
+  syncSampleCount();
 }
 
 function loadFile(file) {
@@ -216,8 +298,12 @@ function loadFile(file) {
   });
 }
 
-$("samples").replaceChildren(...examples.map(sampleButton));
-$("total").textContent = examples.length;
+const featured = examples.filter(item => item.featured);
+const legacy = examples.filter(item => !item.featured);
+$("featured").replaceChildren(...featured.map(sampleButton));
+$("classicList").replaceChildren(...legacy.map(sampleButton));
+syncSampleCount();
+$("moreSamples").onclick = () => toggleClassicList($("classicList"), $("moreSamples"));
 $("pick").onclick = () => $("file").click();
 $("file").onchange = e => { loadFile(e.target.files[0]); e.target.value = ""; };
 document.ondragover = e => e.preventDefault();
@@ -255,9 +341,13 @@ for (const el of $("engines").children) el.onclick = () => task(async () => {
 });
 $("split").onchange = e => task(() => install({ ...live, pair: e.target.checked }));
 $("clear").onclick = () => task(() => replace({ ...live.log, steps: [] }));
-$("undo").onclick = () => task(() => install({
-  ...live, ...live.backup, backup: { log: live.log, position: live.position },
-}));
+function restoreBackup() {
+  if (!live?.backup || busy) return Promise.resolve();
+  return task(() => install({
+    ...live, ...live.backup, backup: { log: live.log, position: live.position },
+  }));
+}
+$("undo").onclick = () => { restoreBackup(); };
 $("loadTrace").onclick = () => $("traceFile").click();
 $("traceFile").onchange = e => {
   const file = e.target.files[0];
@@ -269,17 +359,20 @@ $("traceFile").onchange = e => {
     hint(live.asset.id);
   });
 };
-$("saveTrace").onclick = () => {
+function exportTrace() {
   if (!live || busy) return;
   try {
     const data = checkedTrace(scene().trace);
     download(live.asset.id + ".trace.json", new Blob([data], { type: "application/json" }));
   } catch (error) { showError(error); }
-};
-$("savePage").onclick = () => {
+}
+function exportPage() {
+  if (!live || busy) return;
   pause();
   $("confirmPage").showModal();
-};
+}
+$("saveTrace").onclick = () => exportTrace();
+$("savePage").onclick = () => exportPage();
 $("confirmPage").querySelector("form").onsubmit = event => {
   if (event.submitter?.value !== "save") return;
   try {
@@ -292,16 +385,31 @@ $("saveControl").onclick = () => task(async () => {
   const html = standalonePage(new Uint8Array(await live.module.arrayBuffer()));
   download(live.asset.id + "-control.html", new Blob([html], { type: "text/html" }));
 });
+try {
+  workbench = mountWorkbench($("workbench"), {
+    current: workbenchSnapshot,
+    gatePair,
+    engineFor,
+    compileAot: async (asset, trace) => compileAot(asset, trace),
+    download,
+    restoreBackup,
+    exportTrace,
+    exportPage,
+    openSample,
+  });
+} catch (error) {
+  workbenchFailure(error);
+}
 installAnalysis({
   current: scene,
   engine: name => engineFor(name, live.asset, live.log),
   replace, task,
 });
 
+const initialRecord = JSON.parse($("recording").textContent);
 await task(async () => {
-  const record = JSON.parse($("recording").textContent);
-  if (!record) return selectAsset(examples[0]);
-  const { item, runtime, pair, log } = unpackPage(record, examples);
+  if (!initialRecord) return selectAsset(examples.find(item => item.featured) ?? examples[0]);
+  const { item, runtime, pair, log } = unpackPage(initialRecord, examples);
   const asset = await describeAsset(item);
   await install({ asset, log, runtime, pair });
   if (item.id === "local") insertLocal(item);

@@ -15,6 +15,8 @@ node tools/lab.mjs diff @gate @gate-next --runtime official --board 0 --machine 
 
 The command exits 1 when it reproduces a change. `reduced.first` identifies the first difference in the **saved** sequence. Here, setting `progress` to `0.75`, triggering `submit` and advancing by zero seconds yields `["Success"]` on the left and `[]` on the right. Confirm with the designer whether the change was intended.
 
+[Rive Lab](runtime-lab.md) exposes the same included pair in **工具 → 版本对照** and optionally compares two local `.riv` files in the browser. The result identifies the built-in example or local pair, draws both outcomes, and never replaces the loaded scene. Use the CLI when you need saved evidence, `--all` or every machine on a board.
+
 ## Check multiple artboards
 
 Use the two-board example files in the full download or substitute your own paths. Keep the original on the left.

@@ -3,11 +3,26 @@ import { explore, sweep } from "../../packages/lab/explore.mjs";
 import { selectorFor } from "../../packages/lab/selector.mjs";
 import { byId as $, button, tag } from "./elements.mjs";
 import { titles } from "./documents.mjs";
+import { enhanceSelect } from "../shared/picker.mjs";
 
 const output = $("results");
+let scanPicker = null;
+
+function destroyScanPicker() {
+  scanPicker?.destroy();
+  scanPicker = null;
+}
+
+function clearOutput(...nodes) {
+  destroyScanPicker();
+  output.replaceChildren(...nodes);
+}
 
 export function hint(id) {
-  output.replaceChildren(tag("p", ({
+  clearOutput(tag("p", ({
+    aurora: "点击画面里的光幕模式按钮，观察状态切换；用「验证工具」检查支持范围和 AOT。",
+    reef: "点击平静、涌流、风暴或投喂，观察同一场景里的真实回应。",
+    foundry: "调整速度或切换点火/停机，再用「验证工具」编译并下载 AOT 模块。",
     sky: "点击画面下方的图标，或探索三种天色之间的切换路径。",
     pulse: "点击「扫描时序」，找出同一坐标在两边产生不同结果的时刻。",
     radio: "调整频率，再换到 AOT。重放记录，检查调频动画和指针。",
@@ -25,7 +40,7 @@ function describeState(state) {
 
 function transitions(report, load, trace) {
   const { states, edges, limitedBy } = report;
-  output.replaceChildren(tag("h3", states.length + " 个可观察状态，" + edges.length + " 次操作"));
+  clearOutput(tag("h3", states.length + " 个可观察状态，" + edges.length + " 次操作"));
   const follow = edge => load({ ...trace, steps: [...states[edge.from].steps, ...edge.steps] });
   const names = states.map(s => describeState(s.state));
   const headers = [...new Set(edges.filter(e => e.target?.role === 12).map(e => e.target.label))];
@@ -66,6 +81,7 @@ function transitions(report, load, trace) {
 
 function timeControls(targets, scan) {
   const which = tag("select");
+  which.id = "scanTarget";
   which.setAttribute("aria-label", "扫描对象");
   targets.forEach((n, i) => which.add(new Option(n.label || "控件 " + (i + 1), String(i))));
   const group = tag("div", undefined, "scan-settings");
@@ -101,7 +117,8 @@ function timeControls(targets, scan) {
       hold: method === "hold" ? 16 : 0,
     });
   });
-  output.replaceChildren(group, range, refresh);
+  clearOutput(group, range, refresh);
+  if (targets.length > 1) scanPicker = enhanceSelect(which);
 }
 
 function timing(report, load, trace) {
@@ -156,7 +173,7 @@ export function installAnalysis({ current, engine, replace, task }) {
     const targets = nodes.filter(n => n.actions?.includes("tap") || n.role === 1 || n.role === 12)
       .map(n => selectorFor(nodes, n));
     if (!targets.length) {
-      output.replaceChildren(tag("p", "没有可按名称定位的点击目标，请用脉冲信标或其他带语义按钮的文件。"));
+      clearOutput(tag("p", "没有可按名称定位的点击目标，请用脉冲信标或其他带语义按钮的文件。"));
       return;
     }
     timeControls(targets, scan);
@@ -168,7 +185,7 @@ export function installAnalysis({ current, engine, replace, task }) {
     const result = await compare(primary.engine, await engine(peer), trace, {
       shrink: true, budget: 48, everyStep: $("everyStep").checked,
     });
-    output.replaceChildren(tag("h3", titles[result.left] + " 与 " + titles[result.right]));
+    clearOutput(tag("h3", titles[result.left] + " 与 " + titles[result.right]));
     if (result.equal) {
       output.append(tag("p", "当前前缀的绑定、语义状态、焦点、输入和事件未发现差异。此处不比较像素。"));
       return;

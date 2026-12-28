@@ -2,27 +2,48 @@
 
 English | [简体中文](runtime-lab.zh-CN.md)
 
-Open `_build/lab/index.html` after unzipping the toolkit or [building from source](../../README.md#build-from-source). This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player.
+Open [Rive Lab online](https://perfectpan.github.io/rive.mbt/lab/) or [build from source](../../README.md#build-from-source) and open `_build/lab/index.html`. This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player. The 0.1.3 toolkit ZIP predates the current workbench and featured samples; its earlier Lab still contains the classic samples described below.
 
 When a local file's default state machine relies on embedded scripts, Lab selects another supported machine, the first timeline or the static board and keeps a notice showing the board, machine, reason and current mode. The scripted machine stays in the mode selector as disabled; choose another supported mode directly. Imported recordings, replay pages and explicit mode choices keep their exact board, machine and clip and never substitute another mode; a failed switch leaves the previous view, selectors and recording intact. Valid timelines or the static board may contain no drawable shapes (0 draws), so an opened mode is not a guarantee of visible content. When the MoonBit view draws zero commands, Lab shows “当前帧没有可绘制的图形” below the canvas until a frame has drawable content.
 
+## Start with a featured sample
+
+Lab opens on `极光观测站`. The sample shelf offers `极光观测站`, `珊瑚潮汐` and `铸造车间`. Use the playback control or the controls on the scene to start; semantic and input controls appear under `语义与输入` (on narrow screens the `交互` link jumps there). Older examples such as `山湖天色` and `脉冲信标` are in **更多样本**.
+
+## Scroll and selectors
+
+Ordinary mouse wheel and touch panning scroll the page and add no trace steps, even when a scene supports scrolling. Hold **Alt/Option** while wheeling over an interactive board to scroll the board when it accepts the gesture; Ctrl/Command zoom and browser shortcuts stay native. A touch pan is not recorded as a click; only a completed tap or horizontal gesture adds pointer steps.
+
+Board and playback-mode menus are custom controls, not native popups. Enter or Space opens a menu, arrow keys and Home/End move, typing jumps by label, Enter commits and Escape cancels without changing the value. Disabled scripted modes remain visible in the list but cannot be chosen.
+
+## Use the validation tools
+
+The **工具** area works without replacing the current scene or its recording:
+
+- **版本对照** runs the included old/new `@gate` pair as a built-in example, or a local old/new pair selected on your machine. It draws both outcomes and the reduced difference; local files never leave the page.
+- **覆盖检查** runs a bounded search over the current asset and mode with the MoonBit runtime and the official Rive Web SDK, reporting observed coverage, limits and any first difference.
+- **AOT 编译** compiles the current board and mode on demand, reports the compiled size and time, and offers a module download. Unsupported files show the compiler error; try the featured `铸造车间` sample for a compiling example.
+- **记录与分支** replays the current prefix on a fresh instance, and exposes branch restore, trace export and replay-page export only through explicit buttons.
+
 ## Compare the same click
 
-1. Choose `山湖天色` and click Night. Check that `mode` changes and the timeline records your input.
+1. Open **更多样本**, choose `山湖天色` and click Night. Check that `mode` changes and the timeline records your input.
 2. Enable `并排对照` to compare against the official player. Changing runtimes replays the steps to your current position in a fresh instance.
 3. Choose `探索路径` to compare a semantic action with a pointer click. If the target was already selected, the final value alone cannot confirm that the click worked.
 
-![Sky selection and explored paths](../reference/lab.webp)
-
 ## Isolate a timing difference
 
-Open `脉冲信标` and choose `扫描时序`. Select an orange sample, then `定位分歧` and `载入缩减记录`. Compare a press lasting 16 ms with a semantic tap. An input may apply immediately in one runtime and on the next advance in another.
+Open `脉冲信标` under **更多样本** and choose `扫描时序`. Select an orange sample, then `定位分歧` and `载入缩减记录`. Compare a press lasting 16 ms with a semantic tap. An input may apply immediately in one runtime and on the next advance in another.
 
 To reproduce the bundled example, open `_build/lab/pulse-replay.html` or run this command. Exit 1 means the sampled behavior differs.
 
 ```sh
 node tools/lab.mjs compare @pulse _build/lab/pulse.json --shrink
 ```
+
+## Use the offline preview
+
+The preview at root `index.html` (or `/preview/` on the site) starts with the same featured samples and keeps the classic examples under **经典示例**. It uses the same custom selectors and page-first scrolling, while remaining MoonBit-only; file drops, playback, bindings, text, bones, semantic actions and events keep working offline.
 
 ## Share a reproduction
 

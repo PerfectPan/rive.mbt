@@ -67,7 +67,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory _build/site
 
 ### Rive state and the 3D stage
 
-The live window plays the `sky.riv` sample with the rive.mbt runtime. The page reads the `mode` enum value exposed by the runtime and uses it to drive the independent paper-lake stage. The stage is a MoonBit scene rendered with WebGL2, with a Canvas2D paper-cut fallback and an inline SVG poster. It is not native Rive 3D. The `.riv` supplies animation and state only, while the geometry, camera, lighting and transitions come from `rive/internal/showcase` and the scene host. When reduced motion is active, automatic camera and water motion stop and state changes still update the stage. The existing offline preview, Lab files and toolkit download stay unchanged.
+The live window plays the `sky.riv` sample with the rive.mbt runtime. The page reads the `mode` enum value exposed by the runtime and uses it to drive the independent paper-lake stage. The stage is a MoonBit scene rendered with WebGL2, with a Canvas2D paper-cut fallback and an inline SVG poster. It is not native Rive 3D. The `.riv` supplies animation and state only, while the geometry, camera, lighting and transitions come from `rive/internal/showcase` and the scene host. When reduced motion is active, automatic camera and water motion stop and state changes still update the stage. The offline preview, Lab files and toolkit download remain separate deliverables; this showcase does not embed or rewrite them.
 
 ### Smoke-check the site
 
@@ -77,6 +77,6 @@ Run the local server above and check both a desktop browser and a phone-width br
 2. Choose `Night` in the Rive state buttons. The `sky.riv` window changes state, the status text reports `Night`, and the independent lake stage follows it.
 3. Open `http://127.0.0.1:8000/?lang=en&scene=canvas`. The page states that it is using the 2D paper-cut renderer, and switching `Night` still updates the stage.
 4. Scroll to the radio sample and move the frequency slider away from `93.0 MHz`. The readout, pointer and knob update without playing audio.
-5. Open `Rive Lab` at `/lab/` and the offline preview at `/preview/`. Repeat the page load, `Night` switch and Lab link on the phone-width view.
+5. Open `Rive Lab` at `/lab/` and the offline preview at `/preview/`. On the phone-width view check that the featured sample, its controls and the tools panel are reachable; then open **更多样本** / **经典示例** and check `山湖天色` still switches `Night`.
 
 On GitHub Pages, run `gh workflow run ci.yml --ref main -f deploy_pages=true` from the repository directory. Deployment happens only when this flag is selected manually on `main` and the full CI check passes. Regular CI and pull requests never deploy.

@@ -67,7 +67,7 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory _build/site
 
 ### Rive 状态与三维舞台
 
-实时窗口用 rive.mbt 运行时播放 `sky.riv` 示例。页面读取运行时返回的 `mode` 枚举值，并用它驱动独立的纸雕山湖舞台。该舞台由 MoonBit 场景计算，用 WebGL2 渲染，并提供 Canvas2D 纸雕降级和内置 SVG 海报。它不是 Rive 原生 3D。`.riv` 只提供动画和状态，几何、镜头、光照与过渡来自 `rive/internal/showcase` 和场景宿主。开启减少动效时，自动镜头和水体运动会停止，状态切换仍会更新舞台。现有离线预览页、Lab 文件与工具包下载保持不变。
+实时窗口用 rive.mbt 运行时播放 `sky.riv` 示例。页面读取运行时返回的 `mode` 枚举值，并用它驱动独立的纸雕山湖舞台。该舞台由 MoonBit 场景计算，用 WebGL2 渲染，并提供 Canvas2D 纸雕降级和内置 SVG 海报。它不是 Rive 原生 3D。`.riv` 只提供动画和状态，几何、镜头、光照与过渡来自 `rive/internal/showcase` 和场景宿主。开启减少动效时，自动镜头和水体运动会停止，状态切换仍会更新舞台。离线预览页、Lab 文件和工具包下载仍是独立产物；展示页不会内嵌或改写它们。
 
 ### 站点冒烟检查
 
@@ -77,6 +77,6 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory _build/site
 2. 在 Rive 状态按钮中选择「夜」（`Night`）。`sky.riv` 窗口切换状态，状态文字显示「夜」，独立山湖舞台随之变化。
 3. 打开 `http://127.0.0.1:8000/?scene=canvas`。页面提示正在使用二维纸雕渲染，切换「夜」仍会更新舞台。
 4. 滚动到收音机示例，把频率滑杆从 `93.0 MHz` 移到其他值。读数、指针和旋钮随之变化，不播放音频。
-5. 打开 `/lab/` 中的 Rive Lab 和 `/preview/` 中的离线预览页。在手机宽度视图中重复加载页面、切换「夜」和进入 Lab。
+5. 打开 `/lab/` 中的 Rive Lab 和 `/preview/` 中的离线预览页。在手机宽度视图中检查精选样本、画面控件和工具区可达；再展开**更多样本** / **经典示例**，确认「山湖天色」仍可切换到「夜」。
 
 在 GitHub Pages 上，从仓库目录运行 `gh workflow run ci.yml --ref main -f deploy_pages=true`。只有在 `main` 上手动选择该开关并通过全套测试后才会部署，普通 CI 和 PR 均不会部署。

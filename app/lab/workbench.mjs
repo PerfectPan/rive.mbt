@@ -1,0 +1,1062 @@
+import {
+  runtimeLabel,
+  staleFor,
+  aotKey,
+  formatBytes,
+  formatDuration,
+  formatMode,
+  gatePairAssets,
+  validateLocalAsset,
+  localPairKey,
+  runBuiltinCompare,
+  runLocalPair,
+  runCoverage,
+  runAotCompile,
+  downloadAot,
+  runHistoryReplay,
+} from "./workbench-logic.mjs";
+import { createDom } from "./workbench-ui.mjs";
+import { createResults } from "./workbench-results.mjs";
+
+const TOOLS = ["compare", "coverage", "aot", "history"];
+const TAB_LABELS = {
+  compare: "版本对照",
+  coverage: "覆盖检查",
+  aot: "AOT 编译",
+  history: "记录与分支",
+};
+const STALE_TEXT = "结果属于上一个文件/步骤，重新运行";
+
+export function mountWorkbench(root, host) {
+  if (!root || !root.ownerDocument) throw Error("工作台缺少挂载节点");
+  if (!host || typeof host !== "object") throw Error("工作台缺少宿主接口");
+  for (const name of ["current", "engineFor", "compileAot", "download", "restoreBackup", "exportTrace", "exportPage"]) {
+    if (typeof host[name] !== "function") throw Error(`工作台宿主接口缺少 ${name}`);
+  }
+  gatePairAssets(host.gatePair);
+
+  const doc = root.ownerDocument;
+  const dom = createDom(doc);
+  const { make, setText, setDisabled, setHidden } = dom;
+  let snapshot = null;
+  let active = "compare";
+  let disposed = false;
+  let coverageMode = "coverage";
+  let goalKind = "target";
+  let goalPath = "";
+  let watchEntries = [];
+  let lastWatchSignature = "";
+  const local = { old: null, new: null };
+  const ui = {};
+
+  function setStatus(tool, text) {
+    if (disposed) return;
+    ui[tool].status = text;
+    if (active === tool) {
+      setText(statusEl, text);
+      setHidden(statusEl, !text || text === "就绪");
+    }
+  }
+
+  function setError(tool, error) {
+    if (disposed) return;
+    const message = error === null || error === undefined
+      ? ""
+      : typeof error === "string"
+        ? error
+        : error.message || String(error);
+    ui[tool].error = message;
+    if (active === tool) {
+      setText(errorEl, message);
+      setHidden(errorEl, !message);
+    }
+  }
+
+  function clearError(tool) {
+    setError(tool, null);
+  }
+
+  function actionButton(tool, label, action, handler, { primary = false, className = "" } = {}) {
+    const node = make("button", {
+      type: "button",
+      class: "wb-btn" + (primary ? " wb-btn-primary" : "") + (className ? " " + className : ""),
+      dataset: { wbAction: action },
+      text: label,
+    });
+    node.addEventListener("click", () => {
+      if (node.disabled || disposed) return;
+      Promise.resolve()
+        .then(handler)
+        .catch(error => {
+          if (!disposed) setError(tool, error);
+        });
+    });
+    return node;
+  }
+
+  const header = make("div", { class: "wb-header" }, [
+    make("h2", { class: "wb-title", text: "工具" }),
+  ]);
+  const toolbar = make("div", {
+    id: "wbToolbar",
+    class: "wb-toolbar",
+    role: "tablist",
+    "aria-label": "分析工具",
+  });
+  header.append(toolbar);
+  const panel = make("div", {
+    id: "wbPanel",
+    class: "wb-panel",
+    role: "tabpanel",
+    "aria-labelledby": "wbTab-compare",
+  });
+  const statusEl = make("p", {
+    id: "wbStatus",
+    class: "wb-status",
+    role: "status",
+    "aria-live": "polite",
+    text: "就绪",
+  });
+  const errorEl = make("p", { id: "wbError", class: "wb-error", role: "alert", hidden: true });
+  const viewsSlot = make("div", { class: "wb-views" });
+  const actionsSlot = make("div", { id: "wbActions", class: "wb-actions" });
+  const resultSlot = make("div", { id: "wbResult", class: "wb-result" });
+  const extrasSlot = make("div", { class: "wb-extras", hidden: true });
+  panel.append(statusEl, errorEl, viewsSlot, actionsSlot, resultSlot, extrasSlot);
+  root.replaceChildren(header, panel);
+
+  const tabs = {};
+  for (const tool of TOOLS) {
+    const tab = make("button", {
+      type: "button",
+      id: "wbTab-" + tool,
+      class: "wb-tab",
+      role: "tab",
+      "aria-controls": "wbPanel",
+      "aria-selected": tool === active ? "true" : "false",
+      tabindex: tool === active ? "0" : "-1",
+      dataset: { wbTool: tool },
+      text: TAB_LABELS[tool],
+    });
+    tab.addEventListener("click", () => selectTab(tool));
+    tab.addEventListener("keydown", event => {
+      const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
+      if (!keys.includes(event.key)) return;
+      event.preventDefault();
+      let index = TOOLS.indexOf(active);
+      if (event.key === "ArrowLeft" || event.key === "ArrowUp") index = (index - 1 + TOOLS.length) % TOOLS.length;
+      else if (event.key === "ArrowRight" || event.key === "ArrowDown") index = (index + 1) % TOOLS.length;
+      else if (event.key === "Home") index = 0;
+      else if (event.key === "End") index = TOOLS.length - 1;
+      const next = TOOLS[index];
+      selectTab(next);
+      tabs[next].focus();
+    });
+    tabs[tool] = tab;
+    toolbar.append(tab);
+  }
+
+  for (const tool of TOOLS) {
+    const viewEl = make("div", {
+      class: "wb-view",
+      dataset: { wbView: tool },
+      hidden: tool !== active,
+    });
+    const actionHost = make("div", { class: "wb-host", hidden: true });
+    const resultHost = make("div", { class: "wb-host", hidden: true });
+    viewEl.append(actionHost, resultHost);
+    const actionsEl = make("div", { class: "wb-tool-actions" });
+    const resultEl = make("div", { class: "wb-tool-result" });
+    ui[tool] = {
+      id: tool,
+      viewEl,
+      actionHost,
+      resultHost,
+      actionsEl,
+      resultEl,
+      status: "就绪",
+      error: "",
+      extraEl: null,
+      failedKey: null,
+      result: null,
+      stale: false,
+      running: false,
+      controller: null,
+      runToken: 0,
+      drawToken: 0,
+    };
+    viewsSlot.append(viewEl);
+  }
+
+  // ---- compare -----------------------------------------------------------
+
+  const compareView = ui.compare.viewEl;
+  const compareNote = make("p", {
+    class: "wb-note",
+    text: "用结账按钮的两个版本，检查提交后是否还会触发 Success。",
+  });
+  const localOldInfo = make("p", { class: "wb-local-row" });
+  const localNewInfo = make("p", { class: "wb-local-row" });
+  const localOldInput = make("input", { type: "file", id: "wbOldFile", accept: ".riv", hidden: true });
+  const localNewInput = make("input", { type: "file", id: "wbNewFile", accept: ".riv", hidden: true });
+  const compareRunButton = actionButton("compare", "对比内置示例", "compare-run", () => runBuiltinCompareAction(), { primary: true });
+  const chooseOldButton = actionButton("compare", "选择旧版", "local-old", () => {
+    if (!ui.compare.running) localOldInput.click();
+  });
+  const chooseNewButton = actionButton("compare", "选择新版", "local-new", () => {
+    if (!ui.compare.running) localNewInput.click();
+  });
+  const localRunButton = actionButton("compare", "运行本地对照", "local-run", () => runLocalCompareAction());
+  const localClearButton = actionButton("compare", "清除本地文件", "local-clear", () => clearLocal());
+  const localDetails = make("details", { class: "wb-details wb-local" }, [
+    make("summary", { text: "本地文件对照（可选）" }),
+    make("p", { class: "wb-note", text: "两份 .riv 仅在本机验证与比较，不上传、不修改当前场景与记录；每份不超过 16 MiB。" }),
+    localOldInfo,
+    localNewInfo,
+    make("div", { class: "wb-inline" }, [chooseOldButton, chooseNewButton, localRunButton, localClearButton]),
+    make("p", { class: "wb-note", text: "固定次数与范围限制；兼容输入时补充组合输入检查。" }),
+    localOldInput,
+    localNewInput,
+  ]);
+  compareView.append(compareNote);
+  ui.compare.extraEl = localDetails;
+  ui.compare.actionsEl.append(compareRunButton);
+
+  localOldInput.addEventListener("change", () => {
+    const file = localOldInput.files?.[0];
+    localOldInput.value = "";
+    if (file) chooseLocal("old", file);
+  });
+  localNewInput.addEventListener("change", () => {
+    const file = localNewInput.files?.[0];
+    localNewInput.value = "";
+    if (file) chooseLocal("new", file);
+  });
+
+  // ---- coverage ----------------------------------------------------------
+
+  const coverageView = ui.coverage.viewEl;
+  const coverageCurrent = make("p", { class: "wb-current" });
+  const coverageModeGroup = make("div", {
+    class: "wb-seg",
+    role: "group",
+    "aria-label": "覆盖检查方式",
+  });
+  const coverageModeButton = actionButton("coverage", "对照官方 SDK", "coverage-mode-coverage", () => {
+    setCoverageMode("coverage");
+  }, { className: "wb-seg-btn" });
+  const goalModeButton = actionButton("coverage", "目标搜索", "coverage-mode-goal", () => {
+    setCoverageMode("goal");
+  }, { className: "wb-seg-btn" });
+  coverageModeGroup.append(coverageModeButton, goalModeButton);
+  const coverageBounds = make("p", {
+    class: "wb-note",
+    text: "对照使用新的 MoonBit 与官方 SDK 实例；最多 8 次尝试。",
+  });
+
+  const goalForm = make("div", { class: "wb-goal", hidden: true });
+  const goalNote = make("p", {
+    class: "wb-note",
+    text: "在当前素材与记录上搜索可达目标（新的 MoonBit 实例）。",
+  });
+  const goalKindGroup = make("div", { class: "wb-seg", role: "group", "aria-label": "目标类型" });
+  const goalKindButtons = {};
+  for (const [kind, label] of [["target", "控件状态"], ["event", "事件"], ["value", "监视属性"]]) {
+    const node = actionButton("coverage", label, "goal-kind-" + kind, () => setGoalKind(kind), { className: "wb-seg-btn" });
+    goalKindButtons[kind] = node;
+    goalKindGroup.append(node);
+  }
+  const targetInput = make("input", {
+    type: "text", id: "wbGoalTarget", class: "wb-input", placeholder: "控件标签，例如 Night", autocomplete: "off",
+  });
+  const targetWrap = make("label", { class: "wb-field" }, [make("span", { text: "控件标签" }), targetInput]);
+  const eventInput = make("input", {
+    type: "text", id: "wbGoalEvent", class: "wb-input", placeholder: "事件名，例如 Success", autocomplete: "off",
+  });
+  const eventWrap = make("label", { class: "wb-field", hidden: true }, [make("span", { text: "事件名" }), eventInput]);
+  const watchChips = make("div", { class: "wb-chips", id: "wbGoalWatch" });
+  const goalPathText = make("span", { class: "wb-caption" });
+  const goalEqualsInput = make("input", {
+    type: "text", id: "wbGoalEquals", class: "wb-input", placeholder: "期望值", autocomplete: "off",
+  });
+  const valueWrap = make("div", { class: "wb-field", hidden: true }, [
+    make("span", { text: "监视属性" }),
+    watchChips,
+    goalPathText,
+    make("label", { class: "wb-field" }, [make("span", { text: "期望值" }), goalEqualsInput]),
+  ]);
+  const goalCandidates = make("div", { class: "wb-chips", id: "wbGoalCandidates", hidden: true });
+  goalForm.append(goalNote, goalKindGroup, targetWrap, eventWrap, valueWrap, goalCandidates);
+  coverageView.append(coverageCurrent, coverageModeGroup, coverageBounds, goalForm);
+
+  const coverageRunButton = actionButton("coverage", "运行覆盖检查", "coverage-run", () => runCoverageAction(), { primary: true });
+  const coverageCancelButton = actionButton("coverage", "取消", "coverage-cancel", () => {
+    if (ui.coverage.running && ui.coverage.controller) {
+      setStatus("coverage", "正在取消…");
+      ui.coverage.controller.abort();
+    }
+  }, { className: "wb-cancel" });
+  coverageCancelButton.hidden = true;
+  ui.coverage.actionsEl.append(coverageRunButton, coverageCancelButton);
+
+  // ---- AOT ---------------------------------------------------------------
+
+  const aotView = ui.aot.viewEl;
+  const aotCurrent = make("p", { class: "wb-current" });
+  const aotNote = make("p", {
+    class: "wb-note",
+    text: "编译不切换当前运行时；下载仅对应当前素材与模式。",
+  });
+  aotView.append(aotCurrent, aotNote);
+  const aotCompileButton = actionButton("aot", "编译当前控件", "aot-compile", () => runAotAction(), { primary: true });
+  const aotDownloadButton = actionButton("aot", "下载 .mjs", "aot-download", () => downloadAotAction());
+  const aotContinueButton = actionButton("aot", "继续使用 MoonBit", "aot-continue-moonbit", () => continueMoonbitAction());
+  aotContinueButton.hidden = true;
+  const aotExampleButton = actionButton("aot", "打开可编译示例「铸造车间」", "aot-example", () => openExampleAction(), { className: "wb-btn-quiet" });
+  aotExampleButton.hidden = true;
+  ui.aot.actionsEl.append(aotCompileButton, aotDownloadButton, aotContinueButton, aotExampleButton);
+
+  // ---- history -----------------------------------------------------------
+
+  const historyView = ui.history.viewEl;
+  const historySummary = make("dl", { class: "wb-facts" });
+  function factRow(label) {
+    const value = make("dd");
+    historySummary.append(make("dt", {}, label), value);
+    return value;
+  }
+  const historyAsset = factRow("当前素材");
+  const historyPosition = factRow("位置");
+  const historyRuntime = factRow("运行时");
+  const historyMode = factRow("模式");
+  const historyBranch = factRow("原分支");
+  const historyDigest = factRow("记录摘要");
+  historyView.append(
+    make("p", { class: "wb-note", text: "重放使用当前选中的运行时打开新实例，不移动当前播放位置；外部操作只在点击按钮时执行。" }),
+    historySummary,
+  );
+  const historyReplayButton = actionButton("history", "重放记录", "history-replay", () => runHistoryReplayAction(), { primary: true });
+  const historyRestoreButton = actionButton("history", "切回原分支", "history-restore", () => callHostAction("restoreBackup", "已切回原分支"));
+  const historyExportTraceButton = actionButton("history", "导出 JSON", "history-export-trace", () => callHostAction("exportTrace", "已导出记录 JSON"));
+  const historyExportPageButton = actionButton("history", "保存复现页", "history-export-page", () => callHostAction("exportPage", "已保存复现页"));
+  ui.history.actionsEl.append(
+    historyReplayButton,
+    historyRestoreButton,
+    historyExportTraceButton,
+    historyExportPageButton,
+  );
+
+  // ---- shared state ------------------------------------------------------
+
+  function selectTab(next) {
+    if (!TOOLS.includes(next) || next === active) {
+      renderChrome();
+      return;
+    }
+    const previous = active;
+    ui[previous].viewEl.hidden = true;
+    ui[previous].actionHost.append(ui[previous].actionsEl);
+    ui[previous].resultHost.append(ui[previous].resultEl);
+    active = next;
+    ui[next].viewEl.hidden = false;
+    actionsSlot.replaceChildren(ui[next].actionsEl);
+    resultSlot.replaceChildren(ui[next].resultEl);
+    if (ui[next].extraEl) {
+      extrasSlot.replaceChildren(ui[next].extraEl);
+      setHidden(extrasSlot, false);
+    } else {
+      extrasSlot.replaceChildren();
+      setHidden(extrasSlot, true);
+    }
+    renderChrome();
+  }
+
+  function renderChrome() {
+    const state = ui[active];
+    setText(statusEl, state.status);
+    setHidden(statusEl, !state.status || state.status === "就绪");
+    setText(errorEl, state.error);
+    setHidden(errorEl, !state.error);
+    panel.setAttribute("aria-labelledby", "wbTab-" + active);
+    panel.dataset.wbActive = active;
+    for (const tool of TOOLS) {
+      tabs[tool].setAttribute("aria-selected", tool === active ? "true" : "false");
+      tabs[tool].setAttribute("tabindex", tool === active ? "0" : "-1");
+    }
+  }
+
+  function syncStale(tool) {
+    const state = ui[tool];
+    const stale = staleFor(tool, state.result, snapshot);
+    state.stale = stale;
+    state.resultEl.dataset.stale = stale ? "true" : "false";
+    const notice = state.resultEl.querySelector(".wb-stale");
+    if (notice) {
+      setText(notice, stale ? STALE_TEXT : "");
+      setHidden(notice, !stale);
+    }
+  }
+
+  function finishResult(tool) {
+    syncStale(tool);
+    updateControls();
+  }
+
+  function updateControls() {
+    const asset = snapshot?.asset ?? null;
+    const busy = Boolean(snapshot?.busy);
+    const result = ui.aot.result;
+    setDisabled(compareRunButton, ui.compare.running);
+    setDisabled(chooseOldButton, ui.compare.running);
+    setDisabled(chooseNewButton, ui.compare.running);
+    setDisabled(localRunButton, ui.compare.running || !local.old || !local.new);
+    setDisabled(localClearButton, ui.compare.running || (!local.old && !local.new));
+
+    setDisabled(coverageRunButton, ui.coverage.running || busy || !asset);
+    setText(coverageRunButton, coverageMode === "goal" ? "搜索目标" : "运行覆盖检查");
+    setHidden(coverageCancelButton, !ui.coverage.running);
+    setDisabled(coverageCancelButton, !ui.coverage.running);
+    setDisabled(coverageModeButton, ui.coverage.running);
+    setDisabled(goalModeButton, ui.coverage.running);
+    coverageModeButton.setAttribute("aria-pressed", coverageMode === "coverage" ? "true" : "false");
+    goalModeButton.setAttribute("aria-pressed", coverageMode === "goal" ? "true" : "false");
+    for (const node of goalForm.querySelectorAll("input, button")) node.disabled = ui.coverage.running;
+
+    setDisabled(aotCompileButton, ui.aot.running || busy || !asset);
+    setDisabled(
+      aotDownloadButton,
+      ui.aot.running || busy || !asset || !result || result.scope !== "aot" ||
+        staleFor("aot", result, snapshot),
+    );
+    const failedCurrent = Boolean(asset && ui.aot.failedKey && ui.aot.failedKey === aotKey(snapshot));
+    const foundry = asset?.id === "foundry" || /铸造车间/.test(asset?.name ?? "");
+    setHidden(aotContinueButton, !failedCurrent);
+    setDisabled(aotContinueButton, ui.aot.running || busy);
+    setHidden(aotExampleButton, !failedCurrent || foundry);
+    setDisabled(aotExampleButton, ui.aot.running || busy);
+
+    setDisabled(historyReplayButton, ui.history.running || busy || !asset);
+    setDisabled(historyRestoreButton, busy || !asset || !snapshot?.backup);
+    setDisabled(historyExportTraceButton, busy || !asset);
+    setDisabled(historyExportPageButton, busy || !asset);
+  }
+
+  function syncHistorySummary() {
+    const total = snapshot?.trace?.steps?.length ?? 0;
+    const position = Number.isInteger(snapshot?.position) ? snapshot.position : 0;
+    const digest = snapshot?.trace?.sha256 || snapshot?.asset?.sha256 || "";
+    setText(historyAsset, snapshot?.asset ? snapshot.asset.name : "未加载素材");
+    setText(historyPosition, `${position} / ${total} 步`);
+    setText(historyRuntime, runtimeLabel(snapshot?.runtime));
+    setText(historyMode, formatMode(snapshot?.trace));
+    setText(historyBranch, snapshot?.backup ? "可切回原分支" : "没有可切回的分支");
+    setText(historyDigest, digest ? digest.slice(0, 12) + "…" : "—");
+  }
+
+  function syncCoverageCurrent() {
+    const asset = snapshot?.asset;
+    if (!asset) {
+      setText(coverageCurrent, "当前没有已加载素材，覆盖检查不可用。");
+      return;
+    }
+    const total = snapshot?.trace?.steps?.length ?? 0;
+    const position = Number.isInteger(snapshot?.position) ? snapshot.position : total;
+    setText(
+      coverageCurrent,
+      `当前素材：${asset.name} · ${formatMode(snapshot.trace)} · 前缀 ${Math.min(total, Math.max(0, position))}/${total} 步`,
+    );
+  }
+
+  function syncAotCurrent() {
+    const asset = snapshot?.asset;
+    if (!asset) {
+      setText(aotCurrent, "当前没有已加载素材，无法编译。");
+      return;
+    }
+    setText(
+      aotCurrent,
+      `编译目标：${asset.name} · ${formatBytes(asset.bytes.length)}（上限 1 MiB）· ${formatMode(snapshot.trace)}`,
+    );
+  }
+
+  function syncLocalInfo() {
+    const describe = asset => asset
+      ? `${asset.name} · ${formatBytes(asset.bytes.length)} · ${formatMode(asset)} · ${asset.sha256.slice(0, 12)}…`
+      : "未选择";
+    setText(localOldInfo, "旧版：" + describe(local.old));
+    setText(localNewInfo, "新版：" + describe(local.new));
+  }
+
+  // ---- local pair selection ---------------------------------------------
+
+  async function chooseLocal(side, file) {
+    if (ui.compare.running) return;
+    setStatus("compare", "正在验证本地文件…");
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const asset = await validateLocalAsset({ name: file.name, size: file.size, bytes });
+      if (disposed) return;
+      local[side] = asset;
+      clearError("compare");
+      const key = localPairKey(local.old, local.new);
+      if (ui.compare.result?.kind === "local" && ui.compare.result.pairKey !== key) {
+        ui.compare.result = null;
+        ui.compare.builtinRan = false;
+        results.compare(ui.compare);
+      }
+      syncLocalInfo();
+      setStatus("compare", local.old && local.new ? "本地文件已验证，可运行本地对照" : "本地文件已验证，请选择另一份");
+      updateControls();
+    } catch (error) {
+      if (!disposed) {
+        setError("compare", error);
+        setStatus("compare", "本地文件验证失败");
+      }
+    }
+  }
+
+  function clearLocal() {
+    if (ui.compare.running) return;
+    local.old = null;
+    local.new = null;
+    if (ui.compare.result?.kind === "local") {
+      ui.compare.result = null;
+      ui.compare.builtinRan = false;
+      results.compare(ui.compare);
+    }
+    clearError("compare");
+    syncLocalInfo();
+    setStatus("compare", "已清除本地文件");
+    updateControls();
+  }
+
+  async function runBuiltinCompareAction() {
+    if (ui.compare.running) return;
+    clearError("compare");
+    const state = ui.compare;
+    const token = ++state.runToken;
+    const controller = new AbortController();
+    state.controller = controller;
+    state.running = true;
+    setStatus("compare", "正在比较内置示例…");
+    updateControls();
+    try {
+      const result = await runBuiltinCompare({ host, signal: controller.signal, runtime: "official" });
+      if (disposed || token !== state.runToken) return;
+      state.result = result;
+      state.builtinRan = true;
+      setStatus("compare", result.status === "different" ? "内置示例比较完成：发现差异" : "内置示例比较完成：未发现差异");
+      results.compare(state);
+    } catch (error) {
+      if (disposed || token !== state.runToken) return;
+      if (controller.signal.aborted || error?.name === "AbortError") setStatus("compare", "已取消");
+      else {
+        setError("compare", error);
+        setStatus("compare", "内置示例比较失败");
+      }
+    } finally {
+      if (!disposed && token === state.runToken) {
+        state.running = false;
+        state.controller = null;
+        updateControls();
+      }
+    }
+  }
+
+  async function runLocalCompareAction() {
+    if (ui.compare.running) return;
+    if (!local.old || !local.new) {
+      setError("compare", "请先选择旧版和新版 .riv 文件");
+      return;
+    }
+    clearError("compare");
+    const state = ui.compare;
+    const token = ++state.runToken;
+    const controller = new AbortController();
+    state.controller = controller;
+    state.running = true;
+    setStatus("compare", "正在比较本地文件…");
+    updateControls();
+    try {
+      const result = await runLocalPair({ host, left: local.old, right: local.new, signal: controller.signal });
+      if (disposed || token !== state.runToken) return;
+      state.result = result;
+      state.builtinRan = false;
+      setStatus("compare", result.status === "different" ? "本地对照完成：发现差异" : "本地对照完成：限定范围内未发现差异");
+      results.compare(state);
+    } catch (error) {
+      if (disposed || token !== state.runToken) return;
+      if (controller.signal.aborted || error?.name === "AbortError") {
+        setStatus("compare", "已取消");
+      } else {
+        const pairKey = localPairKey(local.old, local.new);
+        if (state.result?.kind === "local" && state.result.pairKey !== pairKey) {
+          state.result = null;
+          results.compare(state);
+        }
+        setError("compare", error);
+        setStatus("compare", "本地对照失败");
+      }
+    } finally {
+      if (!disposed && token === state.runToken) {
+        state.running = false;
+        state.controller = null;
+        updateControls();
+      }
+    }
+  }
+
+  // ---- coverage and goal -------------------------------------------------
+
+  function setCoverageMode(mode) {
+    if (ui.coverage.running) return;
+    coverageMode = mode === "goal" ? "goal" : "coverage";
+    setHidden(goalForm, coverageMode !== "goal");
+    updateControls();
+    if (!ui.coverage.result) results.coverage(ui.coverage, coverageMode);
+  }
+
+  function setGoalKind(kind) {
+    if (!["target", "event", "value"].includes(kind)) return;
+    goalKind = kind;
+    syncGoalKind();
+  }
+
+  function syncGoalKind() {
+    for (const [kind, node] of Object.entries(goalKindButtons)) {
+      node.setAttribute("aria-pressed", kind === goalKind ? "true" : "false");
+    }
+    setHidden(targetWrap, goalKind !== "target");
+    setHidden(eventWrap, goalKind !== "event");
+    setHidden(valueWrap, goalKind !== "value");
+    const prop = watchEntries.find(item => item.path === goalPath);
+    setText(goalPathText, prop ? `当前属性：${prop.path}（${prop.kind}）` : "当前记录没有监视属性");
+    goalEqualsInput.placeholder = prop?.kind === "boolean"
+      ? "true 或 false"
+      : prop?.kind === "number"
+        ? "数值，例如 0.5"
+        : "文本或枚举值";
+    for (const node of watchChips.querySelectorAll("button")) {
+      node.setAttribute("aria-pressed", node.dataset.path === goalPath ? "true" : "false");
+    }
+  }
+
+  function renderWatchChips() {
+    watchChips.replaceChildren();
+    if (!watchEntries.length) {
+      watchChips.append(make("span", { class: "wb-note", text: "当前记录没有监视属性；在主界面绑定属性后可用。" }));
+      syncGoalKind();
+      return;
+    }
+    if (!watchEntries.some(item => item.path === goalPath)) goalPath = watchEntries[0].path;
+    for (const item of watchEntries) {
+      const node = make("button", {
+        type: "button",
+        class: "wb-chip-btn",
+        dataset: { wbAction: "goal-path", path: item.path },
+        "aria-pressed": item.path === goalPath ? "true" : "false",
+        text: `${item.path} · ${item.kind}`,
+      });
+      node.addEventListener("click", () => {
+        goalPath = item.path;
+        syncGoalKind();
+      });
+      watchChips.append(node);
+    }
+    syncGoalKind();
+  }
+
+  function syncGoalWatch() {
+    const watch = Array.isArray(snapshot?.trace?.watch) ? snapshot.trace.watch : [];
+    const signature = JSON.stringify(watch);
+    if (signature === lastWatchSignature) return;
+    lastWatchSignature = signature;
+    watchEntries = watch.map(item => ({ ...item }));
+    if (!watchEntries.some(item => item.path === goalPath)) goalPath = watchEntries[0]?.path ?? "";
+    renderWatchChips();
+  }
+
+  function buildGoal() {
+    if (goalKind === "target") {
+      const label = targetInput.value.trim();
+      if (!label) throw Error("请输入控件标签（例如 Night）");
+      return { op: "expect", kind: "selected", target: { label }, equals: true };
+    }
+    if (goalKind === "event") {
+      const name = eventInput.value.trim();
+      if (!name) throw Error("请输入事件名（例如 Success）");
+      return { op: "expect", kind: "event", name, equals: true };
+    }
+    if (!goalPath) throw Error("当前记录没有可用的监视属性");
+    const prop = watchEntries.find(item => item.path === goalPath);
+    if (!prop) throw Error("请选择已监视属性");
+    const raw = goalEqualsInput.value.trim();
+    let equals;
+    if (prop.kind === "boolean") {
+      if (raw !== "true" && raw !== "false") throw Error("布尔目标请输入 true 或 false");
+      equals = raw === "true";
+    } else if (prop.kind === "number") {
+      const value = Number(raw);
+      if (raw === "" || !Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
+        throw Error("数值目标需要有限的 Float32 数值");
+      }
+      equals = value;
+    } else {
+      if (raw === "") throw Error("请输入期望的文本或枚举值");
+      equals = raw;
+    }
+    return { op: "expect", kind: "value", path: goalPath, equals };
+  }
+
+  function updateGoalCandidates(result) {
+    goalCandidates.replaceChildren();
+    const coverage = result?.coverage;
+    if (!coverage) {
+      setHidden(goalCandidates, true);
+      return;
+    }
+    const targets = [...new Set((coverage.semanticActions ?? []).map(item => item?.target?.label).filter(Boolean))].slice(0, 8);
+    const events = [...new Set(coverage.events ?? [])].slice(0, 8);
+    const nodes = [];
+    for (const label of targets) {
+      const node = make("button", {
+        type: "button",
+        class: "wb-chip-btn",
+        dataset: { wbAction: "goal-candidate-target" },
+        "aria-label": `使用控件候选 ${label}`,
+        text: `控件：${label}`,
+      });
+      node.addEventListener("click", () => {
+        targetInput.value = label;
+        setGoalKind("target");
+      });
+      nodes.push(node);
+    }
+    for (const name of events) {
+      const node = make("button", {
+        type: "button",
+        class: "wb-chip-btn",
+        dataset: { wbAction: "goal-candidate-event" },
+        "aria-label": `使用事件候选 ${name}`,
+        text: `事件：${name}`,
+      });
+      node.addEventListener("click", () => {
+        eventInput.value = name;
+        setGoalKind("event");
+      });
+      nodes.push(node);
+    }
+    if (!nodes.length) {
+      setHidden(goalCandidates, true);
+      return;
+    }
+    setHidden(goalCandidates, false);
+    goalCandidates.append(make("span", { class: "wb-caption", text: "候选" }), ...nodes);
+  }
+
+  function clearGoalCandidates() {
+    goalCandidates.replaceChildren();
+    setHidden(goalCandidates, true);
+  }
+
+  async function runCoverageAction() {
+    if (ui.coverage.running) return;
+    const runSnapshot = snapshot;
+    if (!runSnapshot?.asset) {
+      setError("coverage", "当前没有已加载素材");
+      return;
+    }
+    clearError("coverage");
+    let goal = null;
+    if (coverageMode === "goal") {
+      try {
+        goal = buildGoal();
+      } catch (error) {
+        setError("coverage", error);
+        return;
+      }
+    }
+    const state = ui.coverage;
+    const token = ++state.runToken;
+    const controller = new AbortController();
+    state.controller = controller;
+    state.running = true;
+    setStatus("coverage", goal ? "正在搜索目标…" : "正在检查覆盖范围…");
+    updateControls();
+    try {
+      const result = await runCoverage({ host, snapshot: runSnapshot, goal, signal: controller.signal });
+      if (disposed || token !== state.runToken) return;
+      state.result = result;
+      if (goal) {
+        setStatus(
+          "coverage",
+          result.status === "reached" ? "目标搜索完成：已找到" :
+            result.status === "not-found" ? "目标搜索完成：未找到" : "目标搜索完成：受限未决",
+        );
+      } else {
+        setStatus(
+          "coverage",
+          result.status === "different" ? "覆盖检查完成：发现差异" :
+            result.status === "no-difference" ? "覆盖检查完成：限定范围内一致" : "覆盖检查完成：达到本轮上限",
+        );
+      }
+      results.coverage(state, coverageMode);
+    } catch (error) {
+      if (disposed || token !== state.runToken) return;
+      if (controller.signal.aborted || error?.name === "AbortError") {
+        setStatus("coverage", "已取消");
+      } else {
+        setError("coverage", error);
+        setStatus("coverage", "覆盖检查失败");
+      }
+    } finally {
+      if (!disposed && token === state.runToken) {
+        state.running = false;
+        state.controller = null;
+        updateControls();
+      }
+    }
+  }
+
+  // ---- AOT ---------------------------------------------------------------
+
+  async function runAotAction() {
+    if (ui.aot.running) return;
+    if (!snapshot?.asset) {
+      setError("aot", "当前没有已加载素材");
+      return;
+    }
+    clearError("aot");
+    const state = ui.aot;
+    const runSnapshot = snapshot;
+    const token = ++state.runToken;
+    state.running = true;
+    setStatus("aot", "正在编译当前控件…");
+    updateControls();
+    try {
+      const result = await runAotCompile({ host, snapshot: runSnapshot });
+      if (disposed || token !== state.runToken) return;
+      state.result = result;
+      state.failedKey = null;
+      setStatus("aot", "编译完成");
+      results.aot(state);
+    } catch (error) {
+      if (disposed || token !== state.runToken) return;
+      if (state.result && staleFor("aot", state.result, snapshot)) {
+        state.result = null;
+        results.aot(state);
+      }
+      const raw = error?.message || String(error);
+      state.failedKey = aotKey(runSnapshot);
+      setError(
+        "aot",
+        raw + "\n可继续使用 MoonBit 查看与重放；点「继续使用 MoonBit」（当前素材与记录保持不变）。",
+      );
+      setStatus("aot", "编译未通过");
+    } finally {
+      if (!disposed && token === state.runToken) {
+        state.running = false;
+        updateControls();
+      }
+    }
+  }
+
+  function downloadAotAction() {
+    const result = ui.aot.result;
+    const asset = snapshot?.asset;
+    if (!result || !asset || result.scope !== "aot" || staleFor("aot", result, snapshot)) return;
+    clearError("aot");
+    try {
+      const name = downloadAot({ host, asset, result });
+      setStatus("aot", `已下载 ${name}`);
+    } catch (error) {
+      setError("aot", error);
+    }
+  }
+
+  async function openExampleAction() {
+    const opener = typeof host.openSample === "function"
+      ? host.openSample
+      : typeof host.selectSample === "function"
+        ? host.selectSample
+        : null;
+    if (!opener) {
+      setStatus("aot", "请在上方样本架选择「铸造车间」；它使用 AOT 支持的结构。");
+      return;
+    }
+    clearError("aot");
+    try {
+      await opener.call(host, "foundry");
+      if (!disposed) setStatus("aot", "已请求打开可编译示例「铸造车间」");
+    } catch (error) {
+      if (!disposed) setError("aot", error);
+    }
+  }
+
+  async function continueMoonbitAction() {
+    clearError("aot");
+    const setter = typeof host.useRuntime === "function"
+      ? host.useRuntime
+      : typeof host.setRuntime === "function"
+        ? host.setRuntime
+        : typeof host.selectRuntime === "function"
+          ? host.selectRuntime
+          : null;
+    if (!setter) {
+      if (snapshot?.runtime === "moonbit") {
+        setStatus("aot", "当前已在 MoonBit，可继续查看与重放。");
+      } else {
+        setStatus("aot", "请在「运行时」选择 MoonBit；当前素材与记录保持不变。");
+      }
+      return;
+    }
+    try {
+      await setter.call(host, "moonbit");
+      if (!disposed) setStatus("aot", "已切换到 MoonBit");
+    } catch (error) {
+      if (!disposed) setError("aot", error);
+    }
+  }
+
+  // ---- history -----------------------------------------------------------
+
+  async function callHostAction(method, message) {
+    clearError("history");
+    try {
+      await host[method]();
+      if (!disposed) setStatus("history", message);
+    } catch (error) {
+      if (!disposed) setError("history", error);
+    }
+  }
+
+  async function runHistoryReplayAction() {
+    if (ui.history.running) return;
+    if (!snapshot?.asset) {
+      setError("history", "当前没有已加载素材");
+      return;
+    }
+    clearError("history");
+    const state = ui.history;
+    const runSnapshot = snapshot;
+    const token = ++state.runToken;
+    state.running = true;
+    setStatus("history", "正在重放当前记录…");
+    updateControls();
+    try {
+      const result = await runHistoryReplay({ host, snapshot: runSnapshot });
+      if (disposed || token !== state.runToken) return;
+      state.result = result;
+      setStatus("history", `重放完成 · ${result.runtimeLabel} · ${formatDuration(result.elapsedMs)}`);
+      results.history(state);
+    } catch (error) {
+      if (disposed || token !== state.runToken) return;
+      if (error?.name === "AbortError") setStatus("history", "已取消");
+      else {
+        setError("history", error);
+        setStatus("history", "重放失败");
+      }
+    } finally {
+      if (!disposed && token === state.runToken) {
+        state.running = false;
+        updateControls();
+      }
+    }
+  }
+
+  // ---- result views ------------------------------------------------------
+
+  const results = createResults({
+    host,
+    dom,
+    setError,
+    onCandidates: updateGoalCandidates,
+    onDone: finishResult,
+  });
+
+  // ---- update and mounting ----------------------------------------------
+
+  function update(next) {
+    if (disposed) return;
+    const fallbackTrace = { version: 1, board: 0, machine: 0, clip: -1, watch: [], steps: [] };
+    snapshot = next
+      ? {
+        asset: next.asset ?? null,
+        trace: next.trace ?? fallbackTrace,
+        position: Number.isInteger(next.position) ? next.position : (next.trace?.steps?.length ?? 0),
+        runtime: next.runtime ?? "moonbit",
+        pair: Boolean(next.pair),
+        backup: Boolean(next.backup),
+        busy: Boolean(next.busy),
+      }
+      : {
+        asset: null,
+        trace: fallbackTrace,
+        position: 0,
+        runtime: "moonbit",
+        pair: false,
+        backup: false,
+        busy: false,
+      };
+    if (ui.aot.failedKey && ui.aot.failedKey !== aotKey(snapshot)) {
+      ui.aot.failedKey = null;
+      clearError("aot");
+    }
+    syncHistorySummary();
+    syncCoverageCurrent();
+    syncAotCurrent();
+    syncGoalWatch();
+    syncLocalInfo();
+    for (const tool of TOOLS) {
+      const stale = staleFor(tool, ui[tool].result, snapshot);
+      if (stale !== ui[tool].stale) {
+        syncStale(tool);
+        if (tool === "coverage" && stale) clearGoalCandidates();
+      }
+    }
+    updateControls();
+    renderChrome();
+  }
+
+  for (const tool of TOOLS) {
+    if (tool === active) {
+      actionsSlot.replaceChildren(ui[tool].actionsEl);
+      resultSlot.replaceChildren(ui[tool].resultEl);
+      if (ui[tool].extraEl) {
+        extrasSlot.replaceChildren(ui[tool].extraEl);
+        setHidden(extrasSlot, false);
+      }
+      ui[tool].viewEl.hidden = false;
+    }
+  }
+  results.compare(ui.compare);
+  results.coverage(ui.coverage, coverageMode);
+  results.aot(ui.aot);
+  results.history(ui.history);
+  syncGoalKind();
+  syncLocalInfo();
+
+  let initial;
+  try {
+    initial = host.current();
+  } catch (error) {
+    throw Error("无法读取当前工作台状态：" + (error?.message || error));
+  }
+  update(initial);
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    for (const tool of TOOLS) {
+      const state = ui[tool];
+      state.runToken++;
+      state.drawToken++;
+      state.controller?.abort();
+      state.controller = null;
+      state.running = false;
+    }
+    root.replaceChildren();
+  }
+
+  return { update, dispose };
+}

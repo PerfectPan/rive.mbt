@@ -51,6 +51,57 @@ test("playback batches untimed operations but observes explicit time and a frame
   assert.equal(dueSteps(Array(2048).fill(zero), 0, 0).batch.length, 128);
 });
 
+test("Ordinary wheel and touch pan add zero trace steps", async () => {
+  const { connect } = await import("../app/lab/input-events.mjs");
+  const actions = [];
+  const surface = {
+    getBoundingClientRect: () => ({ width: 500, height: 250, left: 5, top: 25 }),
+    setPointerCapture() {}, releasePointerCapture() {},
+  };
+  const driver = {
+    width: 100, height: 100,
+    capabilities: ["pointerDown", "pointerExit", "scroll", "key"],
+  };
+  connect(surface, driver, steps => { actions.push(...steps); return true; }, () => true);
+  let prevented = 0;
+  const wheel = {
+    clientX: 255, clientY: 150, deltaX: 0, deltaY: 100, deltaMode: 0,
+    altKey: false, ctrlKey: false, preventDefault() { prevented++; },
+  };
+  surface.onwheel(wheel);
+  assert.equal(actions.length, 0);
+  assert.equal(prevented, 0);
+  surface.onwheel({ ...wheel, altKey: true });
+  assert.equal(prevented, 1);
+  assert.deepEqual(actions.map(s => s.op), ["scroll", "advance"]);
+  actions.length = 0;
+  surface.onwheel({ ...wheel, altKey: true, metaKey: true });
+  surface.onwheel({ ...wheel, altKey: true, ctrlKey: true });
+  assert.equal(actions.length, 0);
+  assert.equal(prevented, 1);
+  const touch = { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, clientX: 255, clientY: 150 };
+  surface.onpointerdown(touch);
+  surface.onpointermove({ ...touch, clientX: 300, clientY: 220 });
+  surface.onpointercancel({ ...touch, clientX: 300, clientY: 220 });
+  assert.equal(actions.length, 0);
+  // A fast vertical movement released without a move is still a pan.
+  surface.onpointerdown({ ...touch, clientX: 155, clientY: 80 });
+  surface.onpointerup({ ...touch, clientX: 151, clientY: 130 });
+  assert.equal(actions.length, 0);
+  // A secondary finger must not clear or cancel the primary touch state.
+  surface.onpointerdown(touch);
+  surface.onpointerdown({ ...touch, pointerId: 8, isPrimary: false });
+  surface.onpointercancel({ ...touch, pointerId: 8, isPrimary: false });
+  surface.onpointerup(touch);
+  assert.deepEqual(actions.map(s => s.op), ["pointerDown", "advance", "pointerUp", "advance"]);
+  actions.length = 0;
+  surface.onpointerdown(touch);
+  surface.onpointermove({ ...touch, clientX: 315, clientY: 151 });
+  surface.onpointermove({ ...touch, clientX: 325, clientY: 151 });
+  surface.onpointerup({ ...touch, clientX: 325, clientY: 151 });
+  assert.deepEqual(actions.map(s => s.op), ["pointerDown", "advance", "pointerMove", "pointerMove", "pointerUp", "advance"]);
+});
+
 test("the stage records hover, exit, captured drag and physical keys only in the active frame", async () => {
   const { connect } = await import("../app/lab/input-events.mjs");
   const actions = [];

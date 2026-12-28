@@ -6,9 +6,7 @@
 
 运行时支持 JS、Wasm-GC 和 Native，可以解析 `.riv` 文件、播放时间轴动画并驱动状态机。借助 Rive Lab 和命令行工具，你可以重放交互、与 Rive 官方 Web SDK 对照并自动执行回归测试。编译器还能将支持的矢量控件预编译为独立的 JavaScript 模块或 HTML 页面。
 
-[交互演示](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
-
-![Rive Lab 中的山湖动画、点击记录和清晨、白天、夜晚之间的切换路径](docs/reference/lab.webp)
+[交互演示](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [下载 0.1.3 工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
 
 ## 功能
 
@@ -22,7 +20,7 @@
 
 ### 浏览器工具和命令行
 
-将 `.riv` 文件拖入[在线预览页](https://perfectpan.github.io/rive.mbt/preview/)即可播放。要离线使用，请解压工具包并打开 `index.html`。工作台用法见[快速开始](#快速开始)。
+将 `.riv` 文件拖入[在线预览页](https://perfectpan.github.io/rive.mbt/preview/)即可播放。0.1.3 工具包中是较早版本的 Lab 与预览；当前工作台、精选样本和离线工具请按下面的源码构建获取。工作台用法见[快速开始](#快速开始)。
 
 使用命令行需要安装 Node.js 20 或更高版本，并在解压目录运行 `npm ci --ignore-scripts`。
 
@@ -48,7 +46,7 @@ npm run lab
 
 ## 快速开始
 
-打开[在线工作台][lab]，或使用工具包中的 `_build/lab/index.html`。在默认的「山湖天色」样本中勾选「并排对照」，再点击湖面下方的月亮图标。两个播放器都应从清晨（`Dawn`）切换到夜晚（`Night`）。
+打开[在线工作台][lab]，或从源码构建后打开 `_build/lab/index.html`。在「极光观测站」中选择「爆发」，观察场景变化；再打开**工具 → AOT 编译**并点击**编译当前控件**，下载独立的 JavaScript 模块，结果会显示编译体积和耗时。
 
 ## 用法
 
