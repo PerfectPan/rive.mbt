@@ -1,3 +1,7 @@
+export function previewHasStaticOption(board) {
+  return !board.timelines.length || board.machines.some((machine) => machine.unsupported);
+}
+
 const EDITABLE_VM_KINDS = new Set([
   "number",
   "string",

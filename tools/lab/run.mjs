@@ -8,6 +8,7 @@ import { explore, limit, sweep } from "../../packages/lab/explore.mjs";
 import { replay } from "../../packages/lab/session.mjs";
 import { assetDigest, MAX_STEPS, MAX_TRACE_BYTES, parseStep, parseTrace } from "../../packages/lab/trace.mjs";
 import { MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
+import { scriptReason } from "../../packages/host/mode-guidance.mjs";
 import { pulseBytes } from "../artboards/pulse.mjs";
 import { skyBytes } from "../artboards/sky.mjs";
 import { session } from "./agent.mjs";
@@ -245,17 +246,71 @@ function source(asset) {
   return { bytes: readBytes(asset, MAX_FILE_BYTES), watch: [] };
 }
 
-async function listBoards(bytes) {
+async function readBoards(bytes) {
   const { Movie } = await import("../../packages/host/runtime.mjs");
   const movie = new Movie(bytes);
   try {
-    return movie.info.boards.map(b => ({
-      name: b.name, width: b.width, height: b.height,
-      machines: b.machines.map(m => m.name), clips: b.timelines.map(t => t.name),
-    }));
+    return movie.info.boards;
   } finally {
     movie.dispose();
   }
+}
+
+function publicBoard(b) {
+  return {
+    name: b.name, width: b.width, height: b.height,
+    machines: b.machines.map(m => m.name), clips: b.timelines.map(t => t.name),
+  };
+}
+
+async function listBoards(bytes) {
+  return (await readBoards(bytes)).map(publicBoard);
+}
+
+function displayName(value) {
+  const text = String(value ?? "").replace(/\s+/g, " ").trim();
+  return text.length > 48 ? text.slice(0, 45) + "..." : text;
+}
+
+function inspectOptions(boards, boardIndex) {
+  const board = boards?.[boardIndex];
+  if (!board) return "";
+  const prefix = boardIndex === 0 ? "" : "--board " + boardIndex + " ";
+  const items = [];
+  board.machines.forEach((m, i) => {
+    if (!m.unsupported) items.push({
+      flag: prefix + "--machine " + i,
+      name: displayName(m.name || "state machine " + (i + 1)),
+    });
+  });
+  board.timelines.forEach((timeline, i) => items.push({
+    flag: prefix + "--clip " + i,
+    name: displayName(timeline?.name || "timeline " + (i + 1)),
+  }));
+  items.push({ flag: prefix + "--machine=-1", name: "static board" });
+  const shown = items.slice(0, 6);
+  let text = shown.map(item => item.flag + " (" + item.name + ")").join(", ");
+  if (items.length > shown.length) text += ", and " + (items.length - shown.length) + " more";
+  return text;
+}
+
+function inspectGuidance(error, boards, trace) {
+  if (trace.machine < 0) return null;
+  const board = boards?.[trace.board];
+  const machine = board?.machines?.[trace.machine];
+  const reason = machine?.unsupported;
+  if (!reason) return null;
+  const message = String(error?.message ?? error);
+  const match = /^(?:Failure: [^\n]* FAILED: )?unsupported state machine: ([^\n]+)$/.exec(message);
+  if (!match || match[1] !== reason) return null;
+  const kind = scriptReason(reason);
+  const description = kind
+    ? "uses a " + kind.en + " (" + reason + "); embedded scripts do not execute"
+    : "is unsupported (" + reason + ")";
+  return "State machine " + trace.machine + " \"" +
+    displayName(machine.name || "state machine " + (trace.machine + 1)) + "\" on board " +
+    trace.board + " \"" + displayName(board.name || "board " + trace.board) + "\" " +
+    description + ". Available options: " + inspectOptions(boards, trace.board) + ".";
 }
 
 function field(spec) {
@@ -285,7 +340,8 @@ async function load({ asset, command, file, files, flags }) {
   const mode = flags.machine !== undefined || flags.clip !== undefined;
   const traces = prepared.map(({ input }) => parseTrace(input));
   const automatic = paths.length === 0 && !mode;
-  const boards = automatic || command === "inspect" ? await listBoards(bytes) : undefined;
+  const boardDetails = automatic || command === "inspect" ? await readBoards(bytes) : undefined;
+  const boards = boardDetails ? boardDetails.map(publicBoard) : undefined;
   if (automatic) {
     const trace = traces[0];
     const board = boards[trace.board];
@@ -304,7 +360,7 @@ async function load({ asset, command, file, files, flags }) {
     }
     return { bytes, boards, traces, sha256 };
   }
-  return { bytes, boards, trace: traces[0] };
+  return { bytes, boards, boardDetails, trace: traces[0] };
 }
 
 function goalStep(spec) {
@@ -441,7 +497,7 @@ async function run() {
   if (command === "diff" && flags.all) {
     return runAllDiff(request, { source, listBoards, canvasFactory });
   }
-  const { bytes, boards, trace } = await load(request);
+  const { bytes, boards, boardDetails, trace } = await load(request);
   const runtime = flags.runtime ?? (command === "sweep" ? "official" : "moonbit");
   let canvas;
   // Why: the official SDK and text rendering expect a DOM-like host before
@@ -472,7 +528,16 @@ async function run() {
   let report, witness;
   if (command === "inspect" || command === "replay") {
     const handled = [];
-    const live = await replay(left, trace, { until: flags.until, visit: (_, value) => handled.push(value) });
+    let live;
+    try {
+      live = await replay(left, trace, { until: flags.until, visit: (_, value) => handled.push(value) });
+    } catch (error) {
+      if (command === "inspect" && runtime === "moonbit") {
+        const guidance = inspectGuidance(error, boardDetails, trace);
+        if (guidance) throw Error(guidance);
+      }
+      throw error;
+    }
     try {
       const { width, height, inputs, capabilities } = live.driver;
       report = {

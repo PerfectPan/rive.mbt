@@ -22,6 +22,8 @@ Reuse one loaded movie for independent views, with a separate player per view. I
 - `movie.play(board=0, clip=0)` plays one timeline. Omitting both mode arguments prefers the first timeline, even if a state machine exists.
 - `movie.play_static(board=0)` keeps the root in its static pose. Nested playback and bindings can still respond to time steps.
 
+Check `machine.unsupported` before selecting a state machine. A scripted transition condition or scripted interpolator rejects only that machine; other supported machines, timelines and the static board remain selectable. Some valid timelines or static boards draw no shapes (0 draws) and can appear empty, so a successful selection is not a guarantee of visible content. The offline preview keeps a static option on a board with an unavailable machine even when it has timelines, and choosing it uses the static root pose. Embedded scripts never run.
+
 ## Time and events
 
 Read `picture()` to redraw without advancing. Use `advance(dt)` for elapsed seconds and `seek(seconds)` to reposition. Seeking keeps inputs and clears past events. A single seek and many smaller steps can produce different results near transitions.

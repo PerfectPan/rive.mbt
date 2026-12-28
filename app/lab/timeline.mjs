@@ -1,4 +1,5 @@
 import { byId as $, button, format, tag } from "./elements.mjs";
+import { fallbackMode, machineProblem } from "../../packages/host/mode-guidance.mjs";
 import { MAX_STEPS } from "../../packages/lab/trace.mjs";
 
 function label(step) {
@@ -72,6 +73,28 @@ export function playbackFor(board) {
     : board.machines.length ? 0 : -1;
   const clip = machine === -1 && board.timelines.length ? 0 : -1;
   return { machine, clip };
+}
+
+export function canAutoFallback({ runtime, pair, steps, backup }) {
+  return runtime === "moonbit" && !pair && steps === 0 && !backup;
+}
+
+export function labMode(board, requested, automatic) {
+  if (requested) return requested;
+  return automatic ? fallbackMode(board) : playbackFor(board);
+}
+
+export function checkSelection(asset, trace, runtime = "moonbit") {
+  const b = asset.boards[trace.board];
+  if (!b || trace.machine >= b.machines.length || trace.clip >= b.timelines.length) {
+    throw Error("当前文件中没有记录指定的画板或播放模式");
+  }
+  if (trace.sha256 && trace.sha256 !== asset.sha256) throw Error("记录与当前文件的 SHA-256 不一致");
+  trace.sha256 = asset.sha256;
+  if (runtime === "moonbit") {
+    const problem = trace.machine >= 0 ? machineProblem(b, trace.machine, trace.board) : "";
+    if (problem) throw Error(problem);
+  }
 }
 
 export function playback(current, go, send, error) {

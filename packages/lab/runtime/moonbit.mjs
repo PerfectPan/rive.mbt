@@ -109,7 +109,10 @@ export async function openMoonBit(bytes, { board, machine, clip, watch, canvas }
       },
       draw() {
         checkOpen();
-        if (canvas) drawFrame(canvas.getContext("2d"), movie.board, movie.picture(), fonts);
+        if (!canvas) return undefined;
+        const picture = movie.picture();
+        drawFrame(canvas.getContext("2d"), movie.board, picture, fonts);
+        return picture.draws.length;
       },
       dispose,
     };

@@ -1,16 +1,17 @@
 import { standalonePage } from "../../packages/aot/page.mjs";
 import { backend } from "../../packages/host/runtime.mjs";
 import { MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
+import { fallbackMode, modeNotice, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
 import { mountControls } from "../../packages/lab/controls.mjs";
 import { MAX_STEPS, MAX_TRACE_BYTES, parseTrace } from "../../packages/lab/trace.mjs";
 import { hint, installAnalysis } from "./analysis.mjs";
-import { examples, describeAsset, selection, checkSelection, engineFor, titles, download } from "./documents.mjs";
+import { examples, describeAsset, selection, engineFor, titles, download } from "./documents.mjs";
 import { byId as $, button, tag, size } from "./elements.mjs";
 import { inputControls, showValues } from "./inputs.mjs";
 import { stage } from "./stage.mjs";
 import { showPixels } from "./pixels.mjs";
 import { checkedTrace, packPage, unpackPage } from "./reproduction.mjs";
-import { drawTimeline, playback } from "./timeline.mjs";
+import { canAutoFallback, checkSelection, drawTimeline, labMode, playback } from "./timeline.mjs";
 
 let live, busy = false;
 const controls = mountControls($("controls"), send);
@@ -50,14 +51,24 @@ function syncNavigation() {
   const board = asset.boards[log.board];
   $("title").textContent = asset.name;
   $("meta").textContent = board.width + " × " + board.height + "  ·  " + size(asset.bytes.length);
-  $("board").replaceChildren(...asset.boards.map((b, i) => new Option(b.name || "画板 " + i, String(i))));
+  $("board").replaceChildren(...asset.boards.map((b, i) => new Option(b.name || "画板 " + (i + 1), String(i))));
   $("board").value = log.board;
   $("board").hidden = asset.boards.length === 1;
+  const moonbit = runtime === "moonbit";
   $("mode").replaceChildren(
-    ...board.machines.map((m, i) => new Option("状态机 · " + m.name, "m" + i)),
+    ...board.machines.map((m, i) => {
+      const name = m.name || "状态机 " + (i + 1);
+      const detail = moonbit && m.unsupported ? "（" + unsupportedLabel(m.unsupported) + "，暂不可用）" : "";
+      const item = new Option("状态机 · " + name + detail, "m" + i);
+      item.disabled = moonbit && !!m.unsupported;
+      return item;
+    }),
     ...board.timelines.map((c, i) => new Option("时间线 · " + c.name, "c" + i)),
     new Option("静态画板", "static"));
   $("mode").value = log.machine >= 0 ? "m" + log.machine : log.clip >= 0 ? "c" + log.clip : "static";
+  const notice = moonbit ? modeNotice(board, { machine: log.machine, clip: log.clip }, log.board) : "";
+  $("modeNotice").textContent = notice;
+  $("modeNotice").hidden = !notice;
   $("split").checked = views.length > 1;
   $("pixels").hidden = !live.pair;
   $("settleControl").hidden = !views[0].driver.inputs.length;
@@ -85,7 +96,7 @@ function refresh() {
 
 async function install({ asset, log, runtime, pair = false, position = log.steps.length, backup = null }) {
   const trace = parseTrace(log);
-  checkSelection(asset, trace);
+  checkSelection(asset, trace, runtime);
   const views = [];
   const runtimes = pair ? [runtime, runtime === "official" ? "moonbit" : "official"] : [runtime];
   let pending;
@@ -164,7 +175,7 @@ function send(steps, playing = false) {
 
 async function selectAsset(item) {
   const asset = await describeAsset(item);
-  const log = selection(asset);
+  const log = selection(asset, 0, fallbackMode(asset.boards[0]));
   await install({ asset, log, runtime: "moonbit" });
   hint(asset.id);
 }
@@ -218,8 +229,12 @@ $("pixels").onclick = () => {
 $("help").onclick = () => $("guide").showModal();
 $("dismiss").onclick = () => { $("alert").hidden = true; };
 
-function selectMode(board, mode) {
+function selectMode(board, requested) {
   task(async () => {
+    const automatic = canAutoFallback({
+      runtime: live.runtime, pair: live.pair, steps: live.log.steps.length, backup: live.backup,
+    });
+    const mode = labMode(live.asset.boards[board], requested, automatic);
     const log = selection(live.asset, board, mode);
     await install({ ...live, log, position: 0, backup: null });
     hint(live.asset.id);

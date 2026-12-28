@@ -41,15 +41,6 @@ export function selection(asset, board = 0, mode = playbackFor(asset.boards[boar
   }
 }
 
-export function checkSelection(asset, trace) {
-  const b = asset.boards[trace.board];
-  if (!b || trace.machine >= b.machines.length || trace.clip >= b.timelines.length) {
-    throw Error("当前文件中没有记录指定的画板或播放模式");
-  }
-  if (trace.sha256 && trace.sha256 !== asset.sha256) throw Error("记录与当前文件的 SHA-256 不一致");
-  trace.sha256 = asset.sha256;
-}
-
 async function compile(asset, trace) {
   const { board, machine, clip } = trace;
   if (!asset.artifact || ![board, machine, clip].every((v, i) => v === asset.artifact.mode[i])) {

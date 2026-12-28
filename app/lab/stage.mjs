@@ -10,16 +10,20 @@ export async function stage(engine, trace, until, board, send) {
   canvas.height = Math.max(1, Math.round(board.height * scale));
   const caption = tag("figcaption");
   const values = tag("span");
+  const emptyNote = tag("p", "当前帧没有可绘制的图形", "empty-note");
+  emptyNote.hidden = true;
+  emptyNote.setAttribute("role", "status");
   caption.append(tag("b", titles[engine.runtime]), values);
   canvas.setAttribute("aria-label", titles[engine.runtime] + " · " + board.name);
-  figure.append(caption, canvas);
+  figure.append(caption, canvas, emptyNote);
   const session = await replay(engine, trace, { until, canvas });
   const { driver } = session;
   connect(canvas, driver, send, () => $("hover").checked);
   return {
     ...session, figure, caption, engine,
     render() {
-      driver.draw();
+      const draws = driver.draw();
+      emptyNote.hidden = !(engine.runtime === "moonbit" && draws === 0);
       const snapshot = driver.read();
       values.textContent = Object.values(snapshot.values).map(String).join(" / ") ||
         snapshot.inputs.filter(v => v !== null).join(" / ") || snapshot.events.join(", ");

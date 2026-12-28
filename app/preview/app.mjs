@@ -13,6 +13,7 @@ import {
   dropdownValue,
   formatDisplayNumber,
   hexAndAlphaToArgb,
+  previewHasStaticOption,
   sameFeatheredVectors,
   syncDropdownControl,
   syncTextRunControls,
@@ -24,6 +25,7 @@ import {
   createSceneInputController,
   resolveGlobalShortcut,
 } from "./preview-input.mjs";
+import { fallbackMode, modeFromValue, modeNotice, modeValue, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
 import { createSemanticPanel } from "./semantic-panel.mjs";
 import koi from "../../examples/koi.riv";
 import airship from "../../examples/airship.riv";
@@ -69,14 +71,17 @@ function renderCanvas() {
 function refreshNote() {
   if (!board || !activePicture) return;
   const picture = activePicture;
+  const reasons = new Set(board.machines.map((m) => m.unsupported).filter(Boolean));
   const warnings = [
-    ...new Set([...board.warnings, ...board.machines.map((m) => m.unsupported).filter(Boolean), ...(activeFonts?.warnings ?? [])]),
-  ];
+    ...new Set([...board.warnings, ...(activeFonts?.warnings ?? [])]),
+  ].filter((warning) => !reasons.has(warning));
   const issues = movie?.imageIssues() ?? [];
   const missing = issues.filter((i) => i.state === "missing").length;
   const broken = issues.filter((i) => i.state === "error").length;
   const parts = [];
   if (!picture.draws.length) parts.push("这个画板没有可显示的图形。");
+  const guidance = modeNotice(board, modeFromValue(mode), movie.info.boards.indexOf(board));
+  if (guidance) parts.push(guidance);
   if (warnings.length) {
     parts.push(
       "预览已跳过部分功能 · " + warnings.slice(0, 4).join("、") + (warnings.length > 4 ? " 等" : ""),
@@ -128,13 +133,13 @@ function option(text, value, disabled = false) {
   return o;
 }
 function firstMode(b) {
-  const preferred = b.machines[b.default_machine];
-  const i = preferred && !preferred.unsupported
-    ? b.default_machine
-    : b.machines.findIndex((m) => !m.unsupported);
-  return i >= 0 ? "m" + i : b.timelines.length ? "c0" : "static";
+  return modeValue(fallbackMode(b));
 }
 function select(doc, artboard, what) {
+  if (what === "static") {
+    doc.selectStatic(artboard);
+    return doc.picture();
+  }
   const n = Number(what.slice(1));
   doc.select(artboard, what.startsWith("c") ? n : -1, what.startsWith("m") ? n : -1);
   return doc.picture();
@@ -506,12 +511,13 @@ function applySelection(what, picture) {
   ui.tracks.replaceChildren();
   board.machines.forEach((m, i) => {
     const label = (m.name || "状态机 " + (i + 1)) + " · 状态机";
-    ui.tracks.append(option(label + (m.unsupported ? "（暂不支持）" : ""), "m" + i, !!m.unsupported));
+    const detail = m.unsupported ? "（" + unsupportedLabel(m.unsupported) + "，暂不可用）" : "";
+    ui.tracks.append(option(label + detail, "m" + i, !!m.unsupported));
   });
   board.timelines.forEach((t, i) =>
     ui.tracks.append(option((t.name || "动画 " + (i + 1)) + " · 时间线", "c" + i))
   );
-  if (!board.timelines.length) {
+  if (previewHasStaticOption(board)) {
     ui.tracks.append(option(board.nested_playing ? "嵌套画板" : "静态画板", "static"));
   }
   ui.tracks.value = what;

@@ -4,6 +4,8 @@ English | [简体中文](runtime-lab.zh-CN.md)
 
 Open `_build/lab/index.html` after unzipping the toolkit or [building from source](../../README.md#build-from-source). This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player.
 
+When a local file's default state machine relies on embedded scripts, Lab selects another supported machine, the first timeline or the static board and keeps a notice showing the board, machine, reason and current mode. The scripted machine stays in the mode selector as disabled; choose another supported mode directly. Imported recordings, replay pages and explicit mode choices keep their exact board, machine and clip and never substitute another mode; a failed switch leaves the previous view, selectors and recording intact. Valid timelines or the static board may contain no drawable shapes (0 draws), so an opened mode is not a guarantee of visible content. When the MoonBit view draws zero commands, Lab shows “当前帧没有可绘制的图形” below the canvas until a frame has drawable content.
+
 ## Compare the same click
 
 1. Choose `山湖天色` and click Night. Check that `mode` changes and the timeline records your input.
