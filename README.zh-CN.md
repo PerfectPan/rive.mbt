@@ -6,7 +6,7 @@
 
 运行时支持 JS、Wasm-GC 和 Native，可以解析 `.riv` 文件、播放时间轴动画并驱动状态机。借助 Rive Lab 和命令行工具，你可以重放交互、与 Rive 官方 Web SDK 对照并自动执行回归测试。编译器还能将支持的矢量控件预编译为独立的 JavaScript 模块或 HTML 页面。
 
-[在线打开 Rive Lab][lab] · [下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
+[交互演示](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [下载完整工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
 
 ![Rive Lab 中的山湖动画、点击记录和清晨、白天、夜晚之间的切换路径](docs/reference/lab.webp)
 
@@ -87,4 +87,4 @@ fn tune(data : Bytes) -> @player.Picture raise {
 
 rive.mbt 采用 [MIT 许可证](LICENSE)。Rive 运行时和 Web SDK 的许可信息见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
-[lab]: https://perfectpan.github.io/rive.mbt/
+[lab]: https://perfectpan.github.io/rive.mbt/lab/

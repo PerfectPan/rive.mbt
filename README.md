@@ -6,7 +6,7 @@ English | [简体中文](README.zh-CN.md)
 
 The runtime decodes `.riv` files, plays timelines and runs state machines on JS, Wasm-GC and Native. Use Rive Lab and the CLI to replay interactions, compare behavior with the official Rive Web SDK and automate regression tests. The compiler turns supported vector controls into standalone JavaScript modules or HTML pages.
 
-[Open Rive Lab online][lab] · [Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
+[Interactive demo](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [Download the toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
 
 ![Rive Lab showing the lake scene, recorded clicks and paths between Dawn, Day and Night](docs/reference/lab.webp)
 
@@ -87,4 +87,4 @@ Run `moon test --target wasm-gc` to check the core with just MoonBit. For the [f
 
 rive.mbt is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the Rive runtime and Web SDK.
 
-[lab]: https://perfectpan.github.io/rive.mbt/
+[lab]: https://perfectpan.github.io/rive.mbt/lab/

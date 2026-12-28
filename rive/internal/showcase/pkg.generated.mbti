@@ -1,0 +1,19 @@
+// Generated file, DON'T EDIT IT
+package "PerfectPan/rive/internal/showcase"
+
+// Values
+pub fn showcase_frame(Double, Int32, Int32, Double, Double, Double, Bool) -> String
+
+pub fn showcase_layers(Double, Int32, Int32, Double, Double, Double, Bool) -> String
+
+pub fn showcase_manifest() -> String
+
+pub fn showcase_poster_svg(Double, Double, Int32) -> String
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

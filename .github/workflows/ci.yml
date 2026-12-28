@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       deploy_pages:
-        description: Deploy Rive Lab and the preview to GitHub Pages
+        description: Deploy the showcase, Rive Lab and the preview to GitHub Pages
         type: boolean
         default: false
   pull_request:
@@ -49,19 +49,16 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: Verify the runtime, generated files, host and upstream comparisons
         run: npm run verify
-      - name: Assemble the Pages site
+      - name: Add the MoonBit core license to the Pages site
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages == true && github.ref == 'refs/heads/main'
         run: |
-          site="$RUNNER_TEMP/rive-pages"
-          mkdir "$site"
-          mkdir -p "$site/preview" "$site/licenses/moonbitlang-core"
-          cp _build/lab/index.html "$site/index.html"
-          cp index.html "$site/preview/index.html"
-          cp "$HOME/.moon/lib/core/LICENSE" "$HOME/.moon/lib/core/NOTICE" "$site/licenses/moonbitlang-core/"
+          mkdir -p _build/site/licenses/moonbitlang-core
+          cp "$HOME/.moon/lib/core/LICENSE" "$HOME/.moon/lib/core/NOTICE" _build/site/licenses/moonbitlang-core/
+          node tools/check-showcase.mjs
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'workflow_dispatch' && inputs.deploy_pages == true && github.ref == 'refs/heads/main'
         with:
-          path: ${{ runner.temp }}/rive-pages
+          path: _build/site
 
   deploy:
     needs: test

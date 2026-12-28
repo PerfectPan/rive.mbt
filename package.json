@@ -10,7 +10,7 @@
     "fixtures": "node tools/prepare-upstream.mjs",
     "test": "npm run fixtures && npm run test:js && npm run test:host",
     "test:js": "moon check --target js --deny-warn && moon test --target js",
-    "test:host": "npm run lab && node tools/test-host.mjs",
+    "test:host": "npm run lab && moon build rive/internal/showcase --target js --release && node tools/test-host.mjs",
     "test:native": "node tools/test-native.mjs",
     "build": "npm run samples && moon build rive/bridge rive/inspection rive/aot rive/tui --target js --release && moon build rive/bridge --target wasm-gc --release && node tools/build.mjs",
     "lab": "npm run build && node tools/build-lab.mjs",
@@ -19,8 +19,12 @@
     "test:corpus": "npm run fixtures && npm run build && node tools/check-corpus.mjs",
     "test:upstream-cpp": "npm run fixtures && node tools/check-upstream-cpp.mjs",
     "check:docs": "node scripts/check-doc-translations.mjs",
+    "site": "npm run lab && npm run build:site",
+    "build:site": "moon build rive/internal/showcase --target js --release && node tools/build-site.mjs",
+    "check:site": "node tools/check-showcase.mjs",
+    "verify:site": "node tools/build-site.mjs && npm run check:site",
     "verify:core": "moon fmt --check && npm run test:js && node tools/check-interfaces.mjs && moon test --target wasm-gc && npm run test:native",
-    "verify": "npm run check:docs && npm run verify:core && npm run fixtures -- --check-schema && npm run test:host && python3 test/terminal_pty.py && node tools/check-upstream.mjs && node tools/check-corpus.mjs && node tools/check-consumer.mjs",
+    "verify": "npm run check:docs && npm run verify:core && npm run fixtures -- --check-schema && npm run test:host && python3 test/terminal_pty.py && node tools/check-upstream.mjs && node tools/check-corpus.mjs && node tools/check-consumer.mjs && npm run verify:site",
     "test:consumer": "npm run fixtures && npm run samples && node tools/check-consumer.mjs"
   },
   "devDependencies": {

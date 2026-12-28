@@ -1,0 +1,16 @@
+import {
+  "moonbitlang/core/json",
+  "moonbitlang/core/math",
+}
+
+import {
+  "moonbitlang/core/json",
+} for "test"
+
+pkgtype(kind: "foreign_library")
+
+supported_targets = "-all+js"
+
+options(
+  link: { "js": { "format": "esm" } },
+)

@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh-CN" data-lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0E1A2B">
+<meta name="description" content="{{copy:page.desc}}" data-copy-content="page.desc">
+<title>{{copy:page.title}}</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<a class="skip-link" href="#main" data-copy="skip">{{copy:skip}}</a>
+<div id="showcase">
+  <header class="topbar">
+    <a class="brand" href="#main" aria-label="rive.mbt">rive.mbt</a>
+    <nav class="topnav" aria-label="{{copy:nav.primaryLabel}}" data-copy-aria-label="nav.primaryLabel">
+      <a class="nav-tool" href="./lab/" data-route="lab" data-copy="nav.lab">{{copy:nav.lab}}</a>
+      <a class="nav-tool" href="./preview/" data-route="preview" data-copy="nav.preview">{{copy:nav.preview}}</a>
+      <a class="nav-github" href="https://github.com/PerfectPan/rive.mbt" data-route="github" data-copy="nav.github">{{copy:nav.github}}</a>
+      <button id="lang-toggle" class="nav-button" type="button" data-copy="lang.toggle" data-copy-aria-label="lang.label" aria-label="{{copy:lang.label}}">{{copy:lang.toggle}}</button>
+    </nav>
+  </header>
+
+  <main id="main">
+    <div id="hero" class="hero-wrap">
+      <section id="stage" class="stage" aria-label="{{copy:stage.label}}" data-copy-aria-label="stage.label">
+        <canvas id="scene-canvas" width="1600" height="900" role="img" aria-label="{{copy:stage.alt}}" data-copy-aria-label="stage.alt"></canvas>
+        <div id="scene-poster" aria-hidden="true"><!-- POSTER --></div>
+      </section>
+
+      <div class="hero-copy">
+        <h1 class="wordmark">
+          <span class="wordmark-name">rive.mbt</span>
+          <span class="wordmark-tagline" data-copy="hero.tagline">{{copy:hero.tagline}}</span>
+        </h1>
+        <p class="lead" data-copy="hero.lead">{{copy:hero.lead}}</p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="./lab/" data-route="lab" data-copy="hero.cta.lab">{{copy:hero.cta.lab}}</a>
+          <button id="hero-modes" class="button button-quiet" type="button" data-copy="hero.cta.modes" disabled>{{copy:hero.cta.modes}}</button>
+          <a class="text-link" href="./preview/" data-route="preview" data-copy="hero.cta.preview">{{copy:hero.cta.preview}}</a>
+        </div>
+        <p id="fallback-note" class="stage-note">{{copy:stage.note}}</p>
+        <p class="static-note static-only" data-copy="static.note">{{copy:static.note}}</p>
+      </div>
+
+      <aside id="rive-panel" class="rive-scroll" aria-labelledby="rive-title">
+        <header class="rive-head">
+          <h2 id="rive-title" data-copy="rive.title">{{copy:rive.title}}</h2>
+          <p class="rive-sub" data-copy="rive.sub">{{copy:rive.sub}}</p>
+        </header>
+        <div class="rive-frame">
+          <canvas id="rive-canvas" width="800" height="480" role="img" aria-label="{{copy:rive.canvasAlt}}" data-copy-aria-label="rive.canvasAlt"></canvas>
+        </div>
+        <div id="mode-tabs" class="mode-tabs" role="group" aria-label="{{copy:rive.modesLabel}}" data-copy-aria-label="rive.modesLabel">
+          <button type="button" data-mode-value="Dawn" data-copy="mode.dawn" aria-pressed="false" disabled>{{copy:mode.dawn}}</button>
+          <button type="button" data-mode-value="Day" data-copy="mode.day" aria-pressed="false" disabled>{{copy:mode.day}}</button>
+          <button type="button" data-mode-value="Night" data-copy="mode.night" aria-pressed="false" disabled>{{copy:mode.night}}</button>
+        </div>
+        <div class="rive-controls">
+          <button id="rive-play" type="button" aria-pressed="false" disabled>{{copy:rive.play.loading}}</button>
+          <button id="motion-toggle" type="button" data-copy="motion.toggle" aria-pressed="false">{{copy:motion.toggle}}</button>
+        </div>
+        <p id="rive-status" class="rive-status" role="status" aria-live="polite">{{copy:rive.status.loading}}</p>
+        <p id="rive-alert" class="rive-alert" role="alert" hidden></p>
+      </aside>
+    </div>
+
+    <section id="runtime" class="editorial runtime" aria-labelledby="runtime-title">
+      <div class="runtime-layout">
+        <div class="runtime-copy">
+          <h2 id="runtime-title" data-copy="runtime.title">{{copy:runtime.title}}</h2>
+          <p class="section-lead" data-copy="runtime.lead">{{copy:runtime.lead}}</p>
+          <div class="runtime-actions">
+            <a class="button button-primary" href="./lab/" data-route="lab" data-copy="runtime.action.lab">{{copy:runtime.action.lab}}</a>
+            <a class="button button-quiet" href="./preview/" data-route="preview" data-copy="runtime.action.preview">{{copy:runtime.action.preview}}</a>
+            <a class="text-link" href="https://github.com/PerfectPan/rive.mbt/tree/main/docs" data-route="docs" data-copy="runtime.link.docs">{{copy:runtime.link.docs}}</a>
+            <a class="text-link" href="https://mooncakes.io/docs/PerfectPan/rive" data-route="api" data-copy="runtime.link.api">{{copy:runtime.link.api}}</a>
+          </div>
+          <p class="static-note static-only" data-copy="static.runtime">{{copy:static.runtime}}</p>
+        </div>
+        <div class="runtime-demo">
+          <figure class="radio-demo">
+            <div class="radio-frame">
+              <canvas id="radio-canvas" width="960" height="600" role="img" aria-label="{{copy:runtime.radio.alt}}" data-copy-aria-label="runtime.radio.alt"></canvas>
+              <p id="radio-fallback" class="radio-fallback" role="status" hidden>{{copy:runtime.radio.failed}}</p>
+            </div>
+            <figcaption class="radio-controls">
+              <label for="radio-frequency" data-copy="runtime.radio.frequency">{{copy:runtime.radio.frequency}}</label>
+              <input id="radio-frequency" type="range" min="88" max="108" step="0.1" value="93" disabled>
+              <output id="radio-readout" for="radio-frequency">93.0 MHz</output>
+            </figcaption>
+          </figure>
+          <figure class="code-sample">
+            <figcaption data-copy="runtime.code.label">{{copy:runtime.code.label}}</figcaption>
+            <pre class="code-block" tabindex="0" aria-label="{{copy:runtime.code.label}}" data-copy-aria-label="runtime.code.label"><code>let movie = @player.load(data)
+let player = movie.play(board=0, machine=0)
+player.input(0, <span id="radio-code-value">93.0</span>)
+player.advance(1.0 / 60.0)
+let picture = player.picture()</code></pre>
+            <p class="code-note" data-copy="runtime.code.note">{{copy:runtime.code.note}}</p>
+          </figure>
+        </div>
+      </div>
+      <p class="scope-note"><strong data-copy="runtime.scope.title">{{copy:runtime.scope.title}}</strong> <span data-copy="runtime.scope.body">{{copy:runtime.scope.body}}</span></p>
+    </section>
+
+    <section id="evidence" class="editorial evidence" aria-labelledby="evidence-title">
+      <div class="section-head">
+        <h2 id="evidence-title" data-copy="evidence.title">{{copy:evidence.title}}</h2>
+        <p class="section-lead" data-copy="evidence.lead">{{copy:evidence.lead}}</p>
+        <p class="static-links static-only"><span data-copy="static.evidenceNote">{{copy:static.evidenceNote}}</span> <a href="./data/evidence.json" data-copy="static.evidenceLink">{{copy:static.evidenceLink}}</a></p>
+      </div>
+
+      <article id="evidence-comparison" class="evidence-row" aria-labelledby="compare-title">
+        <div class="evidence-copy">
+          <h3 id="compare-title" data-copy="evidence.compare.title">{{copy:evidence.compare.title}}</h3>
+          <p data-copy="evidence.compare.desc">{{copy:evidence.compare.desc}}</p>
+          <p class="evidence-detail" data-copy="evidence.compare.detail">{{copy:evidence.compare.detail}}</p>
+          <p class="meta-links"><a href="./lab/" data-route="lab" data-copy="install.lab">{{copy:install.lab}}</a></p>
+        </div>
+        <div class="evidence-data">
+          <p id="compare-step" class="compare-step">{{copy:evidence.pending}}</p>
+          <dl class="compare-values">
+            <div>
+              <dt>@gate</dt>
+              <dd><code id="compare-left">—</code></dd>
+            </div>
+            <div>
+              <dt>@gate-next</dt>
+              <dd><code id="compare-right">—</code></dd>
+            </div>
+          </dl>
+          <p id="compare-reduced" class="step-count"></p>
+          <p class="repro-label" data-copy="evidence.compare.reproLabel">{{copy:evidence.compare.reproLabel}}</p>
+          <pre id="compare-repro" class="repro" tabindex="0" aria-label="{{copy:evidence.compare.reproLabel}}" data-copy-aria-label="evidence.compare.reproLabel">{{copy:evidence.pending}}</pre>
+          <dl class="data-meta data-meta-compact">
+            <div>
+              <dt data-copy="evidence.compare.command">{{copy:evidence.compare.command}}</dt>
+              <dd><code id="compare-command">{{copy:evidence.pending}}</code></dd>
+            </div>
+            <div>
+              <dt data-copy="evidence.compare.exit">{{copy:evidence.compare.exit}}</dt>
+              <dd><code id="compare-exit">—</code></dd>
+            </div>
+          </dl>
+          <details class="raw">
+            <summary data-copy="evidence.compare.raw">{{copy:evidence.compare.raw}}</summary>
+            <pre id="compare-output" class="output" tabindex="0" aria-label="{{copy:evidence.compare.output}}" data-copy-aria-label="evidence.compare.output">{{copy:evidence.pending}}</pre>
+          </details>
+        </div>
+      </article>
+
+      <article id="evidence-regression" class="evidence-row evidence-row-reverse" aria-labelledby="regression-title">
+        <div class="evidence-copy">
+          <h3 id="regression-title" data-copy="evidence.regression.title">{{copy:evidence.regression.title}}</h3>
+          <p data-copy="evidence.regression.desc">{{copy:evidence.regression.desc}}</p>
+          <p class="meta-links">
+            <a id="trace-link" href="./lab/pulse.json" data-copy="evidence.regression.trace">{{copy:evidence.regression.trace}}</a>
+            <a id="replay-link" href="./lab/pulse-replay.html" data-copy="evidence.regression.replay">{{copy:evidence.regression.replay}}</a>
+          </p>
+        </div>
+        <div class="evidence-data">
+          <p id="regression-steps" class="step-count"></p>
+          <ol id="regression-timeline" class="trace-timeline" aria-label="{{copy:evidence.regression.timelineLabel}}" data-copy-aria-label="evidence.regression.timelineLabel"></ol>
+          <details class="raw">
+            <summary data-copy="evidence.regression.raw">{{copy:evidence.regression.raw}}</summary>
+            <pre id="regression-output" class="output" tabindex="0" aria-label="{{copy:evidence.regression.output}}" data-copy-aria-label="evidence.regression.output">{{copy:evidence.pending}}</pre>
+          </details>
+        </div>
+      </article>
+    </section>
+
+    <section id="aot" class="editorial aot" aria-labelledby="aot-title">
+      <div class="section-head">
+        <h2 id="aot-title" data-copy="aot.title">{{copy:aot.title}}</h2>
+        <p class="section-lead" data-copy="aot.lead">{{copy:aot.lead}}</p>
+      </div>
+      <div class="aot-layout">
+        <div class="aot-meta">
+          <dl class="data-meta">
+            <div>
+              <dt data-copy="aot.command">{{copy:aot.command}}</dt>
+              <dd><code id="aot-command">{{copy:evidence.pending}}</code></dd>
+            </div>
+            <div>
+              <dt data-copy="aot.source">{{copy:aot.source}}</dt>
+              <dd><code id="aot-source">—</code></dd>
+            </div>
+            <div>
+              <dt data-copy="aot.moduleBytes">{{copy:aot.moduleBytes}}</dt>
+              <dd><code id="aot-module-bytes">—</code></dd>
+            </div>
+            <div>
+              <dt data-copy="aot.pageBytes">{{copy:aot.pageBytes}}</dt>
+              <dd><code id="aot-page-bytes">—</code></dd>
+            </div>
+          </dl>
+          <p class="meta-links">
+            <a id="aot-open" href="./aot/sky.html" target="_blank" rel="noopener" data-copy="aot.open">{{copy:aot.open}}</a>
+            <a id="aot-download" href="./aot/sky.mjs" download="sky.mjs" data-copy="aot.download">{{copy:aot.download}}</a>
+          </p>
+          <p class="evidence-detail" data-copy="aot.note">{{copy:aot.note}}</p>
+        </div>
+        <div class="aot-frame-wrap">
+          <iframe id="aot-frame" src="./aot/sky.html" title="{{copy:aot.frameTitle}}" data-copy-title="aot.frameTitle" loading="lazy"></iframe>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="editorial install" aria-labelledby="install-title">
+      <div class="section-head">
+        <h2 id="install-title" data-copy="install.title">{{copy:install.title}}</h2>
+        <p class="section-lead" data-copy="install.lead">{{copy:install.lead}}</p>
+      </div>
+      <div class="install-layout">
+        <div class="command-block">
+          <p class="command-label" data-copy="install.commandLabel">{{copy:install.commandLabel}}</p>
+          <pre class="install-command"><code id="install-command">moon add PerfectPan/rive</code></pre>
+          <button id="copy-install" type="button" data-copy="install.copy">{{copy:install.copy}}</button>
+          <p id="copy-feedback" class="copy-feedback" role="status" aria-live="polite"></p>
+        </div>
+        <nav class="install-links" aria-label="{{copy:nav.footerLabel}}" data-copy-aria-label="nav.footerLabel">
+          <a href="./lab/" data-route="lab" data-copy="install.lab">{{copy:install.lab}}</a>
+          <a href="./preview/" data-route="preview" data-copy="install.preview">{{copy:install.preview}}</a>
+          <a href="https://github.com/PerfectPan/rive.mbt/tree/main/docs" data-route="docs" data-copy="install.docs">{{copy:install.docs}}</a>
+          <a href="https://mooncakes.io/docs/PerfectPan/rive" data-route="api" data-copy="install.api">{{copy:install.api}}</a>
+          <a href="https://github.com/PerfectPan/rive.mbt" data-route="github" data-copy="install.github">{{copy:install.github}}</a>
+          <a href="https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.2/rive.mbt-0.1.2.zip" data-route="toolkit" data-copy="install.toolkit">{{copy:install.toolkit}}</a>
+          <p class="offline-note" data-copy="install.offlineNote">{{copy:install.offlineNote}}</p>
+        </nav>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p data-copy="footer.tagline">{{copy:footer.tagline}}</p>
+    <nav aria-label="{{copy:nav.footerLabel}}" data-copy-aria-label="nav.footerLabel">
+      <a href="./lab/" data-route="lab" data-copy="nav.lab">{{copy:nav.lab}}</a>
+      <a href="./preview/" data-route="preview" data-copy="nav.preview">{{copy:nav.preview}}</a>
+      <a href="./licenses/LICENSE" data-copy="footer.license">{{copy:footer.license}}</a>
+      <a href="https://github.com/PerfectPan/rive.mbt" data-route="github" data-copy="nav.github">{{copy:nav.github}}</a>
+    </nav>
+  </footer>
+
+  <script id="showcase-data" type="application/json">/* DATA */</script>
+  <!-- SCRIPT -->
+</div>
+</body>
+</html>
