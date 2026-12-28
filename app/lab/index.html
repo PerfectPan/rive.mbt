@@ -57,7 +57,7 @@
   <section id="workbench" class="workbench" aria-label="验证工具"></section>
   <section class="history" aria-labelledby="historyTitle">
     <div class="heading"><div class="history-title"><h2 id="historyTitle">操作记录</h2><small id="position"></small></div>
-    <div class="history-actions"><button id="undo" hidden>切回原分支</button><button id="clear">清空</button><button id="loadTrace">导入</button><button id="saveTrace">导出 JSON</button><button id="savePage">保存复现页</button></div></div>
+    <div class="history-actions"><button id="undo" hidden>切回原分支</button><button id="clear">清空</button><button id="loadTrace">导入记录</button><button id="saveTrace">导出 JSON</button><button id="savePage">保存复现页</button></div></div>
     <div id="steps"></div>
     <div id="historyNote"></div>
   </section>
@@ -70,17 +70,17 @@
       <label class="inline" id="settleControl" hidden><input type="checkbox" id="settle">操作后播放过渡</label>
       <label class="inline" id="hoverControl" hidden><input type="checkbox" id="hover">记录悬停和移出</label>
       <details id="extra"><summary>键盘与输入</summary>
-        <small>点击画布后可录制实体按键。Tab 留给页面导航。文字请在下方提交。</small>
+        <small>点击画布后可录制实体按键。Tab 留给页面导航。文字输入请用下方输入框。</small>
         <div id="keys"><button id="focusBack">上一焦点</button><button id="focusForward">下一焦点</button><button id="blur">取消焦点</button></div>
-        <form id="entry"><input id="text" type="text" placeholder="输入测试文字" aria-label="输入测试文字" maxlength="1024" autocomplete="off"><button>发送</button></form>
-        <small>输入的文字会保存在导出的操作记录中。</small>
+        <form id="entry"><input id="text" type="text" placeholder="输入测试文字" aria-label="输入测试文字" maxlength="1024" autocomplete="off"><button>发送文字</button></form>
+        <small>输入的文字会保存在导出的操作记录和复现页中。</small>
       </details>
     </section>
     <section class="runtime-section">
       <div class="heading"><h2>运行时</h2><label class="inline"><input type="checkbox" id="split">并排对照</label></div>
       <div id="engines" class="seg" aria-label="切换运行时" role="group">
         <button data-engine="moonbit" aria-pressed="true">MoonBit</button>
-        <button data-engine="official" aria-pressed="false">官方</button>
+        <button data-engine="official" aria-label="官方 SDK" aria-pressed="false">官方</button>
         <button data-engine="aot" aria-pressed="false">AOT</button>
       </div>
       <div id="engineNote"></div>
@@ -99,14 +99,13 @@
   </aside>
 </main>
 <dialog id="guide">
-  <form method="dialog"><div class="heading"><h2>在同一段操作上检查真实动画</h2><button>关闭</button></div></form>
-  <p>打开页面后，点击「播放」按钮即可播放当前场景；点击画面里的控件或输入文字后，操作才会写入下方记录。开启“减少动效”时也可以手动播放；「更多样本」中保留了较早的示例。</p>
-  <p>点击画面里的控件、拖动或输入，操作会写入下方记录。画板与播放模式使用自定义选择器：Enter 或空格打开，方向键移动，Esc 取消并返回触发按钮。</p>
-  <p>普通滚轮和触控上下滑动始终用于滚动页面，不会写入操作记录。按住 <b>Alt / Option</b> 再滚轮可以滚动支持滚动的交互画布；Ctrl/Command 缩放由浏览器处理。</p>
-  <p><b>验证工具</b> 默认展示内置版本对照，不会改动当前样本；也可以选择本地新旧文件对照、检查当前样本的覆盖与差异、编译 AOT 模块并下载，或重放/管理当前记录。工具结果会注明它对应的是内置示例、当前文件还是本地文件。</p>
-  <p><b>运行时</b> 中的三个按钮用于切换 MoonBit、官方和 AOT；开启并排对照或切换运行时会从起点重放记录到当前位置。探索路径、扫描时序和定位分歧沿用原有能力，结果可以直接载入为记录。</p>
-  <p>AOT 把支持的矢量资产编译成独立 JS 模块。浏览器版包含通用绘制辅助函数，命令行会进一步裁剪和压缩。遇到不支持的特性会明确报错；「导出控件页」仅携带编译好的控件和使用界面，不含原文件与操作历史。</p>
-  <p>文件上限 16 MiB，AOT 上限 1 MiB。所有记录保留在内存，重新载入或切换文件前请导出。选择「保存复现页」可以生成包含素材和重放步骤的单个 HTML，直接在本机打开。请勿输入真实密码或其他隐私信息。</p>
+  <form method="dialog"><div class="heading"><h2>Rive Lab 使用说明</h2><button>关闭</button></div></form>
+  <p><b>记录操作</b> 选择样本或打开 .riv 文件。点击、拖动和输入都会留下记录。播放时，Lab 会在记录末尾追加时间步。回到较早步骤再播放，只会回放已有记录。</p>
+  <p><b>保留分支</b> 在较早步骤操作会创建新分支。「切回原分支」可恢复上一条记录，清空后也能切回。切换文件、画板、播放模式或刷新页面前，请先导出记录。</p>
+  <p><b>滚动与按键</b> 滚轮和上下滑动只滚动页面。要滚动画板，请按住 <b>Alt / Option</b> 并滚动滚轮。点击画布后可录制按键，Tab 用于页面导航。可单独开启或关闭悬停记录。</p>
+  <p><b>对照与回放</b> 「版本对照」可试用内置示例，也可比较两份本地文件。「覆盖检查」会对照官方 SDK 检查差异，也可搜索目标。切换运行时或开启「并排对照」会从头回放到当前步骤。</p>
+  <p><b>导出</b> JSON 记录需要原文件才能回放。「保存复现页」会把素材、运行时和截至当前步骤的操作放进 HTML。分享前请检查输入的文字和属性值。AOT 可将支持的控件编译成独立 JS 模块或 HTML，不包含操作记录。</p>
+  <p><b>限制</b> .riv 文件不超过 16 MiB，AOT 编译限 1 MiB。每份记录最多 2048 步、1 MiB。Lab 不执行嵌入脚本。请勿输入密码等敏感信息。</p>
 </dialog>
 <dialog id="pixelDialog">
   <form method="dialog"><div class="heading"><h2>当前帧像素差异</h2><button>关闭</button></div></form>
@@ -115,8 +114,7 @@
 <dialog id="confirmPage">
   <form method="dialog">
     <div class="heading"><h2>保存可直接打开的复现页</h2></div>
-    <p>HTML 将内嵌当前素材、到这一步为止的操作和运行时。打开它会在本地重放，接收者无需安装工具。</p>
-    <p>这份文件可能包含你输入的文字和原始素材。请先确认你可以保存和分享这些内容。</p>
+    <p>这个 HTML 会内嵌当前素材、运行时和截至当前位置的操作，其中可能包含输入文字和属性值。接收者可离线在浏览器中回放，分享前请检查并确认没有敏感内容。</p>
     <p class="actions"><button value="cancel">取消</button> <button class="solid" value="save">保存 HTML</button></p>
   </form>
 </dialog>

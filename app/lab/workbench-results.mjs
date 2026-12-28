@@ -1,11 +1,21 @@
 import {
   drawOutcome,
+  describeDifference,
   describeEndpoint,
   formatBytes,
   formatDuration,
   formatValue,
   limitLabel,
 } from "./workbench-logic.mjs";
+
+const VIA_LABELS = {
+  semantic: "语义操作", pointer: "指针操作", grid: "指针网格",
+  input: "输入", wait: "等待", edge: "边缘采样", tap: "点击",
+};
+
+function viaLabel(via) {
+  return VIA_LABELS[via] || via || "路径";
+}
 
 // Renders each tool's measured result. All values come from the passed result
 // object; outcome canvases are painted asynchronously from fresh backends.
@@ -62,6 +72,8 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     }
     const token = begin(state);
     const isLocal = result.kind === "local";
+    const leftTitle = isLocal ? "旧版" : result.leftName;
+    const rightTitle = isLocal ? "新版" : result.rightName;
     const statusLabel = isLocal && result.status === "no-difference" ? "限定范围内未发现差异" : null;
     state.resultEl.append(make("div", { class: "wb-result-head" }, [
       make("h3", { class: "wb-result-title", text: isLocal ? "本地文件对照" : "内置示例对照" }),
@@ -71,25 +83,26 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     state.resultEl.append(make("p", {
       class: "wb-note",
       text: isLocal
-        ? "仅在本机比较选中的两份文件，不修改当前场景与记录。" +
+        ? `本机文件对照：旧版 ${result.leftName}，新版 ${result.rightName}。不修改当前素材与记录。` +
           (result.method === "composed"
-            ? ` 组合输入采样 ${result.composedProbes ?? 0} 条后发现差异。`
+            ? ` 尝试 ${result.composedProbes ?? 0} 组组合输入后发现差异。`
             : result.composedProbes
-              ? ` 组合输入采样 ${result.composedProbes} 条。`
+              ? ` 尝试了 ${result.composedProbes} 组组合输入。`
               : "")
-        : "内置示例对照，与当前选中素材无关。",
+        : "内置示例对照，与当前素材无关。",
     }));
-    state.resultEl.append(make("p", {
-      class: "wb-note",
-      text: `旧版：${result.leftName} · 新版：${result.rightName}`,
-    }));
+    if (result.status === "different" && result.first) {
+      state.resultEl.append(make("p", { class: "wb-diff-head" }, [
+        make("strong", { text: describeDifference(result.first) }),
+      ]));
+    }
     const facts = factsList();
     facts.add("耗时", formatDuration(result.durationMs));
     if (result.status === "different") {
       const steps = result.leftTrace?.steps?.length ?? 0;
       facts.add(
-        "复现",
-        `${steps} 步 · ${result.minimal ? "已逐项删除并重复验证" : "达到归约上限"} · 尝试 ${result.attempts} 次` +
+        "复现步骤",
+        `${steps} 步 · ${result.minimal ? "已逐项删除并复测" : "缩减达到尝试上限"} · 尝试 ${result.attempts} 次` +
           (result.failed ? ` · 回放失败 ${result.failed}` : ""),
       );
       if (result.limitedBy?.length) facts.add("限制因素", result.limitedBy.map(limitLabel).join("、"));
@@ -97,37 +110,37 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       facts.add(
         "结论",
         isLocal
-          ? "固定范围与组合输入采样内未发现差异；端点采样未发现不代表两份文件完全相同"
-          : "限定记录上未发现可观察差异（不证明逐像素一致）",
+          ? "在固定范围与组合输入采样内未发现差异。未发现差异不代表两份文件完全相同。"
+          : "在这条记录上未发现可观察差异，不证明逐像素一致。",
       );
       if (result.limitedBy?.length) facts.add("限制因素", result.limitedBy.map(limitLabel).join("、"));
     } else {
       facts.add("尝试", `${result.attempts} 次`);
       facts.add(
         "结论",
-        isLocal
-          ? "固定范围与组合输入采样内未证明一致；未发现差异不代表完全相同"
-          : "限定范围内未证明一致；可重新运行或查看限制因素",
+        "本轮检查未完成，暂时无法判断。请查看限制因素。",
       );
       if (result.limitedBy?.length) facts.add("限制因素", result.limitedBy.map(limitLabel).join("、"));
     }
     state.resultEl.append(facts.dl);
 
     if (result.status === "different" && result.first) {
-      state.resultEl.append(diffBlock(result.first));
+      const raw = make("details", { class: "wb-details" });
+      raw.append(make("summary", { text: "原始差异" }), diffBlock(result.first, leftTitle, rightTitle));
+      state.resultEl.append(raw);
       const grid = make("div", { class: "wb-outcomes" });
-      const left = outcomeFigure(`旧版 · ${result.leftName}`);
-      const right = outcomeFigure(`新版 · ${result.rightName}`);
+      const left = outcomeFigure(leftTitle);
+      const right = outcomeFigure(rightTitle);
       grid.append(left.figure, right.figure);
       state.resultEl.append(grid);
-      paintOutcome(state, token, left, "旧版 · " + result.leftName, result.runtime, result.leftAsset, result.leftTrace);
-      paintOutcome(state, token, right, "新版 · " + result.rightName, result.runtime, result.rightAsset, result.rightTrace);
+      paintOutcome(state, token, left, leftTitle, result.runtime, result.leftAsset, result.leftTrace);
+      paintOutcome(state, token, right, rightTitle, result.runtime, result.rightAsset, result.rightTrace);
       if (result.leftTrace?.steps) {
-        state.resultEl.append(stepsDetails("复现操作（左）", result.leftTrace.steps));
+        state.resultEl.append(stepsDetails("旧版复现步骤", result.leftTrace.steps));
       }
       if (result.rightTrace?.steps &&
         result.rightTrace.steps.length !== result.leftTrace?.steps?.length) {
-        state.resultEl.append(stepsDetails("复现操作（右）", result.rightTrace.steps));
+        state.resultEl.append(stepsDetails("新版复现步骤", result.rightTrace.steps));
       }
     }
     finish(state);
@@ -135,14 +148,14 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
 
   function renderGoalResult(state, result, token) {
     if (result.status === "reached") {
-      state.resultEl.append(make("p", { class: "wb-note", text: "目标在限定范围内可达，已重复验证同一终点。" }));
+      state.resultEl.append(make("p", { class: "wb-note", text: "已在本轮范围内找到目标，并再次验证了同一终点。" }));
       if (result.first) {
         state.resultEl.append(make("p", {
           class: "wb-mono",
-          text: `命中步骤：第 ${result.first.index} 步 · ${result.first.op}`,
+          text: `达成步骤：第 ${result.first.index} 步 · ${result.first.op}`,
         }));
       }
-      const figure = outcomeFigure("MoonBit · 到达画面");
+      const figure = outcomeFigure("MoonBit · 到达目标时的画面");
       const endpointText = make("p", { class: "wb-note" });
       state.resultEl.append(figure.figure, endpointText);
       const trace = result.witness;
@@ -150,24 +163,24 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
         void drawOutcome({ host, runtime: "moonbit", asset: result.asset, trace, canvas: figure.canvas })
           .then(info => {
             if (state.drawToken !== token) return;
-            setText(figure.title, `MoonBit · 到达画面 · ${info.width}×${info.height}`);
-            setText(endpointText, "到达点观察：" + describeEndpoint(info.endpoint));
+            setText(figure.title, `MoonBit · 到达目标时的画面 · ${info.width}×${info.height}`);
+            setText(endpointText, "到达时的状态：" + describeEndpoint(info.endpoint));
           })
           .catch(error => {
             if (state.drawToken !== token) return;
             setError("coverage", "到达画面回放失败：" + (error?.message || error));
           });
-        state.resultEl.append(stepsDetails("目标见证记录", trace.steps));
+        state.resultEl.append(stepsDetails("目标复现步骤", trace.steps));
       }
     } else if (result.status === "not-found") {
       state.resultEl.append(make("p", {
         class: "wb-note",
-        text: "在固定深度、尝试次数与探针上限内未找到目标，没有可用见证记录。",
+        text: "在本轮限定的深度和尝试次数内未找到目标，没有可复现的步骤。可查看限制因素后重新运行。",
       }));
     } else {
       state.resultEl.append(make("p", {
         class: "wb-note",
-        text: "已达到本轮范围上限，尚未证明目标不可达；可查看限制因素并重新运行。",
+        text: "本轮检查未完成，暂时无法判断目标是否可达。请查看限制因素后重新运行。",
       }));
     }
   }
@@ -186,7 +199,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     }
     details.append(make("p", {
       class: "wb-note",
-      text: `语义动作 ${coverage.semanticActions?.length ?? 0} 个 · 未覆盖 ${coverage.uncovered?.count ?? 0} 项 · 原始变化 ${coverage.rawChanges ?? 0} · 写回回声 ${coverage.writeEchoes ?? 0}`,
+      text: `语义动作 ${coverage.semanticActions?.length ?? 0} 个 · 未覆盖 ${coverage.uncovered?.count ?? 0} 项 · 其它状态或事件变化 ${coverage.rawChanges ?? 0} 次 · 仅输入值更新 ${coverage.writeEchoes ?? 0} 次`,
     }));
     const actions = coverage.semanticActions ?? [];
     if (actions.length) {
@@ -203,7 +216,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       for (const item of uncovered.slice(0, 32)) {
         list.append(make("li", {
           class: "wb-mono",
-          text: `${item.reason ? limitLabel(item.reason) : "未覆盖"} · ${item.via ?? "路径"}` +
+          text: `${item.reason ? limitLabel(item.reason) : "未覆盖"} · ${viaLabel(item.via)}` +
             (item.name ? " · " + item.name : "") + (item.error ? " · " + item.error : ""),
         }));
       }
@@ -215,7 +228,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     if (failures?.length) {
       details.append(make("p", {
         class: "wb-note",
-        text: `回放失败 ${failures.length} 条：` + failures.slice(0, 4).map(item => item.error).join("；"),
+        text: `回放失败 ${failures.length} 条：` + failures.slice(0, 4).map(item => item.error).join("。"),
       }));
     }
     if (rows.children.length) details.append(rows);
@@ -230,15 +243,15 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     }
     const token = begin(state);
     const isGoal = result.kind === "goal";
-    const statusLabel = isGoal && result.status === "inconclusive" ? "受限未决" : null;
     state.resultEl.append(make("div", { class: "wb-result-head" }, [
       make("h3", { class: "wb-result-title", text: isGoal ? "目标搜索" : "覆盖检查" }),
-      statusChip(result.status, statusLabel),
-      make("span", { class: "wb-chip", text: isGoal ? "MoonBit" : "MoonBit 对 官方 SDK" }),
+      statusChip(result.status),
+      make("span", { class: "wb-chip", text: isGoal ? "MoonBit" : "MoonBit 对比官方 SDK" }),
     ]));
     state.resultEl.append(make("p", {
       class: "wb-note",
-      text: `${result.assetName} · ${result.mode} · 前缀 ${result.position} 步` +
+      text: `${result.assetName} · ${result.mode} · ` +
+        (result.position > 0 ? `使用前 ${result.position} 步记录` : "从起点开始") +
         (isGoal ? " · 目标：" + describeGoal(result.goal) : ""),
     }));
 
@@ -260,7 +273,12 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     if (isGoal) {
       renderGoalResult(state, result, token);
     } else if (result.status === "different" && result.first) {
-      state.resultEl.append(diffBlock(result.first));
+      state.resultEl.append(make("p", { class: "wb-diff-head" }, [
+        make("strong", { text: describeDifference(result.first, { left: "MoonBit", right: "官方 SDK" }) }),
+      ]));
+      const raw = make("details", { class: "wb-details" });
+      raw.append(make("summary", { text: "原始差异" }), diffBlock(result.first, "MoonBit", "官方 SDK"));
+      state.resultEl.append(raw);
       const leftTrace = result.reduced?.trace;
       const rightTrace = result.peerTrace;
       if (leftTrace && rightTrace) {
@@ -271,17 +289,17 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
         state.resultEl.append(grid);
         paintOutcome(state, token, left, "MoonBit", "moonbit", result.asset, leftTrace);
         paintOutcome(state, token, right, "官方 SDK", "official", result.asset, rightTrace);
-        state.resultEl.append(stepsDetails("缩减后的复现记录", leftTrace.steps));
+        state.resultEl.append(stepsDetails("缩减后的复现步骤", leftTrace.steps));
       }
     } else if (result.status === "no-difference") {
       state.resultEl.append(make("p", {
         class: "wb-note",
-        text: "在固定范围内完成覆盖，两个后端未出现可观察差异。",
+        text: "已在固定范围内完成覆盖，MoonBit 与官方 SDK 未发现可观察差异（不比较像素）。",
       }));
     } else {
       state.resultEl.append(make("p", {
         class: "wb-note",
-        text: "已达到本轮固定范围上限；未覆盖的路径仍可能存在，不应当视为完整证明。",
+        text: "本轮检查未完成，暂时无法判断。请查看限制因素。",
       }));
     }
 
@@ -350,13 +368,13 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     facts.add(
       "输入",
       result.endpoint.inputs.length
-        ? result.endpoint.inputs.map(value => value === null ? "—" : String(value)).join(" / ")
+        ? result.endpoint.inputs.map(value => value === null ? "未设置" : String(value)).join(" / ")
         : "无",
       true,
     );
     facts.add("选中", result.endpoint.selected.length ? result.endpoint.selected.join("、") : "无");
-    facts.add("焦点", result.endpoint.focus ? "有" : "无");
-    facts.add("节点数", String(result.endpoint.nodeCount));
+    facts.add("键盘焦点", result.endpoint.focus ? "有" : "无");
+    facts.add("语义节点数", String(result.endpoint.nodeCount));
     facts.add("素材", result.assetName);
     state.resultEl.append(facts.dl);
     finish(state);
@@ -364,10 +382,14 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
 
   function describeGoal(goal) {
     if (!goal) return "";
-    if (goal.kind === "event") return `事件「${goal.name}」= ${String(goal.equals)}`;
-    if (goal.kind === "value") return `属性「${goal.path}」= ${formatValue(goal.equals)}`;
-    const label = goal.kind === "selected" ? "选中" : goal.kind === "visible" ? "可见" : "聚焦";
-    return `控件「${goal.target?.label ?? ""}」${label} = ${String(goal.equals)}`;
+    if (goal.kind === "event") {
+      return (goal.equals === false ? "不触发事件" : "触发事件") + `「${goal.name}」`;
+    }
+    if (goal.kind === "value") return `属性「${goal.path}」为 ${formatValue(goal.equals)}`;
+    const label = goal.target?.label ?? "";
+    if (goal.kind === "visible") return (goal.equals === false ? "隐藏" : "显示") + `「${label}」`;
+    if (goal.kind === "focused") return (goal.equals === false ? "未聚焦" : "聚焦") + `「${label}」`;
+    return (goal.equals === false ? "未选中" : "选中") + `「${label}」`;
   }
 
   return { compare: renderCompare, coverage: renderCoverage, aot: renderAot, history: renderHistory };

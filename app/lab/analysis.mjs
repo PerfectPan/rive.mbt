@@ -1,4 +1,5 @@
 import { compare } from "../../packages/lab/compare.mjs";
+import { describeDifference } from "./workbench-logic.mjs";
 import { explore, sweep } from "../../packages/lab/explore.mjs";
 import { selectorFor } from "../../packages/lab/selector.mjs";
 import { byId as $, button, tag } from "./elements.mjs";
@@ -20,17 +21,17 @@ function clearOutput(...nodes) {
 
 export function hint(id) {
   clearOutput(tag("p", ({
-    aurora: "点击画面里的光幕模式按钮，观察状态切换；用「验证工具」检查支持范围和 AOT。",
-    reef: "点击平静、涌流、风暴或投喂，观察同一场景里的真实回应。",
-    foundry: "调整速度或切换点火/停机，再用「验证工具」编译并下载 AOT 模块。",
+    aurora: "点击画面里的光幕模式按钮，观察状态切换。可用「工具」检查支持范围和 AOT。",
+    reef: "点击平静、涌流、风暴或投喂，观察画面变化。",
+    foundry: "调整速度或切换点火、停机，再用「工具」编译并下载 AOT 模块。",
     sky: "点击画面下方的图标，或探索三种天色之间的切换路径。",
-    pulse: "点击「扫描时序」，找出同一坐标在两边产生不同结果的时刻。",
-    radio: "调整频率，再换到 AOT。重放记录，检查调频动画和指针。",
+    pulse: "点击「扫描时序」，找出同一位置在 MoonBit 与官方 SDK 中结果不同的时刻。",
+    radio: "调整频率，再切到 AOT。重放记录，检查调频动画和指针。",
     airship: "点击艇身切换昼夜，按播放查看过渡。飞行和光照使用独立的时钟。",
     signal: "点击开关，再按播放查看过渡。可切到 AOT 下载独立模块。",
     orbit: "按播放查看旋转与星光。可以在任意记录位置切换运行时。",
-    koi: "切到 AOT，与官方并排观察三条鱼的嵌套时钟和蒙皮变形，或导出独立模块。",
-  })[id] ?? "探索会从起点尝试控件和有限网格。定位分歧会从头重放当前记录。"));
+    koi: "切到 AOT，与官方 SDK 并排查看三条鱼的动作，或导出独立模块。",
+  })[id] ?? "探索路径会从起点尝试可用控件和有限的点击位置。定位分歧会从头重放当前记录。"));
 }
 
 function describeState(state) {
@@ -40,7 +41,7 @@ function describeState(state) {
 
 function transitions(report, load, trace) {
   const { states, edges, limitedBy } = report;
-  clearOutput(tag("h3", states.length + " 个可观察状态，" + edges.length + " 次操作"));
+  clearOutput(tag("h3", states.length + " 个状态，" + edges.length + " 条操作"));
   const follow = edge => load({ ...trace, steps: [...states[edge.from].steps, ...edge.steps] });
   const names = states.map(s => describeState(s.state));
   const headers = [...new Set(edges.filter(e => e.target?.role === 12).map(e => e.target.label))];
@@ -72,9 +73,10 @@ function transitions(report, load, trace) {
       const target = e.target?.label || e.name || (e.via === "grid"
         ? Math.round(e.steps[0].x) + ", " + Math.round(e.steps[0].y) : "");
       const end = e.to === null ? "未展开" : names[e.to] || "状态 " + e.to;
-      list.append(button(e.from + " · " + e.via + " " + target + " → " + end, () => follow(e)));
+      const via = { pointer: "指针", semantic: "语义", tap: "点击", input: "输入", grid: "网格", wait: "等待" }[e.via] || e.via;
+      list.append(button(e.from + " · " + via + " " + target + " → " + end, () => follow(e)));
     }
-    output.append(shown.length ? list : tag("p", "本轮没有观察到变化。可尝试绑定、键盘或指定时序。"));
+    output.append(shown.length ? list : tag("p", "本轮没有观察到变化。可尝试其他控件或指定时序。"));
   }
   if (limitedBy.length) output.append(tag("small", "已达到本轮探索上限，仍可能有其他路径。"));
 }
@@ -125,28 +127,28 @@ function timing(report, load, trace) {
   const { samples } = report;
   const changed = samples.filter(s => s.change);
   const missing = samples.filter(s => s.missing).length;
-  const status = tag("h3", samples.length + " 个时点，" + changed.length + " 处分歧");
+  const status = tag("h3", samples.length + " 个时点，" + changed.length + " 处差异");
   const heat = tag("div", undefined, "heat");
   const detail = tag("p");
   const show = s => {
     detail.textContent = s.ms + " ms · " + (s.change
-      ? s.change.field + "，" + titles[report.left] + " " + JSON.stringify(s.change.left) + "，" + titles[report.right] + " " + JSON.stringify(s.change.right)
+      ? describeDifference(s.change, { left: titles[report.left], right: titles[report.right] })
       : "可比结果一致");
     for (const [i, b] of [...heat.children].entries()) b.setAttribute("aria-current", String(samples[i] === s));
     load({ ...trace, steps: s.steps }, true);
   };
   for (const s of samples) {
     const b = button("", () => show(s), s.change ? "changed" : "");
-    b.title = s.ms + " ms" + (s.missing ? " 缺少目标" : s.change ? " 有分歧" : " 一致");
+    b.title = s.ms + " ms" + (s.missing ? " 缺少目标" : s.change ? " 有差异" : " 一致");
     b.setAttribute("aria-label", b.title);
     b.disabled = Boolean(s.missing);
     heat.append(b);
   }
-  output.append(status, heat, detail, tag("small", "橙色为分歧，绿色为一致。点击时点载入操作。" +
+  output.append(status, heat, detail, tag("small", "橙色为有差异的时点，绿色为一致的时点。点击时点载入操作。" +
     (missing ? "有 " + missing + " 个时点缺少目标。" : "")));
   if (changed.length) {
     const first = changed[0];
-    output.append(button("重放首差 " + first.ms + " ms", () => show(first), "solid"));
+    output.append(button("重放到首个差异（" + first.ms + " ms）", () => show(first), "solid"));
   } else if (!missing) detail.textContent = "当前范围内没有发现可观察差异。";
 }
 
@@ -187,12 +189,13 @@ export function installAnalysis({ current, engine, replace, task }) {
     });
     clearOutput(tag("h3", titles[result.left] + " 与 " + titles[result.right]));
     if (result.equal) {
-      output.append(tag("p", "当前前缀的绑定、语义状态、焦点、输入和事件未发现差异。此处不比较像素。"));
+      output.append(tag("p", "当前记录的绑定、语义状态、焦点、输入和事件未发现差异。此处不比较像素。"));
       return;
     }
     const { first, reduced } = result;
-    output.append(tag("p", "第 " + first.index + " 步 · " + first.op + " · " + first.field),
-      tag("p", JSON.stringify(first.left) + " / " + JSON.stringify(first.right)),
+    output.append(tag("p", describeDifference(first, { left: titles[result.left], right: titles[result.right] })),
+      tag("small", "第 " + first.index + " 步 · " + first.op + " · " + first.field + "：" +
+        JSON.stringify(first.left) + " / " + JSON.stringify(first.right)),
       tag("p", "复现从 " + trace.steps.length + " 步缩到 " + reduced.trace.steps.length + " 步。" +
         (reduced.minimal ? "逐项删除后无法保持同一差异。" : "已达到本次尝试上限。")),
       button("载入缩减记录", () => load(reduced.trace, true), "solid"));

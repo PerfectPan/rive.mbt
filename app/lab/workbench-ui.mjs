@@ -60,14 +60,14 @@ export function createDom(doc) {
     };
   }
 
-  function diffBlock(first) {
+  function diffBlock(first, leftLabel = "左", rightLabel = "右") {
     const block = make("div", { class: "wb-diff" });
     block.append(
       make("p", { class: "wb-diff-head" }, [
         make("strong", { text: `第 ${first.index} 步 · ${first.op} · ${first.field}` }),
       ]),
-      make("p", { class: "wb-mono", text: `左：${formatValue(first.left)}` }),
-      make("p", { class: "wb-mono", text: `右：${formatValue(first.right)}` }),
+      make("p", { class: "wb-mono", text: `${leftLabel}：${formatValue(first.left)}` }),
+      make("p", { class: "wb-mono", text: `${rightLabel}：${formatValue(first.right)}` }),
     );
     if (Array.isArray(first.targets) && first.targets.length) {
       const labels = first.targets.map(chain => Array.isArray(chain)

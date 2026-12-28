@@ -1,7 +1,9 @@
 import {
   runtimeLabel,
   staleFor,
+  coverageKey,
   aotKey,
+  historyKey,
   formatBytes,
   formatDuration,
   formatMode,
@@ -193,7 +195,7 @@ export function mountWorkbench(root, host) {
   const compareView = ui.compare.viewEl;
   const compareNote = make("p", {
     class: "wb-note",
-    text: "用结账按钮的两个版本，检查提交后是否还会触发 Success。",
+    text: "用内置结账示例，在进度 75% 时提交，看看哪一版触发 Success。这里比较状态和事件，不逐像素比较。",
   });
   const localOldInfo = make("p", { class: "wb-local-row" });
   const localNewInfo = make("p", { class: "wb-local-row" });
@@ -210,11 +212,11 @@ export function mountWorkbench(root, host) {
   const localClearButton = actionButton("compare", "清除本地文件", "local-clear", () => clearLocal());
   const localDetails = make("details", { class: "wb-details wb-local" }, [
     make("summary", { text: "本地文件对照（可选）" }),
-    make("p", { class: "wb-note", text: "两份 .riv 仅在本机验证与比较，不上传、不修改当前场景与记录；每份不超过 16 MiB。" }),
+    make("p", { class: "wb-note", text: "两份 .riv 只在本机验证和比较，不上传，也不会修改当前场景与记录。每份不超过 16 MiB。" }),
     localOldInfo,
     localNewInfo,
     make("div", { class: "wb-inline" }, [chooseOldButton, chooseNewButton, localRunButton, localClearButton]),
-    make("p", { class: "wb-note", text: "固定次数与范围限制；兼容输入时补充组合输入检查。" }),
+    make("p", { class: "wb-note", text: "每轮最多尝试 8 次，探索深度 1，不扫描指针网格。两份文件输入项一致时，会再尝试最多 3 组组合输入。" }),
     localOldInput,
     localNewInput,
   ]);
@@ -251,13 +253,13 @@ export function mountWorkbench(root, host) {
   coverageModeGroup.append(coverageModeButton, goalModeButton);
   const coverageBounds = make("p", {
     class: "wb-note",
-    text: "对照使用新的 MoonBit 与官方 SDK 实例；最多 8 次尝试。",
+    text: "使用新的 MoonBit 和官方 SDK 实例对照，每轮最多尝试 8 次。",
   });
 
   const goalForm = make("div", { class: "wb-goal", hidden: true });
   const goalNote = make("p", {
     class: "wb-note",
-    text: "在当前素材与记录上搜索可达目标（新的 MoonBit 实例）。",
+    text: "从当前素材、模式和已有操作出发，寻找能让目标成立的操作。",
   });
   const goalKindGroup = make("div", { class: "wb-seg", role: "group", "aria-label": "目标类型" });
   const goalKindButtons = {};
@@ -287,6 +289,9 @@ export function mountWorkbench(root, host) {
   ]);
   const goalCandidates = make("div", { class: "wb-chips", id: "wbGoalCandidates", hidden: true });
   goalForm.append(goalNote, goalKindGroup, targetWrap, eventWrap, valueWrap, goalCandidates);
+  for (const input of [targetInput, eventInput, goalEqualsInput]) {
+    input.addEventListener("input", () => clearCoverageFeedback());
+  }
   coverageView.append(coverageCurrent, coverageModeGroup, coverageBounds, goalForm);
 
   const coverageRunButton = actionButton("coverage", "运行覆盖检查", "coverage-run", () => runCoverageAction(), { primary: true });
@@ -305,7 +310,7 @@ export function mountWorkbench(root, host) {
   const aotCurrent = make("p", { class: "wb-current" });
   const aotNote = make("p", {
     class: "wb-note",
-    text: "编译不切换当前运行时；下载仅对应当前素材与模式。",
+    text: "编译不会切换当前运行时。下载的 .mjs 只对应当前素材和播放模式。",
   });
   aotView.append(aotCurrent, aotNote);
   const aotCompileButton = actionButton("aot", "编译当前控件", "aot-compile", () => runAotAction(), { primary: true });
@@ -332,13 +337,13 @@ export function mountWorkbench(root, host) {
   const historyBranch = factRow("原分支");
   const historyDigest = factRow("记录摘要");
   historyView.append(
-    make("p", { class: "wb-note", text: "重放使用当前选中的运行时打开新实例，不移动当前播放位置；外部操作只在点击按钮时执行。" }),
+    make("p", { class: "wb-note", text: "回放到当前步骤，不会改变画面和操作记录。" }),
     historySummary,
   );
   const historyReplayButton = actionButton("history", "重放记录", "history-replay", () => runHistoryReplayAction(), { primary: true });
-  const historyRestoreButton = actionButton("history", "切回原分支", "history-restore", () => callHostAction("restoreBackup", "已切回原分支"));
-  const historyExportTraceButton = actionButton("history", "导出 JSON", "history-export-trace", () => callHostAction("exportTrace", "已导出记录 JSON"));
-  const historyExportPageButton = actionButton("history", "保存复现页", "history-export-page", () => callHostAction("exportPage", "已保存复现页"));
+  const historyRestoreButton = actionButton("history", "切回原分支", "history-restore", () => historyRestoreAction());
+  const historyExportTraceButton = actionButton("history", "导出 JSON", "history-export-trace", () => historyExportTraceAction());
+  const historyExportPageButton = actionButton("history", "保存复现页", "history-export-page", () => historyExportPageAction());
   ui.history.actionsEl.append(
     historyReplayButton,
     historyRestoreButton,
@@ -413,7 +418,7 @@ export function mountWorkbench(root, host) {
     setDisabled(localClearButton, ui.compare.running || (!local.old && !local.new));
 
     setDisabled(coverageRunButton, ui.coverage.running || busy || !asset);
-    setText(coverageRunButton, coverageMode === "goal" ? "搜索目标" : "运行覆盖检查");
+    setText(coverageRunButton, coverageMode === "goal" ? "运行目标搜索" : "运行覆盖检查");
     setHidden(coverageCancelButton, !ui.coverage.running);
     setDisabled(coverageCancelButton, !ui.coverage.running);
     setDisabled(coverageModeButton, ui.coverage.running);
@@ -460,10 +465,11 @@ export function mountWorkbench(root, host) {
       return;
     }
     const total = snapshot?.trace?.steps?.length ?? 0;
-    const position = Number.isInteger(snapshot?.position) ? snapshot.position : total;
+    const position = Math.min(total, Math.max(0, Number.isInteger(snapshot?.position) ? snapshot.position : total));
+    const scope = position > 0 ? `使用前 ${position} 步（共 ${total} 步）` : "从起点开始";
     setText(
       coverageCurrent,
-      `当前素材：${asset.name} · ${formatMode(snapshot.trace)} · 前缀 ${Math.min(total, Math.max(0, position))}/${total} 步`,
+      `当前素材：${asset.name} · ${formatMode(snapshot.trace)} · ${scope}`,
     );
   }
 
@@ -475,7 +481,7 @@ export function mountWorkbench(root, host) {
     }
     setText(
       aotCurrent,
-      `编译目标：${asset.name} · ${formatBytes(asset.bytes.length)}（上限 1 MiB）· ${formatMode(snapshot.trace)}`,
+      `当前素材：${asset.name} · ${formatBytes(asset.bytes.length)}（AOT 上限 1 MiB）· ${formatMode(snapshot.trace)}`,
     );
   }
 
@@ -608,10 +614,23 @@ export function mountWorkbench(root, host) {
 
   // ---- coverage and goal -------------------------------------------------
 
+  function clearCoverageFeedback() {
+    if (ui.coverage.running) return;
+    clearError("coverage");
+    if (ui.coverage.status && ui.coverage.status !== "就绪") setStatus("coverage", "");
+  }
+
   function setCoverageMode(mode) {
     if (ui.coverage.running) return;
     coverageMode = mode === "goal" ? "goal" : "coverage";
     setHidden(goalForm, coverageMode !== "goal");
+    setText(
+      coverageBounds,
+      coverageMode === "goal"
+        ? "使用新的 MoonBit 实例搜索，每轮最多尝试 8 次。"
+        : "使用新的 MoonBit 和官方 SDK 实例对照，每轮最多尝试 8 次。",
+    );
+    clearCoverageFeedback();
     updateControls();
     if (!ui.coverage.result) results.coverage(ui.coverage, coverageMode);
   }
@@ -620,6 +639,7 @@ export function mountWorkbench(root, host) {
     if (!["target", "event", "value"].includes(kind)) return;
     goalKind = kind;
     syncGoalKind();
+    clearCoverageFeedback();
   }
 
   function syncGoalKind() {
@@ -644,7 +664,7 @@ export function mountWorkbench(root, host) {
   function renderWatchChips() {
     watchChips.replaceChildren();
     if (!watchEntries.length) {
-      watchChips.append(make("span", { class: "wb-note", text: "当前记录没有监视属性；在主界面绑定属性后可用。" }));
+      watchChips.append(make("span", { class: "wb-note", text: "当前记录没有监视属性，可以改用控件状态或事件搜索。" }));
       syncGoalKind();
       return;
     }
@@ -660,6 +680,7 @@ export function mountWorkbench(root, host) {
       node.addEventListener("click", () => {
         goalPath = item.path;
         syncGoalKind();
+        clearCoverageFeedback();
       });
       watchChips.append(node);
     }
@@ -677,19 +698,24 @@ export function mountWorkbench(root, host) {
   }
 
   function buildGoal() {
+    const hasCandidates = !goalCandidates.hidden && goalCandidates.children.length > 0;
     if (goalKind === "target") {
       const label = targetInput.value.trim();
-      if (!label) throw Error("请输入控件标签（例如 Night）");
+      if (!label) {
+        throw Error(hasCandidates ? "请输入画面中的控件标签，或选择下方候选。" : "请输入画面中的控件标签。");
+      }
       return { op: "expect", kind: "selected", target: { label }, equals: true };
     }
     if (goalKind === "event") {
       const name = eventInput.value.trim();
-      if (!name) throw Error("请输入事件名（例如 Success）");
+      if (!name) {
+        throw Error(hasCandidates ? "请输入画面中的事件名，或选择下方候选。" : "请输入画面中的事件名。");
+      }
       return { op: "expect", kind: "event", name, equals: true };
     }
-    if (!goalPath) throw Error("当前记录没有可用的监视属性");
+    if (!goalPath) throw Error("当前记录没有可用的监视属性，请改用控件状态或事件搜索。");
     const prop = watchEntries.find(item => item.path === goalPath);
-    if (!prop) throw Error("请选择已监视属性");
+    if (!prop) throw Error("请选择要监视的属性");
     const raw = goalEqualsInput.value.trim();
     let equals;
     if (prop.kind === "boolean") {
@@ -698,7 +724,7 @@ export function mountWorkbench(root, host) {
     } else if (prop.kind === "number") {
       const value = Number(raw);
       if (raw === "" || !Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
-        throw Error("数值目标需要有限的 Float32 数值");
+        throw Error("请输入有效的数字，例如 0.5。");
       }
       equals = value;
     } else {
@@ -773,6 +799,7 @@ export function mountWorkbench(root, host) {
         goal = buildGoal();
       } catch (error) {
         setError("coverage", error);
+        setStatus("coverage", "");
         return;
       }
     }
@@ -791,13 +818,13 @@ export function mountWorkbench(root, host) {
         setStatus(
           "coverage",
           result.status === "reached" ? "目标搜索完成：已找到" :
-            result.status === "not-found" ? "目标搜索完成：未找到" : "目标搜索完成：受限未决",
+            result.status === "not-found" ? "目标搜索完成：未找到" : "目标搜索结束：本轮未得出结论",
         );
       } else {
         setStatus(
           "coverage",
           result.status === "different" ? "覆盖检查完成：发现差异" :
-            result.status === "no-difference" ? "覆盖检查完成：限定范围内一致" : "覆盖检查完成：达到本轮上限",
+            result.status === "no-difference" ? "覆盖检查完成：限定范围内一致" : "覆盖检查结束：达到本轮上限",
         );
       }
       results.coverage(state, coverageMode);
@@ -807,7 +834,7 @@ export function mountWorkbench(root, host) {
         setStatus("coverage", "已取消");
       } else {
         setError("coverage", error);
-        setStatus("coverage", "覆盖检查失败");
+        setStatus("coverage", goal ? "目标搜索失败" : "覆盖检查失败");
       }
     } finally {
       if (!disposed && token === state.runToken) {
@@ -848,9 +875,12 @@ export function mountWorkbench(root, host) {
       }
       const raw = error?.message || String(error);
       state.failedKey = aotKey(runSnapshot);
+      const detail = /[\u4e00-\u9fff]/.test(raw)
+        ? raw
+        : "当前素材无法用 AOT 编译，可能包含暂不支持的结构。\n原始诊断：" + raw;
       setError(
         "aot",
-        raw + "\n可继续使用 MoonBit 查看与重放；点「继续使用 MoonBit」（当前素材与记录保持不变）。",
+        detail + "\n当前素材与记录保持不变。可继续使用 MoonBit 查看与重放。",
       );
       setStatus("aot", "编译未通过");
     } finally {
@@ -868,9 +898,10 @@ export function mountWorkbench(root, host) {
     clearError("aot");
     try {
       const name = downloadAot({ host, asset, result });
-      setStatus("aot", `已下载 ${name}`);
+      setStatus("aot", `已发起下载 ${name}`);
     } catch (error) {
       setError("aot", error);
+      setStatus("aot", "下载未发起");
     }
   }
 
@@ -881,13 +912,15 @@ export function mountWorkbench(root, host) {
         ? host.selectSample
         : null;
     if (!opener) {
-      setStatus("aot", "请在上方样本架选择「铸造车间」；它使用 AOT 支持的结构。");
+      setStatus("aot", "请在「精选样本」中选择「铸造车间」。它使用 AOT 支持的结构。");
       return;
     }
     clearError("aot");
     try {
-      await opener.call(host, "foundry");
-      if (!disposed) setStatus("aot", "已请求打开可编译示例「铸造车间」");
+      const opened = await opener.call(host, "foundry");
+      if (disposed) return;
+      if (opened === true) setStatus("aot", "已打开可编译示例「铸造车间」");
+      else setStatus("aot", "未确认打开可编译示例，请从「精选样本」选择「铸造车间」。");
     } catch (error) {
       if (!disposed) setError("aot", error);
     }
@@ -906,7 +939,7 @@ export function mountWorkbench(root, host) {
       if (snapshot?.runtime === "moonbit") {
         setStatus("aot", "当前已在 MoonBit，可继续查看与重放。");
       } else {
-        setStatus("aot", "请在「运行时」选择 MoonBit；当前素材与记录保持不变。");
+        setStatus("aot", "请在「运行时」选择 MoonBit。当前素材与记录保持不变。");
       }
       return;
     }
@@ -920,13 +953,57 @@ export function mountWorkbench(root, host) {
 
   // ---- history -----------------------------------------------------------
 
-  async function callHostAction(method, message) {
+  async function historyRestoreAction() {
     clearError("history");
     try {
-      await host[method]();
-      if (!disposed) setStatus("history", message);
+      const restored = await host.restoreBackup();
+      if (disposed) return;
+      if (restored === true) setStatus("history", "已切回原分支");
+      else setStatus("history", "未切回原分支，当前记录没有改变。");
     } catch (error) {
-      if (!disposed) setError("history", error);
+      if (!disposed) {
+        setError("history", error);
+        setStatus("history", "切回原分支失败");
+      }
+    }
+  }
+
+  async function historyExportTraceAction() {
+    clearError("history");
+    try {
+      const name = await host.exportTrace();
+      if (disposed) return;
+      if (typeof name === "string" && name) setStatus("history", `已发起下载 ${name}`);
+      else setStatus("history", "未导出记录，请稍后再试。");
+    } catch (error) {
+      if (!disposed) {
+        setError("history", error);
+        setStatus("history", "导出记录失败");
+      }
+    }
+  }
+
+  function historyExportPageAction() {
+    clearError("history");
+    setStatus("history", "等待确认是否保存复现页");
+    try {
+      host.exportPage(result => {
+        if (disposed) return;
+        if (result?.outcome === "started") {
+          setStatus("history", result.name ? `已发起下载 ${result.name}` : "已发起下载复现页");
+        } else if (result?.outcome === "failed") {
+          setStatus("history", "保存复现页失败");
+        } else if (result?.outcome === "unavailable") {
+          setStatus("history", "当前无法保存复现页，请稍后再试");
+        } else {
+          setStatus("history", "已取消保存复现页");
+        }
+      });
+    } catch (error) {
+      if (!disposed) {
+        setError("history", error);
+        setStatus("history", "保存复现页未完成");
+      }
     }
   }
 
@@ -978,6 +1055,7 @@ export function mountWorkbench(root, host) {
 
   function update(next) {
     if (disposed) return;
+    const previous = snapshot;
     const fallbackTrace = { version: 1, board: 0, machine: 0, clip: -1, watch: [], steps: [] };
     snapshot = next
       ? {
@@ -998,6 +1076,19 @@ export function mountWorkbench(root, host) {
         backup: false,
         busy: false,
       };
+    if (previous) {
+      if (historyKey(previous) !== historyKey(snapshot) && !ui.history.running) {
+        setStatus("history", "");
+        clearError("history");
+      }
+      if (aotKey(previous) !== aotKey(snapshot) && !ui.aot.running) {
+        setStatus("aot", "");
+      }
+      if (coverageKey(previous) !== coverageKey(snapshot) && !ui.coverage.running) {
+        setStatus("coverage", "");
+        clearError("coverage");
+      }
+    }
     if (ui.aot.failedKey && ui.aot.failedKey !== aotKey(snapshot)) {
       ui.aot.failedKey = null;
       clearError("aot");

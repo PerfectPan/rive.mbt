@@ -2,17 +2,42 @@ import { byId as $, button, format, tag } from "./elements.mjs";
 import { fallbackMode, machineProblem } from "../../packages/host/mode-guidance.mjs";
 import { MAX_STEPS } from "../../packages/lab/trace.mjs";
 
+const EXPECT_LABELS = {
+  value: "属性值", input: "输入值", selected: "选中", visible: "可见",
+  focused: "聚焦", focus: "键盘焦点", event: "事件",
+};
+
 function label(step) {
   switch (step.op) {
     case "advance": return "+" + format(step.seconds * 1000) + " ms";
     case "focus": return "聚焦 " + step.target.label;
-    case "act": return step.action + " " + step.target.label;
-    case "input": return "输入 " + step.index + " = " + step.value;
+    case "act": {
+      const action = step.action === "tap" ? "点击" : step.action === "increase" ? "增加" :
+        step.action === "decrease" ? "减少" : step.action;
+      return action + " " + step.target.label;
+    }
+    case "input": return "输入项 " + step.index + " = " + step.value;
     case "set": return "写入 " + step.path;
-    case "expect": return "检查 " + step.kind;
+    case "expect": return "检查 " + (EXPECT_LABELS[step.kind] || step.kind);
     case "text": return "输入文字";
     default: return step.op;
   }
+}
+
+export function historyNote({ log, position, backup }) {
+  const total = log.steps.length;
+  if (!total) {
+    return backup
+      ? "当前记录为空，可点「切回原分支」恢复上一条记录。"
+      : "还没有操作记录。点击画面里的控件、输入文字或按「播放」，操作会出现在这里。";
+  }
+  if (position < total) {
+    return "当前位置在较早步骤。继续操作会创建新分支，之后可点「切回原分支」恢复上一条记录。";
+  }
+  if (backup) {
+    return "已停在最新一步。可拖动进度条回到任意一步，或点「切回原分支」查看另一条记录。";
+  }
+  return "拖动进度条回到任意一步。导出只包含到当前位置为止的操作。";
 }
 
 export function drawTimeline({ log, position, backup }, seek) {
@@ -46,9 +71,7 @@ export function drawTimeline({ log, position, backup }, seek) {
   let time = 0;
   for (let i = 0; i < position; i++) if (steps[i].op === "advance") time += steps[i].seconds;
   $("clock").textContent = time.toFixed(3) + " s";
-  $("historyNote").textContent = position < steps.length
-    ? "此处继续操作会创建新分支，可切回上一条记录。"
-    : "拖动进度条回到任意一步。导出会保存当前位置之前的全部操作。";
+  $("historyNote").textContent = historyNote({ log, position, backup });
 }
 
 // Consume operations in order without charging a display frame for each
@@ -86,10 +109,18 @@ export function labMode(board, requested, automatic) {
 
 export function checkSelection(asset, trace, runtime = "moonbit") {
   const b = asset.boards[trace.board];
-  if (!b || trace.machine >= b.machines.length || trace.clip >= b.timelines.length) {
-    throw Error("当前文件中没有记录指定的画板或播放模式");
+  if (!b) {
+    throw Error("这份记录指定的画板在当前文件中不存在。请打开录制时使用的 .riv 文件，再导入记录。");
   }
-  if (trace.sha256 && trace.sha256 !== asset.sha256) throw Error("记录与当前文件的 SHA-256 不一致");
+  if (trace.machine >= b.machines.length) {
+    throw Error("这份记录指定的状态机在当前文件中不存在。请打开录制时使用的 .riv 文件，再导入记录。");
+  }
+  if (trace.clip >= b.timelines.length) {
+    throw Error("这份记录指定的时间线在当前文件中不存在。请打开录制时使用的 .riv 文件，再导入记录。");
+  }
+  if (trace.sha256 && trace.sha256 !== asset.sha256) {
+    throw Error("这份记录与当前文件不匹配（SHA-256 不一致）。请打开录制时使用的 .riv 文件，再导入记录。");
+  }
   trace.sha256 = asset.sha256;
   if (runtime === "moonbit") {
     const problem = trace.machine >= 0 ? machineProblem(b, trace.machine, trace.board) : "";

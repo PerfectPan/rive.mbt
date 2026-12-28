@@ -6,6 +6,7 @@ import { assetDigest } from "../../packages/lab/trace.mjs";
 import { checkedBytes } from "../../packages/lab/guard.mjs";
 import { MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
 import { Movie } from "../../packages/host/runtime.mjs";
+import { RIV_EXTENSION_MESSAGE, openRivMessage } from "./error-copy.mjs";
 
 export { MAX_FILE_BYTES };
 
@@ -150,18 +151,59 @@ export function formatValue(value) {
   }
 }
 
+const FIELD_LABELS = {
+  events: "事件", focus: "键盘焦点", "inputs.length": "输入数量",
+  "nodes.length": "控件数量", frame: "画面帧",
+};
+const NODE_FIELDS = {
+  label: "标签", role: "角色", parent: "父级", stateFlags: "状态", traitFlags: "特征",
+  bounds: "边界", value: "值", hint: "提示", headingLevel: "标题级别",
+};
+
+function differenceFieldLabel(field) {
+  if (!field) return "结果";
+  if (Object.hasOwn(FIELD_LABELS, field)) return FIELD_LABELS[field];
+  if (field.startsWith("values.")) return "属性 " + field.slice(7);
+  if (field.startsWith("inputs[")) return "输入 " + field.slice(7, -1);
+  const node = /^nodes\[(\d+)\]\.(.+)$/.exec(field);
+  if (node) return `控件 ${node[1]} 的${NODE_FIELDS[node[2]] || node[2]}`;
+  return field;
+}
+
+export function describeDifference(first, { left = "旧版", right = "新版" } = {}) {
+  if (!first) return "";
+  if (first.field === "events" && Array.isArray(first.left) && Array.isArray(first.right)) {
+    const leftEvents = first.left.map(String);
+    const rightEvents = first.right.map(String);
+    if (leftEvents.length && !rightEvents.length) {
+      return `${left}触发事件 ${leftEvents.join("、")}，${right}没有触发。`;
+    }
+    if (rightEvents.length && !leftEvents.length) {
+      return `${right}触发事件 ${rightEvents.join("、")}，${left}没有触发。`;
+    }
+    if (leftEvents.length && rightEvents.length) {
+      return `${left}触发事件 ${leftEvents.join("、")}，${right}触发事件 ${rightEvents.join("、")}。`;
+    }
+  }
+  const field = differenceFieldLabel(first.field);
+  const step = Number.isInteger(first.index) && first.index > 0
+    ? `第 ${first.index} 步${first.op ? `（${first.op}）` : ""}后，`
+    : "";
+  return `${step}${left}的${field}为 ${formatValue(first.left)}，${right}为 ${formatValue(first.right)}。`;
+}
+
 const LIMIT_LABELS = {
   budget: "尝试次数上限",
   depth: "探索深度上限",
-  grid: "指针网格上限",
+  grid: "指针位置扫描上限",
   steps: "总步数上限",
-  choices: "候选动作上限",
-  capabilities: "后端能力不匹配",
+  choices: "候选操作数量上限",
+  capabilities: "运行时能力限制",
   replay: "回放失败",
-  "total-budget": "总尝试预算",
-  edges: "边缘采样限制",
-  boundaries: "数值边界截断",
-  observations: "观察数量上限",
+  "total-budget": "总尝试次数上限",
+  edges: "控件边缘采样上限",
+  boundaries: "数值边界采样已截断",
+  observations: "观察状态数量上限",
 };
 
 export function limitLabel(reason) {
@@ -171,7 +213,7 @@ export function limitLabel(reason) {
 export function describePairStatus(status) {
   if (status === "different") return { label: "存在差异", tone: "bad" };
   if (status === "equal" || status === "no-difference") return { label: "限定范围内一致", tone: "ok" };
-  if (status === "inconclusive") return { label: "未覆盖完整", tone: "warn" };
+  if (status === "inconclusive") return { label: "本轮未得出结论", tone: "warn" };
   if (status === "compiled") return { label: "编译成功", tone: "ok" };
   if (status === "replayed") return { label: "重放完成", tone: "ok" };
   if (status === "reached") return { label: "已找到", tone: "ok" };
@@ -201,7 +243,7 @@ export function describeEndpoint(endpoint) {
   const values = Object.values(endpoint.values);
   parts.push("属性：" + (values.length ? values.map(String).join(" / ") : "无"));
   if (endpoint.selected.length) parts.push("选中：" + endpoint.selected.join("、"));
-  if (endpoint.focus) parts.push("焦点：有");
+  if (endpoint.focus) parts.push("键盘焦点：有");
   return parts.join(" · ");
 }
 
@@ -214,12 +256,12 @@ export function gatePairAssets(gatePair) {
   return [
     {
       id: "gate-old",
-      name: "内置示例 · 旧版（0.75）",
+      name: "旧版（门槛 75%）",
       bytes: new Uint8Array(gatePair[0]),
     },
     {
       id: "gate-new",
-      name: "内置示例 · 新版（0.9）",
+      name: "新版（门槛 90%）",
       bytes: new Uint8Array(gatePair[1]),
     },
   ];
@@ -315,21 +357,28 @@ export async function runBuiltinCompare({ host, signal, runtime = "official" } =
 
 export async function validateLocalAsset({ name, size, bytes } = {}) {
   if (typeof name !== "string" || !name.toLowerCase().endsWith(".riv")) {
-    throw Error("请选择 .riv 文件");
+    throw Error(RIV_EXTENSION_MESSAGE);
   }
-  if (!(bytes instanceof Uint8Array)) throw Error("无法读取本地文件内容");
+  if (!(bytes instanceof Uint8Array)) throw Error("无法读取本地文件内容，请重新选择文件。");
   const declared = Number.isFinite(size) ? size : bytes.length;
-  if (declared <= 0 || bytes.length <= 0) throw Error("请选择非空的 .riv 文件");
+  if (declared <= 0 || bytes.length <= 0) throw Error("文件是空的，请选择非空的 .riv 文件。");
   if (declared > MAX_FILE_BYTES || bytes.length > MAX_FILE_BYTES) {
-    throw Error("请选择不超过 16 MiB 的 .riv 文件");
+    throw Error("文件超过 16 MiB 上限，请换用不超过 16 MiB 的 .riv 文件。");
   }
-  const copy = checkedBytes(bytes);
+  let copy;
+  try {
+    copy = checkedBytes(bytes);
+  } catch (error) {
+    throw Error(openRivMessage(error?.message || String(error), { preflight: true }), { cause: error });
+  }
   const sha256 = await assetDigest(copy);
   let movie;
   try {
     movie = new Movie(copy);
     const boards = movie.info?.boards ?? [];
-    if (!boards.length) throw Error("文件没有画板");
+    if (!boards.length) {
+      throw Error("这个 .riv 文件里没有画板，无法对照。请换用包含画板的文件。");
+    }
     const board = boards[0];
     const machine = board.machines?.length ? 0 : -1;
     const clip = machine < 0 && board.timelines?.length ? 0 : -1;
@@ -356,12 +405,12 @@ export function localPairKey(left, right) {
 }
 
 export function makeLocalTrace(left, right) {
-  if (!left || !right) throw Error("请先选择旧版和新版 .riv 文件");
+  if (!left || !right) throw Error("请先选择旧版和新版 .riv 文件。");
   if (left.width !== right.width || left.height !== right.height) {
-    throw Error("Incompatible artboard dimensions");
+    throw Error("两份文件的画板尺寸不同，无法对照。请换用画板尺寸相同的文件。\n原始诊断：Incompatible artboard dimensions");
   }
   if (left.machine !== right.machine || left.clip !== right.clip) {
-    throw Error("Incompatible playback mode");
+    throw Error("两份文件的播放模式不同，无法对照。请换用播放模式相同的文件。\n原始诊断：Incompatible playback mode");
   }
   return {
     version: 1,
@@ -476,7 +525,7 @@ async function probeComposedPair(leftBackend, rightBackend, base, signal, remain
 }
 
 export async function runLocalPair({ host, left, right, signal } = {}) {
-  if (!left || !right) throw Error("请先选择旧版和新版 .riv 文件");
+  if (!left || !right) throw Error("请先选择旧版和新版 .riv 文件。");
   const base = makeLocalTrace(left, right);
   const started = performance.now();
   const pairKey = localPairKey(left, right);
@@ -484,10 +533,18 @@ export async function runLocalPair({ host, left, right, signal } = {}) {
   const rightBackend = await host.engineFor("moonbit", right, base);
   signal?.throwIfAborted?.();
   const options = searchOptions(signal);
-  const report = await search(leftBackend, base, {
-    right: rightBackend,
-    ...options,
-  });
+  let report;
+  try {
+    report = await search(leftBackend, base, {
+      right: rightBackend,
+      ...options,
+    });
+  } catch (error) {
+    if (error?.code === "incompatible" && /^Incompatible input/.test(error.message || "")) {
+      throw Error("两份文件的输入项不一致（名称、类型或顺序不同），无法对照。请换用输入项相同的文件。\n原始诊断：" + error.message, { cause: error });
+    }
+    throw error;
+  }
   if (report.status === "different") {
     return pairResult({
       scope: "local",
@@ -634,7 +691,7 @@ export async function runAotCompile({ host, snapshot } = {}) {
   if (!asset) throw Error("当前没有已加载素材");
   const size = asset.bytes?.length ?? 0;
   if (size > MAX_AOT_BYTES) {
-    throw Error(`文件超过 AOT 编译上限（1 MiB），当前 ${formatBytes(size)}`);
+    throw Error(`文件超过 AOT 编译上限（1 MiB），当前 ${formatBytes(size)}。请换用不超过 1 MiB 的 .riv 文件。`);
   }
   const trace = prefixTrace(snapshot);
   const key = aotKey(snapshot);

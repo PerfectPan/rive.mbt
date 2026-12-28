@@ -1,4 +1,5 @@
 import { standalonePage } from "../../packages/aot/page.mjs";
+import { RIV_EXTENSION_MESSAGE } from "./error-copy.mjs";
 import { backend } from "../../packages/host/runtime.mjs";
 import { decodeBase64, MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
 import { fallbackMode, modeNotice, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
@@ -47,7 +48,7 @@ function workbenchSnapshot() {
 function workbenchFailure(error) {
   const root = $("workbench");
   if (!root) return;
-  const note = tag("p", "验证工具暂时不可用 · " + (error?.message || String(error)), "workbench-error");
+  const note = tag("p", "验证工具暂时不可用。请重新载入页面后再试。\n原始诊断：" + (error?.message || String(error)), "workbench-error");
   note.setAttribute("role", "alert");
   root.replaceChildren(note);
 }
@@ -76,7 +77,7 @@ function updateWorkbench(immediate = false) {
 }
 
 async function task(fn, caption = "加载中") {
-  if (busy) return;
+  if (busy) return false;
   pause();
   busy = true;
   updateWorkbench(true);
@@ -86,12 +87,14 @@ async function task(fn, caption = "加载中") {
   try {
     if (caption !== "加载中") await new Promise(resolve => setTimeout(resolve, 24));
     await fn();
+    return true;
   } catch (error) {
     showError(error);
     if (live) {
       syncNavigation();
       drawTimeline(live, seek);
     }
+    return false;
   } finally {
     document.querySelector("main").inert = false;
     $("busy").textContent = "";
@@ -135,7 +138,7 @@ function syncNavigation() {
   for (const el of $("samples").querySelectorAll(".sample")) el.setAttribute("aria-pressed", String(el.dataset.id === asset.id));
   const details = {
     moonbit: "MoonBit · " + (backend === "wasm-gc" ? "Wasm-GC" : "JavaScript"),
-    official: "Rive Canvas Advanced · 2.59.0",
+    official: "官方 SDK · Rive Canvas Advanced 2.59.0",
     aot: "仅使用本次编译的独立 JS 模块",
   };
   $("engineNote").textContent = details[runtime];
@@ -209,7 +212,7 @@ function send(steps, playing = false) {
   if (!playing && position < log.steps.length) pause();
   const count = position + steps.length;
   try {
-    if (count > MAX_STEPS) throw Error("已达记录上限，请导出后清空记录。");
+    if (count > MAX_STEPS) throw Error(`已达 ${MAX_STEPS} 步记录上限，请导出记录后清空再继续。`);
     let handled;
     for (const step of steps) {
       for (const [i, view] of views.entries()) {
@@ -248,8 +251,8 @@ async function selectAsset(item) {
 
 async function openSample(id) {
   const item = examples.find(entry => entry.id === id);
-  if (!item) throw Error("找不到样本：" + id);
-  await task(() => selectAsset(item));
+  if (!item) throw Error("找不到这个样本，请从样本区重新选择。");
+  return task(() => selectAsset(item));
 }
 
 function sampleButton(item) {
@@ -289,8 +292,11 @@ function insertLocal(item) {
 function loadFile(file) {
   if (!file) return;
   task(async () => {
-    if (!file.name.toLowerCase().endsWith(".riv") || file.size > MAX_FILE_BYTES) {
-      throw Error("请选择不超过 16 MiB 的 .riv 文件");
+    if (!file.name.toLowerCase().endsWith(".riv")) {
+      throw Error(RIV_EXTENSION_MESSAGE);
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      throw Error("文件超过 16 MiB 上限，无法打开。请换用更小的 .riv 文件。");
     }
     const item = { id: "local", bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, topic: "本地文件" };
     await selectAsset(item);
@@ -342,7 +348,7 @@ for (const el of $("engines").children) el.onclick = () => task(async () => {
 $("split").onchange = e => task(() => install({ ...live, pair: e.target.checked }));
 $("clear").onclick = () => task(() => replace({ ...live.log, steps: [] }));
 function restoreBackup() {
-  if (!live?.backup || busy) return Promise.resolve();
+  if (!live?.backup || busy) return Promise.resolve(false);
   return task(() => install({
     ...live, ...live.backup, backup: { log: live.log, position: live.position },
   }));
@@ -354,32 +360,86 @@ $("traceFile").onchange = e => {
   e.target.value = "";
   if (!file) return;
   task(async () => {
-    if (file.size > MAX_TRACE_BYTES) throw Error("记录不能超过 1 MiB");
-    await replace(parseTrace(JSON.parse(await file.text())));
+    if (file.size > MAX_TRACE_BYTES) {
+      throw Error("记录文件超过 1 MiB 上限，请换用较小的记录，或先回到较早步骤再导出。");
+    }
+    let text;
+    try {
+      text = await file.text();
+    } catch (error) {
+      throw Error("无法读取记录，请重新选择 JSON 文件。", { cause: error });
+    }
+    let log;
+    try {
+      log = parseTrace(JSON.parse(text));
+    } catch (error) {
+      throw Error("记录格式不符，请选择由 Rive Lab 导出的 JSON 文件。", { cause: error });
+    }
+    await replace(log);
     hint(live.asset.id);
   });
 };
 function exportTrace() {
-  if (!live || busy) return;
-  try {
-    const data = checkedTrace(scene().trace);
-    download(live.asset.id + ".trace.json", new Blob([data], { type: "application/json" }));
-  } catch (error) { showError(error); }
+  if (!live) throw Error("当前没有已加载素材，无法导出记录。");
+  if (busy) throw Error("正在处理其他操作，请稍后再导出记录。");
+  const data = checkedTrace(scene().trace);
+  const name = live.asset.id + ".trace.json";
+  download(name, new Blob([data], { type: "application/json" }));
+  return name;
 }
-function exportPage() {
-  if (!live || busy) return;
-  pause();
-  $("confirmPage").showModal();
-}
-$("saveTrace").onclick = () => exportTrace();
-$("savePage").onclick = () => exportPage();
+let pageNotify = null;
+$("confirmPage").addEventListener("close", () => {
+  const dialog = $("confirmPage");
+  const value = dialog.returnValue || "";
+  const outcome = value.startsWith("started:") ? "started" : value === "failed" ? "failed" : "cancelled";
+  const name = outcome === "started" ? value.slice(8) : "";
+  const notify = pageNotify;
+  pageNotify = null;
+  notify?.({ outcome, name });
+});
 $("confirmPage").querySelector("form").onsubmit = event => {
-  if (event.submitter?.value !== "save") return;
+  event.preventDefault();
+  const dialog = $("confirmPage");
+  if (event.submitter?.value !== "save") {
+    dialog.close("cancelled");
+    return;
+  }
   try {
     const html = packPage(LAB_SHELL, $("program").textContent, { ...live, trace: scene().trace });
-    download(live.asset.id + "-replay.html", new Blob([html], { type: "text/html" }));
-  } catch (error) { showError(error); }
+    const name = live.asset.id + "-replay.html";
+    download(name, new Blob([html], { type: "text/html" }));
+    dialog.close("started:" + name);
+  } catch (error) {
+    showError(error);
+    dialog.close("failed");
+  }
 };
+function exportPage(notify = null) {
+  if (!live) {
+    showError(Error("当前没有已加载素材，无法保存复现页。"));
+    notify?.({ outcome: "unavailable" });
+    return;
+  }
+  if (busy) {
+    notify?.({ outcome: "unavailable" });
+    return;
+  }
+  pause();
+  const dialog = $("confirmPage");
+  dialog.returnValue = "";
+  pageNotify = notify;
+  try {
+    dialog.showModal();
+  } catch (error) {
+    pageNotify = null;
+    showError(error);
+    notify?.({ outcome: "unavailable" });
+  }
+}
+$("saveTrace").onclick = () => {
+  try { exportTrace(); } catch (error) { showError(error); }
+};
+$("savePage").onclick = () => exportPage();
 $("saveModule").onclick = () => download(live.asset.id + ".mjs", live.module);
 $("saveControl").onclick = () => task(async () => {
   const html = standalonePage(new Uint8Array(await live.module.arrayBuffer()));

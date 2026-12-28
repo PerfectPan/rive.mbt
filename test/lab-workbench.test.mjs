@@ -26,6 +26,7 @@ import {
   formatMode,
   limitLabel,
   describePairStatus,
+  describeDifference,
   validateLocalAsset,
   localPairKey,
   makeLocalTrace,
@@ -37,6 +38,8 @@ import {
   runHistoryReplay,
   drawOutcome,
 } from "../app/lab/workbench-logic.mjs";
+import { mountWorkbench } from "../app/lab/workbench.mjs";
+import { historyNote } from "../app/lab/timeline.mjs";
 
 installNodeCanvas({ blobOnly: true });
 const official = await nodeOfficial();
@@ -442,4 +445,146 @@ test("history replay uses the selected runtime and reports the real prefix endpo
   assert.equal(staleFor("history", result, { ...snapshot, runtime: "moonbit" }), true);
   assert.equal(staleFor("history", result, { ...snapshot, position: 1 }), true);
   assert.equal(snapshot.position, 2);
+});
+
+test("difference summary and history notes follow real data and context", () => {
+  assert.equal(
+    describeDifference({ field: "events", left: ["Success"], right: [] }),
+    "旧版触发事件 Success，新版没有触发。",
+  );
+  assert.equal(
+    describeDifference({ field: "events", left: [], right: ["Done"] }, { left: "MoonBit", right: "官方 SDK" }),
+    "官方 SDK触发事件 Done，MoonBit没有触发。",
+  );
+  assert.match(
+    describeDifference({ field: "values.mode", left: "Day", right: "Night" }, { left: "MoonBit", right: "官方 SDK" }),
+    /MoonBit.*属性 mode.*"Day".*官方 SDK.*"Night"/,
+  );
+  assert.match(historyNote({ log: { steps: [] }, position: 0, backup: false }), /还没有操作记录/);
+  assert.match(historyNote({ log: { steps: [] }, position: 0, backup: true }), /切回原分支/);
+  assert.match(historyNote({ log: { steps: [{ op: "advance", seconds: 0 }] }, position: 0, backup: false }), /创建新分支/);
+});
+
+function fakeDocument() {
+  const doc = { nodes: [], byId: new Map() };
+  doc.createTextNode = text => ({ text, children: [] });
+  doc.createElement = tagName => {
+    const node = {
+      tagName: tagName.toUpperCase(), ownerDocument: doc, children: [], dataset: {},
+      listeners: {}, hidden: false, disabled: false, textContent: "", className: "",
+      setAttribute(name, value) {
+        this[name] = String(value);
+        if (name === "id") doc.byId.set(String(value), this);
+      },
+      append(...items) {
+        for (const item of items.flat()) {
+          if (item === null || item === undefined || item === false) continue;
+          this.children.push(typeof item === "string" ? doc.createTextNode(item) : item);
+        }
+      },
+      replaceChildren(...items) {
+        this.children = [];
+        this.append(...items);
+      },
+      addEventListener(type, fn) {
+        (this.listeners[type] ||= []).push(fn);
+      },
+      removeEventListener(type, fn) {
+        this.listeners[type] = (this.listeners[type] || []).filter(item => item !== fn);
+      },
+      querySelectorAll(selector) {
+        const tags = selector.split(",").map(part => part.trim().toUpperCase());
+        const out = [];
+        const walk = current => {
+          for (const child of current.children) {
+            if (child.tagName && tags.includes(child.tagName)) out.push(child);
+            if (child.children) walk(child);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(selector) {
+        if (!selector.startsWith(".")) return this.querySelectorAll(selector)[0] ?? null;
+        const cls = selector.slice(1);
+        const find = current => {
+          for (const child of current.children) {
+            if (String(child.className || "").split(/\s+/).includes(cls)) return child;
+            const hit = child.children ? find(child) : null;
+            if (hit) return hit;
+          }
+          return null;
+        };
+        return find(this);
+      },
+      click() {
+        for (const fn of [...(this.listeners.click || [])]) fn({ target: this });
+      },
+      remove() {},
+    };
+    doc.nodes.push(node);
+    return node;
+  };
+  return doc;
+}
+
+const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+
+test("workbench mounts on first update and never reports unconfirmed actions as success", async () => {
+  const document = fakeDocument();
+  const root = document.createElement("section");
+  let pageCallback = null;
+  let opened = false;
+  let restored = false;
+  const snapshot = {
+    asset: { id: "sky", name: "山湖天色", bytes: new Uint8Array([1, 2]), sha256: "a".repeat(64) },
+    trace: { version: 1, board: 0, machine: 0, clip: -1, watch: [], steps: [] },
+    position: 0, runtime: "moonbit", pair: false, backup: true, busy: false,
+  };
+  const workbench = mountWorkbench(root, {
+    current: () => snapshot,
+    gatePair: [new Uint8Array([1]), new Uint8Array([2])],
+    engineFor() { throw Error("unused"); },
+    compileAot() { throw Error("unused"); },
+    download() {},
+    restoreBackup: async () => restored,
+    exportTrace: () => false,
+    exportPage: callback => { pageCallback = callback; },
+    openSample: async () => opened,
+  });
+  assert.equal(document.nodes.filter(node => node.dataset.wbTool).length, 4);
+  const status = document.byId.get("wbStatus");
+  const action = name => document.nodes.find(node => node.dataset.wbAction === name);
+  const exportPageButton = action("history-export-page");
+  workbench.update({ ...snapshot, busy: true });
+  assert.equal(exportPageButton.disabled, true);
+  workbench.update({ ...snapshot, busy: false });
+  assert.equal(exportPageButton.disabled, false);
+  document.nodes.find(node => node.dataset.wbTool === "history").click();
+
+  action("history-export-page").click();
+  await flush();
+  assert.match(status.textContent, /等待确认/);
+  pageCallback({ outcome: "cancelled" });
+  assert.match(status.textContent, /取消/);
+  assert.doesNotMatch(status.textContent, /已保存|已发起下载/);
+
+  action("history-export-page").click();
+  await flush();
+  pageCallback({ outcome: "started", name: "sky-replay.html" });
+  assert.match(status.textContent, /已发起下载 sky-replay\.html/);
+
+  action("history-restore").click();
+  await flush();
+  assert.doesNotMatch(status.textContent, /已切回原分支/);
+
+  action("history-export-trace").click();
+  await flush();
+  assert.doesNotMatch(status.textContent, /已发起下载/);
+
+  document.nodes.find(node => node.dataset.wbTool === "aot").click();
+  action("aot-example").click();
+  await flush();
+  assert.doesNotMatch(status.textContent, /已打开可编译示例/);
+  workbench.dispose();
 });

@@ -1,4 +1,5 @@
 import init from "@rive-app/canvas-advanced";
+import { openRivMessage } from "./error-copy.mjs";
 import wasmBinary from "@rive-app/canvas-advanced/rive.wasm";
 import { generate } from "../../packages/aot/source.mjs";
 import { decodeBase64 } from "../../packages/host/asset.mjs";
@@ -11,16 +12,23 @@ import { playbackFor } from "./timeline.mjs";
 const prelude = LAB_PRELUDE;
 let sdk;
 
-export const titles = { moonbit: "MoonBit", official: "官方", aot: "AOT" };
+export const titles = { moonbit: "MoonBit", official: "官方 SDK", aot: "AOT" };
 export const examples = LAB_EXAMPLES.map(({ data, ...meta }) => ({
   ...meta, bytes: decodeBase64(data),
 }));
 
 export async function describeAsset(asset) {
   const { bytes } = asset;
-  const movie = new Movie(bytes);
+  let movie;
   try {
-    if (!movie.info.boards.length) throw Error("文件没有画板");
+    movie = new Movie(bytes);
+  } catch (error) {
+    throw Error(openRivMessage(error?.message || String(error)), { cause: error });
+  }
+  try {
+    if (!movie.info.boards.length) {
+      throw Error("这个 .riv 文件里没有画板，无法打开。请换用包含画板的文件。");
+    }
     return { ...asset, sha256: await assetDigest(bytes), boards: movie.info.boards };
   } finally {
     movie.dispose();
@@ -44,7 +52,9 @@ export function selection(asset, board = 0, mode = playbackFor(asset.boards[boar
 // Workbench compiles the current selection without installing an AOT view or
 // mutating the selected asset. The existing AOT runtime path stays separate.
 export function compileAot(asset, trace) {
-  if (asset.bytes.length > 1024 * 1024) throw Error("AOT 编译上限 1 MiB");
+  if (asset.bytes.length > 1024 * 1024) {
+    throw Error("文件超过 AOT 编译上限（1 MiB），请换用不超过 1 MiB 的 .riv 文件。");
+  }
   const { board, machine, clip } = trace;
   const { contents, info } = generate(asset.bytes, compileTarget(trace), prelude);
   return { contents, info, mode: [board, machine, clip] };

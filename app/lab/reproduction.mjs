@@ -30,13 +30,26 @@ export function packPage(template, program, { asset, runtime, pair, trace }) {
 }
 
 export function unpackPage(raw, examples) {
-  const { asset, runtime, pair, trace } = v.parse(recording, raw);
+  let parsed;
+  try {
+    parsed = v.parse(recording, raw);
+  } catch (error) {
+    throw Error("复现页内容不完整或格式不符，请重新保存复现页。", { cause: error });
+  }
+  const { asset, runtime, pair, trace } = parsed;
   const item = typeof asset === "string" ? examples.find(e => e.id === asset) : {
     id: "local", name: asset.name, bytes: decodeBase64(asset.bytes), topic: "复现文件",
   };
-  if (!item || item.bytes.length > MAX_FILE_BYTES) throw Error("无法读取复现文件");
+  if (!item || item.bytes.length > MAX_FILE_BYTES) {
+    throw Error("无法读取复现页中的素材，请重新保存复现页。");
+  }
   checkedTrace(trace);
-  const log = parseTrace(trace);
-  if (!log.sha256) throw Error("复现记录缺少文件摘要");
+  let log;
+  try {
+    log = parseTrace(trace);
+  } catch (error) {
+    throw Error("复现页里的操作记录格式不符，请重新保存复现页。", { cause: error });
+  }
+  if (!log.sha256) throw Error("复现页里的记录缺少文件摘要（SHA-256），请重新保存复现页。");
   return { item, runtime, pair, log };
 }
