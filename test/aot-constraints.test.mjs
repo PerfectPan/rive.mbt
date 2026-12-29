@@ -114,7 +114,7 @@ test("AOT rejects animated, multi-board and feature-bearing constraint scenes", 
   }).bytes()), compileError(/unsupported record 42/));
   await assert.rejects(compile(constraintBoard(87, {}, ({ b }) => {
     b.add(409, { 5: 0 });
-  }).bytes()), compileError(/unsupported record 409/));
+  }).bytes()), compileError(/unsupported constraint scene feature LayoutComponent/));
   const badMode = scene();
   badMode.b.add(82, { 5: badMode.owner.id, 173: badMode.target.id, 177: 30, 178: 3 });
   await assert.rejects(compile(write(badMode.b.records, id => id === 178 ? "uint" : stored(id)),

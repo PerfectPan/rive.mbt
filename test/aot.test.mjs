@@ -317,6 +317,16 @@ const cases = [
     timeSteps(1 / 60, .27, .5, .75)],
   ["distance_constraint_exact", () => distanceConstraintBytes(2, 70), { static: true },
     timeSteps(1 / 60, .27, .5, .75)],
+  ["layout/layout_center", () => load("layout/layout_center.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["layout/layout_horizontal", () => load("layout/layout_horizontal.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["layout/layout_horizontal_gaps", () => load("layout/layout_horizontal_gaps.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["layout/layout_horizontal_wrap", () => load("layout/layout_horizontal_wrap.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["layout/layout_vertical", () => load("layout/layout_vertical.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {

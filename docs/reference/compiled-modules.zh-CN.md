@@ -33,7 +33,7 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 ## 支持范围
 
-编译器检查**整个文件**，包括未选中的画板。选择参数见 `node tools/compile.mjs --help`。超过 1 MiB 的文件、文字、图片、脚本、通用数据绑定和布局不在支持范围内。遇到拒绝时请保留原件，改用[完整播放器](runtime.zh-CN.md)验证。
+编译器检查**整个文件**，包括未选中的画板。选择参数见 `node tools/compile.mjs --help`。超过 1 MiB 的文件、文字、图片、脚本、通用数据绑定和动态布局不在支持范围内。遇到拒绝时请保留原件，改用[完整播放器](runtime.zh-CN.md)验证。
 
 具体限制见[记录检查](../../rive/aot/lower.mbt)和[编译检查](../../packages/aot/plan.mjs)。编译成功后仍需验证交互。编译器拒绝文件时，命令行或 Lab 会说明原因，不会生成残缺的模块。Lab 会保留当前画面、运行时、选择器和操作记录。实测覆盖情况见[验证指南](../development/verification.zh-CN.md#aot-兼容性报告)。
 
@@ -42,6 +42,12 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 对于单画板文件，编译器可以预先计算一个作用于形状的平移、旋转、缩放、变换、距离或沿路径约束。导出模块保留计算出的变换和所选模式的播放时钟。文件可以包含空时间线和状态机。只要有轨道包含关键帧，即使在未选中的时间线上，也不能使用这项优化。
 
 沿路径约束的目标可以是 `PointsPath`，也可以是直接包含一条 `PointsPath` 的形状。路径及其祖先节点的缩放比例必须为 1。目标完全透明时，形状仍会沿路径定位。详见[约束检查](../../rive/aot/constraints.mbt)和[拒绝用例](../../test/aot-constraints.test.mjs)。
+
+### 固定布局
+
+在单画板文件里，编译器可以预先排布画板直属的固定尺寸布局框。每个框有独立样式，内部包含带填充或描边的矢量形状。画板根样式可以设置排列方向、水平间距、换行和对齐方式。改变画布大小时，整个画面会等比缩放。
+
+这类布局框不能与关键帧轨道、嵌套画板、骨骼绑定或约束组合使用。详见[布局检查](../../rive/aot/layout.mbt)和[布局测试](../../test/aot-layout.test.mjs)。
 
 ### 字符串绑定的 Solo 控件
 

@@ -37,7 +37,7 @@ const animated = new Map([
 // targets remain aligned; constraint results are baked into draw transforms.
 const inert = new Set([28, 138, 174, 82, 83, 87, 88, 89, 165]);
 
-function components(records, allowEvents = false) {
+function components(records, allowEvents = false, allowLayoutShapes = false) {
   const nodes = [];
   for (const { kind, props } of records) {
     if (kind === 31 || kind === 53) break;
@@ -62,7 +62,9 @@ function components(records, allowEvents = false) {
   for (let i = 1; i < nodes.length; i++) {
     const { kind, parent, props } = nodes[i];
     if (inert.has(kind) || kind === 128) continue;
-    check(owners.get(kind).includes(nodes[parent]?.kind), `unsupported parent of component ${i}`);
+    check(owners.get(kind).includes(nodes[parent]?.kind) ||
+      (allowLayoutShapes && kind === 3 && nodes[parent]?.kind === 409),
+      `unsupported parent of component ${i}`);
     nodes[parent].children.push(i);
     if (kind === 420) {
       check(nodes[parent].props[494] === i, "unmatched layout style");
@@ -832,7 +834,7 @@ function buildNested(scene, options, root) {
 }
 
 export function plan(scene, { board, machine, clip, still }) {
-  const nodes = components(scene.records, true);
+  const nodes = components(scene.records, true, !scene.tabs);
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
   const geometry = scene.string ? stringGeometry(scene, check) : null;
   const machines = sections(scene, nodes);

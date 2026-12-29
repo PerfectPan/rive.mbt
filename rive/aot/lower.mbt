@@ -1,7 +1,12 @@
 ///|
 /// Why: the whole file crosses this boundary, including unselected boards. The
 /// compiler must not inherit the player's ability to ignore unknown records.
-fn fields(kind : Int32, tabs : Bool, control : Bool) -> Array[Int32] raise {
+fn fields(
+  kind : Int32,
+  tabs : Bool,
+  control : Bool,
+  layout : Bool,
+) -> Array[Int32] raise {
   match kind {
     23 | 62 | 63 | 64 => []
     1 =>
@@ -61,9 +66,16 @@ fn fields(kind : Int32, tabs : Bool, control : Bool) -> Array[Int32] raise {
         [4, 5, 13, 14, 15, 16, 17, 18, 23, 197]
       }
     96 => if tabs { tab_fields(kind) } else { [4, 5, 198, 199, 200, 201] }
+    409 if !tabs && !control => [4, 5, 7, 8, 494]
     420 =>
       if tabs {
         tab_fields(kind)
+      } else if control {
+        control_fields(kind)
+      } else if layout {
+        [
+          5, 498, 598, 604, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626, 632,
+        ]
       } else {
         [5, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626]
       }
@@ -205,59 +217,6 @@ fn require_board(
 }
 
 ///|
-/// Why: a root layout style only carries the editor's zero-sized margin,
-/// padding and gap units. Anything that could drive layout is rejected, and
-/// every artboard, selected or not, must reference its own style uniquely.
-fn check_artboard_styles(
-  objects : Array[@rive.RivObject],
-  start : Int32,
-  stop : Int32,
-) -> Unit raise {
-  let style_index : Int32 = match objects[start].get(494) {
-    None => -1
-    Some(@rive.Uint(v)) => {
-      guard v <= 8192U else { fail("invalid layout style reference") }
-      let target = start + v.reinterpret_as_int()
-      guard target > start && target < stop && objects[target].kind == 420 else {
-        fail("invalid layout style reference")
-      }
-      target
-    }
-    Some(_) => fail("invalid layout style reference")
-  }
-  let mut in_animations = false
-  for i = start + 1; i < stop; i = i + 1 {
-    let obj = objects[i]
-    if obj.kind is (31 | 53) {
-      in_animations = true
-    } else if obj.kind == 420 {
-      guard !in_animations else { fail("misplaced layout style") }
-      guard style_index == i else { fail("unmatched layout style") }
-      guard obj.get(5) is Some(@rive.Uint(0U)) else {
-        fail("unsupported layout style parent")
-      }
-      for key in [613, 614, 615, 616, 617, 618, 619, 620, 625, 626] {
-        match obj.get(key) {
-          None => ()
-          Some(@rive.Uint(v)) if v == 0U || v == 1U => ()
-          _ => fail("unsupported layout style units")
-        }
-      }
-    }
-  }
-}
-
-///|
-fn check_root_styles(source : @rive.RivFile) -> Unit raise {
-  let objects = source.objects
-  let starts = board_starts(objects)
-  for bi, start in starts {
-    let (_, stop) = board_bounds(starts, bi, objects.length())
-    check_artboard_styles(objects, start, stop)
-  }
-}
-
-///|
 fn board_records_json(
   objects : Array[@rive.RivObject],
   start : Int32,
@@ -277,6 +236,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let source = @rive.decode(data)
   guard source.objects.length() <= 8192 else { fail("record limit exceeded") }
   let tabs = source.objects.any(obj => obj.kind == 438)
+  let layout = source.objects.any(obj => obj.kind == 409)
   let string_control = !tabs && has_string_defs(source.objects)
   let string_spec : StringControlSpec? = if string_control {
     Some(validate_string_control(source, board))
@@ -293,7 +253,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let mut in_tail = false
   let records : Array[Json] = []
   for i, obj in source.objects {
-    let allowed = fields(obj.kind, tabs, string_control)
+    let allowed = fields(obj.kind, tabs, string_control, layout)
     if obj.kind is (128 | 169 | 168) && current != board {
       fail("unsupported event outside selected artboard")
     }
@@ -389,7 +349,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   }
   check_constraints(source)
   if !tabs {
-    check_root_styles(source)
+    check_root_styles(source, layout)
   }
   guard !tabs || (current == 0 && board == 0) else {
     fail("enum tabs require a single artboard")

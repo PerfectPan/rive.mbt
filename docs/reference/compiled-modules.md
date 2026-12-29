@@ -33,7 +33,7 @@ For live playback keep the player between frames, pass elapsed seconds to `advan
 
 ## Supported scope
 
-Compilation checks the **whole file**, including unselected artboards. Use `node tools/compile.mjs --help` for selection flags. Files over 1 MiB, text, images, scripts, general data binding and layout are outside the supported subset. On rejection, keep the source and try the [full player](runtime.md).
+Compilation checks the **whole file**, including unselected artboards. Use `node tools/compile.mjs --help` for selection flags. Files over 1 MiB, text, images, scripts, general data binding and dynamic layout are outside the supported subset. On rejection, keep the source and try the [full player](runtime.md).
 
 See the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs) for precise eligibility. A successful build still needs interaction tests. On rejection, the CLI or Lab reports the reason and produces no partial module. Lab keeps the current view, runtime, selectors and recording. See [verification](../development/verification.md#aot-compatibility-report) for measured coverage.
 
@@ -42,6 +42,12 @@ See the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../pa
 On a single artboard, the compiler can resolve one translation, rotation, scale, transform, distance or follow-path constraint on a shape. The module keeps the resulting transform and the selected playback clock. The file can contain empty timelines and a state machine. Any keyed track, even on another timeline, rules out this optimization.
 
 A follow-path target can be a `PointsPath` or a shape with one direct `PointsPath`. The path and its ancestors must use unit scale. A transparent target still guides the shape. See the [constraint checks](../../rive/aot/constraints.mbt) and [rejection tests](../../test/aot-constraints.test.mjs).
+
+### Fixed layout
+
+The compiler can place fixed-size boxes directly under a single artboard. Each box has its own style and holds painted vector shapes. The root style can set direction, horizontal gap, wrapping and alignment. Resizing the canvas scales the composition as a whole.
+
+Keyed tracks, nested artboards, rigging and constraints cannot be combined with these boxes. See the [layout checks](../../rive/aot/layout.mbt) and [layout tests](../../test/aot-layout.test.mjs).
 
 ### String-bound Solo controls
 

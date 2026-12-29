@@ -19,7 +19,21 @@ fn constraint_path_kind(kind : Int32) -> Bool {
 /// before the constant draw transform is captured.
 fn constraint_blocked_kind(kind : Int32) -> Bool {
   kind
-  is (40 | 41 | 42 | 43 | 44 | 45 | 46 | 47 | 92 | 96 | 128 | 168 | 169 | 668)
+  is (40
+  | 41
+  | 42
+  | 43
+  | 44
+  | 45
+  | 46
+  | 47
+  | 92
+  | 96
+  | 128
+  | 168
+  | 169
+  | 409
+  | 668)
 }
 
 ///|
