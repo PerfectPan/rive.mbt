@@ -2,19 +2,19 @@
 
 [English](README.md) | 简体中文
 
-**rive.mbt** 是一套以 MoonBit 为核心的 Rive 动画运行时与工具链。
-
-运行时支持 JS、Wasm-GC 和 Native，可以解析 `.riv` 文件、播放时间轴动画并驱动状态机。借助 Rive Lab 和命令行工具，你可以重放交互、与 Rive 官方 Web SDK 对照并自动执行回归测试。编译器还能将支持的矢量控件预编译为独立的 JavaScript 模块或 HTML 页面。
+**rive.mbt** 是一套以 MoonBit 为核心的 Rive 交互动画运行时与工具链。
 
 [交互演示](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [下载 0.1.3 工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
 
 ## 功能
 
-- **在 MoonBit 应用中集成运行时**，[读取动画数据](rive/README.zh-CN.md)、向状态机发送输入，用自己的渲染器绘制画面，或[在终端显示](docs/guides/terminal-binding.zh-CN.md)。
-- **离线预览动画**，在浏览器里查看时间轴和骨骼，文件留在本机。
-- **录制并重放交互**，把[操作记录](docs/guides/runtime-lab.zh-CN.md)保存为单个 HTML 文件分享给同事，或在每次重放时[检查预期事件](docs/reference/interaction-records.zh-CN.md)。
-- **对比版本**，找出能复现[两版素材](docs/guides/compare-assets.zh-CN.md)或[两个 SDK 版本](docs/guides/sdk-upgrade.zh-CN.md)之间行为差异的操作。
-- **导出独立控件**，将[支持的矢量控件](docs/reference/compiled-modules.zh-CN.md)编译成 JavaScript 模块或 HTML 页面，运行时无需 Rive SDK。
+- **静态编译（AOT）** 可将[支持的矢量控件](docs/reference/compiled-modules.zh-CN.md)编译成独立的 JavaScript 模块，无需加载原始 `.riv` 文件或 Rive SDK 就能响应输入。[试试昼夜切换控件][sky]。
+- **录制并重放交互**。用 [Rive Lab](docs/guides/runtime-lab.zh-CN.md) 录下点击、输入变化和时间间隔。分享[一个 HTML 文件][replay]，同事就能逐步对照 MoonBit 和 Rive 官方 Web SDK 的响应。
+- **对比两版素材**，自动[找出让两个 `.riv` 文件表现不同的操作](docs/guides/compare-assets.zh-CN.md)，并缩短复现步骤。在[提交按钮示例](#比较两个版本的提交按钮)中，进度为 75% 时只有旧版会触发 `Success`。
+- **把操作记录变成回归测试**。用[命令行工具](docs/reference/interaction-records.zh-CN.md)查找能触发指定事件的输入，重放时检查事件和绑定值。还可以改变转场阈值，验证哪些变化会被测试漏掉。
+- **验证 SDK 升级**。用[两个版本的 Web SDK](docs/guides/sdk-upgrade.zh-CN.md) 运行同一份素材，检查点击是否失效、布局是否偏移。
+- **离线预览动画**。在[预览页](https://perfectpan.github.io/rive.mbt/preview/)拖动时间轴、查看骨骼、修改绑定值，文件始终留在本机。
+- **集成 MoonBit 运行时**。在 JS、Wasm-GC 或 Native 上[播放时间轴动画、驱动状态机](rive/README.zh-CN.md)。你可以用自己的渲染器绘制每一帧，也可以[在终端里操作控件](docs/guides/terminal-binding.zh-CN.md)。
 
 ## 安装
 
@@ -86,3 +86,5 @@ fn tune(data : Bytes) -> @player.Picture raise {
 rive.mbt 采用 [MIT 许可证](LICENSE)。Rive 运行时和 Web SDK 的许可信息见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 [lab]: https://perfectpan.github.io/rive.mbt/lab/
+[sky]: https://perfectpan.github.io/rive.mbt/aot/sky.html
+[replay]: https://perfectpan.github.io/rive.mbt/lab/pulse-replay.html

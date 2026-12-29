@@ -4,17 +4,17 @@ English | [简体中文](README.zh-CN.md)
 
 **rive.mbt** is a MoonBit runtime and toolchain for interactive Rive animations.
 
-The runtime decodes `.riv` files, plays timelines and runs state machines on JS, Wasm-GC and Native. Use Rive Lab and the CLI to replay interactions, compare behavior with the official Rive Web SDK and automate regression tests. The compiler turns supported vector controls into standalone JavaScript modules or HTML pages.
-
 [Interactive demo](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [Download the 0.1.3 toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
 
 ## Features
 
-- **Embed the runtime** in a MoonBit application. [Inspect animation data](rive/README.md), send input to state machines and draw frames with a custom renderer or in [a terminal](docs/guides/terminal-binding.md).
-- **Preview animations offline** and inspect timelines and bones in your browser. Files stay on your machine.
-- **Record and replay interactions** to [share a recording](docs/guides/runtime-lab.md) as a single HTML file or [check expected events](docs/reference/interaction-records.md) on each replay.
-- **Compare versions** to find inputs that expose a difference between [two assets](docs/guides/compare-assets.md) or [two SDK versions](docs/guides/sdk-upgrade.md).
-- **Export standalone controls** by compiling [supported vector controls](docs/reference/compiled-modules.md) into JavaScript or HTML that runs without the Rive SDK.
+- **Compile controls ahead of time (AOT).** Turn a [supported vector control](docs/reference/compiled-modules.md) into a standalone JavaScript module that responds to input without the original `.riv` file or the Rive SDK. [Try the day/night switch][sky].
+- **Record and replay interactions.** Capture clicks, input changes and timing in [Rive Lab](docs/guides/runtime-lab.md). Share a [single HTML file][replay] to compare MoonBit and the official Rive Web SDK side by side, step by step.
+- **Compare two versions of an asset.** [Find a short sequence of inputs](docs/guides/compare-assets.md) that makes two `.riv` files behave differently. In the [submit button example](#compare-two-versions-of-a-submit-button), only the old button fires `Success` at 75% progress.
+- **Turn recordings into regression tests.** Use the [CLI](docs/reference/interaction-records.md) to find inputs that trigger an event and check events and bound values on replay. Vary transition thresholds to see which changes your tests miss.
+- **Check an SDK upgrade.** Run the same asset with [two versions of the Web SDK](docs/guides/sdk-upgrade.md) to spot missed clicks and layout shifts.
+- **Inspect animations offline.** Scrub timelines, inspect bones and edit bound values in the [preview](https://perfectpan.github.io/rive.mbt/preview/). Your files stay on your machine.
+- **Embed the MoonBit runtime.** [Play timelines and drive state machines](rive/README.md) on JS, Wasm-GC or Native. Draw frames with your own renderer or [interact with a control in the terminal](docs/guides/terminal-binding.md).
 
 ## Installation
 
@@ -86,3 +86,5 @@ Run `moon test --target wasm-gc` to check the core with just MoonBit. For the [f
 rive.mbt is licensed under the [MIT License](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the Rive runtime and Web SDK.
 
 [lab]: https://perfectpan.github.io/rive.mbt/lab/
+[sky]: https://perfectpan.github.io/rive.mbt/aot/sky.html
+[replay]: https://perfectpan.github.io/rive.mbt/lab/pulse-replay.html
