@@ -128,6 +128,7 @@ function syncNavigation() {
   presentSamples(asset.id, localAsset?.name ?? "", localAsset?.topic ?? "");
   presentScene(JSON.stringify({
     title: asset.name,
+    digest: asset.sha256,
     meta: board.width + " × " + board.height + "  ·  " + size(asset.bytes.length),
     boards: asset.boards.map(b => b.name),
     board: log.board,

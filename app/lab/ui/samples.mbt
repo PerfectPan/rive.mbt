@@ -18,7 +18,7 @@ fn Sample::button(
     "min-h-[62px] gap-3 rounded-sm border-transparent bg-transparent px-2 py-1.5 text-paper " +
     "aria-pressed:border-paper aria-pressed:bg-frame-active aria-[pressed=false]:hover:bg-frame-active " +
     "focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-action " +
-    "min-[1161px]:pr-6 narrow:gap-2 mobile:min-h-0 mobile:flex-col mobile:items-stretch mobile:gap-[5px] mobile:p-1"
+    "min-[1320px]:pr-6 narrow:gap-2 mobile:min-h-0 mobile:flex-col mobile:items-stretch mobile:gap-[5px] mobile:p-1"
   } else {
     "min-h-[60px] gap-2.5 bg-transparent p-1.5 enabled:hover:bg-accent-soft aria-pressed:border-accent aria-pressed:bg-accent-soft mobile:gap-1"
   }
@@ -29,7 +29,7 @@ fn Sample::button(
       "max-w-[76px] basis-[26%] rounded-md mobile:max-w-16 mobile:basis-[28%]"
     })
   let mark = if self.featured {
-    "top-1 left-1 min-[1161px]:top-2 min-[1161px]:right-2 min-[1161px]:left-auto mobile:top-[3px] mobile:left-[3px]"
+    "top-1 left-1 min-[1320px]:top-2 min-[1320px]:right-2 min-[1320px]:left-auto mobile:top-[3px] mobile:left-[3px]"
   } else {
     "top-1.5 left-1.5 outline-2 outline-surface"
   }
@@ -45,7 +45,8 @@ fn Sample::button(
     [
       if self.image == "" {
         @html.span(
-          class=thumbnail + " grid place-items-center font-mono text-label",
+          class=thumbnail +
+            " grid min-w-[88px] place-items-center font-mono text-label narrow:min-w-[70px] mobile:min-w-0",
           ".riv",
         )
       } else {
@@ -161,7 +162,7 @@ pub fn mount_samples(
             id="featured",
             class="grid gap-1 rounded-panel bg-frame p-1.5 mobile:gap-0.5 mobile:p-1 " +
               (if has_file {
-                "grid-cols-4 narrow:grid-cols-2"
+                "grid-cols-4 narrow:grid-cols-2 stacked:grid-cols-4"
               } else {
                 "grid-cols-3"
               }),

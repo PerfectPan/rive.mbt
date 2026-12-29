@@ -14,7 +14,11 @@ priv struct Target {
 }
 
 ///|
-fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
+fn Target::view(
+  self : Target,
+  digest : String,
+  action : (String) -> Unit,
+) -> @html.Html {
   fn button(label : String, key : String) {
     let (style, motion) = match key {
       "aot-compile" => ("primary-action w-full", "")
@@ -58,8 +62,12 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
       "把当前画板和播放模式编译成 JavaScript。生成的控件无需加载 .riv 文件或 Rive 运行时。",
     ),
     @html.div(class="grid gap-1 border-y border-line py-[13px] mobile:py-2", [
-      @html.div(class="flex items-center justify-between gap-2", [
-        @html.strong(class="text-label font-semibold", self.name),
+      @html.div(class="flex flex-wrap items-center justify-between gap-2", [
+        file_label(
+          self.name,
+          identity=digest,
+          label=@html.strong(class="text-label font-semibold", self.name),
+        ),
         @html.span(class="wb-mono whitespace-nowrap", self.size),
       ]),
       @html.p(class="text-caption leading-[1.6] text-muted", self.mode),

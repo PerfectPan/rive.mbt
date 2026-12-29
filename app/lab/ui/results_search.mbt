@@ -190,6 +190,7 @@ fn SearchReport::view(
   self : SearchReport,
   left : MeasuredFrame,
   right : MeasuredFrame,
+  token : Int32,
 ) -> @html.Html {
   let is_goal = self.goal is Some(_)
   let origin = if self.position > 0 {
@@ -227,7 +228,14 @@ fn SearchReport::view(
       self.status,
       [if is_goal { "MoonBit" } else { "MoonBit 对比官方 SDK" }],
     ),
-    result_note("\{self.asset} · \{self.mode} · \{origin}\{target}"),
+    @html.div(
+      class="text-muted",
+      file_label(
+        self.asset,
+        identity=token.to_string(),
+        info="\{self.mode} · \{origin}\{target}",
+      ),
+    ),
     @html.dl(class="wb-facts", facts),
   ]
   match (is_goal, self.status, self.first) {

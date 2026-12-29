@@ -25,7 +25,7 @@ fn MeasuredEndpoint::summary(self : MeasuredEndpoint) -> String {
 }
 
 ///|
-fn HistoryReport::view(self : HistoryReport) -> @html.Html {
+fn HistoryReport::view(self : HistoryReport, token : Int32) -> @html.Html {
   let end = self.endpoint
   @html.fragment([
     result_heading("重放结果", "replayed", [
@@ -52,7 +52,8 @@ fn HistoryReport::view(self : HistoryReport) -> @html.Html {
       result_fact("选中", result_join(end.selected)),
       result_fact("键盘焦点", if end.focus { "有" } else { "无" }),
       result_fact("语义节点数", end.nodes.to_string()),
-      result_fact("素材", self.asset),
+      @html.dt("素材"),
+      @html.dd(file_label(self.asset, identity=token.to_string())),
     ]),
   ])
 }

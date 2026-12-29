@@ -15,8 +15,8 @@ priv struct Workbench {
   digest : String
   compare_running : Bool
   local_pending : Bool
-  old_file : String
-  new_file : String
+  old_file : LocalFile?
+  new_file : LocalFile?
   coverage_running : Bool
   goal_mode : Bool
   goal_kind : String
@@ -135,7 +135,7 @@ fn Workbench::view(self : Workbench, action : WorkbenchAction) -> @html.Html {
             Compile,
             @html.div(
               id="wbCompile",
-              self.compiler.view(key => action(key, "")),
+              self.compiler.view(self.digest, key => action(key, "")),
             ),
           ),
           form(

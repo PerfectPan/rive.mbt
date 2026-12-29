@@ -23,6 +23,7 @@ fn CompareReport::view(
   self : CompareReport,
   left : MeasuredFrame,
   right : MeasuredFrame,
+  token : Int32,
 ) -> @html.Html {
   let (left_title, right_title) = if self.local_pair {
     ("旧版", "新版")
@@ -37,10 +38,19 @@ fn CompareReport::view(
     } else {
       ""
     }
-    "本机文件对照：旧版 \{self.left}，新版 \{self.right}。不修改当前素材与记录。" +
-    probes
+    @html.div(class="text-caption text-muted", [
+      @html.div(
+        file_label(self.left, identity=token.to_string(), prefix="旧版："),
+      ),
+      @html.div(
+        file_label(self.right, identity=token.to_string(), prefix="新版："),
+      ),
+      result_note(
+        "本机文件对照不修改当前素材与记录。" + probes,
+      ),
+    ])
   } else {
-    "内置示例对照，与当前素材无关。"
+    result_note("内置示例对照，与当前素材无关。")
   }
   let facts = [result_fact("耗时", self.duration)]
   match self.status {
@@ -97,7 +107,7 @@ fn CompareReport::view(
       [self.backend],
       local_pair=self.local_pair && self.status == "no-difference",
     ),
-    result_note(intro),
+    intro,
   ]
   if self.status == "different" && self.first is Some(diff) {
     body.push(@html.p(@html.strong(diff.description)))

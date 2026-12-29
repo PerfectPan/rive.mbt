@@ -1,13 +1,35 @@
 ///|
+#derive(@json.FromJson)
+priv struct LocalFile {
+  name : String
+  digest : String
+  info : String
+}
+
+///|
+fn digest_label(digest : String) -> String {
+  if digest == "" {
+    return "—"
+  }
+  "\{digest[:digest.length().min(12)]}…"
+}
+
+///|
 fn Workbench::local_pair(
   self : Workbench,
   action : WorkbenchAction,
 ) -> @html.Html {
-  fn file_info(label : String, summary : String) {
-    @html.p(
-      class="text-caption",
-      label + (if summary == "" { "未选择" } else { summary }),
-    )
+  fn file_info(prefix : String, file : LocalFile?) {
+    match file {
+      None => @html.p(class="text-caption", prefix + "未选择")
+      Some(asset) =>
+        file_label(
+          asset.name,
+          identity=asset.digest,
+          prefix~,
+          info=asset.info + " · " + digest_label(asset.digest),
+        )
+    }
   }
   @html.details(
     class="wb-details grid gap-1.5",
@@ -38,15 +60,19 @@ fn Workbench::local_pair(
           "运行本地对照",
           disabled=self.compare_running ||
             self.local_pending ||
-            self.old_file == "" ||
-            self.new_file == "",
+            self.old_file is None ||
+            self.new_file is None,
         ),
         wb_button(
           action,
           "local-clear",
           "清除本地文件",
           disabled=self.compare_running ||
-            (!self.local_pending && self.old_file == "" && self.new_file == ""),
+            (
+              !self.local_pending &&
+              self.old_file is None &&
+              self.new_file is None
+            ),
         ),
       ]),
       workbench_note(
@@ -66,7 +92,16 @@ fn Workbench::history_summary(self : Workbench) -> @html.Html {
     ),
     @html.dl(class="wb-facts", [
       @html.dt("当前素材"),
-      @html.dd(if self.loaded { self.name } else { "未加载素材" }),
+      @html.dd(
+        file_label(
+          if self.loaded {
+            self.name
+          } else {
+            "未加载素材"
+          },
+          identity=self.digest,
+        ),
+      ),
       @html.dt("位置"),
       @html.dd("\{self.position} / \{self.total} 步"),
       @html.dt("运行时"),
@@ -82,7 +117,7 @@ fn Workbench::history_summary(self : Workbench) -> @html.Html {
         },
       ),
       @html.dt("记录摘要"),
-      @html.dd(if self.digest == "" { "—" } else { self.digest + "…" }),
+      @html.dd(digest_label(self.digest)),
     ]),
   ])
 }

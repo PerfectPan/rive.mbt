@@ -75,15 +75,16 @@ export function mountWorkbench(root, host) {
     const trace = snapshot?.trace;
     const { result, failedKey, running } = ui.aot;
     const mode = formatMode(trace);
-    const describe = asset => asset
-      ? `${asset.name} · ${formatBytes(asset.bytes.length)} · ${formatMode(asset)} · ${asset.sha256.slice(0, 12)}…`
-      : "";
+    const describe = asset => asset ? {
+      name: asset.name, digest: asset.sha256,
+      info: `${formatBytes(asset.bytes.length)} · ${formatMode(asset)}`,
+    } : undefined;
     return JSON.stringify({
       active, status: ui[active].status, error: ui[active].error,
       name: asset?.name ?? "", loaded: Boolean(asset), mode, total: trace?.steps?.length ?? 0,
       position: snapshot?.position ?? 0, runtime: runtimeLabel(snapshot?.runtime),
       backup: Boolean(snapshot?.backup), busy: Boolean(snapshot?.busy),
-      digest: (trace?.sha256 || asset?.sha256 || "").slice(0, 12),
+      digest: asset?.sha256 ?? trace?.sha256 ?? "",
       compare_running: ui.compare.running, local_pending: Boolean(pendingFile.old || pendingFile.new),
       old_file: describe(local.old), new_file: describe(local.new),
       coverage_running: ui.coverage.running, coverage_stale: ui.coverage.stale, goal_mode: coverageMode === "goal",

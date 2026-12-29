@@ -58,6 +58,7 @@ fn scene_panel() -> @html.Html {
 #derive(@json.FromJson)
 priv struct SceneHeader {
   title : String
+  digest : String
   meta : String
   boards : Array[String]
   board : Int32
@@ -108,12 +109,17 @@ fn SceneHeader::view(self : SceneHeader) -> @html.Html {
       class="mb-2.5 flex flex-wrap items-end justify-between gap-[9px] mobile:mb-[7px] mobile:items-start mobile:gap-[5px]",
       [
         @html.div(
-          class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1",
+          class="flex min-w-0 flex-1 basis-[270px] flex-wrap items-baseline gap-x-3 gap-y-1 mobile:basis-full",
           [
-            @html.h1(
-              id="title",
-              class="text-[25px] leading-[1.23] font-[680] tracking-tight wrap-anywhere mobile:text-[21px]",
+            file_label(
               self.title,
+              identity=self.digest,
+              label=@html.h1(
+                id="title",
+                class="text-[25px] leading-[1.23] font-[680] tracking-tight wrap-anywhere mobile:text-[21px] " +
+                  "group-open/file:text-label group-open/file:leading-normal group-open/file:tracking-normal",
+                self.title,
+              ),
             ),
             @html.span(
               id="meta",
@@ -185,6 +191,7 @@ pub fn mount_scene_header(
       let scene : SceneHeader = if raw == "" {
         {
           title: "正在载入",
+          digest: "",
           meta: "",
           boards: [],
           board: 0,

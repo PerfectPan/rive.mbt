@@ -80,9 +80,9 @@ fn ResultPage::view(self : ResultPage) -> @html.Html {
           _ => "重放当前记录后，可查看终点的事件和属性。"
         },
       )
-    Pair(report) => report.view(self.left, self.right)
-    Search(report) => report.view(self.left, self.right)
-    History(report) => report.view()
+    Pair(report) => report.view(self.left, self.right, self.token)
+    Search(report) => report.view(self.left, self.right, self.token)
+    History(report) => report.view(self.token)
   }
   @html.div(class="grid min-w-0 gap-2 wrap-anywhere", [
     @html.p(

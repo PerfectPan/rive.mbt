@@ -40,14 +40,19 @@ fn Workbench::coverage_form(
     })
   }
   @html.fragment([
-    @html.p(
-      class="text-caption",
-      if self.loaded {
-        "当前素材：\{self.name} · \{self.mode} · \{scope}"
-      } else {
-        "当前没有已加载素材，覆盖检查不可用。"
-      },
-    ),
+    if self.loaded {
+      file_label(
+        self.name,
+        identity=self.digest,
+        prefix="当前素材：",
+        info="\{self.mode} · \{scope}",
+      )
+    } else {
+      @html.p(
+        class="text-caption",
+        "当前没有已加载素材，覆盖检查不可用。",
+      )
+    },
     @html.div(
       class=workbench_row,
       attrs=@html.Attrs::build().role("group").aria_label("覆盖检查方式"),

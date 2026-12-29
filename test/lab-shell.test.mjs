@@ -77,6 +77,42 @@ test("an unloaded Lab offers recovery without exposing controls that require a s
   }
 });
 
+test("long file names keep their full text and an expanded name belongs only to that file", async t => {
+  const document = labDOM(t, renderLab());
+  const show = bindView(subscribe => mountSceneHeader(subscribe, () => {}));
+  const select = (title, mode = "static", digest = "a".repeat(64)) => show(JSON.stringify({
+    title, digest, meta: "800 × 480", boards: ["Sky"], board: 0, machines: [["Sky", ""]],
+    clips: [], mode, notice: "", pair: false,
+  }));
+  const header = document.getElementById("sceneHeader");
+  select("x.riv");
+  await flush();
+  const picker = document.getElementById("mode");
+  assert.ok(!header.querySelector("details"));
+  const name = '<b>"'.padEnd(251, "x") + ".riv";
+  select(name);
+  await flush();
+  const opened = header.querySelector("details");
+  assert.equal(opened.querySelector("summary").getAttribute("title"), name);
+  assert.equal(opened.querySelector("h1").textContent, name);
+  assert.ok(!opened.querySelector("b"));
+  opened.setAttribute("open", "");
+  select(name, "m0");
+  await flush();
+  assert.ok(header.querySelector("details[open]") === opened);
+  const replacement = "a".repeat(63) + "b";
+  select(name, "m0", replacement);
+  await flush();
+  assert.ok(!header.querySelector("details[open]"));
+  header.querySelector("details").setAttribute("open", "");
+  const other = "图".repeat(1020) + ".riv";
+  select(other, "m0", replacement);
+  await flush();
+  assert.equal(header.querySelector("h1").textContent, other);
+  assert.ok(!header.querySelector("details[open]"));
+  assert.ok(document.getElementById("mode") === picker);
+});
+
 test("the Rabbita shelf discloses classic samples and marks only successful file selections", async t => {
   const document = labDOM(t, renderLab());
   const choices = [];
