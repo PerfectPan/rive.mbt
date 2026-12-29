@@ -24,9 +24,11 @@ The [Canvas host](../../packages/host/canvas.mjs) paints resources asynchronousl
 
 ## Replay and compilation
 
-The [Rabbita UI](../../app/lab/ui/) is a separate MoonBit JS module for tool navigation and static compilation. Its first build fetches dependencies from Mooncakes. The [workbench](../../app/lab/workbench.mjs) retains the other forms and compiled artifacts, checking the asset and mode before download.
+The [Rabbita UI](../../app/lab/ui/) owns the Lab views in a separate MoonBit JS module. Its first build fetches dependencies from Mooncakes. The [builder](../../tools/build-lab.mjs) renders the shell and dialogs into the [document template](../../app/lab/index.html) and inlines the [Tailwind theme](../../app/lab/utilities.css). Tailwind scans the MoonBit views, so keep utility names complete there. The preview builds the [shared picker](../../app/shared/picker.css) with its own theme.
 
-The [Tailwind entry point](../../app/lab/utilities.css) scans the HTML template, MoonBit views and JavaScript controls at build time. Keep class names complete in all three sources so styles for controls created after loading ship with the page. The [builder](../../tools/build-lab.mjs) inlines the compiled stylesheet in the template shared by Lab and offline replays. The preview compiles the [shared picker](../../app/shared/picker.css) with its own theme and remains independent of the Lab UI.
+The [browser host](../../app/lab/app.mjs) owns sessions, files and Canvas. It updates each mounted view independently so playback and tool changes preserve editable fields and file selections. The [workbench](../../app/lab/workbench.mjs) checks the asset and mode before downloads. [Result previews](../../app/lab/workbench-results.mjs) draw offscreen and publish only while their request is current.
+
+[Saved replays](../../app/lab/reproduction.mjs) use the same pristine shell and program. Copying a live page could include unrelated local files or drafts. Each exported page carries its own UI, so an update or rollback leaves existing recordings usable.
 
 The workbench, CLI and terminal share [sessions](../../packages/lab/session.mjs). Switching engines rebuilds the recorded prefix on a fresh instance. [Search](../../packages/lab/search.mjs) can use static hints, but only an observed change on replay counts as evidence.
 

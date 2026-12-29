@@ -8,6 +8,7 @@ import { createBackend } from "../packages/lab/session.mjs";
 import { sweep } from "../packages/lab/explore.mjs";
 import { nodeOfficial } from "./lab/official.mjs";
 import { packPage } from "../app/lab/reproduction.mjs";
+import { renderLab } from "../app/lab/ui/_build/js/release/build/lab.js";
 import { helpers } from "../packages/aot/emit.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
@@ -89,10 +90,11 @@ const [template, css, notices, validation, license, tailwind, apache] = await Pr
   file("node_modules/tailwindcss/LICENSE", "utf8"),
   file("app/lab/ui/.mooncakes/moonbitlang/moonback/LICENSE", "utf8"),
 ]);
-for (const marker of ["/* STYLE */", "/* SCRIPT */", 'id="workbench"']) {
+for (const marker of ["/* STYLE */", "/* SCRIPT */", "<!-- LAB -->"]) {
   if (!template.includes(marker)) throw Error("Missing Lab template marker: " + marker);
 }
-const shell = template.replace("/* STYLE */", () => css)
+const shell = template.replace("<!-- LAB -->", () => renderLab())
+  .replace("/* STYLE */", () => css)
   .replace("</body>", () => "<!--\n" + [license, notices, "Valibot", validation, "Tailwind CSS", tailwind, "Rabbita and MoonBack", apache].join("\n") + "\n--></body>");
 const gatePair = [gateBytes(.75), gateBytes(.9)]
   .map(bytes => Buffer.from(bytes).toString("base64"));

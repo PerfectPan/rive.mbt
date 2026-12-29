@@ -1,5 +1,5 @@
 ///|
-#derive(Eq)
+#derive(@json.FromJson)
 priv struct Target {
   name : String
   mode : String
@@ -28,7 +28,8 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
     }
     @html.button(
       type_="button",
-      class="wb-btn group min-h-[42px] text-center text-body " + style,
+      class="wb-btn group min-h-11 text-center text-body mobile:min-h-[42px] " +
+        style,
       disabled=self.busy || self.name == "",
       attrs=@html.Attrs::build().attribute("data-wb-action", key),
       on_click=@cmd.custom_cmd(_ => action(key)),
@@ -44,24 +45,24 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
   fn format(extension : String, description : String) {
     @html.p(class="flex items-center gap-3 text-muted", [
       @html.code(
-        class="min-w-[54px] rounded-sm bg-paper p-1 text-center font-mono text-caption leading-[normal] font-semibold text-ink",
+        class="min-w-[54px] rounded-[3px] bg-subtle p-1 text-center font-mono text-caption leading-[normal] font-semibold text-ink",
         extension,
       ),
       @html.span(description),
     ])
   }
 
-  @html.div(class="grid gap-4", [
+  @html.div(class="grid gap-[18px] mobile:gap-3", [
     @html.p(
-      class="text-label leading-[1.6] text-muted",
+      class="text-label leading-[1.75] text-muted",
       "把当前画板和播放模式编译成 JavaScript。生成的控件无需加载 .riv 文件或 Rive 运行时。",
     ),
-    @html.div(class="grid gap-1 rounded-lg bg-paper px-3.5 py-3", [
+    @html.div(class="grid gap-1 border-y border-line py-[13px] mobile:py-2", [
       @html.div(class="flex items-center justify-between gap-2", [
-        @html.strong(self.name),
+        @html.strong(class="text-label font-semibold", self.name),
         @html.span(class="wb-mono whitespace-nowrap", self.size),
       ]),
-      @html.p(class="text-label leading-[1.6] text-muted", self.mode),
+      @html.p(class="text-caption leading-[1.6] text-muted", self.mode),
     ]),
     button("编译当前控件", "aot-compile"),
     if self.failed {
@@ -99,94 +100,19 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
         @html.details(class="wb-details", [
           @html.summary("编译信息"),
           @html.pre(
-            class="mx-0 mt-1.5 mb-0 rounded-md border border-line bg-paper px-2 py-[7px] font-mono text-fine leading-[1.45] whitespace-pre-wrap",
+            class="mx-0 mt-1.5 mb-0 rounded-md border border-line bg-paper px-2 py-[7px] font-mono text-caption leading-[1.45] whitespace-pre-wrap",
             self.info,
           ),
         ]),
       ])
     } else {
-      @html.div(class="grid min-h-28 gap-3 text-label", [
+      @html.div(class="grid gap-2.5 text-label", [
         @html.div(attrs=@html.Attrs::build().role("status"), [
-          @html.strong("输出格式"),
+          @html.strong(class="font-semibold", "输出格式"),
         ]),
         format(".mjs", "集成到应用的独立模块"),
         format(".html", "双击即可运行的控件页"),
       ])
     },
   ])
-}
-
-///|
-type Observe = (
-  String,
-  String,
-  String,
-  Bool,
-  Bool,
-  Bool,
-  Bool,
-  String,
-  String,
-  String,
-) -> Unit
-
-///|
-/// Subscribe once to presentation data. Compiled code stays in the host.
-#export_name("mountCompiler")
-pub fn mount_compiler(
-  subscribe : (Observe) -> Unit,
-  action : (String) -> Unit,
-) -> Unit {
-  @rabbita.new(fn() {
-    let (state, _) = @rabbita.create_state_with_init(
-      init=fn(emit) {
-        let empty = Target::{
-          name: "",
-          mode: "",
-          size: "",
-          busy: true,
-          failed: false,
-          example: false,
-          stale: false,
-          output: "",
-          elapsed: "",
-          info: "",
-        }
-        (
-          empty,
-          @cmd.custom_cmd(fn(scheduler) {
-            subscribe(fn(
-              name,
-              mode,
-              size,
-              busy,
-              failed,
-              example,
-              stale,
-              output,
-              elapsed,
-              info,
-            ) {
-              scheduler.add(
-                emit(Target::{
-                  name,
-                  mode,
-                  size,
-                  busy,
-                  failed,
-                  example,
-                  stale,
-                  output,
-                  elapsed,
-                  info,
-                }),
-              )
-            })
-          }),
-        )
-      },
-      update=fn(_, target, _) { (target, @cmd.none) },
-    )
-    state.view(target => target.view(action))
-  }).mount("wbCompile")
 }

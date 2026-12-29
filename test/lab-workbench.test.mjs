@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseHTML } from "linkedom";
 import { createHash } from "node:crypto";
 import { createCanvas } from "@napi-rs/canvas";
 import { installNodeCanvas } from "../tools/lab/node-canvas.mjs";
@@ -40,7 +39,7 @@ import {
   drawOutcome,
 } from "../app/lab/workbench-logic.mjs";
 import { mountWorkbench } from "../app/lab/workbench.mjs";
-import { historyNote } from "../app/lab/timeline.mjs";
+import { flush, labDOM } from "./fixtures/lab-dom.mjs";
 
 installNodeCanvas({ blobOnly: true });
 const official = await nodeOfficial();
@@ -455,7 +454,7 @@ test("history replay uses the selected runtime and reports the real prefix endpo
   assert.equal(snapshot.position, 2);
 });
 
-test("difference summary and history notes follow real data and context", () => {
+test("difference summaries identify the changed events and values", () => {
   assert.equal(
     describeDifference({ field: "events", left: ["Success"], right: [] }),
     "旧版触发事件 Success，新版没有触发。",
@@ -468,26 +467,15 @@ test("difference summary and history notes follow real data and context", () => 
     describeDifference({ field: "values.mode", left: "Day", right: "Night" }, { left: "MoonBit", right: "官方 SDK" }),
     /MoonBit.*属性 mode.*"Day".*官方 SDK.*"Night"/,
   );
-  assert.match(historyNote({ log: { steps: [] }, position: 0, backup: false }), /还没有操作记录/);
-  assert.match(historyNote({ log: { steps: [] }, position: 0, backup: true }), /切回原分支/);
-  assert.match(historyNote({ log: { steps: [{ op: "advance", seconds: 0 }] }, position: 0, backup: false }), /创建新分支/);
 });
 
-const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-
 test("workbench mounts on first update and never reports unconfirmed actions as success", async t => {
-  const { document } = parseHTML("<html><body><section id=workbench></section></body></html>");
+  const document = labDOM(t, '<section id="workbench"></section>');
   const root = document.getElementById("workbench");
-  const before = { MouseEvent: globalThis.MouseEvent, HTMLElement: globalThis.HTMLElement, window: globalThis.window, document: globalThis.document };
-  Object.assign(globalThis, { MouseEvent: document.defaultView.Event, HTMLElement: document.defaultView.HTMLElement, document, window: {
-    document, location: { href: "file:///lab/index.html" }, queueMicrotask,
-    requestAnimationFrame: callback => queueMicrotask(() => callback(0)),
-  } });
-  t.after(() => Object.assign(globalThis, before));
   let pageCallback = null;
-  let opened = false;
   const downloads = [];
-  let restored = false;
+  let engine;
+  let compile;
   const snapshot = {
     asset: { id: "sky", name: "山湖天色", bytes: new Uint8Array([1, 2]), sha256: "a".repeat(64) },
     trace: { version: 1, board: 0, machine: 0, clip: -1, watch: [], steps: [] },
@@ -496,38 +484,168 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
   const workbench = mountWorkbench(root, {
     current: () => snapshot,
     gatePair: [new Uint8Array([1]), new Uint8Array([2])],
-    engineFor() { throw Error("unused"); },
+    engineFor() { return engine; },
     compileAot(asset) {
       if (asset.id !== "sky") throw Error("不支持此控件");
-      return { contents: "export const x = 1" };
+      return compile ?? { contents: "export const x = 1" };
     },
     download(name) { downloads.push(name); },
-    restoreBackup: async () => restored,
+    restoreBackup: async () => false,
     exportTrace: () => false,
     exportPage: callback => { pageCallback = callback; },
-    openSample: async () => opened,
+    openSample: async () => false,
   });
   assert.equal(root.querySelectorAll("[data-wb-tool]").length, 4);
   const status = document.getElementById("wbStatus");
   const action = name => root.querySelector(`[data-wb-action="${name}"]`);
+  assert.match(root.querySelector("#wbCompile").textContent, /山湖天色/);
+  await t.test("switching tools hides their controls without moving pickers, drafts or result views", async () => {
+    const forms = [...root.querySelectorAll("[data-wb-view]")];
+    const results = [...root.querySelectorAll("#wbResult > div")];
+    const target = root.querySelector("#wbGoalTarget");
+    const expected = root.querySelector("#wbGoalEquals");
+    const files = [...root.querySelectorAll('input[type="file"]')];
+    const details = files[0].closest("details");
+    const exportPage = action("history-export-page");
+    assert.equal(forms.length, 4);
+    assert.equal(results.length, 3);
+    assert.equal(files.length, 2);
+    const anchors = [...forms, ...results, ...files, target, expected, details, exportPage]
+      .map(node => [node, node.parentNode]);
+
+    async function checkTab(tool) {
+      await flush();
+      for (const [node, parent] of anchors) {
+        assert.ok(root.contains(node));
+        assert.equal(node.parentNode, parent);
+      }
+      for (const form of forms) assert.equal(form.hidden, form.dataset.wbView !== tool);
+      for (const result of results) assert.equal(result.hidden, result.id !== "wbResult-" + tool);
+      assert.equal(exportPage.parentNode.hidden, tool !== "history");
+      assert.equal(details.hidden, tool !== "compare");
+      for (const tab of root.querySelectorAll('[role="tab"]')) {
+        const selected = tab.id === `wbTab-${tool}`;
+        assert.equal(tab.getAttribute("aria-selected"), String(selected));
+        assert.equal(tab.getAttribute("tabindex"), selected ? "0" : "-1");
+      }
+      assert.equal(root.querySelector("#wbPanel").getAttribute("aria-labelledby"), `wbTab-${tool}`);
+    }
+
+    root.querySelector("#wbTab-compare").click();
+    await checkTab("compare");
+    details.setAttribute("open", "");
+    root.querySelector("#wbTab-coverage").click();
+    await checkTab("coverage");
+    action("coverage-mode-goal").click();
+    await flush();
+    action("coverage-run").click();
+    await flush();
+    assert.match(root.querySelector("#wbError").textContent, /请输入画面中的控件标签/);
+    target.value = "Night";
+    target.dispatchEvent(new document.defaultView.Event("input", { bubbles: true }));
+    workbench.update({ ...snapshot, trace: { ...snapshot.trace, watch: [
+      { path: "ready", kind: "boolean" }, { path: "progress", kind: "number" },
+    ] } });
+    await flush();
+    assert.ok(root.querySelector("#wbError").hidden);
+    action("goal-kind-value").click();
+    await flush();
+    assert.match(expected.placeholder, /true 或 false/);
+    const progress = root.querySelector('[data-wb-action="goal-path"][data-path="progress"]');
+    progress.click();
+    await flush();
+    assert.equal(progress.getAttribute("aria-pressed"), "true");
+    assert.match(expected.placeholder, /数值/);
+    expected.value = "0.75";
+
+    let tool = "coverage";
+    for (const [key, next] of [
+      ["End", "history"], ["ArrowRight", "aot"], ["ArrowLeft", "history"],
+      ["Home", "aot"], ["ArrowDown", "compare"], ["ArrowUp", "aot"], ["ArrowRight", "compare"],
+      ["ArrowRight", "coverage"],
+    ]) {
+      const nextTab = root.querySelector(`#wbTab-${next}`);
+      let focused = false;
+      nextTab.addEventListener("focus", () => { focused = true; }, { once: true });
+      const event = new document.defaultView.Event("keydown", { bubbles: true, cancelable: true });
+      event.key = key;
+      root.querySelector(`#wbTab-${tool}`).dispatchEvent(event);
+      assert.ok(event.defaultPrevented);
+      await checkTab(next);
+      assert.ok(focused, `key ${key} should focus ${next}`);
+      tool = next;
+    }
+    assert.equal(target.value, "Night");
+    assert.equal(expected.value, "0.75");
+    assert.equal(action("goal-kind-value").getAttribute("aria-pressed"), "true");
+    assert.ok(details.hasAttribute("open"));
+  });
+  await t.test("clearing a local selection invalidates pending file reads", async () => {
+    root.querySelector("#wbTab-compare").click();
+    await flush();
+    const read = Promise.withResolvers();
+    const picker = root.querySelector("#wbOldFile");
+    Object.defineProperty(picker, "files", { value: [{ name: "old.riv", size: 3, arrayBuffer: () => read.promise }] });
+    picker.dispatchEvent(new document.defaultView.Event("change"));
+    await flush();
+    assert.equal(action("local-clear").disabled, false);
+    action("local-clear").click();
+    await flush();
+    read.reject(Error("late file read"));
+    await flush();
+    assert.match(status.textContent, /已清除本地文件/);
+    assert.ok(root.querySelector("#wbError").hidden);
+    assert.ok(action("local-run").disabled);
+  });
+  await t.test("cancelling a pending goal search survives switching tabs", async () => {
+    root.querySelector("#wbTab-coverage").click();
+    await flush();
+    action("coverage-mode-goal").click();
+    action("goal-kind-target").click();
+    await flush();
+    root.querySelector("#wbGoalTarget").value = "Night";
+    const ready = Promise.withResolvers();
+    engine = ready.promise;
+    action("coverage-run").click();
+    await flush();
+    assert.ok(action("coverage-run").disabled);
+    assert.equal(action("coverage-cancel").hidden, false);
+    root.querySelector("#wbTab-history").click();
+    await flush();
+    root.querySelector("#wbTab-coverage").click();
+    await flush();
+    action("coverage-cancel").click();
+    await flush();
+    assert.match(status.textContent, /正在取消/);
+    ready.resolve({ sha256: snapshot.asset.sha256 });
+    await flush();
+    assert.match(status.textContent, /已取消/);
+    assert.ok(root.querySelector("#wbError").hidden);
+    assert.ok(action("coverage-cancel").hidden);
+    assert.equal(action("coverage-run").disabled, false);
+  });
   document.getElementById("wbTab-history").click();
   await flush();
   const exportPageButton = action("history-export-page");
   workbench.update({ ...snapshot, busy: true });
+  await flush();
   assert.equal(exportPageButton.disabled, true);
   workbench.update({ ...snapshot, busy: false });
+  await flush();
   assert.equal(exportPageButton.disabled, false);
 
   action("history-export-page").click();
   await flush();
   assert.match(status.textContent, /等待确认/);
   pageCallback({ outcome: "cancelled" });
+  await flush();
   assert.match(status.textContent, /取消/);
   assert.doesNotMatch(status.textContent, /已保存|已发起下载/);
 
   action("history-export-page").click();
   await flush();
   pageCallback({ outcome: "started", name: "sky-replay.html" });
+  await flush();
   assert.match(status.textContent, /已发起下载 sky-replay\.html/);
 
   action("history-restore").click();
@@ -554,12 +672,28 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
   await flush();
   assert.deepEqual(downloads, ["sky-control.html"]);
   const oldDownload = action("aot-download");
-  workbench.update({ ...snapshot, asset: { ...snapshot.asset, id: "other", sha256: "b".repeat(64) } });
   oldDownload.click();
   await flush();
-  assert.deepEqual(downloads, ["sky-control.html"]);
+  assert.deepEqual(downloads, ["sky-control.html", "sky.mjs"]);
+  const replacement = { ...snapshot, asset: { ...snapshot.asset, id: "other", sha256: "b".repeat(64) } };
+  workbench.update(replacement);
+  oldDownload.click();
+  await flush();
+  assert.deepEqual(downloads, ["sky-control.html", "sky.mjs"]);
   assert.equal(action("aot-html"), null);
   assert.match(root.textContent, /重新编译/);
+  workbench.update(snapshot);
+  await flush();
+  const pending = Promise.withResolvers();
+  compile = pending.promise;
+  action("aot-compile").click();
+  await flush();
+  assert.ok(action("aot-compile").disabled);
+  workbench.update(replacement);
+  pending.reject(Error("late diagnostic for sky"));
+  await flush();
+  assert.match(root.textContent, /重新编译/);
+  assert.ok(root.querySelector("#wbError").hidden);
   action("aot-compile").click();
   await flush();
   action("aot-example").click();

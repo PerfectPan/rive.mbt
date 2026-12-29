@@ -1,4 +1,6 @@
-import { byId as $, button, format, tag } from "./elements.mjs";
+import { byId as $, format } from "./elements.mjs";
+import { bindView } from "./view.mjs";
+import { mountHistory, mountTransport } from "./ui/_build/js/release/build/lab.js";
 import { fallbackMode, machineProblem } from "../../packages/host/mode-guidance.mjs";
 import { MAX_STEPS } from "../../packages/lab/trace.mjs";
 
@@ -24,67 +26,10 @@ function label(step) {
   }
 }
 
-export function historyNote({ log, position, backup }) {
-  const total = log.steps.length;
-  if (!total) {
-    return backup
-      ? "当前记录为空，可点「切回原分支」恢复上一条记录。"
-      : "还没有操作记录。点击画面里的控件、输入文字或按「播放」，操作会出现在这里。";
-  }
-  if (position < total) {
-    return "当前位置在较早步骤。继续操作会创建新分支，之后可点「切回原分支」恢复上一条记录。";
-  }
-  if (backup) {
-    return "已停在最新一步。可拖动进度条回到任意一步，或点「切回原分支」查看另一条记录。";
-  }
-  return "拖动进度条回到任意一步。导出只包含到当前位置为止的操作。";
-}
-
-export function drawTimeline({ log, position, backup }, seek, markStep = false) {
-  const steps = log.steps;
+function centerStep() {
   const list = $("steps");
-  const first = Math.max(0, position - 14);
-  const items = [];
-  const stepButton = (index, title) => {
-    const b = button(title, () => seek(index),
-      "max-w-[230px] shrink-0 truncate font-medium enabled:hover:bg-accent-soft " +
-      "aria-[current=step]:border-accent aria-[current=step]:bg-accent-soft aria-[current=step]:text-accent-text " +
-      (index > position ? "border-dashed border-[#c7c0b2] bg-transparent text-muted" : "border-transparent bg-paper"));
-    if (index === position) b.setAttribute("aria-current", "step");
-    return b;
-  };
-  items.push(stepButton(0, "起点"));
-  if (first) items.push(stepButton(first, "… " + first));
-  for (let i = first; i < Math.min(steps.length, position + 6); i++) {
-    const b = stepButton(i + 1, label(steps[i]));
-    b.prepend(tag("small", i + 1, "mr-[5px] font-mono"));
-    items.push(b);
-  }
-  list.replaceChildren(...items);
   const here = list.querySelector("[aria-current]");
-  if (markStep) here.classList.add("motion-safe:animate-step");
-  list.scrollLeft = here.offsetLeft - list.offsetLeft - list.clientWidth * .5;
-  $("position").textContent = position + " / " + steps.length;
-  $("cursor").value = 0;
-  $("cursor").max = Math.max(1, steps.length);
-  $("cursor").value = position;
-  $("cursor").disabled = !steps.length;
-  $("back").disabled = $("home").disabled = position === 0;
-  const forward = $("forward");
-  forward.title = position === steps.length ? "推进一帧并记录" : "下一步";
-  forward.setAttribute("aria-label", forward.title);
-  const step = steps[position - 1];
-  const phase = $("phase");
-  phase.textContent = step?.op === "advance"
-    ? step.seconds === 0 ? "推进 0 ms 后" : ""
-    : step && steps[position]?.op === "advance" && steps[position].seconds === 0 ? "输入后 · 尚未推进" : "";
-  phase.hidden = !phase.textContent;
-  $("clear").disabled = !steps.length;
-  $("undo").hidden = !backup;
-  let time = 0;
-  for (let i = 0; i < position; i++) if (steps[i].op === "advance") time += steps[i].seconds;
-  $("clock").textContent = time.toFixed(3) + " s";
-  $("historyNote").textContent = historyNote({ log, position, backup });
+  if (here) list.scrollLeft = here.offsetLeft - list.offsetLeft - list.clientWidth * .5;
 }
 
 // Consume operations in order without charging a display frame for each
@@ -142,25 +87,36 @@ export function checkSelection(asset, trace, runtime = "moonbit") {
 }
 
 export function playback(current, go, send, error) {
-  let frame = 0;
-  const toggle = $("play");
-  const toggleLabel = $("playLabel");
+  const presentHistory = bindView(subscribe => mountHistory(subscribe, go, centerStep));
+  const presentTransport = bindView(mountTransport);
+  let frame = 0, interactions = 0, clock = "0.000";
+  function updateTransport() {
+    const { log, position, pair } = current();
+    presentTransport(log.steps.length, position, Boolean(frame), clock, pair, interactions);
+  }
+  function drawTimeline(markStep = false, count = interactions) {
+    const { log: { steps }, position, backup } = current();
+    presentHistory(steps.length, position, Boolean(backup), markStep, i => label(steps[i]));
+    const step = steps[position - 1];
+    $("phase").textContent = step?.op === "advance"
+      ? step.seconds === 0 ? "推进 0 ms 后" : ""
+      : step && steps[position]?.op === "advance" && steps[position].seconds === 0 ? "输入后 · 尚未推进" : "";
+    let time = 0;
+    for (let i = 0; i < position; i++) if (steps[i].op === "advance") time += steps[i].seconds;
+    clock = time.toFixed(3);
+    interactions = count;
+    updateTransport();
+  }
   function pause() {
-    if (frame) cancelAnimationFrame(frame);
+    if (!frame) return;
+    cancelAnimationFrame(frame);
     frame = 0;
-    toggle.title = "播放";
-    toggle.setAttribute("aria-label", "播放");
-    toggleLabel.textContent = "播放";
-    toggle.firstElementChild.firstElementChild.setAttribute("d", "M8 5l11 7-11 7Z");
+    updateTransport();
   }
   function start(limit = Infinity) {
     if (frame) return pause();
     let last, balance = 0;
     const reviewing = current().position < current().log.steps.length;
-    toggle.title = "暂停";
-    toggle.setAttribute("aria-label", "暂停");
-    toggleLabel.textContent = "暂停";
-    toggle.firstElementChild.firstElementChild.setAttribute("d", "M7 5h3v14H7zM14 5h3v14h-3z");
     function tick(now) {
       try {
         const { position, log } = current();
@@ -187,10 +143,14 @@ export function playback(current, go, send, error) {
       }
     }
     frame = requestAnimationFrame(tick);
+    updateTransport();
   }
-  toggle.onclick = () => start();
+  $("play").onclick = () => start();
   $("home").onclick = () => go(0);
-  $("cursor").onchange = e => go(+e.target.value);
+  $("cursor").onchange = async ({ target }) => {
+    // Why: a failed seek leaves the virtual value unchanged, but the native slider already moved.
+    if (!await go(+target.value)) target.value = String(current().position);
+  };
   $("back").onclick = () => go(current().position - 1);
   $("forward").onclick = () => {
     const { position, log } = current();
@@ -199,5 +159,5 @@ export function playback(current, go, send, error) {
     else send([{ op: "advance", seconds: 1 / 60 }]);
   };
   document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
-  return { pause, animate() { if (!frame) start(.72); } };
+  return { pause, drawTimeline, animate() { if (!frame) start(.72); } };
 }

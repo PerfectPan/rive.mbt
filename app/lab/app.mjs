@@ -2,29 +2,34 @@ import { standalonePage } from "../../packages/aot/page.mjs";
 import { RIV_EXTENSION_MESSAGE } from "./error-copy.mjs";
 import { backend } from "../../packages/host/runtime.mjs";
 import { decodeBase64, MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
-import { fallbackMode, modeNotice, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
-import { mountControls } from "../../packages/lab/controls.mjs";
+import { fallbackMode, modeFromValue, modeNotice, modeValue, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
+import { mountControls } from "./controls.mjs";
 import { MAX_STEPS, MAX_TRACE_BYTES, parseTrace } from "../../packages/lab/trace.mjs";
 import { hint, installAnalysis } from "./analysis.mjs";
 import { examples, describeAsset, selection, engineFor, titles, download, compileAot } from "./documents.mjs";
-import { byId as $, button, tag, size } from "./elements.mjs";
-import { inputControls, showValues } from "./inputs.mjs";
+import { byId as $, size } from "./elements.mjs";
+import { inputControls, mountInspectorRuntime, showValues } from "./inputs.mjs";
 import { stage } from "./stage.mjs";
 import { showPixels } from "./pixels.mjs";
 import { checkedTrace, packPage, unpackPage } from "./reproduction.mjs";
-import { canAutoFallback, checkSelection, drawTimeline, labMode, playback } from "./timeline.mjs";
+import { canAutoFallback, checkSelection, labMode, playback } from "./timeline.mjs";
 import { mountWorkbench } from "./workbench.mjs";
 import { enhanceSelect, syncPicker } from "../shared/picker.mjs";
-import { toggleClassicList } from "./sample-disclosure.mjs";
+import { bindView } from "./view.mjs";
+import { mountSamples, mountSceneHeader } from "./ui/_build/js/release/build/lab.js";
 import { connectSiteHome } from "./navigation.mjs";
 
-let live, busy = false;
+let live, localAsset, busy = false;
 let workbench = null;
 let workbenchUpdate = 0;
 const gatePair = (typeof LAB_GATE_PAIR !== "undefined" ? LAB_GATE_PAIR : []).map(decodeBase64);
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+const catalog = examples.map(({ id, name, topic, image, featured }) => ({ id, name, topic, image, featured }));
+const presentSamples = bindView(subscribe => mountSamples(JSON.stringify(catalog), subscribe, openSample));
+const presentScene = bindView(subscribe => mountSceneHeader(subscribe, syncSelection));
+const presentRuntime = mountInspectorRuntime();
 const controls = mountControls($("controls"), send);
-const { pause, animate } = playback(() => live, seek, send, showError);
+const { pause, animate, drawTimeline } = playback(() => live, seek, send, showError);
 const scene = () => ({ primary: live.views[0], trace: live.views[0].trace() });
 enhanceSelect($("board"));
 enhanceSelect($("mode"));
@@ -47,12 +52,10 @@ function workbenchSnapshot() {
 }
 
 function workbenchFailure(error) {
-  const root = $("workbench");
-  if (!root) return;
-  const note = tag("p", "验证工具暂时不可用。请重新载入页面后再试。\n原始诊断：" + (error?.message || String(error)),
-    "rounded-[10px] border border-[#e5b9aa] bg-[#f9ded3] px-[13px] py-[11px] text-label text-[#7c241d]");
-  note.setAttribute("role", "alert");
-  root.replaceChildren(note);
+  $("workbench").hidden = true;
+  const note = $("workbenchFailure");
+  note.textContent = "验证工具暂时不可用。请重新载入页面后再试。\n原始诊断：" + (error?.message || String(error));
+  note.hidden = false;
 }
 
 function updateWorkbench(immediate = false) {
@@ -93,8 +96,8 @@ async function task(fn, caption = "加载中") {
   } catch (error) {
     showError(error);
     if (live) {
-      syncNavigation();
-      drawTimeline(live, seek);
+      syncSelection();
+      drawTimeline();
     }
     return false;
   } finally {
@@ -105,62 +108,52 @@ async function task(fn, caption = "加载中") {
   }
 }
 
-function syncNavigation() {
-  const { asset, log, runtime, views } = live;
-  const board = asset.boards[log.board];
-  $("title").textContent = asset.name;
-  $("meta").textContent = board.width + " × " + board.height + "  ·  " + size(asset.bytes.length);
-  $("board").replaceChildren(...asset.boards.map((b, i) => new Option(b.name || "画板 " + (i + 1), String(i))));
-  $("board").value = log.board;
-  const singleBoard = asset.boards.length === 1;
-  $("board").hidden = singleBoard;
-  $("boardField").hidden = singleBoard;
+function syncSelection() {
+  if (!live) return;
+  $("board").value = live.log.board;
+  $("mode").value = modeValue(live.log);
+  $("split").checked = live.pair;
   syncPicker($("board"));
-  const moonbit = runtime === "moonbit";
-  $("mode").replaceChildren(
-    ...board.machines.map((m, i) => {
-      const name = m.name || "状态机 " + (i + 1);
-      const detail = moonbit && m.unsupported ? "（" + unsupportedLabel(m.unsupported) + "，暂不可用）" : "";
-      const item = new Option("状态机 · " + name + detail, "m" + i);
-      item.disabled = moonbit && !!m.unsupported;
-      return item;
-    }),
-    ...board.timelines.map((c, i) => new Option("时间线 · " + c.name, "c" + i)),
-    new Option("静态画板", "static"));
-  $("mode").value = log.machine >= 0 ? "m" + log.machine : log.clip >= 0 ? "c" + log.clip : "static";
   syncPicker($("mode"));
-  const notice = moonbit ? modeNotice(board, { machine: log.machine, clip: log.clip }, log.board) : "";
-  $("modeNotice").textContent = notice;
-  $("modeNotice").hidden = !notice;
-  $("split").checked = views.length > 1;
-  $("pixels").hidden = !live.pair;
+}
+
+function syncNavigation() {
+  const { asset, log, runtime, views, pair } = live;
+  const board = asset.boards[log.board];
+  const moonbit = runtime === "moonbit";
+  if (asset.id === "local") {
+    const { id, name, topic, bytes } = asset;
+    localAsset = { id, name, topic, bytes };
+  }
+  presentSamples(asset.id, localAsset?.name ?? "", localAsset?.topic ?? "");
+  presentScene(JSON.stringify({
+    title: asset.name,
+    meta: board.width + " × " + board.height + "  ·  " + size(asset.bytes.length),
+    boards: asset.boards.map(b => b.name),
+    board: log.board,
+    machines: board.machines.map(m => [m.name, moonbit && m.unsupported ? unsupportedLabel(m.unsupported) : ""]),
+    clips: board.timelines.map(c => c.name),
+    mode: modeValue(log),
+    notice: moonbit ? modeNotice(board, log, log.board) : "",
+    pair,
+  }));
   $("settleControl").hidden = !views[0].driver.inputs.length;
   $("hoverControl").hidden = !views.every(v => v.driver.capabilities.includes("pointerMove"));
-  for (const el of $("engines").children) el.setAttribute("aria-pressed", String(el.dataset.engine === runtime));
-  for (const el of $("samples").querySelectorAll(".sample")) el.setAttribute("aria-pressed", String(el.dataset.id === asset.id));
   const details = {
     moonbit: "MoonBit · " + (backend === "wasm-gc" ? "Wasm-GC" : "JavaScript"),
     official: "官方 SDK · Rive Canvas Advanced 2.59.0",
     aot: "仅使用本次编译的独立 JS 模块",
   };
-  $("engineNote").textContent = details[runtime];
-  $("moduleBox").hidden = runtime !== "aot";
-  if (runtime === "aot") $("moduleSize").textContent = size(live.module.size) + " · 未压缩";
+  presentRuntime(runtime, details[runtime], runtime === "aot" ? size(live.module.size) + " · 未压缩" : "");
   $("explore").disabled = log.machine === -1;
   $("sweep").disabled = log.machine === -1;
 }
 
 function refresh(markStep = false) {
   const [first, peer] = live.views.map(view => view.render());
-  controls.update(first);
+  const operations = controls.update(first);
   showValues(live.views[0].driver, first, peer);
-  drawTimeline(live, seek, markStep);
-  const interactionCount = $("controls").children.length + $("inputs").children.length;
-  $("responseHint").hidden = interactionCount === 0;
-  if (interactionCount) {
-    $("responseJump").textContent = "交互 " + interactionCount + " ↓";
-    $("responseJump").setAttribute("aria-label", "查看语义与输入（" + interactionCount + " 项）");
-  }
+  drawTimeline(markStep, operations + live.inputCount);
 }
 
 async function install({ asset, log, runtime, pair = false, position = log.steps.length, backup = null }) {
@@ -192,9 +185,12 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
     module: runtime === "aot" ? asset.artifact.blob : null };
   $("screens").replaceChildren(...views.map(v => v.figure));
   $("screens").toggleAttribute("data-dual", pair);
+  if (!old) {
+    for (const id of ["scene", "history", "inspector"]) $(id).hidden = false;
+  }
   for (const view of old?.views ?? []) view.dispose();
   syncNavigation();
-  inputControls(views[0].driver, send);
+  live.inputCount = inputControls(views[0].driver, send);
   refresh(old?.asset === asset && old.position !== position);
   updateWorkbench(true);
 }
@@ -263,59 +259,9 @@ function chooseSample(item) {
 }
 
 async function openSample(id) {
-  const item = examples.find(entry => entry.id === id);
+  const item = id === "local" ? localAsset : examples.find(entry => entry.id === id);
   if (!item) throw Error("找不到这个样本，请从样本区重新选择。");
   return chooseSample(item);
-}
-
-function sampleButton(item) {
-  const classic = item.featured === false;
-  const b = button("", () => chooseSample(item),
-    "sample group relative flex w-full items-center gap-2.5 overflow-hidden rounded-[10px] text-left " +
-    "aria-pressed:border-accent aria-pressed:bg-accent-soft mobile:gap-1 " +
-    (classic
-      ? "min-h-[60px] bg-transparent p-1.5 enabled:hover:bg-accent-soft"
-      : "min-h-[62px] p-2 mobile:min-h-0 mobile:flex-col mobile:items-stretch mobile:p-1"));
-  b.dataset.id = item.id;
-  b.setAttribute("aria-label", item.name + " · " + item.topic);
-  const thumbnail = "aspect-[16/10] w-auto max-w-[76px] flex-none rounded-md bg-[#e6dfd1] object-cover mobile:h-11 " +
-    (classic ? "basis-[26%] mobile:max-w-16 mobile:basis-[28%]" : "basis-[30%] mobile:w-full mobile:max-w-none mobile:basis-auto");
-  if (item.image) {
-    const img = tag("img", undefined, thumbnail +
-      " motion-safe:transition-transform motion-safe:duration-160 motion-safe:ease-out motion-safe:group-hover:scale-104");
-    img.src = item.image;
-    img.alt = "";
-    b.append(img);
-  } else b.append(tag("span", ".riv", thumbnail + " grid place-items-center font-mono text-label"));
-  const check = tag("span", "",
-    "check-mark pointer-events-none absolute top-1.5 left-1.5 z-1 grid size-[18px] place-items-center rounded-full " +
-    "bg-accent text-surface opacity-0 ring-2 ring-surface group-aria-pressed:opacity-100 mobile:top-1 mobile:left-1 mobile:size-4 " +
-    "motion-safe:scale-60 motion-safe:group-aria-pressed:scale-100 motion-safe:[transition:opacity_110ms,scale_180ms_var(--ease-out)]");
-  check.setAttribute("aria-hidden", "true");
-  const text = tag("div", undefined, "grid min-w-0 gap-[3px]");
-  text.append(
-    tag("b", item.name, "line-clamp-2 text-label leading-[1.3] font-[650] mobile:line-clamp-1 mobile:leading-tight" +
-      (classic ? "" : " mobile:text-caption")),
-    tag("small", item.topic, "truncate text-fine mobile:hidden"),
-  );
-  b.append(check, text);
-  return b;
-}
-
-function syncSampleCount() {
-  const featured = $("featured").querySelectorAll(".sample:not([data-id=\"local\"])").length;
-  const classic = $("classicList").children.length;
-  const local = $("featured").querySelector('[data-id="local"]') ? " · 本地文件" : "";
-  $("total").textContent = featured + " 个精选 · " + classic + " 个经典" + local;
-}
-
-function insertLocal(item) {
-  $("samples").querySelector('[data-id="local"]')?.remove();
-  const b = sampleButton(item);
-  for (const el of $("samples").querySelectorAll(".sample")) el.setAttribute("aria-pressed", "false");
-  b.setAttribute("aria-pressed", "true");
-  $("featured").prepend(b);
-  syncSampleCount();
 }
 
 function loadFile(file) {
@@ -330,17 +276,10 @@ function loadFile(file) {
     const item = { id: "local", bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, topic: "本地文件" };
     if (!confirmSwitch()) return;
     await selectAsset(item);
-    insertLocal(item);
   });
 }
 
-const featured = examples.filter(item => item.featured);
-const legacy = examples.filter(item => !item.featured);
-$("featured").replaceChildren(...featured.map(sampleButton));
-$("classicList").replaceChildren(...legacy.map(sampleButton));
-syncSampleCount();
 connectSiteHome($("siteHome"), location, () => confirmSwitch("返回首页"));
-$("moreSamples").onclick = () => toggleClassicList($("classicList"), $("moreSamples"));
 $("pick").onclick = () => $("file").click();
 $("file").onchange = e => { loadFile(e.target.files[0]); e.target.value = ""; };
 document.ondragover = e => e.preventDefault();
@@ -360,20 +299,14 @@ function selectMode(board, requested) {
     const mode = labMode(live.asset.boards[board], requested, automatic);
     const current = live.log;
     if (current.board === board && current.machine === mode.machine && current.clip === mode.clip) return;
-    if (!confirmSwitch()) return syncNavigation();
+    if (!confirmSwitch()) return syncSelection();
     const log = selection(live.asset, board, mode);
     await install({ ...live, log, position: 0, backup: null });
     hint(live.asset.id);
   });
 }
 $("board").onchange = e => selectMode(+e.target.value);
-$("mode").onchange = e => {
-  const v = e.target.value;
-  selectMode(live.log.board, {
-    machine: v[0] === "m" ? +v.slice(1) : -1,
-    clip: v[0] === "c" ? +v.slice(1) : -1,
-  });
-};
+$("mode").onchange = e => selectMode(live.log.board, modeFromValue(e.target.value));
 
 for (const el of $("engines").children) el.onclick = () => task(async () => {
   await install({ ...live, runtime: el.dataset.engine });
@@ -500,12 +433,16 @@ installAnalysis({
   replace, task,
 });
 
-const initialRecord = JSON.parse($("recording").textContent);
 await task(async () => {
-  if (!initialRecord) return selectAsset(examples.find(item => item.featured) ?? examples[0]);
+  let initialRecord;
+  try {
+    initialRecord = JSON.parse($("recording").textContent);
+  } catch (cause) {
+    throw Error("复现页中的操作记录无法解析，请重新保存复现页。", { cause });
+  }
+  if (initialRecord === null) return selectAsset(examples.find(item => item.featured) ?? examples[0]);
   const { item, runtime, pair, log } = unpackPage(initialRecord, examples);
   const asset = await describeAsset(item);
   await install({ asset, log, runtime, pair });
-  if (item.id === "local") insertLocal(item);
   hint(asset.id);
 });

@@ -143,10 +143,10 @@ test("the built replay opens the same trace as the CLI without a server or a pre
   const lab = file("index.html"), report = file("pulse-replay.html");
   const styles = file("../lab-ui.css");
   assert.equal(read(lab), null);
-  // Why: dropping any source from the Tailwind scan still produces a valid stylesheet.
+  // Why: missing component classes still produce a valid Tailwind stylesheet.
   assert.match(styles, /position:\s*sticky/, "Lab header");
   assert.match(styles, /@keyframes offer-download\b/, "MoonBit compiler controls");
-  assert.match(styles, /@keyframes mark-step\b/, "JavaScript timeline controls");
+  assert.match(styles, /@keyframes mark-step\b/, "MoonBit timeline controls");
   assert.ok(styles.includes(".rv-picker-menu"), "shared picker");
   for (const page of [lab, report]) {
     assert.ok(page.includes(`<style>${styles}</style>`), "inline the compiled stylesheet in each offline page");

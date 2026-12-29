@@ -1,63 +1,62 @@
-import { byId as $, button, format, tag } from "./elements.mjs";
 import { difference } from "../../packages/lab/compare.mjs";
 import { observation } from "../../packages/lab/session.mjs";
+import { byId as $, format } from "./elements.mjs";
+import { bindView } from "./view.mjs";
+import { mountInputFields, mountResponseFacts, mountRuntimePane } from "./ui/_build/js/release/build/lab.js";
+
+export const mountInspectorRuntime = () => bindView(mountRuntimePane);
+let presentFacts, presentInputs, activeInputs;
 
 export function showValues(driver, first, peer) {
-  const rows = [];
-  function add(label, value) {
-    const row = tag("div", undefined, "flex items-baseline justify-between gap-[7px] text-caption wrap-anywhere text-muted");
-    row.append(tag("span", label), tag("b", value, "max-w-[65%] text-right font-[620] text-ink"));
-    rows.push(row);
-  }
-  for (const [name, value] of Object.entries(first.values)) add(name, format(value));
-  first.inputs.forEach((v, i) => {
-    if (v !== null) add(driver.inputs[i].name, format(v));
-  });
-  if (first.events.length) add("事件", first.events.join("、"));
-  if (first.focus) add("键盘焦点", "已进入画板");
-  if (!rows.length) add("语义节点", first.nodes.length);
-  $("readouts").replaceChildren(...rows);
-  for (const el of $("inputs").querySelectorAll("input[data-slot]")) {
-    el.dataset.current = first.inputs[el.dataset.slot];
-    if (el !== document.activeElement) el.value = el.dataset.current;
-  }
+  const rows = Object.entries(first.values).map(([name, value]) => [name, format(value)]);
+  first.inputs.forEach((v, i) => { if (v !== null) rows.push([driver.inputs[i].name, format(v)]); });
+  if (first.events.length) rows.push(["事件", first.events.join("、")]);
+  if (first.focus) rows.push(["键盘焦点", "已进入画板"]);
+  if (!rows.length) rows.push(["语义节点", String(first.nodes.length)]);
   const diff = peer && difference(observation(first), observation(peer));
-  $("indicator").toggleAttribute("data-diff", Boolean(diff));
-  $("indicator").textContent = diff ? "差异 · " + diff.field : peer ? "当前观测一致" : "";
+  presentFacts ??= bindView(mountResponseFacts);
+  presentFacts(JSON.stringify(rows), diff ? "差异 · " + diff.field : peer ? "当前观测一致" : "", Boolean(diff));
+  activeInputs = first.inputs;
+  for (const field of $("inputs").querySelectorAll("input[data-slot]")) {
+    const value = first.inputs[Number(field.dataset.slot)];
+    if (field !== document.activeElement && value != null && field.value !== String(value)) field.value = String(value);
+  }
 }
 
 export function inputControls(driver, send) {
   const zero = { op: "advance", seconds: 0 };
-  const slots = driver.read().inputs;
-  const widgets = [];
-  driver.inputs.forEach(({ kind, name, range }, index) => {
-    const change = value => send([{ op: "input", index, value }, zero]);
-    if (kind === "number") {
-      const field = tag("input", undefined, "w-full min-w-[55px] accent-accent");
-      field.type = range?.length === 2 ? "range" : "number";
-      if (field.type === "range") [field.min, field.max] = range;
-      field.step = "any";
-      field.dataset.slot = index;
-      field.value = slots[index];
-      field.onblur = () => { field.value = field.dataset.current; };
-      field.onchange = () => change(field.valueAsNumber);
-      const label = tag("label", name, "heading");
-      label.append(field);
-      widgets.push(label);
-    } else {
-      widgets.push(button((kind === "trigger" ? "触发 " : "切换 ") + name,
-        () => change(kind === "trigger" || !driver.read().inputs[index] ? 1 : 0)));
-    }
-  });
-  $("inputs").replaceChildren(...widgets);
+  const root = $("inputs");
+  activeInputs = driver.read().inputs;
+  if (!presentInputs) {
+    presentInputs = bindView(mountInputFields);
+    root.addEventListener("focusout", ({ target }) => {
+      if (target.matches("input[data-slot]")) target.value = String(activeInputs[Number(target.dataset.slot)] ?? "");
+    });
+  }
+  presentInputs(JSON.stringify(driver.inputs.map(({ kind, name, range }, index) => ({
+    kind, name, value: String(activeInputs[index] ?? ""), range: (range ?? []).map(String),
+  }))));
+  const change = (index, value) => send([{ op: "input", index, value }, zero]);
+  root.onchange = ({ target }) => {
+    if (target.matches("input[data-slot]")) change(Number(target.dataset.slot), target.valueAsNumber);
+  };
+  root.onclick = ({ target }) => {
+    const button = target.closest("button[data-input]");
+    if (!button) return;
+    const index = Number(button.dataset.input);
+    const kind = driver.inputs[index]?.kind;
+    if (kind && kind !== "number") change(index, kind === "trigger" || !driver.read().inputs[index] ? 1 : 0);
+  };
   $("extra").hidden = !driver.capabilities.includes("focusNext");
   for (const [id, op] of [["focusBack", "focusPrevious"], ["focusForward", "focusNext"], ["blur", "clearFocus"]]) {
     $(id).onclick = () => send([{ op }, zero]);
   }
   $("entry").onsubmit = e => {
     e.preventDefault();
-    if (!$("text").value) return;
-    send([{ op: "text", text: $("text").value }, zero]);
-    $("text").value = "";
+    const field = $("text");
+    if (!field.value) return;
+    send([{ op: "text", text: field.value }, zero]);
+    field.value = "";
   };
+  return driver.inputs.length;
 }

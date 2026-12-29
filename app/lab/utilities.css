@@ -3,9 +3,7 @@
 @import "../shared/picker.css" layer(components);
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 
-@source "./index.html";
 @source "./ui/*.mbt";
-@source "./*.mjs";
 
 @custom-variant compiled (.wb-just-compiled &);
 @custom-variant narrow { @media (max-width: 1120px) { @slot; } }
@@ -15,17 +13,24 @@
 @custom-variant tiny { @media (max-width: 365px) { @slot; } }
 
 @theme {
-  --color-paper: #f3f0e8;
-  --color-surface: #fffdf8;
-  --color-ink: #1f2528;
-  --color-muted: #535e5c;
-  --color-line: #d8d5cb;
-  --color-accent: #b94321;
-  --color-accent-soft: #f4ded4;
-  --color-accent-text: #7d2d17;
-  --color-accent-hover: #aa3f22;
-  --color-accent-edge: #d6b3a5;
-  --color-ok: #2c6c57;
+  --color-paper: #f5f5f1;
+  --color-surface: #fff;
+  --color-subtle: #eff0ec;
+  --color-ink: #202122;
+  --color-muted: #5e6262;
+  --color-line: #d6d7d3;
+  --color-stage: #202123;
+  --color-frame: #232426;
+  --color-frame-active: #38393b;
+  --color-frame-muted: #c8c9c9;
+  --color-selected: #28292b;
+  --color-action: #ffbf3c;
+  --color-action-ink: #241a07;
+  --color-accent: #945200;
+  --color-accent-soft: #fff0c5;
+  --color-accent-text: #754200;
+  --color-ok: #25744d;
+  --color-scan-match: #8fc9b5;
   --color-ok-soft: #f0f8f4;
   --color-ok-edge: #a9c9bd;
   --color-warn: #9a5a16;
@@ -34,15 +39,14 @@
   --color-bad: #a1342c;
   --color-bad-soft: #fbf0ed;
   --color-bad-edge: #d8a59e;
-  --color-note: #40516c;
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --font-sans: "Helvetica Neue", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "SF Mono", Menlo, Consolas, monospace;
   --text-body: 14px;
   --text-label: 13px;
   --text-caption: 12px;
-  --text-fine: 11px;
   --spacing-gutter: clamp(12px, 1.5vw, 22px);
-  --radius-control: 7px;
+  --radius-control: 5px;
+  --radius-panel: 8px;
   --ease-out: cubic-bezier(.2, .8, .2, 1);
   --animate-unfold: unfold 180ms var(--ease-out);
   --animate-dialog: unfold 200ms var(--ease-out);
@@ -59,7 +63,7 @@
     from { opacity: 0; }
   }
   @keyframes mark-step {
-    from { background-color: #edb6a0; }
+    from { background-color: var(--color-action); }
   }
   @keyframes resize-panel {
     from { height: var(--panel-from); overflow: clip; }
@@ -77,9 +81,14 @@
 
 @layer base {
   * { @apply box-border; }
+  html { @apply scroll-pt-[68px]; }
   [hidden] { @apply hidden!; }
   body, h1, h2, h3, p, figure, dl, dd { @apply m-0; }
-  h2 { @apply text-[15px] leading-[1.3] font-[680]; }
+  body {
+    @apply bg-paper font-sans text-body leading-normal text-ink antialiased tabular-nums caret-accent
+      selection:bg-accent-soft selection:text-accent-text;
+  }
+  h2 { @apply text-[15px] leading-[1.3] font-[625]; }
   small { @apply text-caption text-muted; }
   button, select, input {
     @apply [font:inherit] text-inherit bg-surface;
@@ -93,7 +102,7 @@
     @apply font-[580] motion-safe:transition-colors motion-safe:duration-140 motion-safe:ease-[ease]
       disabled:cursor-default disabled:opacity-45;
   }
-  button:enabled:hover { @apply border-accent-edge bg-accent-soft text-accent-text; }
+  button:enabled:hover { @apply border-accent bg-accent-soft text-accent-text; }
   :is(a, button, select, input, summary, canvas):focus-visible {
     @apply outline-3 outline-solid outline-offset-2 outline-accent;
   }
@@ -107,70 +116,76 @@
     @apply max-h-[min(86dvh,720px)] w-[min(560px,92vw)] overflow-auto rounded-xl border border-line bg-surface
       p-5.5 text-ink compact:p-4 backdrop:bg-ink/40 motion-safe:open:animate-dialog motion-safe:open:backdrop:animate-dim;
   }
-  dialog p { @apply mt-3 text-label leading-[1.72] text-note; }
+  dialog p { @apply mt-3 text-label leading-[1.72] text-muted; }
 }
 
 @layer components {
-  .panel { @apply min-w-0 rounded-xl border border-line bg-surface; }
+  .panel { @apply min-w-0 rounded-panel bg-surface; }
   .heading { @apply flex items-center gap-[9px]; }
   .primary-action {
-    @apply border-transparent bg-accent text-surface enabled:hover:border-transparent enabled:hover:bg-accent-hover enabled:hover:text-white;
+    @apply border-transparent bg-action font-[650] text-action-ink
+      enabled:hover:border-transparent enabled:hover:bg-action/85 enabled:hover:text-action-ink;
   }
   .check-mark::before {
     @apply -mt-0.5 h-[5px] w-[9px] -rotate-45 border-b-2 border-l-2 border-current content-[''];
   }
   .picker-slot { @apply min-w-0 max-w-full mobile:flex-[1_1_140px]; }
   .picker-slot :is(select, .rv-picker-trigger) {
-    @apply w-auto max-w-[min(24vw,210px)] text-ellipsis mobile:w-full mobile:max-w-full;
+    @apply w-auto max-w-[min(24vw,210px)] rounded-control text-ellipsis mobile:w-full mobile:max-w-full;
   }
-  .rv-picker-trigger:enabled:hover { @apply border-accent-edge; }
+  .rv-picker-trigger:enabled:hover { @apply border-muted; }
   .picker-slot .rv-picker-trigger { @apply mobile:min-h-8 mobile:px-2 mobile:py-[5px]; }
   .transport-button {
     @apply grid min-h-[34px] w-[34px] shrink-0 place-items-center rounded-full border-transparent bg-transparent
-      p-0 text-[#42516c] enabled:hover:border-accent-edge enabled:hover:bg-accent-soft enabled:hover:text-accent-text mobile:min-h-10 mobile:w-10;
+      p-0 text-ink enabled:hover:border-transparent enabled:hover:bg-subtle enabled:hover:text-ink mobile:min-h-10 mobile:w-10;
   }
   .transport-button > svg { @apply size-[19px]; }
+  .playhead { @apply h-6 appearance-none bg-transparent text-ink disabled:text-muted; }
+  .playhead::-webkit-slider-runnable-track { @apply h-[3px] rounded-full bg-line; }
+  .playhead::-moz-range-track { @apply h-[3px] rounded-full bg-line; }
+  .playhead::-webkit-slider-thumb { @apply -mt-1.5 h-[15px] w-1.5 appearance-none rounded-xs bg-current; }
+  .playhead::-moz-range-thumb { @apply h-[15px] w-1.5 rounded-xs border-0 bg-current; }
   .history-actions button {
-    @apply min-h-7 border-0 bg-transparent px-2 py-1 text-caption text-accent
-      enabled:hover:bg-accent-soft enabled:hover:text-accent-text mobile:px-[5px];
+    @apply min-h-7 border-0 bg-transparent px-2 py-1 text-caption font-medium text-muted
+      enabled:hover:bg-subtle enabled:hover:text-ink mobile:px-[5px];
   }
   .check-option { @apply flex cursor-pointer items-center gap-1.5 text-caption text-muted; }
   .check-option input { @apply m-0 size-[15px] accent-accent; }
-  .segmented { @apply flex gap-0.5 rounded-lg bg-[#e9e4d8] p-[3px]; }
+  .segmented { @apply flex gap-0.5 rounded-control bg-subtle p-[3px]; }
   .segmented button {
-    @apply flex-1 border-0 bg-transparent px-[9px] py-1.5 text-muted
-      enabled:hover:bg-accent-soft enabled:hover:text-accent-text
-      aria-pressed:bg-surface aria-pressed:text-ink aria-pressed:shadow-[0_1px_2px_#1f25281f];
+    @apply flex-1 border-0 bg-transparent px-[9px] py-1.5 font-medium text-muted
+      enabled:hover:bg-surface/60 enabled:hover:text-ink
+      aria-pressed:bg-surface aria-pressed:font-[650] aria-pressed:text-ink;
   }
   .analysis-button {
-    @apply grid place-items-center gap-[5px] bg-paper px-[3px] py-[9px] text-caption text-ink
-      enabled:hover:bg-accent-soft enabled:hover:text-accent-text stacked:text-label compact:flex compact:justify-center;
+    @apply grid place-items-center gap-[5px] border-transparent bg-subtle px-[3px] py-[9px] text-caption text-ink
+      enabled:hover:border-transparent enabled:hover:bg-accent-soft enabled:hover:text-accent-text stacked:text-label compact:flex compact:justify-center;
   }
   .analysis-button > svg { @apply size-[19px]; }
   .semantic-empty { @apply text-caption text-muted wrap-anywhere; }
   .semantic-control {
-    @apply grow wrap-anywhere aria-pressed:border-[#d3a08e] aria-pressed:bg-accent-soft aria-pressed:text-accent-text;
+    @apply grow wrap-anywhere aria-pressed:border-transparent aria-pressed:bg-selected aria-pressed:text-surface;
   }
   .wb-btn {
     @apply min-h-[34px] appearance-none px-2.5 py-1.5 text-left text-caption leading-[1.3] font-semibold
       whitespace-normal compact:flex-auto pointer-coarse:min-h-10;
   }
   .wb-choice {
-    @apply min-h-7 appearance-none rounded-full px-2 py-[3px] text-left text-fine leading-[1.35] font-normal
+    @apply min-h-7 appearance-none rounded-full px-2 py-[3px] text-left text-caption leading-[1.35] font-normal
       wrap-anywhere text-ink aria-pressed:border-accent aria-pressed:bg-accent-soft pointer-coarse:min-h-9;
   }
   .wb-steps { @apply mx-0 mt-1.5 mb-0 grid min-w-0 gap-[3px] pl-[18px] leading-[1.45]; }
   .wb-details { @apply min-w-0 border-t border-line pt-1.5; }
   .wb-details summary { @apply text-caption font-semibold text-muted; }
-  .wb-stale { @apply rounded-r-[5px] bg-warn-soft px-[9px] py-1.5 text-caption leading-[1.45] text-warn; }
+  .wb-stale { @apply rounded-control bg-warn-soft px-[9px] py-1.5 text-caption leading-[1.45] text-warn; }
   .wb-facts {
     @apply grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2.5 gap-y-1 compact:grid-cols-1 compact:gap-px;
   }
-  .wb-facts dt { @apply text-fine whitespace-nowrap text-muted compact:mt-1; }
+  .wb-facts dt { @apply text-caption whitespace-nowrap text-muted compact:mt-1; }
   .wb-facts dd { @apply min-w-0 text-caption; }
-  .wb-mono { @apply font-mono text-[11.5px] whitespace-pre-wrap; }
+  .wb-mono { @apply font-mono text-caption whitespace-pre-wrap; }
   .wb-chip {
     @apply inline-flex max-w-full items-center rounded-full border border-line bg-surface px-[7px] py-0.5
-      text-fine leading-[1.4] text-ink;
+      text-caption leading-[1.4] text-ink;
   }
 }

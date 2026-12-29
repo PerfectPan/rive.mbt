@@ -24,9 +24,11 @@
 
 ## 重放与编译
 
-Lab 的 [Rabbita 界面](../../app/lab/ui/) 是独立的 MoonBit JS 模块，首次构建需要从 Mooncakes 获取依赖。它负责工具导航和静态编译面板。[工作台](../../app/lab/workbench.mjs)保留画布之外的表单和编译产物，下载前按当前素材和模式检查结果是否有效。
+Lab 的视图由独立的 MoonBit JS 模块 [Rabbita 界面](../../app/lab/ui/)提供，首次构建时从 Mooncakes 获取依赖。[构建脚本](../../tools/build-lab.mjs)将页面结构和对话框渲染到[文档模板](../../app/lab/index.html)，并内联 [Tailwind 主题](../../app/lab/utilities.css)。Tailwind 扫描 MoonBit 视图，工具类名需要在视图中完整写出。预览页用自己的主题编译[共享下拉菜单](../../app/shared/picker.css)。
 
-[Tailwind 入口](../../app/lab/utilities.css)在构建时扫描 HTML 模板、MoonBit 视图和 JavaScript 控件。三处都要写完整类名，保证加载后才创建的控件也能带上样式。[构建脚本](../../tools/build-lab.mjs)将编译结果内联到 Lab 和离线复现页共用的模板。预览页用自己的主题编译[共享下拉菜单](../../app/shared/picker.css)，无需加载 Lab 界面。
+[浏览器宿主](../../app/lab/app.mjs)管理会话、文件和画布。各个视图独立更新，播放和切换工具时可以保留输入草稿和已选文件。[工作台](../../app/lab/workbench.mjs)在下载前核对素材和模式。[结果预览](../../app/lab/workbench-results.mjs)先绘制到离屏画布，确认请求仍然有效后才显示。
+
+[保存复现页](../../app/lab/reproduction.mjs)时使用同一份初始页面结构和程序。直接复制当前页面可能带入无关的本地文件或草稿。每个复现页自带界面，更新或回退 Lab 版本后仍可打开已有记录。
 
 工作台、命令行和终端共用[会话](../../packages/lab/session.mjs)。切换引擎时在新实例上重放记录前缀。[搜索](../../packages/lab/search.mjs)可以借助静态线索，只有重放时观察到的变化才能作为证据。
 
