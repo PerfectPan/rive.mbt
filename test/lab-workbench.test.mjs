@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseHTML } from "linkedom";
 import { createHash } from "node:crypto";
 import { createCanvas } from "@napi-rs/canvas";
 import { installNodeCanvas } from "../tools/lab/node-canvas.mjs";
@@ -377,6 +378,13 @@ test("AOT compile reports real UTF-8 size, refuses oversize, and preserves compi
   assert.equal(downloads[0].name, "sky.mjs");
   assert.equal(await downloads[0].blob.text(), result.contents);
 
+  assert.equal(downloadAot({ host: compileHost, asset, result, format: "html" }), "sky-control.html");
+  assert.equal(downloads[1].blob.type, "text/html");
+  const page = await downloads[1].blob.text();
+  const embedded = page.match(/data:text\/javascript;base64,([^"]+)/);
+  assert.equal(Buffer.from(embedded[1], "base64").toString(), result.contents);
+  assert.equal(compileCalls, 1);
+
   const seeked = { ...snapshot, position: 0 };
   assert.equal(staleFor("aot", result, seeked), false);
 
@@ -465,76 +473,20 @@ test("difference summary and history notes follow real data and context", () => 
   assert.match(historyNote({ log: { steps: [{ op: "advance", seconds: 0 }] }, position: 0, backup: false }), /创建新分支/);
 });
 
-function fakeDocument() {
-  const doc = { nodes: [], byId: new Map() };
-  doc.createTextNode = text => ({ text, children: [] });
-  doc.createElement = tagName => {
-    const node = {
-      tagName: tagName.toUpperCase(), ownerDocument: doc, children: [], dataset: {},
-      listeners: {}, hidden: false, disabled: false, textContent: "", className: "",
-      setAttribute(name, value) {
-        this[name] = String(value);
-        if (name === "id") doc.byId.set(String(value), this);
-      },
-      append(...items) {
-        for (const item of items.flat()) {
-          if (item === null || item === undefined || item === false) continue;
-          this.children.push(typeof item === "string" ? doc.createTextNode(item) : item);
-        }
-      },
-      replaceChildren(...items) {
-        this.children = [];
-        this.append(...items);
-      },
-      addEventListener(type, fn) {
-        (this.listeners[type] ||= []).push(fn);
-      },
-      removeEventListener(type, fn) {
-        this.listeners[type] = (this.listeners[type] || []).filter(item => item !== fn);
-      },
-      querySelectorAll(selector) {
-        const tags = selector.split(",").map(part => part.trim().toUpperCase());
-        const out = [];
-        const walk = current => {
-          for (const child of current.children) {
-            if (child.tagName && tags.includes(child.tagName)) out.push(child);
-            if (child.children) walk(child);
-          }
-        };
-        walk(this);
-        return out;
-      },
-      querySelector(selector) {
-        if (!selector.startsWith(".")) return this.querySelectorAll(selector)[0] ?? null;
-        const cls = selector.slice(1);
-        const find = current => {
-          for (const child of current.children) {
-            if (String(child.className || "").split(/\s+/).includes(cls)) return child;
-            const hit = child.children ? find(child) : null;
-            if (hit) return hit;
-          }
-          return null;
-        };
-        return find(this);
-      },
-      click() {
-        for (const fn of [...(this.listeners.click || [])]) fn({ target: this });
-      },
-      remove() {},
-    };
-    doc.nodes.push(node);
-    return node;
-  };
-  return doc;
-}
-
 const flush = () => new Promise(resolve => setTimeout(resolve, 0));
 
-test("workbench mounts on first update and never reports unconfirmed actions as success", async () => {
-  const document = fakeDocument();
-  const root = document.createElement("section");
+test("workbench mounts on first update and never reports unconfirmed actions as success", async t => {
+  const { document } = parseHTML("<html><body><section id=workbench></section></body></html>");
+  const root = document.getElementById("workbench");
+  const before = { MouseEvent: globalThis.MouseEvent, HTMLElement: globalThis.HTMLElement, window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { MouseEvent: document.defaultView.Event, HTMLElement: document.defaultView.HTMLElement, document, window: {
+    document, location: { href: "file:///lab/index.html" }, queueMicrotask,
+    requestAnimationFrame: callback => queueMicrotask(() => callback(0)),
+  } });
+  t.after(() => Object.assign(globalThis, before));
   let pageCallback = null;
   let opened = false;
+  const downloads = [];
   let restored = false;
   const snapshot = {
     asset: { id: "sky", name: "山湖天色", bytes: new Uint8Array([1, 2]), sha256: "a".repeat(64) },
@@ -545,22 +497,26 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
     current: () => snapshot,
     gatePair: [new Uint8Array([1]), new Uint8Array([2])],
     engineFor() { throw Error("unused"); },
-    compileAot() { throw Error("unused"); },
-    download() {},
+    compileAot(asset) {
+      if (asset.id !== "sky") throw Error("不支持此控件");
+      return { contents: "export const x = 1" };
+    },
+    download(name) { downloads.push(name); },
     restoreBackup: async () => restored,
     exportTrace: () => false,
     exportPage: callback => { pageCallback = callback; },
     openSample: async () => opened,
   });
-  assert.equal(document.nodes.filter(node => node.dataset.wbTool).length, 4);
-  const status = document.byId.get("wbStatus");
-  const action = name => document.nodes.find(node => node.dataset.wbAction === name);
+  assert.equal(root.querySelectorAll("[data-wb-tool]").length, 4);
+  const status = document.getElementById("wbStatus");
+  const action = name => root.querySelector(`[data-wb-action="${name}"]`);
+  document.getElementById("wbTab-history").click();
+  await flush();
   const exportPageButton = action("history-export-page");
   workbench.update({ ...snapshot, busy: true });
   assert.equal(exportPageButton.disabled, true);
   workbench.update({ ...snapshot, busy: false });
   assert.equal(exportPageButton.disabled, false);
-  document.nodes.find(node => node.dataset.wbTool === "history").click();
 
   action("history-export-page").click();
   await flush();
@@ -582,7 +538,23 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
   await flush();
   assert.doesNotMatch(status.textContent, /已发起下载/);
 
-  document.nodes.find(node => node.dataset.wbTool === "aot").click();
+  document.getElementById("wbTab-aot").click();
+  await flush();
+  action("aot-compile").click();
+  await flush();
+  assert.deepEqual(downloads, []);
+  action("aot-html").click();
+  await flush();
+  assert.deepEqual(downloads, ["sky-control.html"]);
+  const oldDownload = action("aot-download");
+  workbench.update({ ...snapshot, asset: { ...snapshot.asset, id: "other", sha256: "b".repeat(64) } });
+  oldDownload.click();
+  await flush();
+  assert.deepEqual(downloads, ["sky-control.html"]);
+  assert.equal(action("aot-html"), null);
+  assert.match(root.textContent, /重新编译/);
+  action("aot-compile").click();
+  await flush();
   action("aot-example").click();
   await flush();
   assert.doesNotMatch(status.textContent, /已打开可编译示例/);

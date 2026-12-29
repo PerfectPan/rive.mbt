@@ -24,6 +24,8 @@
 
 ## 重放与编译
 
+Lab 的 [Rabbita 界面](../../app/lab/ui/) 是独立的 MoonBit JS 模块，首次构建需要从 Mooncakes 获取依赖。它负责工具导航和静态编译面板。[工作台](../../app/lab/workbench.mjs)保留画布之外的表单和编译产物，下载前按当前素材和模式检查结果是否有效。[构建脚本](../../tools/build-lab.mjs)将 Tailwind 样式内联到空模板，复现页也使用该模板。运行时模块和离线预览不依赖这些界面组件。
+
 工作台、命令行和终端共用[会话](../../packages/lab/session.mjs)。切换引擎时在新实例上重放记录前缀。[搜索](../../packages/lab/search.mjs)可以借助静态线索，只有重放时观察到的变化才能作为证据。
 
 离线预览不依赖官方 SDK。显式比较 SDK 时必须先做[预检](../../packages/lab/guard.mjs)。[独立编译](../reference/compiled-modules.zh-CN.md)会拒绝不支持的文件，回退策略由调用方决定。这些边界的检查方法见[验证指南](../development/verification.zh-CN.md)。

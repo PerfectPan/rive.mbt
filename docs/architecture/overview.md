@@ -24,6 +24,8 @@ The [Canvas host](../../packages/host/canvas.mjs) paints resources asynchronousl
 
 ## Replay and compilation
 
+The [Rabbita UI](../../app/lab/ui/) is a separate MoonBit JS module for tool navigation and static compilation. Its first build fetches dependencies from Mooncakes. The [workbench](../../app/lab/workbench.mjs) retains the other forms and compiled artifacts, checking the asset and mode before download. The [builder](../../tools/build-lab.mjs) inlines Tailwind CSS in the pristine template shared with replay pages. The runtime module and offline preview remain independent of this UI.
+
 The workbench, CLI and terminal share [sessions](../../packages/lab/session.mjs). Switching engines rebuilds the recorded prefix on a fresh instance. [Search](../../packages/lab/search.mjs) can use static hints, but only an observed change on replay counts as evidence.
 
 The offline preview stays independent of the official SDK. Explicit SDK comparisons require [preflight](../../packages/lab/guard.mjs). [Standalone compilation](../reference/compiled-modules.md) rejects unsupported files and leaves fallback to the caller. Check these boundaries with the [verification guide](../development/verification.md).

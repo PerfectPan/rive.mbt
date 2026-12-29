@@ -10,31 +10,43 @@
   --wb-warn: var(--warn, #9a5a16);
   --wb-bad: var(--bad, #a1342c);
   --wb-mono: var(--mono-font, ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace);
-  border-top: 2px solid var(--wb-ink);
-  padding-top: 12px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--wb-line);
+  border-radius: 12px;
+  background: var(--wb-surface);
   min-width: 0;
   color: var(--wb-ink);
   overflow-wrap: anywhere;
 }
-#workbench .wb-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px 12px;
-  margin-bottom: 8px;
+#wbToolbar {
+  margin: -8px -6px 18px;
+  border-bottom: 1px solid var(--wb-line);
 }
 #workbench .wb-title {
-  font-size: 15px;
-  font-weight: 720;
-  letter-spacing: .01em;
-  margin: 0;
+  font-size: 21px;
+  line-height: 1.3;
+  margin: 0 0 8px;
 }
-#workbench .wb-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 4px;
-  min-width: 0;
+#workbench .wb-target {
+  background: var(--wb-paper);
+  border-radius: 8px;
+  padding: 12px 14px;
 }
+#workbench .wb-target .wb-mono { white-space: nowrap; }
+#workbench .wb-formats { font-size: 13px; }
+#workbench .wb-formats p { display: flex; align-items: center; gap: 12px; color: var(--wb-muted); }
+#workbench .wb-formats code {
+  font: 600 12px var(--wb-mono);
+  min-width: 54px;
+  text-align: center;
+  color: var(--wb-ink);
+  background: var(--wb-paper);
+  padding: 4px;
+  border-radius: 4px;
+}
+#workbench #wbCompile button { text-align: center; font-size: 14px; min-height: 42px; }
+#workbench #wbCompile .wb-note { font-size: 13px; line-height: 1.6; }
+#workbench .wb-panel[data-wb-active="aot"] > :is(.wb-actions, .wb-result) { display: none; }
 #workbench .wb-tab {
   appearance: none;
   border: 0;
@@ -43,10 +55,10 @@
   background: transparent;
   color: var(--wb-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 620;
-  min-height: 34px;
-  padding: 5px 8px;
+  min-height: 42px;
+  padding: 6px 2px;
   cursor: pointer;
   white-space: nowrap;
   transition: color .14s, border-color .14s, background .14s;
@@ -83,7 +95,6 @@
   margin: 0;
   padding: 8px 10px;
   border: 1px solid #d8a59e;
-  border-left: 3px solid var(--wb-bad);
   border-radius: 6px;
   background: #fbf0ed;
   color: var(--wb-bad);
@@ -269,7 +280,6 @@
 #workbench .wb-stale {
   margin: 0;
   padding: 6px 9px;
-  border-left: 3px solid var(--wb-warn);
   border-radius: 0 5px 5px 0;
   background: #fff8e6;
   color: var(--wb-warn);
@@ -431,9 +441,9 @@
   }
 }
 @media (max-width: 420px) {
-  #workbench .wb-tab {
-    padding-inline: 6px;
-  }
+  #workbench { padding: 12px 14px 16px; }
+  #workbench .wb-tab { font-size: 12px; padding-inline: 0; }
+  #wbToolbar { margin-bottom: 12px; }
   #workbench .wb-btn {
     flex: 1 1 auto;
   }

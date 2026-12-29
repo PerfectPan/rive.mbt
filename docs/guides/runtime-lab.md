@@ -18,12 +18,12 @@ Board and playback-mode menus are custom controls, not native popups. Enter or S
 
 ## Use the validation tools
 
-The **工具** area works without replacing the current scene or its recording:
+Switching tools or selecting the active sample again preserves the recording. With steps or a backup branch present, you can cancel a file, board or mode change to export first. During stepwise replay, `输入后` shows the immediate state and `推进 0 ms 后` shows the state after a zero-duration update.
 
+- **静态编译** opens by default. Choose **编译当前控件** to see size and timing, then download a standalone JS module or HTML control. Both use the same compilation and start at the initial state. Recompile after changing the asset or mode. Try `铸造车间` if a structure is unsupported.
 - **版本对照** runs the included old/new `@gate` pair as a built-in example, or a local old/new pair selected on your machine. It draws both outcomes and the reduced difference; local files never leave the page.
 - **覆盖检查** runs a bounded search over the current asset and mode with the MoonBit runtime and the official Rive Web SDK, reporting observed coverage, limits and any first difference.
-- **AOT 编译** compiles the current board and mode on demand, reports the compiled size and time, and offers a module download. Unsupported files show the compiler error; try the featured `铸造车间` sample for a compiling example.
-- **记录与分支** replays the current prefix on a fresh instance, and exposes branch restore, trace export and replay-page export only through explicit buttons.
+- **记录复现** replays the current prefix on a fresh instance, and exposes branch restore, trace export and replay-page export only through explicit buttons.
 
 ## Compare the same click
 

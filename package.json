@@ -13,7 +13,7 @@
     "test:host": "npm run lab && moon build rive/internal/showcase --target js --release && node tools/test-host.mjs",
     "test:native": "node tools/test-native.mjs",
     "build": "npm run samples && moon build rive/bridge rive/inspection rive/aot rive/tui --target js --release && moon build rive/bridge --target wasm-gc --release && node tools/build.mjs",
-    "lab": "npm run build && node tools/build-lab.mjs",
+    "lab": "npm run build && npm run build:lab-ui && node tools/build-lab.mjs",
     "test:upstream": "npm run fixtures && npm run build && node tools/check-upstream.mjs",
     "samples": "node tools/artboards/airship.mjs && node tools/artboards/orbit.mjs && node tools/artboards/signal.mjs && node tools/artboards/radio.mjs && node tools/artboards/koi.mjs",
     "test:corpus": "npm run fixtures && npm run build && node tools/check-corpus.mjs",
@@ -25,13 +25,17 @@
     "verify:site": "node tools/build-site.mjs && npm run check:site",
     "verify:core": "moon fmt --check && npm run test:js && node tools/check-interfaces.mjs && moon test --target wasm-gc && npm run test:native",
     "verify": "npm run check:docs && npm run verify:core && npm run fixtures -- --check-schema && npm run test:host && python3 test/terminal_pty.py && node tools/check-upstream.mjs && node tools/check-corpus.mjs && node tools/check-consumer.mjs && npm run verify:site",
-    "test:consumer": "npm run fixtures && npm run samples && node tools/check-consumer.mjs"
+    "test:consumer": "npm run fixtures && npm run samples && node tools/check-consumer.mjs",
+    "build:lab-ui": "MOON_REGISTRY_API=1 moon -C app/lab/ui build --target js --release --deny-warn && tailwindcss -i app/lab/utilities.css -o _build/lab-ui.css --minify"
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
     "@perfectpan/lint-config": "github:PerfectPan/lint-config#v0.13.0",
     "@rive-app/canvas-advanced": "2.59.0",
+    "@tailwindcss/cli": "4.3.5",
     "esbuild": "0.28.2",
+    "linkedom": "0.18.12",
+    "tailwindcss": "4.3.5",
     "valibot": "1.6.0"
   }
 }

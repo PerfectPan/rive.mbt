@@ -46,7 +46,7 @@ The build creates `index.html` for the preview and `_build/lab/index.html` for R
 
 ## Quick start
 
-Open [Rive Lab online][lab], or build from source and open `_build/lab/index.html`. In `极光观测站`, choose `爆发` to watch the scene change. Then open **工具 → AOT 编译** and choose **编译当前控件** to download a standalone JavaScript module; the result reports the compiled size and time.
+Open [Rive Lab online][lab], or build from source and open `_build/lab/index.html`. With the default `极光观测站` sample, choose **静态编译 → 编译当前控件** to see the module size and compile time. Download **.mjs** for your app or open the downloaded **.html** and select `爆发`.
 
 ## Usage
 

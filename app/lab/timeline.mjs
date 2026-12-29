@@ -9,7 +9,7 @@ const EXPECT_LABELS = {
 
 function label(step) {
   switch (step.op) {
-    case "advance": return "+" + format(step.seconds * 1000) + " ms";
+    case "advance": return step.seconds === 0 ? "推进 0 ms" : "+" + format(step.seconds * 1000) + " ms";
     case "focus": return "聚焦 " + step.target.label;
     case "act": {
       const action = step.action === "tap" ? "点击" : step.action === "increase" ? "增加" :
@@ -66,6 +66,15 @@ export function drawTimeline({ log, position, backup }, seek) {
   $("cursor").value = position;
   $("cursor").disabled = !steps.length;
   $("back").disabled = $("home").disabled = position === 0;
+  const forward = $("forward");
+  forward.title = position === steps.length ? "推进一帧并记录" : "下一步";
+  forward.setAttribute("aria-label", forward.title);
+  const step = steps[position - 1];
+  const phase = $("phase");
+  phase.textContent = step?.op === "advance"
+    ? step.seconds === 0 ? "推进 0 ms 后" : ""
+    : step && steps[position]?.op === "advance" && steps[position].seconds === 0 ? "输入后 · 尚未推进" : "";
+  phase.hidden = !phase.textContent;
   $("clear").disabled = !steps.length;
   $("undo").hidden = !backup;
   let time = 0;

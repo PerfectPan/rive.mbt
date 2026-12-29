@@ -1,3 +1,4 @@
+import { mountTools, mountCompiler } from "./ui/_build/js/release/build/lab.js";
 import {
   runtimeLabel,
   staleFor,
@@ -20,13 +21,7 @@ import {
 import { createDom } from "./workbench-ui.mjs";
 import { createResults } from "./workbench-results.mjs";
 
-const TOOLS = ["compare", "coverage", "aot", "history"];
-const TAB_LABELS = {
-  compare: "版本对照",
-  coverage: "覆盖检查",
-  aot: "AOT 编译",
-  history: "记录与分支",
-};
+const TOOLS = ["aot", "compare", "coverage", "history"];
 const STALE_TEXT = "结果属于上一个文件/步骤，重新运行";
 
 export function mountWorkbench(root, host) {
@@ -41,7 +36,7 @@ export function mountWorkbench(root, host) {
   const dom = createDom(doc);
   const { make, setText, setDisabled, setHidden } = dom;
   let snapshot = null;
-  let active = "compare";
+  let active = "aot";
   let disposed = false;
   let coverageMode = "coverage";
   let goalKind = "target";
@@ -96,21 +91,12 @@ export function mountWorkbench(root, host) {
     return node;
   }
 
-  const header = make("div", { class: "wb-header" }, [
-    make("h2", { class: "wb-title", text: "工具" }),
-  ]);
-  const toolbar = make("div", {
-    id: "wbToolbar",
-    class: "wb-toolbar",
-    role: "tablist",
-    "aria-label": "分析工具",
-  });
-  header.append(toolbar);
+  const header = make("div", { id: "wbHeader" });
   const panel = make("div", {
     id: "wbPanel",
     class: "wb-panel",
     role: "tabpanel",
-    "aria-labelledby": "wbTab-compare",
+    "aria-labelledby": "wbTab-aot",
   });
   const statusEl = make("p", {
     id: "wbStatus",
@@ -127,36 +113,24 @@ export function mountWorkbench(root, host) {
   panel.append(statusEl, errorEl, viewsSlot, actionsSlot, resultSlot, extrasSlot);
   root.replaceChildren(header, panel);
 
-  const tabs = {};
-  for (const tool of TOOLS) {
-    const tab = make("button", {
-      type: "button",
-      id: "wbTab-" + tool,
-      class: "wb-tab",
-      role: "tab",
-      "aria-controls": "wbPanel",
-      "aria-selected": tool === active ? "true" : "false",
-      tabindex: tool === active ? "0" : "-1",
-      dataset: { wbTool: tool },
-      text: TAB_LABELS[tool],
-    });
-    tab.addEventListener("click", () => selectTab(tool));
-    tab.addEventListener("keydown", event => {
-      const keys = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"];
-      if (!keys.includes(event.key)) return;
-      event.preventDefault();
-      let index = TOOLS.indexOf(active);
-      if (event.key === "ArrowLeft" || event.key === "ArrowUp") index = (index - 1 + TOOLS.length) % TOOLS.length;
-      else if (event.key === "ArrowRight" || event.key === "ArrowDown") index = (index + 1) % TOOLS.length;
-      else if (event.key === "Home") index = 0;
-      else if (event.key === "End") index = TOOLS.length - 1;
-      const next = TOOLS[index];
-      selectTab(next);
-      tabs[next].focus();
-    });
-    tabs[tool] = tab;
-    toolbar.append(tab);
-  }
+  mountTools(selectTab);
+  header.addEventListener("keydown", event => {
+    const current = event.target.dataset.wbTool;
+    if (!current) return;
+    const index = TOOLS.indexOf(current);
+    let next;
+    switch (event.key) {
+      case "ArrowLeft": case "ArrowUp": next = (index + TOOLS.length - 1) % TOOLS.length; break;
+      case "ArrowRight": case "ArrowDown": next = (index + 1) % TOOLS.length; break;
+      case "Home": next = 0; break;
+      case "End": next = TOOLS.length - 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    const tab = doc.getElementById("wbTab-" + TOOLS[next]);
+    tab.click();
+    tab.focus();
+  });
 
   for (const tool of TOOLS) {
     const viewEl = make("div", {
@@ -195,7 +169,7 @@ export function mountWorkbench(root, host) {
   const compareView = ui.compare.viewEl;
   const compareNote = make("p", {
     class: "wb-note",
-    text: "用内置结账示例，在进度 75% 时提交，看看哪一版触发 Success。这里比较状态和事件，不逐像素比较。",
+    text: "独立示例使用两版结账控件，与当前画布无关。在进度达到 75% 时提交，查看哪一版触发 Success 事件。",
   });
   const localOldInfo = make("p", { class: "wb-local-row" });
   const localNewInfo = make("p", { class: "wb-local-row" });
@@ -306,20 +280,22 @@ export function mountWorkbench(root, host) {
 
   // ---- AOT ---------------------------------------------------------------
 
-  const aotView = ui.aot.viewEl;
-  const aotCurrent = make("p", { class: "wb-current" });
-  const aotNote = make("p", {
-    class: "wb-note",
-    text: "编译不会切换当前运行时。下载的 .mjs 只对应当前素材和播放模式。",
+  const compiler = make("div", { id: "wbCompile" });
+  ui.aot.viewEl.append(compiler);
+  let observeCompiler;
+  mountCompiler(observe => {
+    observeCompiler = observe;
+    syncCompiler();
+  }, action => {
+    if (disposed || snapshot?.busy || ui.aot.running) return;
+    switch (action) {
+      case "aot-compile": return runAotAction();
+      case "aot-download": return downloadAotAction("mjs");
+      case "aot-html": return downloadAotAction("html");
+      case "aot-example": return openExampleAction();
+      case "aot-continue-moonbit": return continueMoonbitAction();
+    }
   });
-  aotView.append(aotCurrent, aotNote);
-  const aotCompileButton = actionButton("aot", "编译当前控件", "aot-compile", () => runAotAction(), { primary: true });
-  const aotDownloadButton = actionButton("aot", "下载 .mjs", "aot-download", () => downloadAotAction());
-  const aotContinueButton = actionButton("aot", "继续使用 MoonBit", "aot-continue-moonbit", () => continueMoonbitAction());
-  aotContinueButton.hidden = true;
-  const aotExampleButton = actionButton("aot", "打开可编译示例「铸造车间」", "aot-example", () => openExampleAction(), { className: "wb-btn-quiet" });
-  aotExampleButton.hidden = true;
-  ui.aot.actionsEl.append(aotCompileButton, aotDownloadButton, aotContinueButton, aotExampleButton);
 
   // ---- history -----------------------------------------------------------
 
@@ -354,6 +330,7 @@ export function mountWorkbench(root, host) {
   // ---- shared state ------------------------------------------------------
 
   function selectTab(next) {
+    if (disposed) return;
     if (!TOOLS.includes(next) || next === active) {
       renderChrome();
       return;
@@ -384,10 +361,6 @@ export function mountWorkbench(root, host) {
     setHidden(errorEl, !state.error);
     panel.setAttribute("aria-labelledby", "wbTab-" + active);
     panel.dataset.wbActive = active;
-    for (const tool of TOOLS) {
-      tabs[tool].setAttribute("aria-selected", tool === active ? "true" : "false");
-      tabs[tool].setAttribute("tabindex", tool === active ? "0" : "-1");
-    }
   }
 
   function syncStale(tool) {
@@ -410,7 +383,6 @@ export function mountWorkbench(root, host) {
   function updateControls() {
     const asset = snapshot?.asset ?? null;
     const busy = Boolean(snapshot?.busy);
-    const result = ui.aot.result;
     setDisabled(compareRunButton, ui.compare.running);
     setDisabled(chooseOldButton, ui.compare.running);
     setDisabled(chooseNewButton, ui.compare.running);
@@ -427,18 +399,7 @@ export function mountWorkbench(root, host) {
     goalModeButton.setAttribute("aria-pressed", coverageMode === "goal" ? "true" : "false");
     for (const node of goalForm.querySelectorAll("input, button")) node.disabled = ui.coverage.running;
 
-    setDisabled(aotCompileButton, ui.aot.running || busy || !asset);
-    setDisabled(
-      aotDownloadButton,
-      ui.aot.running || busy || !asset || !result || result.scope !== "aot" ||
-        staleFor("aot", result, snapshot),
-    );
-    const failedCurrent = Boolean(asset && ui.aot.failedKey && ui.aot.failedKey === aotKey(snapshot));
-    const foundry = asset?.id === "foundry" || /铸造车间/.test(asset?.name ?? "");
-    setHidden(aotContinueButton, !failedCurrent);
-    setDisabled(aotContinueButton, ui.aot.running || busy);
-    setHidden(aotExampleButton, !failedCurrent || foundry);
-    setDisabled(aotExampleButton, ui.aot.running || busy);
+    syncCompiler();
 
     setDisabled(historyReplayButton, ui.history.running || busy || !asset);
     setDisabled(historyRestoreButton, busy || !asset || !snapshot?.backup);
@@ -473,15 +434,18 @@ export function mountWorkbench(root, host) {
     );
   }
 
-  function syncAotCurrent() {
+  function syncCompiler() {
+    if (!observeCompiler || disposed) return;
     const asset = snapshot?.asset;
-    if (!asset) {
-      setText(aotCurrent, "当前没有已加载素材，无法编译。");
-      return;
-    }
-    setText(
-      aotCurrent,
-      `当前素材：${asset.name} · ${formatBytes(asset.bytes.length)}（AOT 上限 1 MiB）· ${formatMode(snapshot.trace)}`,
+    const { result, failedKey, running } = ui.aot;
+    const failed = Boolean(asset && failedKey && failedKey === aotKey(snapshot));
+    const stale = Boolean(result && staleFor("aot", result, snapshot));
+    observeCompiler(
+      asset?.name ?? "", asset ? formatMode(snapshot.trace) : "",
+      asset ? formatBytes(asset.bytes.length) : "",
+      Boolean(snapshot?.busy || running), failed, asset?.id !== "foundry", stale,
+      result ? formatBytes(result.utf8Bytes) : "", result ? formatDuration(result.elapsedMs) : "",
+      result?.details ?? "",
     );
   }
 
@@ -863,16 +827,13 @@ export function mountWorkbench(root, host) {
     try {
       const result = await runAotCompile({ host, snapshot: runSnapshot });
       if (disposed || token !== state.runToken) return;
+      result.details = JSON.stringify({ mode: result.mode, chars: result.chars, info: result.info }, null, 2);
       state.result = result;
       state.failedKey = null;
       setStatus("aot", "编译完成");
-      results.aot(state);
     } catch (error) {
       if (disposed || token !== state.runToken) return;
-      if (state.result && staleFor("aot", state.result, snapshot)) {
-        state.result = null;
-        results.aot(state);
-      }
+      state.result = null;
       const raw = error?.message || String(error);
       state.failedKey = aotKey(runSnapshot);
       const detail = /[\u4e00-\u9fff]/.test(raw)
@@ -891,13 +852,13 @@ export function mountWorkbench(root, host) {
     }
   }
 
-  function downloadAotAction() {
+  function downloadAotAction(format) {
     const result = ui.aot.result;
     const asset = snapshot?.asset;
     if (!result || !asset || result.scope !== "aot" || staleFor("aot", result, snapshot)) return;
     clearError("aot");
     try {
-      const name = downloadAot({ host, asset, result });
+      const name = downloadAot({ host, asset, result, format });
       setStatus("aot", `已发起下载 ${name}`);
     } catch (error) {
       setError("aot", error);
@@ -1095,7 +1056,6 @@ export function mountWorkbench(root, host) {
     }
     syncHistorySummary();
     syncCoverageCurrent();
-    syncAotCurrent();
     syncGoalWatch();
     syncLocalInfo();
     for (const tool of TOOLS) {
@@ -1122,7 +1082,6 @@ export function mountWorkbench(root, host) {
   }
   results.compare(ui.compare);
   results.coverage(ui.coverage, coverageMode);
-  results.aot(ui.aot);
   results.history(ui.history);
   syncGoalKind();
   syncLocalInfo();

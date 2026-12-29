@@ -249,14 +249,25 @@ async function selectAsset(item) {
   hint(asset.id);
 }
 
-async function openSample(id) {
-  const item = examples.find(entry => entry.id === id);
-  if (!item) throw Error("找不到这个样本，请从样本区重新选择。");
+function confirmSwitch() {
+  if (!live?.log.steps.length && !live?.backup) return true;
+  pause();
+  return window.confirm("切换后会清除当前操作记录和备份分支。若要保留，请取消并先导出记录。确定切换？");
+}
+
+function chooseSample(item) {
+  if (busy || live?.asset.id === item.id || !confirmSwitch()) return false;
   return task(() => selectAsset(item));
 }
 
+async function openSample(id) {
+  const item = examples.find(entry => entry.id === id);
+  if (!item) throw Error("找不到这个样本，请从样本区重新选择。");
+  return chooseSample(item);
+}
+
 function sampleButton(item) {
-  const b = button("", () => task(() => selectAsset(item)), "sample");
+  const b = button("", () => chooseSample(item), "sample");
   b.dataset.id = item.id;
   b.setAttribute("aria-label", item.name + " · " + item.topic);
   if (item.image) {
@@ -299,6 +310,7 @@ function loadFile(file) {
       throw Error("文件超过 16 MiB 上限，无法打开。请换用更小的 .riv 文件。");
     }
     const item = { id: "local", bytes: new Uint8Array(await file.arrayBuffer()), name: file.name, topic: "本地文件" };
+    if (!confirmSwitch()) return;
     await selectAsset(item);
     insertLocal(item);
   });
@@ -327,6 +339,9 @@ function selectMode(board, requested) {
       runtime: live.runtime, pair: live.pair, steps: live.log.steps.length, backup: live.backup,
     });
     const mode = labMode(live.asset.boards[board], requested, automatic);
+    const current = live.log;
+    if (current.board === board && current.machine === mode.machine && current.clip === mode.clip) return;
+    if (!confirmSwitch()) return syncNavigation();
     const log = selection(live.asset, board, mode);
     await install({ ...live, log, position: 0, backup: null });
     hint(live.asset.id);

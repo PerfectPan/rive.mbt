@@ -1,3 +1,4 @@
+import { standalonePage } from "../../packages/aot/page.mjs";
 import { compare } from "../../packages/lab/compare.mjs";
 import { search } from "../../packages/lab/search.mjs";
 import { replay } from "../../packages/lab/session.mjs";
@@ -719,9 +720,16 @@ export async function runAotCompile({ host, snapshot } = {}) {
   };
 }
 
-export function downloadAot({ host, asset, result } = {}) {
+export function downloadAot({ host, asset, result, format = "mjs" } = {}) {
   if (!result || typeof result.contents !== "string") throw Error("没有可下载的编译结果");
   if (!asset) throw Error("当前没有已加载素材");
+  if (format === "html") {
+    const name = `${asset.id || "rive"}-control.html`;
+    const html = standalonePage(new TextEncoder().encode(result.contents));
+    host.download(name, new Blob([html], { type: "text/html" }));
+    return name;
+  }
+  if (format !== "mjs") throw Error("不支持的控件格式");
   const name = `${asset.id || "rive"}.mjs`;
   host.download(name, new Blob([result.contents], { type: "text/javascript" }));
   return name;

@@ -2,7 +2,6 @@ import {
   drawOutcome,
   describeDifference,
   describeEndpoint,
-  formatBytes,
   formatDuration,
   formatValue,
   limitLabel,
@@ -310,40 +309,6 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     finish(state);
   }
 
-  function renderAot(state) {
-    const result = state.result;
-    if (!result) {
-      emptyResult(state);
-      return;
-    }
-    begin(state);
-    state.resultEl.append(make("div", { class: "wb-result-head" }, [
-      make("h3", { class: "wb-result-title", text: "AOT 编译结果" }),
-      statusChip("compiled"),
-      make("span", { class: "wb-chip", text: result.modeLabel }),
-    ]));
-    const facts = factsList();
-    facts.add("输出大小", formatBytes(result.utf8Bytes), true);
-    facts.add("耗时", formatDuration(result.elapsedMs));
-    facts.add("模式", `${result.modeLabel}（[${result.mode.join(", ")}]）`);
-    facts.add("素材", result.assetName);
-    facts.add("字符数", String(result.chars), true);
-    state.resultEl.append(facts.dl);
-    if (result.info) {
-      const details = make("details", { class: "wb-details" });
-      details.append(make("summary", { text: "编译信息" }));
-      let infoText;
-      try {
-        infoText = JSON.stringify(result.info, null, 2);
-      } catch {
-        infoText = String(result.info);
-      }
-      details.append(make("pre", { class: "wb-code", text: infoText }));
-      state.resultEl.append(details);
-    }
-    finish(state);
-  }
-
   function renderHistory(state) {
     const result = state.result;
     if (!result) {
@@ -392,5 +357,5 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     return (goal.equals === false ? "未选中" : "选中") + `「${label}」`;
   }
 
-  return { compare: renderCompare, coverage: renderCoverage, aot: renderAot, history: renderHistory };
+  return { compare: renderCompare, coverage: renderCoverage, history: renderHistory };
 }
