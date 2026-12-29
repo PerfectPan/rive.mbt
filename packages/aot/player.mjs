@@ -71,7 +71,7 @@ export function player(info, inputs, tick, render, pointer, controls, events) {
 
 let instance = 0;
 
-function semanticControls(nodes, pose, write) {
+function semanticControls(nodes, pose, write, bounds) {
   const prefix = ++instance + "/";
   const rows = nodes.map(({ key, parentKey, ...row }) => ({
     ...row, key: prefix + key, parentKey: parentKey ? prefix + parentKey : null,
@@ -79,8 +79,10 @@ function semanticControls(nodes, pose, write) {
   return (check, advance) => ({
     semanticNodes() {
       check();
-      return rows.map(({ slot, option, input, amount, stateFlags, actions, ...row }) => ({
+      const box = bounds ? bounds(pose) : null;
+      return rows.map(({ slot, option, input, amount, write: _write, stateFlags, actions, ...row }) => ({
         ...row,
+        ...(box ? { x: box[0], y: box[1], width: box[2], height: box[3] } : {}),
         stateFlags: slot === undefined ? stateFlags : (stateFlags & ~2) | (pose[slot] ? 2 : 0),
         actions: actions.slice(),
       }));
@@ -92,6 +94,24 @@ function semanticControls(nodes, pose, write) {
       write(item);
       advance(0);
       return true;
+    },
+  });
+}
+
+export function stringControls(rows, pose, control, path, bounds) {
+  const controls = semanticControls(rows, pose, item => { control.value = item.write; }, bounds);
+  return (check, advance) => ({
+    ...controls(check, advance),
+    vmGet(name) {
+      check();
+      return name === path ? control.value : null;
+    },
+    vmSetString(name, value) {
+      check();
+      if (name !== path || typeof value !== "string" || value.length > 4096) {
+        throw RangeError("unknown string property or value");
+      }
+      control.value = value;
     },
   });
 }

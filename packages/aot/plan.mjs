@@ -1,4 +1,5 @@
 import { controlMachine, inputTapPlan, tabPlan } from "./tabs.mjs";
+import { stringControlPlan, stringGeometry } from "./string-control.mjs";
 import { compose, matrix } from "./canvas.mjs";
 import { invert, skinned } from "./rig.mjs";
 
@@ -14,7 +15,8 @@ function check(ok, reason) {
 }
 
 const owners = new Map([
-  [2, [1, 2, 3, 40, 41]], [3, [1, 2, 3, 40, 41]],
+  [2, [1, 2, 3, 40, 41, 147]], [3, [1, 2, 3, 40, 41]],
+  [147, [1, 2, 3, 40, 41]],
   [40, [1, 2, 40, 41]], [41, [1, 2, 40, 41]],
   [43, [16]], [44, [43]], [45, [5]], [46, [6]],
   ...[4, 7, 8, 16, 51, 52].map(kind => [kind, [2, 3]]),
@@ -87,8 +89,8 @@ function eventName(nodes, id) {
 function readMachine(records, machine, scene, nodes) {
   check(machine, "unsupported machine");
   check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
-  const controls = (scene.tabs || scene.taps) &&
-    controlMachine(records, check, scene.taps ? machine.inputs : undefined);
+  const controls = (scene.tabs || scene.taps || scene.string) &&
+    controlMachine(records, check, scene.taps ? machine.inputs : undefined, Boolean(scene.string));
   const layers = [];
   let layer, state, edge, listener;
   let actions = 0, eventActions = 0, inputs = 0;
@@ -831,6 +833,7 @@ function buildNested(scene, options, root) {
 export function plan(scene, { board, machine, clip, still }) {
   const nodes = components(scene.records, true);
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
+  const geometry = scene.string ? stringGeometry(scene, check) : null;
   const machines = sections(scene, nodes);
   const firing = machines.map(candidate => candidate.layers.some(layer =>
     layer.states.some(state => state.enters.length > 0)) || candidate.clickListeners.length > 0);
@@ -840,6 +843,7 @@ export function plan(scene, { board, machine, clip, still }) {
   }
   check(!scene.tabs || machine === 0, "enum tabs require their state machine");
   check(!scene.taps || machine === 0, "input taps require their state machine");
+  check(!scene.string || machine === 0, "string controls require their state machine");
   const active = machines[machine];
   check(machine === undefined || active, "unknown state machine");
   firing.forEach((fires, index) =>
@@ -857,6 +861,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const initial = allocate(nodes, clips);
   check(initial.length <= 2048, "animated property limit exceeded");
   const listeners = active?.listeners ?? [];
+  const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
   validateDraws(nodes, scene.draws, listeners, clips);
   const { clicks, shapeIds } = planClicks(nodes, scene.draws, active?.clickListeners ?? []);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
@@ -867,12 +872,13 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
     inputs: active?.inputs ?? [], pointer: listeners.length > 0 || clicks.length > 0,
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
+    ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
   };
   const layers = active?.layers ?? [];
   const eventful = Boolean(firing[machine]) || clicks.length > 0;
   const result = {
     info, nodes, draws: scene.draws, clips, initial, listeners, clicks, layers, controls, eventful,
-    ...(rig ? { rig } : {}),
+    ...(rig ? { rig } : {}), ...(string ? { string } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;
   return buildNested(scene, { board, machine, clip, still }, result);

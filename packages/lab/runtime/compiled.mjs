@@ -12,7 +12,13 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
     throw Error("The compiled module targets a different board or playback mode");
   }
   for (const { path, kind } of watch) {
-    if (kind !== "enum" || path !== info.enum?.path) throw Error("Unknown compiled property " + path);
+    if (kind === "enum") {
+      if (!info.enum || path !== info.enum.path) throw Error("Unknown compiled property " + path);
+    } else if (kind === "string") {
+      if (!info.string || path !== info.string.path) throw Error("Unknown compiled property " + path);
+    } else {
+      throw Error("Unsupported compiled property kind " + kind + " at " + path);
+    }
   }
   const player = module.createPlayer();
   const handlers = { advance: s => player.advance(s.seconds) };
@@ -21,7 +27,14 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
   if (info.enum) {
     handlers.set = s => {
       if (s.kind !== "enum") throw Error("Compiled options require enum values");
+      if (s.path !== info.enum.path) throw Error("Unknown compiled property " + s.path);
       player.vmSetEnum(s.path, s.value);
+    };
+  } else if (info.string) {
+    handlers.set = s => {
+      if (s.kind !== "string") throw Error("Compiled string property requires a string value");
+      if (s.path !== info.string.path) throw Error("Unknown compiled property " + s.path);
+      player.vmSetString(s.path, s.value);
     };
   }
   if (info.pointer) Object.assign(handlers, {

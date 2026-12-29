@@ -24,6 +24,19 @@ export function flatten(paths) {
   });
 }
 
+export function box([a, b, c, d, x, y], points) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (let i = 0; i < points.length; i += 2) {
+    const u = points[i], v = points[i + 1];
+    const px = a * u + c * v + x, py = b * u + d * v + y;
+    if (px < left) left = px;
+    if (px > right) right = px;
+    if (py < top) top = py;
+    if (py > bottom) bottom = py;
+  }
+  return right > left && bottom > top ? [left, top, right - left, bottom - top] : [x, y, 0, 0];
+}
+
 export function hit(paths, [a, b, c, d, x, y], u, v, evenodd, [left, top, right, bottom]) {
   const det = a * d - c * b;
   if (!Number.isFinite(det) || Math.abs(det) < 1e-12) return false;

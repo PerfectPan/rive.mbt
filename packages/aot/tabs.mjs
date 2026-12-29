@@ -1,7 +1,7 @@
 // Why: tab comparisons and tap listeners span several records. Validate
 // each expression at its use site so a misplaced binding cannot change the
 // apparent target of the next transition or action.
-export function controlMachine(records, check, inputs) {
+export function controlMachine(records, check, inputs, stringMode = false) {
   const body = [], listeners = [];
   let i = 0;
   function take(kind) {
@@ -24,6 +24,17 @@ export function controlMachine(records, check, inputs) {
         listeners.push({ target, action, event: 6, input, value: action === 115 ? 1 : props[229] ?? 0 });
         continue;
       }
+      if (stringMode) {
+        const value = take(471)[635];
+        check(typeof value === "string" && value.length > 0 && value.length <= 4096,
+          "invalid string listener value");
+        const bind = take(447);
+        check(bind[586] === 635 && bind[587] === 1,
+          "string listener must write its bound property");
+        take(487);
+        listeners.push({ target, action: "string", event: 6, value });
+        continue;
+      }
       const value = take(474)[637] ?? 0;
       check(take(447)[587] === 1, "enum tab listener must write its bound property");
       take(487);
@@ -33,6 +44,9 @@ export function controlMachine(records, check, inputs) {
     check(!listeners.length, "misplaced tap listener");
     if (inputs) {
       check(![114, 168, 169].includes(kind), "unsupported mixed tap and event listeners");
+      body.push(records[i++]);
+    } else if (stringMode) {
+      check([57, 61, 62, 63, 64, 65].includes(kind), `unsupported string machine record ${kind}`);
       body.push(records[i++]);
     } else if (kind === 482) {
       check(body.at(-1)?.kind === 65, "enum comparison requires a transition");

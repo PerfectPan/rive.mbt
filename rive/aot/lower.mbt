@@ -1,12 +1,14 @@
 ///|
 /// Why: the whole file crosses this boundary, including unselected boards. The
 /// compiler must not inherit the player's ability to ignore unknown records.
-fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
+fn fields(kind : Int32, tabs : Bool, control : Bool) -> Array[Int32] raise {
   match kind {
     23 | 62 | 63 | 64 => []
     1 =>
       if tabs {
         [4, 7, 8, 9, 10, 11, 12, 18, 23, 196, 236, 494, 583]
+      } else if control {
+        [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494, 583]
       } else {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494]
       }
@@ -76,6 +78,7 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     658 | 669 => [965]
     670 => []
     _ if tabs => tab_fields(kind)
+    _ if control => control_fields(kind)
     _ => fail("unsupported record \{kind} " + @rive.type_name(kind))
   }
 }
@@ -272,6 +275,12 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let source = @rive.decode(data)
   guard source.objects.length() <= 8192 else { fail("record limit exceeded") }
   let tabs = source.objects.any(obj => obj.kind == 438)
+  let string_control = !tabs && has_string_defs(source.objects)
+  let string_spec : StringControlSpec? = if string_control {
+    Some(validate_string_control(source, board))
+  } else {
+    None
+  }
   let defs : Array[@rive.RivObject] = []
   let components : Array[@rive.RivObject] = []
   let mut mask : @rive.RivObject? = None
@@ -279,9 +288,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let mut vertices = 0
   let mut projections = 0
   let mut tap_count = 0
+  let mut in_tail = false
   let records : Array[Json] = []
   for i, obj in source.objects {
-    let allowed = fields(obj.kind, tabs)
+    let allowed = fields(obj.kind, tabs, string_control)
     if obj.kind is (128 | 169 | 168) && current != board {
       fail("unsupported event outside selected artboard")
     }
@@ -289,7 +299,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       guard current == board else {
         fail("unsupported semantic control outside selected artboard")
       }
-      if obj.kind == 668 {
+      if obj.kind == 668 && !string_control {
         tap_count += 1
         guard tap_count <= 256 else { fail("semantic control limit exceeded") }
       }
@@ -297,9 +307,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     if obj.kind == 65 && obj.get(160) is Some(_) && current != board {
       fail("unsupported exit time outside selected artboard")
     }
-    let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432)
+    let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432) ||
+      (string_control && obj.kind is (443 | 433))
     if obj.kind == 1 {
       current += 1
+      in_tail = false
     } else if obj.kind == 23 {
       guard i == 0 else { fail("misplaced backboard") }
     } else if definition {
@@ -308,7 +320,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     } else if current < 0 {
       fail("record outside artboard")
     }
-    if obj.kind == 447 {
+    if current == board && obj.kind is (31 | 53) {
+      in_tail = true
+    }
+    if obj.kind == 447 && tabs {
       check_enum_binding(obj)
     }
     if obj.kind == 42 {
@@ -361,9 +376,13 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       if tabs {
         components.push(obj)
       }
-      // Why: interpolators occupy object slots and must keep their placeholder
-      // so later component ids still match the player's draw and clip targets.
-      records.push({ "kind": obj.kind, "props": @json.to_json(props) })
+      // Why: component data-bind directives do not own a component slot; the
+      // player's ids and the lowered record ids must stay aligned.
+      if !(string_control && !in_tail && obj.kind == 447) {
+        // Why: interpolators occupy object slots and must keep their placeholder
+        // so later component ids still match the player's draw and clip targets.
+        records.push({ "kind": obj.kind, "props": @json.to_json(props) })
+      }
     }
   }
   if !tabs {
@@ -376,8 +395,12 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     check_mask(components, m)
   }
   let all_clips = @rive.animations(source)
-  let edges = check_nested_graph(source.objects, all_clips)
-  check_rig_graph(source.objects, all_clips)
+  let graph_objects = match string_spec {
+    Some(spec) => aligned_control_objects(source.objects, spec.directive)
+    None => source.objects
+  }
+  let edges = check_nested_graph(graph_objects, all_clips)
+  check_rig_graph(graph_objects, all_clips)
   let movie = @player.load(data)
   let b = require_board(movie, board)
   let clips = clips_json(all_clips, board)
@@ -421,6 +444,22 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
   }
   let model = if tabs { tab_model(movie, defs) } else { Json::null() }
+  let string_model = match string_spec {
+    Some(spec) => {
+      let options : Array[Json] = spec.options.map(fn(option) {
+        ({ "id": option.id, "name": option.name } : Json)
+      })
+      (
+        {
+          "path": spec.path,
+          "initial": spec.initial,
+          "solo": spec.solo,
+          "active": spec.active,
+          "options": @json.to_json(options),
+        } : Json)
+    }
+    None => Json::null()
+  }
   let taps = if tap_count > 0 {
     guard b.machines.length() == 1 else {
       fail("input taps require one state machine")
@@ -433,13 +472,17 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     Json::null()
   }
-  let draws = movie.vector_geometry(board~)
+  let draws = match string_spec {
+    Some(spec) => control_draws(movie, board, spec)
+    None => movie.vector_geometry(board~)
+  }
   {
     "name": b.name,
     "width": b.width,
     "height": b.height,
     "defaultMachine": b.default_machine,
     "tabs": model,
+    "string": string_model,
     "taps": taps,
     "records": @json.to_json(records),
     "clips": @json.to_json(clips),

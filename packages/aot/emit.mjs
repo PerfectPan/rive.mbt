@@ -303,8 +303,9 @@ function emitPointer(d, actions, shape, transform, targets, pointer, declared) {
   const id = d.id;
   ensureHit(d, shape, targets, declared);
   const writes = actions.map(({ input, action, event, value: amount }) => {
-    const slot = action === 487 ? "choice.value" : `inputs[${input}]`;
-    const next = action === 117 && amount === 2 ? `1-${slot}` : amount;
+    const slot = action === "string" ? "control.value" : action === 487 ? "choice.value" : `inputs[${input}]`;
+    const next = action === "string" ? literal(amount)
+      : action === 117 && amount === 2 ? `1-${slot}` : amount;
     const when = event === 6 ? "clicked" : `event===${event}`;
     return `if(over && button===0 && ${when}){${slot}=${next};fired=true;}`;
   });
@@ -378,7 +379,10 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
       ? rigShape(render, dynamic, needsHit ? hits : undefined, nodes, d.id,
         rigDraw, constant, bones.expr)
       : contours(d.paths);
-    emitPaints(render, nodes, d, shape, transform, alpha, constant, contours);
+    const paintLines = [];
+    emitPaints(paintLines, nodes, d, shape, transform, alpha, constant, contours);
+    if (d.option === undefined) render.push(...paintLines);
+    else render.push(`if(control.choice===${d.option}){${paintLines.join("\n")}}`);
     if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer, declared);
     if (memberIds.has(d.id)) members.set(d.id, { transform, shape, bounds: bounds(d.paths) });
   }
@@ -481,7 +485,28 @@ function emitNestedBoard(board, boards, constant, isRoot) {
   };
 }
 
-function emitControls(plan, constant) {
+function emitStringBounds(plan, constant) {
+  const { nodes, string, info } = plan;
+  const lines = new Set();
+  const { transform } = project(nodes, string.draw, info, constant, lines);
+  const points = [];
+  for (const path of string.draw.paths) {
+    for (const segment of path.segments) {
+      for (let i = 0; i < segment.length; i += 2) points.push(segment[i], segment[i + 1]);
+    }
+  }
+  const data = constant(points);
+  return {
+    name: "sb",
+    code: `const sb=pose=>{${[...lines].join("")}return box(${transform},${data});};`,
+  };
+}
+
+function emitControls(plan, constant, bounds) {
+  if (plan.string) {
+    const rows = constant(plan.string.rows);
+    return `,stringControls(${rows},pose,control,${literal(plan.string.path)},${bounds})`;
+  }
   if (!plan.controls) return "";
   const rows = constant(plan.controls);
   return plan.info.enum ? `,tabs(info.enum,${rows},choice,pose)` : `,inputTaps(${rows},inputs,pose)`;
@@ -565,8 +590,8 @@ export const helpers = {
   curve: "ease",
   canvas: "clipRect, compose, gradient, masked, matrix, paint, trim",
   rig: "invert, skinned",
-  pointer: "flatten, hit",
-  player: "describe, player, tabs, inputTaps",
+  pointer: "box, flatten, hit",
+  player: "describe, player, stringControls, tabs, inputTaps",
 };
 const imports = Object.entries(helpers).map(([name, symbols]) =>
   `import { ${symbols} } from "./${name}.mjs";`).join("\n");
@@ -580,7 +605,9 @@ export function emit(plan, prelude = imports) {
   const { targets, render, dispatch } = emitScene({ ...plan, clicks, eventful }, constant);
   const mixing = layers.some(l => l.states.some(s => s.edges.some(e => e.ms)));
   const animations = clips.map(c => emitClip(c, constant, mixing));
-  const controls = emitControls(plan, constant);
+  const string = plan.string ?? null;
+  const bounds = string ? emitStringBounds(plan, constant) : null;
+  const controls = emitControls(plan, constant, bounds?.name);
   const constants = lines();
   const steps = layers.map((l, i) => emitLayer(l, i));
   if (info.clip !== undefined) {
@@ -591,17 +618,21 @@ export function emit(plan, prelude = imports) {
     ${prelude}
     export const info=describe(${literal(info)});
     ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
+    ${info.string ? "Object.freeze(info.string);" : ""}
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[];
       ${clicks.length ? "const capture=[];" : ""}
       ${eventful ? "const events=[];" : ""}
       ${info.enum ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
+      ${string ? `const control={value:${literal(string.initial)},choice:${string.active}};const names=${literal(string.options.map(option => option.name))};` : ""}
+      ${bounds ? bounds.code : ""}
       ${animations.join("\n")}
       ${steps.join("\n")}
       return player(info,inputs,(dt,contributions)=>{
         const result=[${steps.map((_, i) => `run${i}(dt,contributions${eventful ? ",events" : ""})`)}];
         ${clear.join("\n")}
+        ${string ? "const s=names.indexOf(control.value);if(s>=0)control.choice=s;" : ""}
         return result;
       },ctx=>{${render}},${dispatch}${controls}${eventful ? ",undefined,events" : ""});
     }`;
