@@ -32,3 +32,4 @@
 | Question / 问题 | Document / 文档 |
 | --- | --- |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
+| 如何将 Lab 界面迁到 Rabbita？ / How will the Lab views move to Rabbita? | [Lab views in Rabbita](plans/lab-rabbita.md) |
