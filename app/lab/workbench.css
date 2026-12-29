@@ -20,7 +20,6 @@
 }
 #wbToolbar {
   margin: -8px -6px 18px;
-  border-bottom: 1px solid var(--wb-line);
 }
 #workbench .wb-title {
   font-size: 21px;
@@ -50,8 +49,7 @@
 #workbench .wb-tab {
   appearance: none;
   border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 5px 5px 0 0;
+  border-radius: 7px;
   background: transparent;
   color: var(--wb-muted);
   font: inherit;
@@ -68,8 +66,8 @@
   background: rgba(197, 79, 45, .06);
 }
 #workbench .wb-tab[aria-selected="true"] {
-  color: var(--wb-ink);
-  border-bottom-color: var(--wb-accent);
+  color: #7d2d17;
+  background: var(--wb-accent-soft);
 }
 #workbench .wb-tab:focus-visible,
 #workbench .wb-btn:focus-visible,
@@ -172,7 +170,6 @@
   background: var(--wb-accent-soft);
   border-color: var(--wb-accent);
   color: #7d2d17;
-  box-shadow: inset 0 -2px 0 var(--wb-accent);
 }
 #workbench .wb-chip-btn {
   appearance: none;
@@ -193,7 +190,6 @@
 #workbench .wb-chip-btn[aria-pressed="true"] {
   border-color: var(--wb-accent);
   background: var(--wb-accent-soft);
-  box-shadow: inset 0 -2px 0 var(--wb-accent);
 }
 #workbench .wb-chip-btn:disabled {
   opacity: .45;
