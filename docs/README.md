@@ -31,5 +31,4 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
-| 如何扩展 AOT 交互控件支持并报告兼容性缺口？ / How to extend AOT interactive controls and report compatibility gaps? | [AOT 控件与兼容性报告 / AOT controls and compatibility](plans/aot-controls.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |

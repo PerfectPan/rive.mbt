@@ -35,9 +35,19 @@ For live playback keep the player between frames, pass elapsed seconds to `advan
 
 Compilation checks the **whole file**, including unselected artboards. Use `node tools/compile.mjs --help` for selection flags. Files over 1 MiB, text, images, scripts, general data binding and layout are outside the supported subset. On rejection, keep the source and try the [full player](runtime.md).
 
-For precise eligibility, see the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs). A successful build still needs interaction tests.
+See the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs) for precise eligibility. A successful build still needs interaction tests. On rejection, the CLI or Lab reports the reason and produces no partial module. Lab keeps the current view, runtime, selectors and recording. See [verification](../development/verification.md#aot-compatibility-report) for measured coverage.
 
-For controls with fixed hit areas, a click and a semantic tap can share a single number or trigger input write. Use `semanticNodes()` and `semanticAction(key, "tap")` on the same player. These methods can be available without an enum binding. See the [input control examples](../../test/aot-tabs.test.mjs).
+### String-bound Solo controls
+
+A string property on the root view model selects one of 2 to 64 named, static Node children of a Solo. The file must contain one artboard and one state machine. A single listener writes a literal string on a click or semantic tap. Its target is a filled rounded rectangle outside the Solo with one `SemanticData` child. See [binding validation](../../rive/aot/control.mbt) and [geometry checks](../../packages/aot/string-control.mjs) for the supported records.
+
+`info.string` exposes the property path and initial value as `path` and `initial`. The host can call `vmSetString(path, value)` with up to 4096 UTF-16 code units. `vmGet(path)` returns the new value immediately. The next advance, including `advance(0)`, selects the child with that name. A name miss preserves the previous selection. Each [player](../../packages/aot/player.mjs) owns its value, selection and semantic keys. See the [host tests](../../test/aot-pulse-control.test.mjs).
+
+A primary pointer press and release must both fall inside the current filled outline. Cancellation and secondary buttons leave the property unchanged. When both scale axes of the [Pulse button](../../test/lab-pulse.test.mjs) reach zero, its semantic bounds have zero width and height. A pointer click misses, but `semanticAction(key, "tap")` still works.
+
+### Fixed-area input controls
+
+For controls with a fixed hit area, pointer click and semantic tap can share one number or trigger input write. Use `semanticNodes()` and `semanticAction(key, "tap")` on the same player. These methods can be available without an enum binding. See the [input control examples](../../test/aot-tabs.test.mjs).
 
 ### Named events fired by clicks
 

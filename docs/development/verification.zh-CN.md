@@ -43,6 +43,40 @@ diff -u test/upstream/native-catalog.json _build/reports/native-catalog.json
 
 只有在原画板和状态机上验证交互成功后，才能删除对应的[不支持条目](../../test/upstream/unsupported-machines.json)。其他条目的拒绝原因须保持一致。
 
+## AOT 兼容性报告
+
+准备好素材并完成构建后，即可运行[覆盖统计工具](../../tools/check-aot-coverage.mjs)。
+
+```sh
+node tools/check-aot-coverage.mjs
+```
+
+工具用 `Movie` 打开每份已校验的文件，通过 `fallbackMode` 选择 0 号画板的播放模式，再用 `compileTarget` 把选择结果传给 `generate`。报告写入 `_build/reports/aot-coverage.json`，分别统计加载失败、不支持或无效的结构、资源超限、编译器异常和生成成功。发生编译器异常时，命令以非零状态退出。每份被拒绝的文件都会记录首个失败原因，以及同一画板上最多 32 个其他可选模式的尝试结果。如果搜索未完成且尚未找到可用模式，结果为 `unknown`。
+
+复现测量时，分别检出 `2962de1` 和 `387b0b8` 的干净副本，按[开发环境说明](../../CONTRIBUTING.md#development-setup)准备环境。在两份副本中分别运行 `npm run fixtures && npm run build`。从 `a0d6cae` 取出 `tools/check-aot-coverage.mjs`，复制到两份副本的相同路径，分别执行上面的命令并比较两份 JSON 报告。两次测量使用的上游版本均为 `8f65f9129ea55002c5021a4c631a1642368de7c2`。
+
+| 状态 | 上游文件 | 加载失败 | 生成成功 | 拒绝 | 尝试的其他可选模式 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 之前（`2962de1`） | 647 | 1 | 14 | 632 | 1313，均未编译成功 |
+| 之后（`387b0b8`） | 647 | 1 | 14 | 632 | 1313，均未编译成功 |
+
+两份报告的逐文件结果一致。646 份成功加载的文件中，610 份含有不支持或无效的结构，22 份超过资源上限，没有出现编译器异常。[内置样本测试](../../test/aot-pulse-control.test.mjs)和浏览器检查单独覆盖了包含「脉冲信标」的 10 个样本，其中能生成模块的样本从 9 个增至 10 个。
+
+下表按首个拒绝原因分组，每份文件只计一次。
+
+| 首次拒绝 | 文件数 | 下一步工作 |
+| --- | ---: | --- |
+| FontAsset | 144 | 文字与字体 |
+| ScriptModuleAsset 或 ScriptAsset | 136 | 排除嵌入脚本，不执行脚本 |
+| ViewModel | 92 | 嵌套模型、列表和转换器 |
+| LayoutComponent | 33 | 动态布局 |
+| ImageAsset | 31 | 图片 |
+| 超过 1 MiB 的文件 | 18 | 保留文件大小限制 |
+| 记录上限 | 4 | 保留记录上限 |
+| 其他首次拒绝 | 174 | 滚动、嵌套状态机、约束、裁剪、过渡及其他矢量特性 |
+
+这些计数只表示生成阶段的拒绝，不能预测交互或像素兼容性，也不能预测哪项特性的收益最大。独立画板选择仍属于 [#6](https://github.com/PerfectPan/rive.mbt/issues/6)。
+
 ## 两个宿主后端
 
 按[后端选择](../reference/runtime.zh-CN.md#后端选择)在 JS 和 Wasm-GC 上比较相同输入。固定绑定、视口、字体、时间步和事件读取时机。修改参考结果前先检查空帧、资源加载和同版波动。不要为单个样本放宽容差。

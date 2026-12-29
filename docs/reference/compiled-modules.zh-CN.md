@@ -35,7 +35,17 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 编译器检查**整个文件**，包括未选中的画板。选择参数见 `node tools/compile.mjs --help`。超过 1 MiB 的文件、文字、图片、脚本、通用数据绑定和布局不在支持范围内。遇到拒绝时请保留原件，改用[完整播放器](runtime.zh-CN.md)验证。
 
-具体限制见[记录检查](../../rive/aot/lower.mbt)和[编译检查](../../packages/aot/plan.mjs)。编译成功后仍需验证交互。
+具体限制见[记录检查](../../rive/aot/lower.mbt)和[编译检查](../../packages/aot/plan.mjs)。编译成功后仍需验证交互。编译器拒绝文件时，命令行或 Lab 会说明原因，不会生成残缺的模块。Lab 会保留当前画面、运行时、选择器和操作记录。实测覆盖情况见[验证指南](../development/verification.zh-CN.md#aot-兼容性报告)。
+
+### 字符串绑定的 Solo 控件
+
+根视图模型的一个字符串属性按名称选择 Solo 的子项。Solo 有 2 到 64 个具名的静态 Node 子项。文件须包含一个画板和一台状态机。唯一的监听器在指针点击或语义点按时写入指定的字符串。点击目标位于 Solo 外部，是一个带有单个 `SemanticData` 子节点的填充圆角矩形。支持的记录见[绑定校验](../../rive/aot/control.mbt)和[几何检查](../../packages/aot/string-control.mjs)。
+
+`info.string` 中的 `path` 和 `initial` 分别表示属性路径和初始值。宿主通过 `vmSetString(path, value)` 写入的字符串最长为 4096 个 UTF-16 码元。`vmGet(path)` 可以立即读到新值。下一次推进时，包括调用 `advance(0)` 时，Solo 会选中同名子项。如果找不到同名子项，就保留原来的选择。每个[播放器](../../packages/aot/player.mjs)实例独立保存属性值、选择状态和语义键。示例见[宿主测试](../../test/aot-pulse-control.test.mjs)。
+
+指针主键的按下和松开都要落在当时的填充轮廓内。取消操作或点击其他按键不会改写属性。当[脉冲信标按钮](../../test/lab-pulse.test.mjs)的两个缩放轴同时归零时，语义边界的宽高都为零。此时指针点击会落空，`semanticAction(key, "tap")` 仍然有效。
+
+### 固定区域输入控件
 
 对于点击区域固定的控件，指针点击和语义点按可以共用一次数值输入或触发器写入。在同一播放器上调用 `semanticNodes()` 和 `semanticAction(key, "tap")`。即使没有枚举绑定，控件也可能提供这两个方法。详见[输入控件示例](../../test/aot-tabs.test.mjs)。
 
