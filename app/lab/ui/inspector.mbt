@@ -165,7 +165,8 @@ fn inspector_runtime(
     ),
     @html.div(
       id="engineNote",
-      class="mt-[9px] text-caption wrap-anywhere text-muted",
+      class="mt-[9px] text-caption whitespace-pre-line wrap-anywhere text-muted",
+      attrs=@html.Attrs::build().role("status"),
       note,
     ),
     @html.div(

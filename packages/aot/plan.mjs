@@ -1,4 +1,4 @@
-import { tabMachine, tabPlan } from "./tabs.mjs";
+import { controlMachine, inputTapPlan, tabPlan } from "./tabs.mjs";
 import { compose, matrix } from "./canvas.mjs";
 import { invert, skinned } from "./rig.mjs";
 
@@ -16,7 +16,7 @@ function check(ok, reason) {
 const owners = new Map([
   [2, [1, 2, 3, 40, 41]], [3, [1, 2, 3, 40, 41]],
   [40, [1, 2, 40, 41]], [41, [1, 2, 40, 41]],
-  [43, [16]], [44, [43]], [46, [6]],
+  [43, [16]], [44, [43]], [45, [5]], [46, [6]],
   ...[4, 7, 8, 16, 51, 52].map(kind => [kind, [2, 3]]),
   ...[5, 6, 34, 35].map(kind => [kind, [16]]),
   [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
@@ -84,10 +84,11 @@ function eventName(nodes, id) {
 
 // Why: the player already validated references and typed conditions. Keep the
 // order of transitions, including conditional edges out of Entry.
-function readMachine(records, machine, tabs, nodes) {
+function readMachine(records, machine, scene, nodes) {
   check(machine, "unsupported machine");
   check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
-  const controls = tabs && tabMachine(records, check);
+  const controls = (scene.tabs || scene.taps) &&
+    controlMachine(records, check, scene.taps ? machine.inputs : undefined);
   const layers = [];
   let layer, state, edge, listener;
   let actions = 0, eventActions = 0, inputs = 0;
@@ -116,8 +117,17 @@ function readMachine(records, machine, tabs, nodes) {
       check(!state.sources.length || state.sources.at(-1).at < at, "unsupported unordered blend thresholds");
       state.sources.push({ clip: p[165], at });
     } else if (kind === 65) {
-      check(state && !listener && !p[152], "unsupported transition flags or position");
+      check(state && !listener, "unsupported transition flags or position");
       edge = { to: p[151], ms: p[158] ?? 0, conditions: [] };
+      if (p[152] || p[160] !== undefined) {
+        // Why: the Float32 reference clock measures clip travel only at
+        // unit speed. A one-shot keeps its exit eligible once reached.
+        const clip = scene.clips[state.clip];
+        check(p[152] === 12 && p[160] === 100 && !edge.ms && state.kind === 61 &&
+          state.speed === 1 && clip?.speed === 1 && clip.mode === 0 && clip.start === 0 &&
+          clip.end > 0 && clip.fps > 0, "unsupported transition flags or exit time");
+        edge.exit = Math.fround(Math.fround(clip.end) / Math.fround(clip.fps));
+      }
       state.edges.push(edge);
     } else if (kind === 169) {
       check(state, "misplaced fire event");
@@ -126,7 +136,7 @@ function readMachine(records, machine, tabs, nodes) {
       check(state.kind === 61, "unsupported event target state");
       check((p[393] ?? 0) === 0, "unsupported exit fire event");
       state.enters.push(eventName(nodes, p[392]));
-    } else if (kind === 482 && tabs) {
+    } else if (kind === 482 && scene.tabs) {
       edge.conditions.push({ kind, value: p[653] ?? 0 });
     } else if ([68, 70, 71].includes(kind)) {
       check(edge && !listener, "misplaced condition");
@@ -186,7 +196,7 @@ function sections(scene, nodes) {
     while (i < scene.records.length && ![31, 53].includes(scene.records[i].kind)) i++;
     const records = scene.records.slice(start, i);
     if (header === 53) {
-      machines.push(readMachine(records, scene.machines[machines.length], scene.tabs, nodes));
+      machines.push(readMachine(records, scene.machines[machines.length], scene, nodes));
       continue;
     }
     const c = scene.clips[clip++];
@@ -654,7 +664,7 @@ function planRig(nodes, draws, listeners, eventShapes = new Set()) {
     const flatPoints = [];
     for (const vertexId of nodes[pathId].children) {
       const vertex = nodes[vertexId];
-      if (vertex.kind !== 6) continue;
+      if (vertex.kind !== 5 && vertex.kind !== 6) continue;
       const p = vertex.props;
       const vx = rigNumber(p, 24, 0, "invalid vertex");
       const vy = rigNumber(p, 25, 0, "invalid vertex");
@@ -667,13 +677,12 @@ function planRig(nodes, draws, listeners, eventShapes = new Set()) {
         [vx + Math.cos(inAngle) * inDist, vy + Math.sin(inAngle) * inDist],
         [vx + Math.cos(outAngle) * outDist, vy + Math.sin(outAngle) * outDist],
       ];
-      const weightId = nodes[vertexId].children.find(id => nodes[id].kind === 46);
+      const weightId = vertex.children.find(id => nodes[id].kind === (vertex.kind === 5 ? 45 : 46));
       const wp = nodes[weightId].props;
-      for (const [pointIndex, [valuesKey, indicesKey, valuesDefault, indicesDefault]] of [
-        [102, 103, 255, 1], [110, 111, 255, 1], [112, 113, 255, 1],
-      ].entries()) {
-        const values = rigUint32(wp, valuesKey, valuesDefault);
-        const indices = rigUint32(wp, indicesKey, indicesDefault);
+      const weights = vertex.kind === 5 ? [102] : [102, 110, 112];
+      for (const [pointIndex, valuesKey] of weights.entries()) {
+        const values = rigUint32(wp, valuesKey, 255);
+        const indices = rigUint32(wp, valuesKey + 1, 1);
         const base = [0, 0, 0, 0, 0, 0];
         const lanes = [];
         for (let lane = 0; lane < 4; lane++) {
@@ -699,8 +708,10 @@ function planRig(nodes, draws, listeners, eventShapes = new Set()) {
           flatPoints.push([rp[0], rp[1], ...base, ...lanes]);
         }
       }
+      // Why: both handles of a straight vertex follow its deformed anchor.
+      if (vertex.kind === 5) flatPoints.push(null, null);
     }
-    const usesDynamic = flatPoints.some(p => p.length !== 2);
+    const usesDynamic = flatPoints.some(p => p && p.length !== 2);
     const shapeDynamic = rigTransformSlots(nodes, shapeId);
     if (!usesDynamic && !shapeDynamic) {
       const inv = invert(rigStaticWorld(nodes, shapeId));
@@ -828,6 +839,7 @@ export function plan(scene, { board, machine, clip, still }) {
     else if (scene.clips.length) clip = 0;
   }
   check(!scene.tabs || machine === 0, "enum tabs require their state machine");
+  check(!scene.taps || machine === 0, "input taps require their state machine");
   const active = machines[machine];
   check(machine === undefined || active, "unknown state machine");
   firing.forEach((fires, index) =>
@@ -848,6 +860,7 @@ export function plan(scene, { board, machine, clip, still }) {
   validateDraws(nodes, scene.draws, listeners, clips);
   const { clicks, shapeIds } = planClicks(nodes, scene.draws, active?.clickListeners ?? []);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
+  const controls = tabs || (scene.taps && inputTapPlan(scene.taps, nodes, active, clips, check));
   const rig = planRig(nodes, scene.draws, listeners, shapeIds);
   const info = {
     width: scene.width, height: scene.height, name: scene.name, board,
@@ -858,7 +871,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const layers = active?.layers ?? [];
   const eventful = Boolean(firing[machine]) || clicks.length > 0;
   const result = {
-    info, nodes, draws: scene.draws, clips, initial, listeners, clicks, layers, tabs, eventful,
+    info, nodes, draws: scene.draws, clips, initial, listeners, clicks, layers, controls, eventful,
     ...(rig ? { rig } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;

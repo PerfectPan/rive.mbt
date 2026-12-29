@@ -16,6 +16,10 @@ export function skinned([closed, slots, points], bones, inv) {
   const resolved = new Array(points.length);
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
+    if (p === null) {
+      resolved[i] = resolved[i - 1];
+      continue;
+    }
     if (p.length === 2) {
       resolved[i] = p;
       continue;

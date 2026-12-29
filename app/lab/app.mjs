@@ -1,5 +1,6 @@
 import { standalonePage } from "../../packages/aot/page.mjs";
-import { RIV_EXTENSION_MESSAGE } from "./error-copy.mjs";
+import { CompileError } from "../../packages/aot/source.mjs";
+import { RIV_EXTENSION_MESSAGE, aotRejection } from "./error-copy.mjs";
 import { backend } from "../../packages/host/runtime.mjs";
 import { decodeBase64, MAX_FILE_BYTES } from "../../packages/host/asset.mjs";
 import { fallbackMode, modeFromValue, modeNotice, modeValue, unsupportedLabel } from "../../packages/host/mode-guidance.mjs";
@@ -94,7 +95,11 @@ async function task(fn, caption = "加载中") {
     await fn();
     return true;
   } catch (error) {
-    showError(error);
+    if (live && error?.cause instanceof CompileError) {
+      syncRuntime(aotRejection(error.cause.message));
+    } else {
+      showError(error);
+    }
     if (live) {
       syncSelection();
       drawTimeline();
@@ -140,14 +145,20 @@ function syncNavigation() {
   }));
   $("settleControl").hidden = !views[0].driver.inputs.length;
   $("hoverControl").hidden = !views.every(v => v.driver.capabilities.includes("pointerMove"));
+  syncRuntime();
+  $("explore").disabled = log.machine === -1;
+  $("sweep").disabled = log.machine === -1;
+}
+
+function syncRuntime(rejection = "") {
+  const { runtime } = live;
   const details = {
     moonbit: "MoonBit · " + (backend === "wasm-gc" ? "Wasm-GC" : "JavaScript"),
     official: "官方 SDK · Rive Canvas Advanced 2.59.0",
     aot: "仅使用本次编译的独立 JS 模块",
   };
-  presentRuntime(runtime, details[runtime], runtime === "aot" ? size(live.module.size) + " · 未压缩" : "");
-  $("explore").disabled = log.machine === -1;
-  $("sweep").disabled = log.machine === -1;
+  const note = rejection ? `${rejection}\n已保留当前运行时和记录。\n${details[runtime]}` : details[runtime];
+  presentRuntime(runtime, note, runtime === "aot" ? size(live.module.size) + " · 未压缩" : "");
 }
 
 function refresh(markStep = false) {

@@ -171,7 +171,7 @@ export function layer(pose, states, entry, next) {
     let result = paint();
     const used = [];
     for (let i = 0; i < 101 && !previous; i++) {
-      const edge = next(selected, used);
+      const edge = next(selected, used, time.reference);
       if (!edge) break;
       const [clip, speed] = states[selected];
       selected = edge[0];

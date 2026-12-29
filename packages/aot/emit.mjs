@@ -69,9 +69,10 @@ function emitCondition({ input, kind, op, value }) {
 }
 
 function emitEdges(state) {
-  return state.edges.map(({ to, ms, conditions }) => {
+  return state.edges.map(({ to, ms, conditions, exit }) => {
     const consume = conditions.filter(c => c.kind === 68).map(c => `used[${c.input}]=true;`).join("");
-    return `if (id!==${to}${conditions.map(c => "&&" + emitCondition(c)).join("")}) {
+    const ready = exit === undefined ? "" : `&&elapsed>=${exit}`;
+    return `if (id!==${to}${ready}${conditions.map(c => "&&" + emitCondition(c)).join("")}) {
       ${consume}return [${to},${ms}];
     }`;
   }).join("\n");
@@ -119,7 +120,7 @@ function emitLayer({ states, entry, any }, index) {
     `[${s.clip === undefined ? "null" : "c" + s.clip},${s.speed}${s.enters.length ? "," + literal(s.enters) : ""}]`);
   const cases = states.map((state, i) => state.edges.length && i !== any
     ? `case ${i}: ${emitEdges(state)} break;` : "");
-  return `const run${index}=layer(pose,[${table}],${entry},(id,used)=>{
+  return `const run${index}=layer(pose,[${table}],${entry},(id,used,elapsed)=>{
     ${any >= 0 ? emitEdges(states[any]) : ""}
     switch(id){${cases.join("\n")}}
   });`;
@@ -480,6 +481,12 @@ function emitNestedBoard(board, boards, constant, isRoot) {
   };
 }
 
+function emitControls(plan, constant) {
+  if (!plan.controls) return "";
+  const rows = constant(plan.controls);
+  return plan.info.enum ? `,tabs(info.enum,${rows},choice,pose)` : `,inputTaps(${rows},inputs,pose)`;
+}
+
 function emitNested(plan, prelude) {
   const { info, clips, layers, nested } = plan;
   const eventful = plan.eventful;
@@ -497,7 +504,7 @@ function emitNested(plan, prelude) {
     if (board.code === nested.rootCode) continue;
     for (const c of board.clips) childAnimations.push(emitClip(c, constant, false, true));
   }
-  const controls = plan.tabs ? `,tabs(info.enum,${constant(plan.tabs)},choice,pose)` : "";
+  const controls = emitControls(plan, constant);
   const steps = layers.map((l, i) => emitLayer(l, i));
   if (info.clip !== undefined) steps.push(emitTimeline(0, { clip: info.clip, speed: 1 }, false));
   const clear = info.inputs.map((v, i) => v.kind === "trigger" ? `inputs[${i}]=0;` : "");
@@ -525,7 +532,7 @@ function emitNested(plan, prelude) {
   return `
     ${prelude}
     export const info=describe(${literal(info)});
-    ${plan.tabs ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
+    ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
     ${[...constants, ...root.targets].join("\n")}
     ${draws}
     export function createPlayer(){
@@ -536,7 +543,7 @@ function emitNested(plan, prelude) {
       ${childAnimations.join("\n")}
       ${factories.join("\n")}
       const rootState=make${nested.rootCode}(), pose=rootState.pose;
-      ${plan.tabs ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
+      ${info.enum ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
       ${steps.join("\n")}
       function stepNested(state,dt){
         for(const h of state.hosts){
@@ -559,7 +566,7 @@ export const helpers = {
   canvas: "clipRect, compose, gradient, masked, matrix, paint, trim",
   rig: "invert, skinned",
   pointer: "flatten, hit",
-  player: "describe, player, tabs",
+  player: "describe, player, tabs, inputTaps",
 };
 const imports = Object.entries(helpers).map(([name, symbols]) =>
   `import { ${symbols} } from "./${name}.mjs";`).join("\n");
@@ -573,7 +580,7 @@ export function emit(plan, prelude = imports) {
   const { targets, render, dispatch } = emitScene({ ...plan, clicks, eventful }, constant);
   const mixing = layers.some(l => l.states.some(s => s.edges.some(e => e.ms)));
   const animations = clips.map(c => emitClip(c, constant, mixing));
-  const controls = plan.tabs ? `,tabs(info.enum,${constant(plan.tabs)},choice,pose)` : "";
+  const controls = emitControls(plan, constant);
   const constants = lines();
   const steps = layers.map((l, i) => emitLayer(l, i));
   if (info.clip !== undefined) {
@@ -583,13 +590,13 @@ export function emit(plan, prelude = imports) {
   return `
     ${prelude}
     export const info=describe(${literal(info)});
-    ${plan.tabs ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
+    ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[];
       ${clicks.length ? "const capture=[];" : ""}
       ${eventful ? "const events=[];" : ""}
-      ${plan.tabs ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
+      ${info.enum ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
       ${animations.join("\n")}
       ${steps.join("\n")}
       return player(info,inputs,(dt,contributions)=>{

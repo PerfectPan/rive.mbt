@@ -71,7 +71,7 @@ export function player(info, inputs, tick, render, pointer, controls, events) {
 
 let instance = 0;
 
-export function tabs({ path, values }, nodes, choice, pose) {
+function semanticControls(nodes, pose, write) {
   const prefix = ++instance + "/";
   const rows = nodes.map(({ key, parentKey, ...row }) => ({
     ...row, key: prefix + key, parentKey: parentKey ? prefix + parentKey : null,
@@ -79,7 +79,7 @@ export function tabs({ path, values }, nodes, choice, pose) {
   return (check, advance) => ({
     semanticNodes() {
       check();
-      return rows.map(({ slot, option, stateFlags, actions, ...row }) => ({
+      return rows.map(({ slot, option, input, amount, stateFlags, actions, ...row }) => ({
         ...row,
         stateFlags: slot === undefined ? stateFlags : (stateFlags & ~2) | (pose[slot] ? 2 : 0),
         actions: actions.slice(),
@@ -88,11 +88,22 @@ export function tabs({ path, values }, nodes, choice, pose) {
     semanticAction(key, action) {
       check();
       const item = rows.find(n => n.key === key);
-      if (item?.option === undefined || action !== "tap") return false;
-      choice.value = item.option;
+      if (action !== "tap" || !item?.actions.includes(action)) return false;
+      write(item);
       advance(0);
       return true;
     },
+  });
+}
+
+export function inputTaps(nodes, inputs, pose) {
+  return semanticControls(nodes, pose, item => { inputs[item.input] = item.amount; });
+}
+
+export function tabs({ path, values }, nodes, choice, pose) {
+  const controls = semanticControls(nodes, pose, item => { choice.value = item.option; });
+  return (check, advance) => ({
+    ...controls(check, advance),
     vmGet(name) {
       check();
       return name === path ? values[choice.value] : null;

@@ -5,6 +5,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { checkedBytes } from "../packages/lab/guard.mjs";
+import { createBackend, observation, replay } from "../packages/lab/session.mjs";
 import { moduleFor } from "./aot-fixtures.mjs";
 import { compare } from "./reference.mjs";
 import { validPixels } from "./rig-helpers.mjs";
@@ -229,6 +230,50 @@ test("reef motion, semantic controls, feeding trigger and official pixels", asyn
     ],
   });
   validPixels(metrics);
+});
+
+test("switching reef to AOT preserves tide actions, the feeding burst and the animated manta", async t => {
+  const { bytes } = byId.get("reef");
+  const moonbit = await createBackend("moonbit", bytes);
+  const module = await moduleFor(bytes, { board: 0, machine: 0 });
+  const aot = await createBackend("aot", bytes, { compiled: { module, sha256: moonbit.sha256 } });
+  const trace = { version: 1, board: 0, machine: 0, clip: -1, watch: [], steps: [] };
+  const open = async (backend, log) => {
+    const canvas = createCanvas(800, 480);
+    const session = await replay(backend, log, { canvas });
+    t.after(session.dispose);
+    return {
+      ...session,
+      pixels() {
+        session.driver.draw();
+        return Buffer.from(canvas.getContext("2d").getImageData(0, 0, 800, 480).data);
+      },
+    };
+  };
+  const reference = await open(moonbit, trace);
+  const compiled = await open(aot, trace);
+  const tap = label => ({ op: "act", action: "tap", target: { role: 12, label } });
+  const advance = seconds => ({ op: "advance", seconds });
+  function compareFrame(session, label) {
+    assert.deepEqual(observation(session.driver.read(), { geometry: true }),
+      observation(reference.driver.read(), { geometry: true }), label);
+    assert.ok(session.pixels().equals(reference.pixels()), label + " pixels");
+  }
+  compareFrame(compiled, "initial");
+  for (const step of [
+    tap("平静"), advance(0.25),
+    { op: "pointerDown", x: 238, y: 408 }, { op: "pointerUp", x: 238, y: 408 },
+    tap("投喂"), advance(0.25),
+  ]) {
+    assert.equal(compiled.record(step), reference.record(step));
+    compareFrame(compiled, JSON.stringify(step));
+  }
+  const restored = await open(aot, reference.trace());
+  compareFrame(restored, "switch during feeding");
+  for (const step of [advance(1.75), { op: "input", index: 1, value: 1 }, advance(0.125), advance(2.25)]) {
+    assert.equal(restored.record(step), reference.record(step));
+    compareFrame(restored, JSON.stringify(step));
+  }
 });
 
 test("foundry speed, ignition and shutdown drive the real player and AOT player", async () => {

@@ -239,3 +239,64 @@ test("AOT refuses malformed models, mismatched selection keys and dynamic tab or
     await assert.rejects(compile(b.bytes()), e => e instanceof CompileError && pattern.test(e.message));
   }
 });
+
+function oneShotButton({ exit = 100, loop = 0, mix = 0, keys = [[0, true]] } = {}) {
+  const b = new Board("One shot", 80, 64);
+  const button = b.oval(0, 40, 32, 48, 48, "2B8C76");
+  const semantic = b.add(668, { 5: button.id, 982: 12, 983: "Start", 987: 34 });
+  b.clip("Idle", 60, [[semantic, 997, [[0, false]]]]);
+  b.clip("Flash", 60, [[semantic, 997, keys]], loop);
+  b.add(53, { 55: "Blink" });
+  b.add(58, { 138: "start" });
+  b.add(57);
+  b.add(61, { 149: 0 });
+  b.add(61, { 149: 1 });
+  b.add(65, { 151: 0, 152: 12, 160: exit });
+  b.add(62);
+  b.add(65, { 151: 1, 158: mix });
+  b.add(68, { 155: 0 });
+  b.add(63);
+  b.add(65, { 151: 0 });
+  b.add(64);
+  b.add(654, { 224: button.id });
+  b.add(658, { 965: 6 });
+  b.add(669, { 965: 16 });
+  b.add(670);
+  b.add(115, { 227: 0 });
+  return b;
+}
+
+test("AOT input taps and clicks leave a one-shot at its end and carry excess time once", async t => {
+  const { createPlayer } = await standalone(oneShotButton().bytes());
+  const p = createPlayer(), other = createPlayer();
+  t.after(() => { p.dispose(); other.dispose(); });
+  const [button] = p.semanticNodes();
+  assert.equal(p.vmGet, undefined);
+  assert.equal(other.semanticAction(button.key, "tap"), false);
+  assert.equal(p.semanticAction(button.key, "tap"), true);
+  p.advance(0.75);
+  assert.deepEqual(p.current().clips, [1]);
+  assert.equal(p.semanticNodes()[0].stateFlags & 2, 2);
+  p.advance(0.25);
+  assert.deepEqual(p.current().clips, [0]);
+  assert.equal(p.semanticNodes()[0].stateFlags & 2, 0);
+  assert.equal(p.pointerDown(40, 32), false);
+  assert.equal(p.pointerUp(40, 32), true);
+  p.advance(1.25);
+  assert.deepEqual(p.current().clips, [0]);
+  assert.deepEqual(p.current().frames, [15]);
+  p.advance(0);
+  assert.deepEqual(p.current().frames, [15]);
+});
+
+test("AOT rejects unmodeled input tap actions, selection changes and exit conditions", async () => {
+  for (const [options, pattern] of [
+    [{ exit: 50 }, /exit time/], [{ loop: 1 }, /exit time/],
+    [{ mix: 10 }, /blended tap selection/], [{ keys: [[0, true], [30, false]] }, /selection keys/],
+  ]) await assert.rejects(compile(oneShotButton(options).bytes()), pattern);
+  const extra = oneShotButton();
+  extra.add(115, { 227: 0 });
+  await assert.rejects(compile(extra.bytes()), /misplaced tap listener/);
+  const wrongMode = oneShotButton();
+  await assert.rejects(compile(wrongMode.bytes(), { clip: 1 }), /require their state machine/);
+});

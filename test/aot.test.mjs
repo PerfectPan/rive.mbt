@@ -858,6 +858,14 @@ test("AOT validates bone graphs, bindings, weights and budgets across boards", a
     const vertex = b.add(5, { 5: path, 24: 80, 25: 45 });
     b.add(46, { 5: vertex, 102: pack(255), 103: pack(1) });
   }), /unsupported cubic weight parent/);
+  await rejectsRig(() => rigBoard(({ b, path }) => {
+    const vertex = b.add(5, { 5: path, 24: 80, 25: 45, 26: 4 });
+    b.add(45, { 5: vertex, 102: pack(255), 103: pack(1) });
+  }), /unsupported rounded skinned vertex/);
+  await rejectsRig(() => rigBoard(({ b, path }) => {
+    const vertex = b.add(5, { 5: path, 24: 80, 25: 45 });
+    b.add(45, { 5: vertex, 102: pack(0, 0, 0, 255), 103: pack(0, 0, 0, 3) });
+  }), /weight index out of range/);
   await rejectsRig(() => rigBoard(({ b, root }) => {
     b.clip("Bad", 60, [[root, 89, [[0, 40], [60, 50]]]]);
   }), /unsupported animated property 89/);

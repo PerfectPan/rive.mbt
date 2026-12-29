@@ -1,28 +1,40 @@
-// Why: enum comparisons and writes are multi-record expressions. Validate
+// Why: tab comparisons and tap listeners span several records. Validate
 // each expression at its use site so a misplaced binding cannot change the
 // apparent target of the next transition or action.
-export function tabMachine(records, check) {
+export function controlMachine(records, check, inputs) {
   const body = [], listeners = [];
   let i = 0;
   function take(kind) {
     const item = records[i++];
-    check(item?.kind === kind, `expected record ${kind} in enum tab machine`);
+    check(item?.kind === kind, `expected record ${kind} in control machine`);
     return item.props;
   }
   while (i < records.length) {
     const { kind } = records[i];
     if (kind === 654) {
       const target = take(654)[224];
-      check(take(658)[965] === 6 && take(669)[965] === 16, "enum tabs require click and semantic tap");
+      check(take(658)[965] === 6 && take(669)[965] === 16, "controls require click and semantic tap");
       take(670);
+      if (inputs) {
+        const action = records[i]?.kind;
+        check(action === 115 || action === 118, "expected trigger or number input on tap");
+        const props = take(action);
+        const input = props[227];
+        check(inputs[input]?.kind === (action === 115 ? "trigger" : "number"), "invalid tap input");
+        listeners.push({ target, action, event: 6, input, value: action === 115 ? 1 : props[229] ?? 0 });
+        continue;
+      }
       const value = take(474)[637] ?? 0;
       check(take(447)[587] === 1, "enum tab listener must write its bound property");
       take(487);
       listeners.push({ target, action: 487, event: 6, value });
       continue;
     }
-    check(!listeners.length, "misplaced enum tab listener");
-    if (kind === 482) {
+    check(!listeners.length, "misplaced tap listener");
+    if (inputs) {
+      check(![114, 168, 169].includes(kind), "unsupported mixed tap and event listeners");
+      body.push(records[i++]);
+    } else if (kind === 482) {
       check(body.at(-1)?.kind === 65, "enum comparison requires a transition");
       take(482);
       take(474);
@@ -35,6 +47,54 @@ export function tabMachine(records, check) {
     }
   }
   return { body, listeners };
+}
+
+function semanticRow(n, nodes, check) {
+  const { key, role, label, x, y, width, height } = n;
+  const node = nodes[Number(key)];
+  const owner = node?.parent;
+  check(node?.kind === 668 && role === node.props[982] && width > 0 && height > 0,
+    "incomplete tab geometry");
+  for (let at = owner; ; at = nodes[at].parent) {
+    check(!nodes[at].slots.size, "animated tab geometry is unsupported");
+    if (!at) break;
+  }
+  const { value, hint, heading_level: headingLevel } = n;
+  check(typeof value === "string" && typeof hint === "string" &&
+    Number.isInteger(headingLevel) && headingLevel >= 0, "invalid tab semantic text");
+  return { key, parentKey: n.parent_key || null, role, label, x, y, width, height,
+    stateFlags: n.state_flags, traitFlags: n.trait_flags, actions: n.actions, value, hint, headingLevel };
+}
+
+export function inputTapPlan(taps, nodes, machine, clips, check) {
+  const writes = new Map(machine.listeners.map(l => [l.target, l]));
+  check(writes.size === taps.length && writes.size === machine.listeners.length,
+    "input taps require one listener per control");
+  // Why: a standalone selection slot takes a Boolean directly. Blending
+  // selected states would instead need the player's discrete mixing rule.
+  const selectors = new Set();
+  for (const clip of clips) {
+    for (const track of clip.tracks) {
+      if (track.property === 997) {
+        check(track.keys.length === 1 && track.keys[0][0] === 0, "unsupported tap selection keys");
+        selectors.add(clip.id);
+      }
+    }
+  }
+  for (const { states } of machine.layers) {
+    if (states.some(s => selectors.has(s.clip) || s.sources.some(source => selectors.has(source.clip)))) {
+      check(states.every(s => !s.sources.length && s.edges.every(edge => !edge.ms)),
+        "unsupported blended tap selection");
+    }
+  }
+  return taps.map(n => {
+    const row = semanticRow(n, nodes, check);
+    const node = nodes[Number(n.key)];
+    const write = writes.get(node.parent);
+    check(write && nodes[node.parent].kind === 3 && !row.parentKey && row.role === 12 &&
+      row.actions.length === 1 && row.actions[0] === "tap", "invalid input tap target");
+    return { ...row, slot: node.slots.get(997), input: write.input, amount: write.value };
+  });
 }
 
 // Each option must have one distinct listener, transition and resulting
@@ -83,20 +143,10 @@ export function tabPlan(schema, nodes, machine, clips, check) {
   check(semantic.length === schema.nodes.length && semantic.length === values.length + Number(!!group),
     "unsupported semantic hierarchy");
   const rows = schema.nodes.map(n => {
-    const { key, role, label, x, y, width, height } = n;
+    const row = semanticRow(n, nodes, check);
+    const { key, role } = row;
     const node = nodes[Number(key)];
-    const owner = node?.parent;
-    check(node?.kind === 668 && n.role === node.props[982] && width > 0 && height > 0,
-      "incomplete tab geometry");
-    for (let at = owner; ; at = nodes[at].parent) {
-      check(!nodes[at].slots.size, "animated tab geometry is unsupported");
-      if (!at) break;
-    }
-    const { value, hint, heading_level: headingLevel } = n;
-    check(typeof value === "string" && typeof hint === "string" &&
-      Number.isInteger(headingLevel) && headingLevel >= 0, "invalid tab semantic text");
-    const row = { key, parentKey: n.parent_key || null, role, label, x, y, width, height,
-      stateFlags: n.state_flags, traitFlags: n.trait_flags, actions: n.actions, value, hint, headingLevel };
+    const owner = node.parent;
     if (role === 13) {
       check(nodes[owner].kind === 409 && !n.parent_key && !n.actions.length && !node.slots.size,
         "unsupported tab group");

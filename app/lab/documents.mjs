@@ -1,7 +1,7 @@
 import init from "@rive-app/canvas-advanced";
 import { openRivMessage } from "./error-copy.mjs";
 import wasmBinary from "@rive-app/canvas-advanced/rive.wasm";
-import { generate } from "../../packages/aot/source.mjs";
+import { CompileError, generate } from "../../packages/aot/source.mjs";
 import { decodeBase64 } from "../../packages/host/asset.mjs";
 import { Movie } from "../../packages/host/runtime.mjs";
 import { assetDigest, parseTrace } from "../../packages/lab/trace.mjs";
@@ -53,7 +53,7 @@ export function selection(asset, board = 0, mode = playbackFor(asset.boards[boar
 // mutating the selected asset. The existing AOT runtime path stays separate.
 export function compileAot(asset, trace) {
   if (asset.bytes.length > 1024 * 1024) {
-    throw Error("文件超过 AOT 编译上限（1 MiB），请换用不超过 1 MiB 的 .riv 文件。");
+    throw new CompileError("文件超过 AOT 编译上限（1 MiB），请换用不超过 1 MiB 的 .riv 文件。");
   }
   const { board, machine, clip } = trace;
   const { contents, info } = generate(asset.bytes, compileTarget(trace), prelude);
@@ -63,14 +63,14 @@ export function compileAot(asset, trace) {
 async function compile(asset, trace) {
   const { board, machine, clip } = trace;
   if (!asset.artifact || ![board, machine, clip].every((v, i) => v === asset.artifact.mode[i])) {
-    const { contents } = generate(asset.bytes, compileTarget(trace), prelude);
+    const { contents, mode } = compileAot(asset, trace);
     // Only the local compiler can create this module. Neither .riv files nor
     // imported recordings can provide a JS source or a module URL.
     const blob = new Blob([contents], { type: "text/javascript" });
     const url = URL.createObjectURL(blob);
     try {
       const module = await import(url);
-      asset.artifact = { module, blob, sha256: asset.sha256, mode: [board, machine, clip] };
+      asset.artifact = { module, blob, sha256: asset.sha256, mode };
     } finally {
       URL.revokeObjectURL(url);
     }

@@ -486,7 +486,7 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
     gatePair: [new Uint8Array([1]), new Uint8Array([2])],
     engineFor() { return engine; },
     compileAot(asset) {
-      if (asset.id !== "sky") throw Error("不支持此控件");
+      if (asset.id !== "sky") throw new CompileError("unsupported record 435 ViewModel");
       return compile ?? { contents: "export const x = 1" };
     },
     download(name) { downloads.push(name); },
@@ -696,8 +696,17 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
   assert.ok(root.querySelector("#wbError").hidden);
   action("aot-compile").click();
   await flush();
+  const diagnostic = root.querySelector("#wbError");
+  assert.match(diagnostic.textContent, /视图模型.*435 ViewModel/);
+  assert.match(diagnostic.textContent, /记录保持不变/);
   action("aot-example").click();
   await flush();
   assert.doesNotMatch(status.textContent, /已打开可编译示例/);
+  workbench.update(snapshot);
+  await flush();
+  action("aot-compile").click();
+  await flush();
+  assert.match(diagnostic.textContent, /late diagnostic for sky/);
+  assert.doesNotMatch(diagnostic.textContent, /不支持/);
   workbench.dispose();
 });

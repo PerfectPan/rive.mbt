@@ -37,6 +37,8 @@ Compilation checks the **whole file**, including unselected artboards. Use `node
 
 For precise eligibility, see the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs). A successful build still needs interaction tests.
 
+For controls with fixed hit areas, a click and a semantic tap can share a single number or trigger input write. Use `semanticNodes()` and `semanticAction(key, "tap")` on the same player. These methods can be available without an enum binding. See the [input control examples](../../test/aot-tabs.test.mjs).
+
 ### Named events fired by clicks
 
 For supported group clicks, press and release the primary button inside the union of filled outlines. Crossing children still fires once. Releasing outside or cancelling does not fire. Check `current().events` immediately, before another input or advance replaces the batch. See the [event examples](../../test/aot-click.test.mjs).

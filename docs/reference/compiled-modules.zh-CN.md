@@ -37,6 +37,8 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 具体限制见[记录检查](../../rive/aot/lower.mbt)和[编译检查](../../packages/aot/plan.mjs)。编译成功后仍需验证交互。
 
+对于点击区域固定的控件，指针点击和语义点按可以共用一次数值输入或触发器写入。在同一播放器上调用 `semanticNodes()` 和 `semanticAction(key, "tap")`。即使没有枚举绑定，控件也可能提供这两个方法。详见[输入控件示例](../../test/aot-tabs.test.mjs)。
+
 ### 点击触发的命名事件
 
 对于支持组点击的控件，主键按下和松开都要落在子形状填充区域的并集内。跨子形状也只触发一次。移到外部松开或取消时不会触发。请在下一次输入或推进替换事件批次前读取 `current().events`。详见[事件示例](../../test/aot-click.test.mjs)。

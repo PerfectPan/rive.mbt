@@ -19,6 +19,8 @@ import {
   runHistoryReplay,
 } from "./workbench-logic.mjs";
 import { createResults } from "./workbench-results.mjs";
+import { CompileError } from "../../packages/aot/source.mjs";
+import { aotRejection } from "./error-copy.mjs";
 
 const TOOLS = ["aot", "compare", "coverage", "history"];
 
@@ -561,11 +563,8 @@ export function mountWorkbench(root, host) {
     } catch (error) {
       if (disposed || token !== state.runToken) return;
       state.result = null;
-      const raw = error?.message || String(error);
+      const detail = error instanceof CompileError ? aotRejection(error.message) : error?.message || String(error);
       state.failedKey = aotKey(runSnapshot);
-      const detail = /[\u4e00-\u9fff]/.test(raw)
-        ? raw
-        : "当前素材无法用 AOT 编译，可能包含暂不支持的结构。\n原始诊断：" + raw;
       setError(
         "aot",
         detail + "\n当前素材与记录保持不变。可继续使用 MoonBit 查看与重放。",

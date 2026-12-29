@@ -20,6 +20,7 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     41 => [4, 5, 15, 16, 17, 18, 89, 90, 91]
     43 => [4, 5, 104, 105, 106, 107, 108, 109]
     44 => [4, 5, 95, 96, 97, 98, 99, 100, 101]
+    45 => [5, 102, 103]
     46 => [5, 102, 103, 110, 111, 112, 113]
     5 => [4, 5, 24, 25, 26]
     6 => [4, 5, 24, 25, 84, 85, 86, 87]
@@ -42,7 +43,7 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     57 | 58 => [138]
     59 => [138, 141]
     61 => [149, 292]
-    65 => [151, 152, 158]
+    65 => [151, 152, 158, 160]
     68 => [155]
     70 => [155, 156, 157]
     71 => [155, 156]
@@ -69,6 +70,11 @@ fn fields(kind : Int32, tabs : Bool) -> Array[Int32] raise {
     115 => [227]
     117 => [227, 228]
     118 => [227, 229]
+    668 => [5, 982, 983, 984, 985, 986, 987]
+    84 => [67, 181]
+    654 => [138, 224]
+    658 | 669 => [965]
+    670 => []
     _ if tabs => tab_fields(kind)
     _ => fail("unsupported record \{kind} " + @rive.type_name(kind))
   }
@@ -272,11 +278,24 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let mut current = -1
   let mut vertices = 0
   let mut projections = 0
+  let mut tap_count = 0
   let records : Array[Json] = []
   for i, obj in source.objects {
     let allowed = fields(obj.kind, tabs)
     if obj.kind is (128 | 169 | 168) && current != board {
       fail("unsupported event outside selected artboard")
+    }
+    if !tabs && obj.kind is (668 | 84 | 654 | 658 | 669 | 670) {
+      guard current == board else {
+        fail("unsupported semantic control outside selected artboard")
+      }
+      if obj.kind == 668 {
+        tap_count += 1
+        guard tap_count <= 256 else { fail("semantic control limit exceeded") }
+      }
+    }
+    if obj.kind == 65 && obj.get(160) is Some(_) && current != board {
+      fail("unsupported exit time outside selected artboard")
     }
     let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432)
     if obj.kind == 1 {
@@ -402,6 +421,18 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
   }
   let model = if tabs { tab_model(movie, defs) } else { Json::null() }
+  let taps = if tap_count > 0 {
+    guard b.machines.length() == 1 else {
+      fail("input taps require one state machine")
+    }
+    let nodes = movie.play(board~, machine=0).semantic_nodes()
+    guard nodes.length() == tap_count else {
+      fail("input taps require visible semantic controls")
+    }
+    @json.to_json(nodes)
+  } else {
+    Json::null()
+  }
   let draws = movie.vector_geometry(board~)
   {
     "name": b.name,
@@ -409,6 +440,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "height": b.height,
     "defaultMachine": b.default_machine,
     "tabs": model,
+    "taps": taps,
     "records": @json.to_json(records),
     "clips": @json.to_json(clips),
     "machines": @json.to_json(b.machines),

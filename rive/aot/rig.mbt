@@ -1,8 +1,9 @@
 ///|
-/// Why: 46 CubicWeight packs four byte channels into one UInt32. Weight lanes
+/// Why: Weight and CubicWeight pack four byte channels into one UInt32. Lanes
 /// may set the top bit, while ordinary component ids must stay in signed range.
 fn rig_weight_field(kind : Int32, key : Int32) -> Bool {
-  kind == 46 && key is (102 | 103 | 110 | 111 | 112 | 113)
+  (kind is (45 | 46) && key is (102 | 103)) ||
+  (kind == 46 && key is (110 | 111 | 112 | 113))
 }
 
 ///|
@@ -113,7 +114,7 @@ fn check_rig_graph(
     let n = comp_stop - start
     guard n > 0 else { fail("missing artboard component") }
     for j = comp_stop; j < stop; j = j + 1 {
-      if objects[j].kind is (40 | 41 | 43 | 44 | 46) {
+      if objects[j].kind is (40 | 41 | 43 | 44 | 45 | 46) {
         fail("misplaced rig component")
       }
     }
@@ -221,32 +222,40 @@ fn check_rig_graph(
     let weight_count = Array::makei(n, fn(_) { 0 })
     for i in 1..<n {
       let obj = objects[start + i]
-      if obj.kind == 46 {
+      if obj.kind is (45 | 46) {
         let parent = parents[i]
-        guard objects[start + parent].kind == 6 else {
+        let vertex = objects[start + parent]
+        if obj.kind == 45 {
+          guard vertex.kind == 5 else {
+            fail("unsupported record 45 on a non-straight vertex")
+          }
+          guard rig_float(vertex, 26, 0.0, "corner radius") == 0.0 else {
+            fail("unsupported rounded skinned vertex")
+          }
+        } else if vertex.kind != 6 {
           fail("unsupported cubic weight parent")
         }
         let path = parents[parent]
         guard path > 0 && path < n && objects[start + path].kind == 16 else {
-          fail("unsupported cubic weight parent")
+          fail("weight requires a PointsPath")
         }
-        guard skin_on_path[path] >= 0 else {
-          fail("cubic weight requires skin")
-        }
+        guard skin_on_path[path] >= 0 else { fail("weight requires skin") }
         weight_count[parent] += 1
         guard weight_count[parent] <= 1 else {
           fail("multiple weights on vertex")
         }
         let values = rig_uint(obj, 102, 255U)
         let indices = rig_uint(obj, 103, 1U)
-        let in_values = rig_uint(obj, 110, 255U)
-        let in_indices = rig_uint(obj, 111, 1U)
-        let out_values = rig_uint(obj, 112, 255U)
-        let out_indices = rig_uint(obj, 113, 1U)
         let slots = tendon_count[skin_on_path[path]]
         rig_weight_pair(values, indices, slots)
-        rig_weight_pair(in_values, in_indices, slots)
-        rig_weight_pair(out_values, out_indices, slots)
+        if obj.kind == 46 {
+          let in_values = rig_uint(obj, 110, 255U)
+          let in_indices = rig_uint(obj, 111, 1U)
+          let out_values = rig_uint(obj, 112, 255U)
+          let out_indices = rig_uint(obj, 113, 1U)
+          rig_weight_pair(in_values, in_indices, slots)
+          rig_weight_pair(out_values, out_indices, slots)
+        }
       }
     }
     let shape_skinned = Array::makei(n, fn(_) { false })
@@ -272,18 +281,12 @@ fn check_rig_graph(
       }
       if parent_kind == 16 && skin_on_path[parent] >= 0 {
         match obj.kind {
-          6 => ()
+          5 | 6 if weight_count[i] == 1 => vertex_count[parent] += 1
+          6 => fail("unweighted skinned vertex")
           43 => ()
           5 | 34 | 35 => fail("unsupported skinned vertex")
           _ => fail("unsupported skinned path child")
         }
-      }
-      if obj.kind is (5 | 6 | 34 | 35) &&
-        parent_kind == 16 &&
-        skin_on_path[parent] >= 0 {
-        guard obj.kind == 6 else { fail("unsupported skinned vertex") }
-        guard weight_count[i] == 1 else { fail("unweighted skinned vertex") }
-        vertex_count[parent] += 1
       }
       if shape_skinned[parent] {
         if obj.kind == 16 {
@@ -314,7 +317,7 @@ fn check_rig_graph(
             } else if kind == 16 && skin_on_path[t.target] >= 0 {
               false
             } else {
-              !(kind is (43 | 44 | 46 | 5 | 6 | 34 | 35))
+              !(kind is (43 | 44 | 45 | 46 | 5 | 6 | 34 | 35))
             }
             guard ok else {
               fail(

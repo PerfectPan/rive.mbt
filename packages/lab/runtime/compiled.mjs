@@ -17,8 +17,8 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
   const player = module.createPlayer();
   const handlers = { advance: s => player.advance(s.seconds) };
   if (info.inputs.length) handlers.input = s => player.input(s.index, s.value);
+  if (player.semanticAction) handlers.act = s => player.semanticAction(s.key, s.action);
   if (info.enum) {
-    handlers.act = s => player.semanticAction(s.key, s.action);
     handlers.set = s => {
       if (s.kind !== "enum") throw Error("Compiled options require enum values");
       player.vmSetEnum(s.path, s.value);

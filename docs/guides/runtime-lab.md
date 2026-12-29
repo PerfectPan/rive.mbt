@@ -12,6 +12,8 @@ Choose **首页** in the header to return to the project showcase. If you have a
 
 Lab opens on `极光观测站`. The sample shelf offers `极光观测站`, `珊瑚潮汐` and `铸造车间`. Use the playback control or the controls on the scene to start; semantic and input controls appear under `语义与输入` (on narrow screens the `交互` link jumps there). Older examples such as `山湖天色` and `脉冲信标` are in **更多样本**.
 
+All three featured samples support **AOT** in their default mode. In `珊瑚潮汐`, choose `风暴`, tap `投喂` and advance a frame. Select **AOT** under **运行时** to replay those steps in the compiled control. If compilation fails, the runtime panel explains why and Lab keeps the current view and recording.
+
 ## Scroll and selectors
 
 Ordinary mouse wheel and touch panning scroll the page and add no trace steps, even when a scene supports scrolling. Hold **Alt/Option** while wheeling over an interactive board to scroll the board when it accepts the gesture; Ctrl/Command zoom and browser shortcuts stay native. A touch pan is not recorded as a click; only a completed tap or horizontal gesture adds pointer steps.
@@ -22,7 +24,7 @@ Board and playback-mode menus are custom controls, not native popups. Enter or S
 
 Switching tools or selecting the active sample again preserves the recording. With steps or a backup branch present, you can cancel a file, board or mode change to export first. During stepwise replay, `输入后` shows the immediate state and `推进 0 ms 后` shows the state after a zero-duration update.
 
-- **静态编译** opens by default. Choose **编译当前控件** to see size and timing, then download a standalone JS module or HTML control. Both use the same compilation and start at the initial state. Recompile after changing the asset or mode. Try `铸造车间` if a structure is unsupported.
+- **静态编译** opens by default. Choose **编译当前控件** to check [AOT compatibility](../reference/compiled-modules.md#supported-scope) without switching runtimes. The compiler checks the whole file, then the selected artboard and playback mode. After compilation, review size and timing and download a standalone JS module or HTML control. Both use the same compilation and start at the initial state. Recompile after changing the asset or mode.
 - **版本对照** runs the included old/new `@gate` pair as a built-in example, or a local old/new pair selected on your machine. It draws both outcomes and the reduced difference; local files never leave the page.
 - **覆盖检查** runs a bounded search over the current asset and mode with the MoonBit runtime and the official Rive Web SDK, reporting observed coverage, limits and any first difference.
 - **记录复现** replays the current prefix on a fresh instance, and exposes branch restore, trace export and replay-page export only through explicit buttons.
