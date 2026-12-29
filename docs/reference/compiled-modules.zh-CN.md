@@ -55,6 +55,12 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 这类布局框不能与关键帧轨道、嵌套画板、骨骼绑定或约束组合使用。详见[布局检查](../../rive/aot/layout.mbt)和[布局测试](../../test/aot-layout.test.mjs)。
 
+### 固定选择与按帧切换的 Solo
+
+Solo 每次显示一个直接子项。编译器支持在嵌套结构中保持固定选择，也支持用一条记录子项 ID 的轨道控制一个 Solo。每个选项是单色填充的矩形或椭圆。播放时在关键帧切换选项。静态导出保留文件中指定的初始选项，它可能与第一帧的选项不同。
+
+文件只能有一个画板，最多包含一台直接启动时间线的简单状态机。这类 Solo 不支持混合过渡、多层状态机和指针监听器。详见[选项检查](../../rive/aot/solo.mbt)和[播放对照测试](../../test/aot.test.mjs)。
+
 ### 字符串绑定的 Solo 控件
 
 根视图模型的一个字符串属性按名称选择 Solo 的子项。Solo 有 2 到 64 个具名的静态 Node 子项。文件须包含一个画板和一台状态机。唯一的监听器在指针点击或语义点按时写入指定的字符串。点击目标位于 Solo 外部，是一个带有单个 `SemanticData` 子节点的填充圆角矩形。支持的记录见[绑定校验](../../rive/aot/control.mbt)和[几何检查](../../packages/aot/string-control.mjs)。

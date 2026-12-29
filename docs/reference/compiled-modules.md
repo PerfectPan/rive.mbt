@@ -55,6 +55,12 @@ The compiler can place fixed-size boxes directly under a single artboard. Each b
 
 Keyed tracks, nested artboards, rigging and constraints cannot be combined with these boxes. See the [layout checks](../../rive/aot/layout.mbt) and [layout tests](../../test/aot-layout.test.mjs).
 
+### Fixed and animated Solo selections
+
+A Solo shows one of its direct children. The compiler supports fixed selections in a nested tree and one animated Solo with a single track of child IDs. Each option is a rectangle or ellipse with a solid fill. The animation switches options at keyframes. Static export keeps the authored selection, which can differ from the first key.
+
+Use a single artboard and at most one simple state machine that starts the timeline directly. Blended transitions, extra layers and pointer listeners are outside this subset. See the [option checks](../../rive/aot/solo.mbt) and [playback comparisons](../../test/aot.test.mjs).
+
 ### String-bound Solo controls
 
 A string property on the root view model selects one of 2 to 64 named, static Node children of a Solo. The file must contain one artboard and one state machine. A single listener writes a literal string on a click or semantic tap. Its target is a filled rounded rectangle outside the Solo with one `SemanticData` child. See [binding validation](../../rive/aot/control.mbt) and [geometry checks](../../packages/aot/string-control.mjs) for the supported records.

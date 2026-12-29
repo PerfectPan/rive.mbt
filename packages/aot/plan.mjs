@@ -29,7 +29,7 @@ const owners = new Map([
 const animated = new Map([
   [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
   [18, [37]], [19, [38]], [24, [47]], [47, [115]], [668, [997]],
-  [92, [13, 14, 15, 16, 17, 18]], [40, [15]], [41, [15, 91]],
+  [92, [13, 14, 15, 16, 17, 18]], [40, [15]], [41, [15, 91]], [147, [296]],
 ]);
 
 // Why: interpolator, validated constraint (whose fixed transforms are
@@ -38,7 +38,9 @@ const animated = new Map([
 // targets remain aligned.
 const inert = new Set([9, 28, 138, 174, 82, 83, 87, 88, 89, 165]);
 
-function components(records, allowEvents = false, allowLayoutShapes = false) {
+function components(records, {
+  allowEvents = false, allowLayoutShapes = false, allowSoloShapes = false,
+} = {}) {
   const nodes = [];
   for (const { kind, props } of records) {
     if (kind === 31 || kind === 53) break;
@@ -63,8 +65,10 @@ function components(records, allowEvents = false, allowLayoutShapes = false) {
   for (let i = 1; i < nodes.length; i++) {
     const { kind, parent, props } = nodes[i];
     if (inert.has(kind) || kind === 128) continue;
-    check(owners.get(kind).includes(nodes[parent]?.kind) ||
-      (allowLayoutShapes && kind === 3 && nodes[parent]?.kind === 409),
+    const parentKind = nodes[parent]?.kind;
+    check(owners.get(kind).includes(parentKind) ||
+      (allowLayoutShapes && kind === 3 && parentKind === 409) ||
+      (allowSoloShapes && kind === 3 && parentKind === 147),
       `unsupported parent of component ${i}`);
     nodes[parent].children.push(i);
     if (kind === 420) {
@@ -225,7 +229,9 @@ function sections(scene, nodes) {
             ease.length === (ease[0] === 4 ? 4 : 5) && ease.every(Number.isFinite);
         }), "invalid keyframe easing");
       } else {
-        check(track && (kind === 30 || kind === 37 || kind === 84), `misplaced animation record ${kind}`);
+        check(track && (kind === 30 || kind === 37 || kind === 84 || kind === 50),
+          `misplaced animation record ${kind}`);
+        if (kind === 50) check(track.property === 296, "invalid Solo key record");
         keys++;
       }
     }
@@ -254,7 +260,7 @@ function allocate(nodes, clips) {
   return initial;
 }
 
-function validateDraws(nodes, draws, listeners, clips) {
+function validateDraws(nodes, draws, listeners, clips, collapsed = null) {
   const drawn = new Map(draws.map(d => [d.id, d]));
   for (const [i, node] of nodes.entries()) {
     if (node.kind === 409 || node.props[494] !== undefined) {
@@ -276,15 +282,19 @@ function validateDraws(nodes, draws, listeners, clips) {
     }
     if (node.kind === 20 || node.kind === 24) {
       const sources = node.children.filter(id => nodes[id].kind !== 47);
-      check(sources.length === 1 && drawn.has(node.parent), `incomplete or hidden paint ${i}`);
+      const hasDraw = drawn.has(node.parent);
+      check(sources.length === 1 && (hasDraw || collapsed?.has(node.parent) === true),
+        `incomplete or hidden paint ${i}`);
       node.source = sources[0];
       const trims = node.children.filter(id => nodes[id].kind === 47);
       if (trims.some(id => nodes[id].slots.size)) {
-        const paths = drawn.get(node.parent).paths;
+        const shape = drawn.get(node.parent);
         const trim = nodes[trims[0]];
-        check(trims.length === 1 && !trim.props[114] && !trim.props[116] &&
-          paths.length === 1 && !paths[0].closed && paths[0].segments.length === 2 &&
-          paths[0].segments[1].length === 2, "animated trim needs a single straight open stroke");
+        check(shape && trims.length === 1 && !trim.props[114] && !trim.props[116] &&
+          shape.paths.length === 1 && !shape.paths[0].closed &&
+          shape.paths[0].segments.length === 2 &&
+          shape.paths[0].segments[1].length === 2,
+          "animated trim needs a single straight open stroke");
         node.trim = trims[0];
       }
     }
@@ -773,7 +783,7 @@ function buildNested(scene, options, root) {
   const definitions = [...scene.definitions].sort((a, b) => a.index - b.index);
   for (const definition of definitions) {
     check(!drafts.has(definition.index), "duplicate nested artboard");
-    const nodes = components(definition.records, false);
+    const nodes = components(definition.records);
     check(!definition.records.some(record => record.kind === 169), "unsupported nested event");
     const pseudo = {
       records: definition.records, clips: definition.clips, machines: [], tabs: false,
@@ -834,8 +844,99 @@ function buildNested(scene, options, root) {
   return { info: root.info, ...root, nested: { boards, rootCode: 0 } };
 }
 
+function validateSoloMachines(machines, records) {
+  check(machines.length <= 1, "unsupported Solo machines");
+  if (!machines.length) return;
+  const machine = machines[0];
+  check(machine.layers.length === 1, "unsupported Solo layers");
+  const layer = machine.layers[0];
+  const states = layer.states;
+  const entry = states[layer.entry];
+  check(Number.isInteger(layer.entry) && layer.entry >= 0 && entry?.kind === 63,
+    "unsupported Solo machine");
+  let animation = 0, entries = 0, any = 0, exits = 0;
+  for (const state of states) {
+    check([61, 62, 63, 64].includes(state.kind) && state.speed === 1 &&
+      state.enters.length === 0 && state.sources.length === 0 &&
+      state.driver === undefined, "unsupported Solo machine");
+    if (state.kind === 61) animation++;
+    else if (state.kind === 63) entries++;
+    else if (state.kind === 62) any++;
+    else exits++;
+  }
+  check(animation === 1 && entries === 1 && any <= 1 && exits <= 1,
+    "unsupported Solo machine");
+  for (const [index, state] of states.entries()) {
+    if (index === layer.entry) {
+      check(state.edges.length === 1, "unsupported Solo transition");
+      const edge = state.edges[0];
+      const target = states[edge.to];
+      check(edge.ms === 0 && edge.conditions.length === 0 &&
+        edge.exit === undefined && target?.kind === 61 && target.clip === 0,
+        "unsupported Solo transition");
+    } else {
+      check(state.edges.length === 0, "unsupported Solo transition");
+    }
+  }
+  check((machine.inputs?.length ?? 0) === 0 &&
+    (machine.listeners?.length ?? 0) === 0 &&
+    (machine.clickListeners?.length ?? 0) === 0, "unsupported Solo machine");
+  for (const { kind, props } of records) {
+    if (kind === 65) {
+      check(props[152] === undefined && props[160] === undefined,
+        "unsupported Solo transition");
+    }
+  }
+}
+
+function soloDraws(nodes, sceneDraws, machines, records) {
+  let solo = -1, animated = -1;
+  for (let i = 0; i < nodes.length; i++) {
+    if (nodes[i].kind !== 147) continue;
+    if (solo < 0) solo = i;
+    if (nodes[i].slots.has(296)) animated = i;
+  }
+  if (solo < 0) return null;
+  validateSoloMachines(machines, records);
+  if (animated >= 0) {
+    const node = nodes[animated];
+    const options = node.children.filter(id => nodes[id].kind === 3);
+    check(options.length >= 2 && options.length <= 64, "unsupported Solo options");
+    for (const d of sceneDraws) {
+      if (options.includes(d.id)) {
+        check(nodes[d.id].parent === animated && d.option === undefined &&
+          d.soloSlot === undefined, "unsupported Solo option draw");
+        d.soloSlot = node.slots.get(296);
+        d.soloValue = d.id;
+      } else if (nodes[d.id]?.parent === animated) {
+        check(false, "unsupported Solo option draw");
+      }
+    }
+    return { draws: sceneDraws };
+  }
+  const collapsed = new Set();
+  const queue = [0];
+  for (let head = 0; head < queue.length; head++) {
+    const id = queue[head];
+    const node = nodes[id];
+    if (!node) continue;
+    if (collapsed.has(id)) {
+      for (const child of node.children) collapsed.add(child);
+    } else if (node.kind === 147) {
+      const active = node.props[296];
+      for (const child of node.children) if (child !== active) collapsed.add(child);
+    }
+    for (const child of node.children) queue.push(child);
+  }
+  return { draws: sceneDraws.filter(d => !collapsed.has(d.id)), collapsed };
+}
+
 export function plan(scene, { board, machine, clip, still }) {
-  const nodes = components(scene.records, true, !scene.tabs);
+  const nodes = components(scene.records, {
+    allowEvents: true,
+    allowLayoutShapes: !scene.tabs,
+    allowSoloShapes: !scene.tabs && !scene.string,
+  });
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
   const geometry = scene.string ? stringGeometry(scene, check) : null;
   const machines = sections(scene, nodes);
@@ -864,13 +965,17 @@ export function plan(scene, { board, machine, clip, still }) {
   const clips = scene.clips.flatMap((c, id) => selected.has(id) ? [{ ...c, id }] : []);
   const initial = allocate(nodes, clips);
   check(initial.length <= 2048, "animated property limit exceeded");
+  const solo = !scene.tabs && !scene.string
+    ? soloDraws(nodes, scene.draws, machines, scene.records)
+    : null;
+  const draws = solo ? solo.draws : scene.draws;
   const listeners = active?.listeners ?? [];
   const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
-  validateDraws(nodes, scene.draws, listeners, clips);
-  const { clicks, shapeIds } = planClicks(nodes, scene.draws, active?.clickListeners ?? []);
+  validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null);
+  const { clicks, shapeIds } = planClicks(nodes, draws, active?.clickListeners ?? []);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
   const controls = tabs || (scene.taps && inputTapPlan(scene.taps, nodes, active, clips, check));
-  const rig = planRig(nodes, scene.draws, listeners, shapeIds);
+  const rig = planRig(nodes, draws, listeners, shapeIds);
   const info = {
     width: scene.width, height: scene.height, name: scene.name, board,
     ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
@@ -881,7 +986,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const layers = active?.layers ?? [];
   const eventful = Boolean(firing[machine]) || clicks.length > 0;
   const result = {
-    info, nodes, draws: scene.draws, clips, initial, listeners, clicks, layers, controls, eventful,
+    info, nodes, draws, clips, initial, listeners, clicks, layers, controls, eventful,
     ...(rig ? { rig } : {}), ...(string ? { string } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;

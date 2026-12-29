@@ -11,7 +11,7 @@ import { Board, packBoards, rgb, stored, write } from "../tools/artboards/format
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
-import { moduleFor, rejectsBoard, strokeBoard } from "./aot-fixtures.mjs";
+import { moduleFor, rejectsBoard, soloBoard, soloBytes, strokeBoard } from "./aot-fixtures.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 import { compare } from "./reference.mjs";
@@ -347,6 +347,21 @@ const cases = [
   ["stroke_width_missing_initial", () => strokeBoard({
     keys: [[0, 8], [12, 0], [24, 8]], duration: 24, loop: 1, fill: true,
   }).b.bytes(), { clip: 0 }, timeSteps(.1, .1, .1, .1)],
+  ["solo_test", () => load("solo_test.riv"), { machine: 0 },
+    timeSteps(0, 22 / 60, 1 / 60, 0, 22 / 60, 1 / 60, 1 / 60, .75, .1)],
+  ["solo_test_clip", () => load("solo_test.riv"), { clip: 0 },
+    timeSteps(0, 22 / 60, 1 / 60, 0, 22 / 60, 1 / 60, 1 / 60, .75, .1)],
+  ["solo_test_static", () => load("solo_test.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5)],
+  ["nested_solo", () => load("nested_solo.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["nested_solo_clip", () => load("nested_solo.riv"), { clip: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["nested_solo_static", () => load("nested_solo.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["solo_motion", () => soloBytes(soloBoard({
+    name: "Solo motion", width: 120, height: 80, keys: true, machine: true,
+  })), { machine: 0 }, timeSteps(.1, .1, .05, .15, .2)],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {

@@ -25,6 +25,13 @@ function emitClip({ tracks, name, ...clock }, constant, mixing, shared = false) 
       body.push(`${target}=${literal(keys[0][1])};`);
       continue;
     }
+    if (property === 296) {
+      const value = keys.length > 1
+        ? `sample(${constant(keys.flatMap(([at, v]) => [at, v, 0]))},frame)`
+        : literal(keys[0][1]);
+      body.push(`${target}=${value};`);
+      continue;
+    }
     let sample = literal(keys[0][1]);
     if (keys.length > 1) {
       const curved = keys.some(([, , ease]) => typeof ease !== "number");
@@ -387,8 +394,13 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
       : contours(d.paths);
     const paintLines = [];
     emitPaints(paintLines, nodes, d, shape, transform, alpha, constant, contours);
-    if (d.option === undefined) render.push(...paintLines);
-    else render.push(`if(control.choice===${d.option}){${paintLines.join("\n")}}`);
+    if (d.option !== undefined) {
+      render.push(`if(control.choice===${d.option}){${paintLines.join("\n")}}`);
+    } else if (d.soloSlot !== undefined) {
+      render.push(`if(pose[${d.soloSlot}]===${d.soloValue}){${paintLines.join("\n")}}`);
+    } else {
+      render.push(...paintLines);
+    }
     if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer, declared);
     if (memberIds.has(d.id)) members.set(d.id, { transform, shape, bounds: bounds(d.paths) });
   }

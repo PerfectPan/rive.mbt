@@ -6,10 +6,12 @@ fn fields(
   tabs : Bool,
   control : Bool,
   layout : Bool,
+  solo : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 | 62 | 63 | 64 => []
     9 if !tabs && !control => [5]
+    50 if !tabs && !control && solo => [67, 122]
     1 =>
       if tabs {
         [4, 7, 8, 9, 10, 11, 12, 18, 23, 196, 236, 494, 583]
@@ -26,6 +28,7 @@ fn fields(
     16 => [4, 5, 13, 14, 15, 16, 17, 32]
     40 => [4, 5, 15, 16, 17, 18, 89]
     41 => [4, 5, 15, 16, 17, 18, 89, 90, 91]
+    147 if !tabs && !control => [4, 5, 13, 14, 15, 16, 17, 18, 296]
     43 => [4, 5, 104, 105, 106, 107, 108, 109]
     44 => [4, 5, 95, 96, 97, 98, 99, 100, 101]
     45 => [5, 102, 103]
@@ -167,9 +170,21 @@ fn lower_clip(c : @rive.Clip) -> Json raise {
     let keys : Array[Json] = []
     for k in t.keys {
       let color = t.property == 37 || t.property == 38
+      let discrete = t.property == 296
       guard (color && k.value is @rive.Color(_)) ||
         (t.property == 997 && k.value is @rive.Flag(_)) ||
-        (!color && t.property != 997 && k.value is @rive.Float32(_)) else {
+        (
+          discrete &&
+          k.value is @rive.Uint(_) &&
+          k.interpolation is @rive.Hold &&
+          k.interpolator is None
+        ) ||
+        (
+          !color &&
+          t.property != 997 &&
+          !discrete &&
+          k.value is @rive.Float32(_)
+        ) else {
         fail("keyframe value type does not match property \{t.property}")
       }
       if t.property is (16 | 17) &&
@@ -247,6 +262,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   guard source.objects.length() <= 8192 else { fail("record limit exceeded") }
   let tabs = source.objects.any(obj => obj.kind == 438)
   let layout = source.objects.any(obj => obj.kind == 409)
+  let solo = source.objects.any(obj => obj.kind == 147)
   let string_control = !tabs && has_string_defs(source.objects)
   let string_spec : StringControlSpec? = if string_control {
     Some(validate_string_control(source, board))
@@ -263,7 +279,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let mut in_tail = false
   let records : Array[Json] = []
   for i, obj in source.objects {
-    let allowed = fields(obj.kind, tabs, string_control, layout)
+    let allowed = fields(obj.kind, tabs, string_control, layout, solo)
     if obj.kind is (128 | 169 | 168) && current != board {
       fail("unsupported event outside selected artboard")
     }
@@ -369,6 +385,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     check_mask(components, m)
   }
   let all_clips = @rive.animations(source)
+  let solo_spec = if string_control {
+    None
+  } else {
+    validate_solos(source, all_clips)
+  }
   let graph_objects = match string_spec {
     Some(spec) => aligned_control_objects(source.objects, spec.directive)
     None => source.objects
@@ -448,7 +469,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   }
   let draws = match string_spec {
     Some(spec) => control_draws(movie, board, spec)
-    None => movie.vector_geometry(board~)
+    None =>
+      match solo_spec {
+        Some(spec) if spec.animated => solo_draws(movie, board, spec)
+        _ => movie.vector_geometry(board~)
+      }
   }
   {
     "name": b.name,
