@@ -42,7 +42,7 @@ fn tabs(active : Tool, select : (Tool) -> @cmd.Cmd) -> @html.Html {
   let tools = [Compile, Compare, Coverage, History]
   @html.div(
     id="wbToolbar",
-    class="grid grid-cols-4 gap-1",
+    class="grid grid-cols-4",
     attrs=@html.Attrs::build().role("tablist").aria_label("开发工具"),
     tools.map(fn(tool) {
       let selected = active == tool

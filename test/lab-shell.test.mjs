@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
+import { parseHTML } from "linkedom";
+import { connectSiteHome } from "../app/lab/navigation.mjs";
 import { toggleClassicList } from "../app/lab/sample-disclosure.mjs";
 import { featuredSamples } from "../tools/artboards/featured.mjs";
 import { gateBytes } from "../tools/artboards/gate.mjs";
@@ -9,6 +11,25 @@ import { skyBytes } from "../tools/artboards/sky.mjs";
 
 const lab = readFileSync(new URL("../_build/lab/index.html", import.meta.url), "utf8");
 const base64 = bytes => Buffer.from(bytes).toString("base64");
+
+test("Home stays inside the published site and protects recordings without breaking standalone replays", () => {
+  const header = lab.match(/<header\b[^>]*>.*?<\/header>/s)[0];
+  const home = () => parseHTML(header).document.querySelector("#siteHome");
+  const link = home();
+  const page = new URL("https://example.org/project/lab/");
+  let confirmations = 0;
+  connectSiteHome(link, page, () => { confirmations++; return false; });
+  assert.equal(new URL(link.getAttribute("href"), page).href, "https://example.org/project/");
+  const click = () => new link.ownerDocument.defaultView.Event("click", { cancelable: true });
+  assert.equal(link.dispatchEvent(click()), false);
+  assert.equal(link.dispatchEvent(Object.assign(click(), { metaKey: true })), true);
+  assert.equal(confirmations, 1);
+
+  const replay = home();
+  connectSiteHome(replay, new URL("file:///lab/pulse-replay.html"), () => assert.fail("keeps the page open"));
+  assert.equal(replay.href, "https://perfectpan.github.io/rive.mbt/");
+  assert.equal(replay.target, "_blank");
+});
 
 test("the built Lab embeds featured samples in order and keeps the legacy outputs", () => {
   const featured = featuredSamples();

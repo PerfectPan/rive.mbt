@@ -26,7 +26,7 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
       disabled=self.busy || self.name == "",
       attrs=@html.Attrs::build().attribute("data-wb-action", key),
       on_click=@cmd.custom_cmd(_ => action(key)),
-      label,
+      [@html.span(label)],
     )
   }
   @html.div(class="grid gap-4", [
@@ -57,11 +57,15 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
         "素材或播放模式已更改，请重新编译。",
       )
     } else if self.output != "" {
-      @html.div(class="grid gap-3", [
-        @html.div(class="flex items-center justify-between gap-2", [
-          @html.strong("编译产物"),
-          @html.span(class="wb-mono", self.output + " · " + self.elapsed),
-        ]),
+      @html.div(class="wb-artifacts grid gap-3", [
+        @html.div(
+          class="flex flex-wrap items-center justify-between gap-2",
+          attrs=@html.Attrs::build().role("status"),
+          [
+            @html.strong("编译完成"),
+            @html.span(class="wb-mono", self.output + " · " + self.elapsed),
+          ],
+        ),
         @html.div(class="flex gap-2", [
           button("下载 .mjs", "aot-download"),
           button("下载 .html", "aot-html"),
@@ -72,8 +76,10 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
         ]),
       ])
     } else {
-      @html.div(class="wb-formats grid gap-3", [
-        @html.strong("输出格式"),
+      @html.div(class="wb-formats grid min-h-28 gap-3", [
+        @html.div(attrs=@html.Attrs::build().role("status"), [
+          @html.strong("输出格式"),
+        ]),
         @html.p([
           @html.code(".mjs"),
           @html.span("集成到应用的独立模块"),

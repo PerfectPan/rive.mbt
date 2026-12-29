@@ -16,12 +16,13 @@ import { canAutoFallback, checkSelection, drawTimeline, labMode, playback } from
 import { mountWorkbench } from "./workbench.mjs";
 import { enhanceSelect, syncPicker } from "../shared/picker.mjs";
 import { toggleClassicList } from "./sample-disclosure.mjs";
+import { connectSiteHome } from "./navigation.mjs";
 
 let live, busy = false;
 let workbench = null;
 let workbenchUpdate = 0;
 const gatePair = (typeof LAB_GATE_PAIR !== "undefined" ? LAB_GATE_PAIR : []).map(decodeBase64);
-const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const controls = mountControls($("controls"), send);
 const { pause, animate } = playback(() => live, seek, send, showError);
 const scene = () => ({ primary: live.views[0], trace: live.views[0].trace() });
@@ -148,11 +149,11 @@ function syncNavigation() {
   $("sweep").disabled = log.machine === -1;
 }
 
-function refresh() {
+function refresh(markStep = false) {
   const [first, peer] = live.views.map(view => view.render());
   controls.update(first);
   showValues(live.views[0].driver, first, peer);
-  drawTimeline(live, seek);
+  drawTimeline(live, seek, markStep);
   const interactionCount = $("controls").children.length + $("inputs").children.length;
   $("responseHint").hidden = interactionCount === 0;
   if (interactionCount) {
@@ -193,7 +194,7 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
   for (const view of old?.views ?? []) view.dispose();
   syncNavigation();
   inputControls(views[0].driver, send);
-  refresh();
+  refresh(old?.asset === asset && old.position !== position);
   updateWorkbench(true);
 }
 
@@ -226,9 +227,9 @@ function send(steps, playing = false) {
     }
     if (count > live.log.steps.length) live.log.steps.push(...steps);
     live.position = count;
-    refresh();
+    refresh(!playing && steps[0]?.op !== "pointerMove" && steps[0]?.op !== "scroll");
     updateWorkbench(!playing);
-    if (!playing && !reducedMotion && $("settle").checked && !$("settleControl").hidden &&
+    if (!playing && !reducedMotion.matches && $("settle").checked && !$("settleControl").hidden &&
         steps.some(s => s.op === "input" || s.op === "pointerUp")) animate();
     return handled !== false;
   } catch (error) {
@@ -249,10 +250,10 @@ async function selectAsset(item) {
   hint(asset.id);
 }
 
-function confirmSwitch() {
+function confirmSwitch(action = "切换") {
   if (!live?.log.steps.length && !live?.backup) return true;
   pause();
-  return window.confirm("切换后会清除当前操作记录和备份分支。若要保留，请取消并先导出记录。确定切换？");
+  return window.confirm(`${action}后会清除当前操作记录和备份分支。若要保留，请取消并先导出记录。确定${action}？`);
 }
 
 function chooseSample(item) {
@@ -276,7 +277,7 @@ function sampleButton(item) {
     img.alt = "";
     b.append(img);
   } else b.append(tag("span", ".riv", "own"));
-  const check = tag("span", "✓", "sample-check");
+  const check = tag("span", "", "sample-check");
   check.setAttribute("aria-hidden", "true");
   const text = tag("div");
   text.append(tag("b", item.name), tag("small", item.topic));
@@ -321,6 +322,7 @@ const legacy = examples.filter(item => !item.featured);
 $("featured").replaceChildren(...featured.map(sampleButton));
 $("classicList").replaceChildren(...legacy.map(sampleButton));
 syncSampleCount();
+connectSiteHome($("siteHome"), location, () => confirmSwitch("返回首页"));
 $("moreSamples").onclick = () => toggleClassicList($("classicList"), $("moreSamples"));
 $("pick").onclick = () => $("file").click();
 $("file").onchange = e => { loadFile(e.target.files[0]); e.target.value = ""; };

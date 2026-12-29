@@ -13,6 +13,7 @@
   --mono-font: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --pad: clamp(12px, 1.5vw, 22px);
   --radius: 10px;
+  --ease-out: cubic-bezier(.2,.8,.2,1);
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -38,7 +39,7 @@ button, select, input[type=text], input[type=number] {
 }
 button, select, input[type=range], input[type=checkbox] { cursor: pointer; }
 button { font-weight: 580; transition: background .14s, border-color .14s, color .14s; }
-button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, canvas:focus-visible {
+a:focus-visible, button:focus-visible, select:focus-visible, input:focus-visible, summary:focus-visible, canvas:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
 }
@@ -54,6 +55,10 @@ button.solid:enabled:hover { background: #aa3f22; border-color: transparent; col
   gap: 9px;
 }
 .topbar { position: sticky; top: 0; z-index: 2; border-bottom: 1px solid var(--line); background: var(--surface); padding: 10px var(--pad); gap: 14px; }
+#siteHome { color: inherit; text-decoration: none; }
+.home-label { color: var(--muted); font-size: 13px; transition: color .14s; }
+.home-label svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#siteHome:is(:hover, :focus-visible) .home-label { color: var(--accent); }
 .brand { font-size: 20px; font-weight: 760; letter-spacing: -.04em; }
 .brand svg { width: 30px; height: 30px; }
 .brand-detail { border-left: 1px solid var(--line); padding-left: 14px; color: var(--muted); font-size: 13px; }
@@ -110,9 +115,18 @@ button.solid:enabled:hover { background: #aa3f22; border-color: transparent; col
 .sample div { display: grid; gap: 3px; min-width: 0; }
 .sample b { font-size: 13px; font-weight: 650; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sample small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
-.sample-check { display: none; position: absolute; left: 6px; top: 6px; z-index: 1; width: 18px; height: 18px; border-radius: 50%; place-items: center; background: var(--accent); color: #fffdf8; font-size: 11px; font-weight: 800; line-height: 1; box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.sample-check { display: grid; opacity: 0; position: absolute; left: 6px; top: 6px; z-index: 1; width: 18px; height: 18px; border-radius: 50%; place-items: center; background: var(--accent); color: #fffdf8; box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+.sample-check::before, .wb-artifacts strong::before {
+  content: "";
+  width: 9px;
+  height: 5px;
+  margin-top: -2px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
 .sample[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
-.sample[aria-pressed=true] .sample-check { display: grid; }
+.sample[aria-pressed=true] .sample-check { opacity: 1; }
 .classic-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; padding-top: 2px; }
 .classic-list .sample { min-height: 60px; padding: 6px; background: transparent; }
 .classic-list .sample img, .classic-list .sample .own { flex-basis: 26%; max-width: 76px; }
@@ -269,7 +283,8 @@ dialog p { margin-top: 12px; font-size: 13px; line-height: 1.72; color: #40516c;
 }
 @media (max-width: 720px) {
   .topbar { padding: 8px 12px; gap: 8px; }
-  .brand { font-size: 18px; }
+  #siteHome { gap: 10px; }
+  .brand { font-size: 18px; gap: 6px; }
   .brand svg { width: 27px; height: 27px; }
   .brand-detail, .offline { display: none; }
   .top-actions { gap: 4px; }
@@ -318,6 +333,34 @@ dialog p { margin-top: 12px; font-size: 13px; line-height: 1.72; color: #40516c;
   .scale { grid-template-columns: 1fr 1fr 1fr; }
   dialog { padding: 16px; }
 }
+@media (max-width: 365px) {
+  .brand svg, #pick svg { display: none; }
+  #cursor { flex-basis: 55%; }
+  .stage-hint { order: 2; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .home-label svg, .sample img, button > svg { transition: transform 160ms var(--ease-out); }
+  #siteHome:is(:hover, :focus-visible) .home-label svg { transform: translateX(-3px); }
+  button:enabled:active > svg { transform: scale(.86); }
+  .sample-check { transform: scale(.6); transition: opacity 110ms, transform 180ms var(--ease-out); }
+  .sample[aria-pressed=true] .sample-check { transform: scale(1); }
+  .classic-list:not([hidden]) { animation: unfold 180ms var(--ease-out); }
+  .step-arrival { animation: mark-step 230ms var(--ease-out); }
+  dialog[open] { animation: unfold 200ms var(--ease-out); }
+  dialog[open]::backdrop { animation: dim 160ms ease-out; }
+  @media (hover: hover) {
+    .sample:enabled:hover img { transform: scale(1.04); }
+  }
+}
+@keyframes unfold {
+  from { opacity: .45; transform: translateY(-5px); }
+}
+@keyframes mark-step {
+  from { background-color: #edb6a0; }
+}
+@keyframes dim {
+  from { opacity: 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  *, *:before, *:after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  .disclosure-arrow { transition: none; }
 }

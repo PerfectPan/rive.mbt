@@ -46,6 +46,19 @@
 #workbench #wbCompile button { text-align: center; font-size: 14px; min-height: 42px; }
 #workbench #wbCompile .wb-note { font-size: 13px; line-height: 1.6; }
 #workbench .wb-panel[data-wb-active="aot"] > :is(.wb-actions, .wb-result) { display: none; }
+#workbench .wb-panel[data-wb-active="aot"] .wb-status { order: 1; }
+#workbench .wb-artifacts strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--wb-ok);
+  white-space: nowrap;
+}
+#workbench .wb-artifacts strong::before {
+  width: 13px;
+  height: 7px;
+  margin: -3px 0 0 1px;
+}
 #workbench .wb-tab {
   appearance: none;
   border: 0;
@@ -61,7 +74,7 @@
   white-space: nowrap;
   transition: color .14s, border-color .14s, background .14s;
 }
-#workbench .wb-tab:hover {
+#workbench .wb-tab:hover:not([aria-selected=true]) {
   color: var(--wb-ink);
   background: rgba(197, 79, 45, .06);
 }
@@ -79,6 +92,8 @@
 }
 #workbench .wb-panel {
   display: grid;
+  align-content: start;
+  overflow-clip-margin: 5px;
   gap: 8px;
   min-width: 0;
 }
@@ -430,11 +445,40 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-@media (prefers-reduced-motion: reduce) {
-  #workbench .wb-tab,
-  #workbench .wb-btn {
-    transition: none;
+@media (prefers-reduced-motion: no-preference) {
+  @supports selector(:has(*)) {
+    #wbToolbar { position: relative; isolation: isolate; }
+    #wbToolbar::before {
+      content: "";
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 25%;
+      border-radius: 7px;
+      background: var(--wb-accent-soft);
+      z-index: -1;
+      transition: transform 210ms var(--ease-out);
+    }
+    #wbToolbar:has(:nth-child(2)[aria-selected=true])::before { transform: translateX(100%); }
+    #wbToolbar:has(:nth-child(3)[aria-selected=true])::before { transform: translateX(200%); }
+    #wbToolbar:has(:nth-child(4)[aria-selected=true])::before { transform: translateX(300%); }
+    #workbench .wb-tab[aria-selected=true] { background: transparent; transition: none; }
   }
+  #wbCompile .wb-btn span { display: inline-block; transition: transform 120ms var(--ease-out); }
+  #wbCompile .wb-btn:enabled:active span { transform: scale(.96); }
+  .wb-just-compiled .wb-artifacts strong::before { animation: draw-check 200ms ease-out; }
+  .wb-just-compiled .wb-artifacts button span {
+    animation: offer-download 250ms var(--ease-out);
+  }
+  .wb-just-compiled [data-wb-action="aot-download"] { --from-center: 12px; }
+  .wb-just-compiled [data-wb-action="aot-html"] { --from-center: -12px; }
+}
+@keyframes draw-check {
+  from { clip-path: inset(0 100% 100% 0); }
+  35% { clip-path: inset(0 80% 0 0); }
+  to { clip-path: inset(0); }
+}
+@keyframes offer-download {
+  from { transform: translateX(var(--from-center)); opacity: .78; }
 }
 @media (max-width: 420px) {
   #workbench { padding: 12px 14px 16px; }

@@ -543,6 +543,13 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
   action("aot-compile").click();
   await flush();
   assert.deepEqual(downloads, []);
+  assert.match(root.querySelector("#wbCompile [role=status]").textContent, /编译完成/);
+  assert.ok(root.querySelector(".wb-just-compiled"));
+  document.getElementById("wbTab-compare").click();
+  await flush();
+  document.getElementById("wbTab-aot").click();
+  await flush();
+  assert.equal(root.querySelector(".wb-just-compiled"), null);
   action("aot-html").click();
   await flush();
   assert.deepEqual(downloads, ["sky-control.html"]);

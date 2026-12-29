@@ -40,7 +40,7 @@ export function historyNote({ log, position, backup }) {
   return "拖动进度条回到任意一步。导出只包含到当前位置为止的操作。";
 }
 
-export function drawTimeline({ log, position, backup }, seek) {
+export function drawTimeline({ log, position, backup }, seek, markStep = false) {
   const steps = log.steps;
   const list = $("steps");
   const first = Math.max(0, position - 14);
@@ -59,6 +59,7 @@ export function drawTimeline({ log, position, backup }, seek) {
   }
   list.replaceChildren(...items);
   const here = list.querySelector("[aria-current]");
+  if (markStep) here.classList.add("step-arrival");
   list.scrollLeft = here.offsetLeft - list.offsetLeft - list.clientWidth * .5;
   $("position").textContent = position + " / " + steps.length;
   $("cursor").value = 0;

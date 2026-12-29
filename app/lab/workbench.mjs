@@ -37,6 +37,7 @@ export function mountWorkbench(root, host) {
   const { make, setText, setDisabled, setHidden } = dom;
   let snapshot = null;
   let active = "aot";
+  let panelResize;
   let disposed = false;
   let coverageMode = "coverage";
   let goalKind = "target";
@@ -282,6 +283,9 @@ export function mountWorkbench(root, host) {
 
   const compiler = make("div", { id: "wbCompile" });
   ui.aot.viewEl.append(compiler);
+  compiler.addEventListener("animationend", event => {
+    if (event.animationName === "offer-download") compiler.classList.remove("wb-just-compiled");
+  });
   let observeCompiler;
   mountCompiler(observe => {
     observeCompiler = observe;
@@ -335,7 +339,11 @@ export function mountWorkbench(root, host) {
       renderChrome();
       return;
     }
+    const animate = panel.animate && window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+    const fromHeight = animate && panel.getBoundingClientRect().height;
+    panelResize?.cancel();
     const previous = active;
+    compiler.classList.remove("wb-just-compiled");
     ui[previous].viewEl.hidden = true;
     ui[previous].actionHost.append(ui[previous].actionsEl);
     ui[previous].resultHost.append(ui[previous].resultEl);
@@ -351,6 +359,13 @@ export function mountWorkbench(root, host) {
       setHidden(extrasSlot, true);
     }
     renderChrome();
+    if (animate) {
+      const toHeight = panel.getBoundingClientRect().height;
+      panelResize = panel.animate(
+        { height: [fromHeight + "px", toHeight + "px"], overflow: ["clip", "clip"] },
+        { duration: 210, easing: "cubic-bezier(.2,.8,.2,1)" },
+      );
+    }
   }
 
   function renderChrome() {
@@ -440,6 +455,7 @@ export function mountWorkbench(root, host) {
     const { result, failedKey, running } = ui.aot;
     const failed = Boolean(asset && failedKey && failedKey === aotKey(snapshot));
     const stale = Boolean(result && staleFor("aot", result, snapshot));
+    if (stale) compiler.classList.remove("wb-just-compiled");
     observeCompiler(
       asset?.name ?? "", asset ? formatMode(snapshot.trace) : "",
       asset ? formatBytes(asset.bytes.length) : "",
@@ -822,6 +838,7 @@ export function mountWorkbench(root, host) {
     const runSnapshot = snapshot;
     const token = ++state.runToken;
     state.running = true;
+    compiler.classList.remove("wb-just-compiled");
     setStatus("aot", "正在编译当前控件…");
     updateControls();
     try {
@@ -830,7 +847,8 @@ export function mountWorkbench(root, host) {
       result.details = JSON.stringify({ mode: result.mode, chars: result.chars, info: result.info }, null, 2);
       state.result = result;
       state.failedKey = null;
-      setStatus("aot", "编译完成");
+      if (active === "aot" && !staleFor("aot", result, snapshot)) compiler.classList.add("wb-just-compiled");
+      setStatus("aot", "");
     } catch (error) {
       if (disposed || token !== state.runToken) return;
       state.result = null;
@@ -1097,6 +1115,7 @@ export function mountWorkbench(root, host) {
   function dispose() {
     if (disposed) return;
     disposed = true;
+    panelResize?.cancel();
     for (const tool of TOOLS) {
       const state = ui[tool];
       state.runToken++;
