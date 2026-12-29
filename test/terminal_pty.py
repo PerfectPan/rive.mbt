@@ -23,13 +23,14 @@ DEADLINE = 20
 class Terminal:
     """Bounded PTY session around the interactive Lab view."""
 
-    def __init__(self, root, asset, saved_path=None):
+    def __init__(self, root, asset, saved_path=None, extra_args=()):
         self.data = bytearray()
         self.deadline = time.monotonic() + DEADLINE
         self.master, self.slave = pty.openpty()
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, struct.pack("HHHH", 32, 120, 0, 0))
         self.initial = termios.tcgetattr(self.slave)
         args = ["node", "tools/lab.mjs", "tui", asset, "--runtime", "official"]
+        args += list(extra_args)
         if saved_path is not None:
             args += ["--save", str(saved_path)]
         self.proc = subprocess.Popen(
@@ -113,6 +114,7 @@ def main():
         saved_path = Path(temp_dir) / "trace.json"
         gate = None
         pulse = None
+        clipped = None
         try:
             gate = Terminal(root, "@gate", saved_path)
             gate.startup(progress=True)
@@ -138,17 +140,27 @@ def main():
             pulse = Terminal(root, "@pulse")
             pulse.startup()
             pulse.press(b" ", b"PAUSED")
-            start, _ = pulse.press(b"b", b"Unable to switch")
-            pulse.read_until(b"aot", start)
-            assert b"official" in pulse.data[start:], "failed switch did not keep the old runtime"
-            assert pulse.proc.poll() is None, "failed switch terminated the terminal"
-            pulse.press(b"b", b"Switched to moonbit")
+            start, _ = pulse.press(b"b", b"Switched to aot")
+            assert b"aot" in pulse.data[start:], "pulse did not switch to AOT"
+            assert pulse.proc.poll() is None, "supported switch terminated the terminal"
             pulse.quit_and_restore()
+
+            clipped = Terminal(root, "@pulse", extra_args=["--clip", "0"])
+            clipped.startup()
+            clipped.press(b" ", b"PAUSED")
+            start, _ = clipped.press(b"b", b"Unable to switch")
+            clipped.read_until(b"aot", start)
+            assert b"official" in clipped.data[start:], "failed switch did not keep the old runtime"
+            assert clipped.proc.poll() is None, "failed switch terminated the terminal"
+            clipped.press(b"b", b"Switched to moonbit")
+            clipped.quit_and_restore()
         finally:
             if gate is not None:
                 gate.close()
             if pulse is not None:
                 pulse.close()
+            if clipped is not None:
+                clipped.close()
 
     print("terminal PTY test passed")
 
