@@ -4,8 +4,6 @@
 
 **rive.mbt** 是一套以 MoonBit 为核心的 Rive 交互动画运行时与工具链。
 
-[交互演示](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [下载 0.1.3 工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit 模块](https://mooncakes.io/docs/PerfectPan/rive) · [文档](docs/README.md)
-
 ## 功能
 
 - **静态编译（AOT）** 可将[支持的矢量控件](docs/reference/compiled-modules.zh-CN.md)编译成独立的 JavaScript 模块，无需加载原始 `.riv` 文件或 Rive SDK 就能响应输入。[试试昼夜切换控件][sky]。
@@ -18,19 +16,19 @@
 
 ## 安装
 
-### 浏览器工具和命令行
-
-将 `.riv` 文件拖入[在线预览页](https://perfectpan.github.io/rive.mbt/preview/)即可播放。0.1.3 工具包中是较早版本的 Lab 与预览；当前工作台、精选样本和离线工具请按下面的源码构建获取。工作台用法见[快速开始](#快速开始)。
-
-使用命令行需要安装 Node.js 20 或更高版本，并在解压目录运行 `npm ci --ignore-scripts`。
-
 ### MoonBit 库
 
-要在自己的应用中集成运行时，请在 MoonBit 模块目录中运行以下命令。
+在 MoonBit 模块目录中运行以下命令，安装 [PerfectPan/rive](https://mooncakes.io/docs/PerfectPan/rive)。
 
 ```sh
 moon add PerfectPan/rive
 ```
+
+### 浏览器工具和命令行
+
+[下载 0.1.3 工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip)，解压后打开 `rive.mbt/index.html`，即可预览本地 `.riv` 文件。压缩包内的预览页和 Rive Lab 是较早的版本。要使用当前工作台和样本，可以按[快速开始](#快速开始)在线体验，或[从源码构建](#从源码构建)。
+
+使用命令行工具需要安装 Node.js 20 或更高版本，并在解压后的 `rive.mbt` 目录中运行 `npm ci --ignore-scripts`。
 
 ### 从源码构建
 
@@ -46,9 +44,38 @@ npm run lab
 
 ## 快速开始
 
-打开[在线工作台][lab]，或从源码构建后打开 `_build/lab/index.html`。在默认的「极光观测站」中点击**静态编译 → 编译当前控件**，查看模块体积和耗时。下载 **.mjs** 集成到应用，或下载 **.html** 直接打开并点击「爆发」。
+先看[交互演示](https://perfectpan.github.io/rive.mbt/)，或直接打开 [Rive Lab][lab] 编译第一个控件。从源码构建后，也可以离线打开 `_build/lab/index.html`。
+
+1. 在默认样本「极光观测站」中选择 **静态编译 → 编译当前控件**，查看模块体积和编译耗时。
+2. 点击 **下载 .html**，打开下载的文件，选择「爆发」观察极光变化。要将控件集成到应用中，回到工作台点击 **下载 .mjs**。
 
 ## 用法
+
+### 将开关静态编译为独立模块（AOT）
+
+在解压后的 `rive.mbt` 目录或完成构建的仓库根目录中运行以下命令，编译 `signal.riv` 的第一个状态机。编译器不会覆盖已有文件。
+
+```sh
+node tools/compile.mjs examples/signal.riv --machine 0 -o _build/switch.mjs
+```
+
+将以下代码保存为 `_build/toggle.mjs`，与生成的模块放在一起。它会触发 `Toggle` 输入，并将动画推进 320 毫秒。
+
+```js
+import { createPlayer } from "./switch.mjs";
+
+const player = createPlayer();
+try {
+  const before = player.current().clips[0];
+  player.input(0, 1);
+  player.advance(0.32);
+  console.log(before, "→", player.current().clips[0]);
+} finally {
+  player.dispose();
+}
+```
+
+运行 `node _build/toggle.mjs`，输出 `0 → 1` 表示动画从 `Off` 切换到了 `On`。运行时无需加载原始 `.riv` 文件或 Rive SDK。
 
 ### 比较两个版本的提交按钮
 
@@ -76,6 +103,10 @@ fn tune(data : Bytes) -> @player.Picture raise {
 ```
 
 由宿主按顺序绘制 `Picture.draws`。指针坐标换算见[宿主输入](docs/guides/host-input.zh-CN.md)，Rive 7.x 支持范围见[播放限制](docs/reference/runtime.zh-CN.md)。播放器不执行嵌入脚本。
+
+## 文档
+
+在[文档索引](docs/README.md)中查看使用指南、命令行与运行时参考，以及 AOT 支持范围。
 
 ## 参与贡献
 

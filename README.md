@@ -4,8 +4,6 @@ English | [简体中文](README.zh-CN.md)
 
 **rive.mbt** is a MoonBit runtime and toolchain for interactive Rive animations.
 
-[Interactive demo](https://perfectpan.github.io/rive.mbt/) · [Rive Lab][lab] · [Download the 0.1.3 toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip) · [MoonBit package](https://mooncakes.io/docs/PerfectPan/rive) · [Documentation](docs/README.md)
-
 ## Features
 
 - **Compile controls ahead of time (AOT).** Turn a [supported vector control](docs/reference/compiled-modules.md) into a standalone JavaScript module that responds to input without the original `.riv` file or the Rive SDK. [Try the day/night switch][sky].
@@ -18,19 +16,19 @@ English | [简体中文](README.zh-CN.md)
 
 ## Installation
 
-### Browser tools and CLI
-
-Drop a `.riv` file into the [online preview](https://perfectpan.github.io/rive.mbt/preview/). The 0.1.3 ZIP contains the earlier Lab and preview; build from source below for the current workbench, featured samples and offline tools. See [Quick start](#quick-start) for Rive Lab.
-
-For the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted folder.
-
 ### MoonBit library
 
-To add the runtime to your application, run this in your MoonBit module.
+Run this in your MoonBit module directory to install [PerfectPan/rive](https://mooncakes.io/docs/PerfectPan/rive).
 
 ```sh
 moon add PerfectPan/rive
 ```
+
+### Browser tools and CLI
+
+[Download the 0.1.3 toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.3/rive.mbt-0.1.3.zip), extract it and open `rive.mbt/index.html` to preview a local `.riv` file. The ZIP includes earlier versions of the preview and Rive Lab. For the current workbench and samples, follow the [online quick start](#quick-start) or [build from source](#build-from-source).
+
+To use the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted `rive.mbt` directory.
 
 ### Build from source
 
@@ -46,9 +44,38 @@ The build creates `index.html` for the preview and `_build/lab/index.html` for R
 
 ## Quick start
 
-Open [Rive Lab online][lab], or build from source and open `_build/lab/index.html`. With the default `极光观测站` sample, choose **静态编译 → 编译当前控件** to see the module size and compile time. Download **.mjs** for your app or open the downloaded **.html** and select `爆发`.
+Explore the [interactive demo](https://perfectpan.github.io/rive.mbt/) or open [Rive Lab][lab] to compile your first control. If you built from source, you can open `_build/lab/index.html` offline.
+
+1. In the default `极光观测站` (Aurora Observatory) sample, choose **静态编译 → 编译当前控件**. Lab shows the module size and compile time.
+2. Choose **下载 .html**, open the downloaded file and select `爆发` to change the aurora. To embed the control in your app, choose **下载 .mjs** in Lab.
 
 ## Usage
+
+### Compile a standalone switch (AOT)
+
+Run this in the extracted `rive.mbt` directory or at the repository root after building. It compiles the first state machine in `signal.riv` and refuses to overwrite an existing file.
+
+```sh
+node tools/compile.mjs examples/signal.riv --machine 0 -o _build/switch.mjs
+```
+
+Save this as `_build/toggle.mjs` next to the generated module. It fires the `Toggle` input and advances the animation by 320 ms.
+
+```js
+import { createPlayer } from "./switch.mjs";
+
+const player = createPlayer();
+try {
+  const before = player.current().clips[0];
+  player.input(0, 1);
+  player.advance(0.32);
+  console.log(before, "→", player.current().clips[0]);
+} finally {
+  player.dispose();
+}
+```
+
+Run `node _build/toggle.mjs`. It prints `0 → 1` as the active animation changes from `Off` to `On`, without loading the original `.riv` file or the Rive SDK.
 
 ### Compare two versions of a submit button
 
@@ -76,6 +103,10 @@ fn tune(data : Bytes) -> @player.Picture raise {
 ```
 
 Your renderer draws `Picture.draws` in order. See [host input](docs/guides/host-input.md) for pointer coordinates and [playback limits](docs/reference/runtime.md) for Rive 7.x support. Embedded scripts do not run.
+
+## Documentation
+
+Browse the [documentation index](docs/README.md) for task guides, CLI and runtime references, and supported AOT features.
 
 ## Contributing
 
