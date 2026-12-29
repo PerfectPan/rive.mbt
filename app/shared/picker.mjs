@@ -247,12 +247,13 @@ function createController(doc, select, trigger, valueSpan, savedLabels) {
       return false;
     }
     const geometry = computeMenuGeometry({ trigger: rect, viewport: view });
-    menu.style.position = "fixed";
+    // Why: the menu can be shorter than its available space. CSS offsets
+    // an upward menu by its actual height from the edge nearest the trigger.
+    const anchor = geometry.placement === "above" ? geometry.top + geometry.maxHeight : geometry.top;
     menu.style.left = `${Math.round(geometry.left)}px`;
-    menu.style.top = `${Math.round(geometry.top)}px`;
+    menu.style.top = `${Math.round(anchor)}px`;
     menu.style.width = `${Math.round(geometry.width)}px`;
     menu.style.maxHeight = `${Math.max(0, Math.floor(geometry.maxHeight))}px`;
-    menu.style.height = "";
     menu.dataset.placement = geometry.placement;
     return true;
   }
@@ -302,7 +303,6 @@ function createController(doc, select, trigger, valueSpan, savedLabels) {
     ensureMenu();
     if (menuSignature !== signature) renderOptions();
     else updateSelection();
-    menu.style.position = "fixed";
     (doc.body || doc.documentElement)?.appendChild(menu);
     trigger.setAttribute("aria-expanded", "true");
     trigger.classList.add("is-open");

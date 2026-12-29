@@ -37,7 +37,6 @@ export function mountWorkbench(root, host) {
   const { make, setText, setDisabled, setHidden } = dom;
   let snapshot = null;
   let active = "aot";
-  let panelResize;
   let disposed = false;
   let coverageMode = "coverage";
   let goalKind = "target";
@@ -77,7 +76,7 @@ export function mountWorkbench(root, host) {
   function actionButton(tool, label, action, handler, { primary = false, className = "" } = {}) {
     const node = make("button", {
       type: "button",
-      class: "wb-btn" + (primary ? " wb-btn-primary" : "") + (className ? " " + className : ""),
+      class: "wb-btn" + (primary ? " primary-action" : "") + (className ? " " + className : ""),
       dataset: { wbAction: action },
       text: label,
     });
@@ -95,22 +94,34 @@ export function mountWorkbench(root, host) {
   const header = make("div", { id: "wbHeader" });
   const panel = make("div", {
     id: "wbPanel",
-    class: "wb-panel",
+    class: "group/panel grid min-w-0 content-start gap-2 [overflow-clip-margin:5px] motion-safe:data-resizing:animate-panel",
     role: "tabpanel",
     "aria-labelledby": "wbTab-aot",
   });
+  panel.addEventListener("animationend", event => {
+    if (event.animationName === "resize-panel") panel.removeAttribute("data-resizing");
+  });
   const statusEl = make("p", {
     id: "wbStatus",
-    class: "wb-status",
+    class: "min-h-[1.45em] text-caption leading-[1.45] text-muted group-data-[wb-active=aot]/panel:order-1",
     role: "status",
     "aria-live": "polite",
     text: "就绪",
   });
-  const errorEl = make("p", { id: "wbError", class: "wb-error", role: "alert", hidden: true });
-  const viewsSlot = make("div", { class: "wb-views" });
-  const actionsSlot = make("div", { id: "wbActions", class: "wb-actions" });
-  const resultSlot = make("div", { id: "wbResult", class: "wb-result" });
-  const extrasSlot = make("div", { class: "wb-extras", hidden: true });
+  const errorEl = make("p", {
+    id: "wbError", role: "alert", hidden: true,
+    class: "rounded-md border border-bad-edge bg-bad-soft px-2.5 py-2 text-caption whitespace-pre-wrap text-bad",
+  });
+  const viewsSlot = make("div", { class: "grid min-w-0 gap-[7px]" });
+  const actionsSlot = make("div", {
+    id: "wbActions",
+    class: "flex min-w-0 flex-wrap items-center gap-1.5 group-data-[wb-active=aot]/panel:hidden",
+  });
+  const resultSlot = make("div", {
+    id: "wbResult",
+    class: "grid min-w-0 gap-2 empty:hidden group-data-[wb-active=aot]/panel:hidden",
+  });
+  const extrasSlot = make("div", { hidden: true });
   panel.append(statusEl, errorEl, viewsSlot, actionsSlot, resultSlot, extrasSlot);
   root.replaceChildren(header, panel);
 
@@ -135,15 +146,15 @@ export function mountWorkbench(root, host) {
 
   for (const tool of TOOLS) {
     const viewEl = make("div", {
-      class: "wb-view",
+      class: "grid min-w-0 gap-[7px]",
       dataset: { wbView: tool },
       hidden: tool !== active,
     });
-    const actionHost = make("div", { class: "wb-host", hidden: true });
-    const resultHost = make("div", { class: "wb-host", hidden: true });
+    const actionHost = make("div", { hidden: true });
+    const resultHost = make("div", { hidden: true });
     viewEl.append(actionHost, resultHost);
-    const actionsEl = make("div", { class: "wb-tool-actions" });
-    const resultEl = make("div", { class: "wb-tool-result" });
+    const actionsEl = make("div", { class: "contents" });
+    const resultEl = make("div", { class: "group/result grid min-w-0 gap-2 empty:hidden" });
     ui[tool] = {
       id: tool,
       viewEl,
@@ -169,11 +180,11 @@ export function mountWorkbench(root, host) {
 
   const compareView = ui.compare.viewEl;
   const compareNote = make("p", {
-    class: "wb-note",
+    class: "text-caption text-muted",
     text: "独立示例使用两版结账控件，与当前画布无关。在进度达到 75% 时提交，查看哪一版触发 Success 事件。",
   });
-  const localOldInfo = make("p", { class: "wb-local-row" });
-  const localNewInfo = make("p", { class: "wb-local-row" });
+  const localOldInfo = make("p", { class: "text-caption" });
+  const localNewInfo = make("p", { class: "text-caption" });
   const localOldInput = make("input", { type: "file", id: "wbOldFile", accept: ".riv", hidden: true });
   const localNewInput = make("input", { type: "file", id: "wbNewFile", accept: ".riv", hidden: true });
   const compareRunButton = actionButton("compare", "对比内置示例", "compare-run", () => runBuiltinCompareAction(), { primary: true });
@@ -185,13 +196,13 @@ export function mountWorkbench(root, host) {
   });
   const localRunButton = actionButton("compare", "运行本地对照", "local-run", () => runLocalCompareAction());
   const localClearButton = actionButton("compare", "清除本地文件", "local-clear", () => clearLocal());
-  const localDetails = make("details", { class: "wb-details wb-local" }, [
+  const localDetails = make("details", { class: "wb-details grid gap-1.5" }, [
     make("summary", { text: "本地文件对照（可选）" }),
-    make("p", { class: "wb-note", text: "两份 .riv 只在本机验证和比较，不上传，也不会修改当前场景与记录。每份不超过 16 MiB。" }),
+    make("p", { class: "text-caption text-muted", text: "两份 .riv 只在本机验证和比较，不上传，也不会修改当前场景与记录。每份不超过 16 MiB。" }),
     localOldInfo,
     localNewInfo,
-    make("div", { class: "wb-inline" }, [chooseOldButton, chooseNewButton, localRunButton, localClearButton]),
-    make("p", { class: "wb-note", text: "每轮最多尝试 8 次，探索深度 1，不扫描指针网格。两份文件输入项一致时，会再尝试最多 3 组组合输入。" }),
+    make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]" }, [chooseOldButton, chooseNewButton, localRunButton, localClearButton]),
+    make("p", { class: "text-caption text-muted", text: "每轮最多尝试 8 次，探索深度 1，不扫描指针网格。两份文件输入项一致时，会再尝试最多 3 组组合输入。" }),
     localOldInput,
     localNewInput,
   ]);
@@ -213,56 +224,59 @@ export function mountWorkbench(root, host) {
   // ---- coverage ----------------------------------------------------------
 
   const coverageView = ui.coverage.viewEl;
-  const coverageCurrent = make("p", { class: "wb-current" });
+  const choiceStyle = "aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-accent-text";
+  const fieldStyle = "grid min-w-0 gap-1 text-caption text-muted";
+  const inputStyle = "min-h-[34px] w-full min-w-0 rounded-md px-[9px] py-1.5 text-ink pointer-coarse:min-h-10";
+  const coverageCurrent = make("p", { class: "text-caption" });
   const coverageModeGroup = make("div", {
-    class: "wb-seg",
+    class: "flex min-w-0 flex-wrap items-center gap-[5px]",
     role: "group",
     "aria-label": "覆盖检查方式",
   });
   const coverageModeButton = actionButton("coverage", "对照官方 SDK", "coverage-mode-coverage", () => {
     setCoverageMode("coverage");
-  }, { className: "wb-seg-btn" });
+  }, { className: choiceStyle });
   const goalModeButton = actionButton("coverage", "目标搜索", "coverage-mode-goal", () => {
     setCoverageMode("goal");
-  }, { className: "wb-seg-btn" });
+  }, { className: choiceStyle });
   coverageModeGroup.append(coverageModeButton, goalModeButton);
   const coverageBounds = make("p", {
-    class: "wb-note",
+    class: "text-caption text-muted",
     text: "使用新的 MoonBit 和官方 SDK 实例对照，每轮最多尝试 8 次。",
   });
 
-  const goalForm = make("div", { class: "wb-goal", hidden: true });
+  const goalForm = make("div", { class: "grid min-w-0 gap-1.5 border-t border-line pt-[7px]", hidden: true });
   const goalNote = make("p", {
-    class: "wb-note",
+    class: "text-caption text-muted",
     text: "从当前素材、模式和已有操作出发，寻找能让目标成立的操作。",
   });
-  const goalKindGroup = make("div", { class: "wb-seg", role: "group", "aria-label": "目标类型" });
+  const goalKindGroup = make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]", role: "group", "aria-label": "目标类型" });
   const goalKindButtons = {};
   for (const [kind, label] of [["target", "控件状态"], ["event", "事件"], ["value", "监视属性"]]) {
-    const node = actionButton("coverage", label, "goal-kind-" + kind, () => setGoalKind(kind), { className: "wb-seg-btn" });
+    const node = actionButton("coverage", label, "goal-kind-" + kind, () => setGoalKind(kind), { className: choiceStyle });
     goalKindButtons[kind] = node;
     goalKindGroup.append(node);
   }
   const targetInput = make("input", {
-    type: "text", id: "wbGoalTarget", class: "wb-input", placeholder: "控件标签，例如 Night", autocomplete: "off",
+    type: "text", id: "wbGoalTarget", class: inputStyle, placeholder: "控件标签，例如 Night", autocomplete: "off",
   });
-  const targetWrap = make("label", { class: "wb-field" }, [make("span", { text: "控件标签" }), targetInput]);
+  const targetWrap = make("label", { class: fieldStyle }, [make("span", { text: "控件标签" }), targetInput]);
   const eventInput = make("input", {
-    type: "text", id: "wbGoalEvent", class: "wb-input", placeholder: "事件名，例如 Success", autocomplete: "off",
+    type: "text", id: "wbGoalEvent", class: inputStyle, placeholder: "事件名，例如 Success", autocomplete: "off",
   });
-  const eventWrap = make("label", { class: "wb-field", hidden: true }, [make("span", { text: "事件名" }), eventInput]);
-  const watchChips = make("div", { class: "wb-chips", id: "wbGoalWatch" });
-  const goalPathText = make("span", { class: "wb-caption" });
+  const eventWrap = make("label", { class: fieldStyle, hidden: true }, [make("span", { text: "事件名" }), eventInput]);
+  const watchChips = make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]", id: "wbGoalWatch" });
+  const goalPathText = make("span", { class: "text-caption text-muted" });
   const goalEqualsInput = make("input", {
-    type: "text", id: "wbGoalEquals", class: "wb-input", placeholder: "期望值", autocomplete: "off",
+    type: "text", id: "wbGoalEquals", class: inputStyle, placeholder: "期望值", autocomplete: "off",
   });
-  const valueWrap = make("div", { class: "wb-field", hidden: true }, [
+  const valueWrap = make("div", { class: fieldStyle, hidden: true }, [
     make("span", { text: "监视属性" }),
     watchChips,
     goalPathText,
-    make("label", { class: "wb-field" }, [make("span", { text: "期望值" }), goalEqualsInput]),
+    make("label", { class: fieldStyle }, [make("span", { text: "期望值" }), goalEqualsInput]),
   ]);
-  const goalCandidates = make("div", { class: "wb-chips", id: "wbGoalCandidates", hidden: true });
+  const goalCandidates = make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]", id: "wbGoalCandidates", hidden: true });
   goalForm.append(goalNote, goalKindGroup, targetWrap, eventWrap, valueWrap, goalCandidates);
   for (const input of [targetInput, eventInput, goalEqualsInput]) {
     input.addEventListener("input", () => clearCoverageFeedback());
@@ -275,7 +289,7 @@ export function mountWorkbench(root, host) {
       setStatus("coverage", "正在取消…");
       ui.coverage.controller.abort();
     }
-  }, { className: "wb-cancel" });
+  }, { className: "border-bad-edge text-bad" });
   coverageCancelButton.hidden = true;
   ui.coverage.actionsEl.append(coverageRunButton, coverageCancelButton);
 
@@ -317,7 +331,7 @@ export function mountWorkbench(root, host) {
   const historyBranch = factRow("原分支");
   const historyDigest = factRow("记录摘要");
   historyView.append(
-    make("p", { class: "wb-note", text: "回放到当前步骤，不会改变画面和操作记录。" }),
+    make("p", { class: "text-caption text-muted", text: "回放到当前步骤，不会改变画面和操作记录。" }),
     historySummary,
   );
   const historyReplayButton = actionButton("history", "重放记录", "history-replay", () => runHistoryReplayAction(), { primary: true });
@@ -339,9 +353,9 @@ export function mountWorkbench(root, host) {
       renderChrome();
       return;
     }
-    const animate = panel.animate && window.matchMedia("(prefers-reduced-motion: no-preference)").matches;
+    const animate = window.matchMedia?.("(prefers-reduced-motion: no-preference)").matches;
     const fromHeight = animate && panel.getBoundingClientRect().height;
-    panelResize?.cancel();
+    panel.removeAttribute("data-resizing");
     const previous = active;
     compiler.classList.remove("wb-just-compiled");
     ui[previous].viewEl.hidden = true;
@@ -361,10 +375,11 @@ export function mountWorkbench(root, host) {
     renderChrome();
     if (animate) {
       const toHeight = panel.getBoundingClientRect().height;
-      panelResize = panel.animate(
-        { height: [fromHeight + "px", toHeight + "px"], overflow: ["clip", "clip"] },
-        { duration: 210, easing: "cubic-bezier(.2,.8,.2,1)" },
-      );
+      if (fromHeight !== toHeight) {
+        panel.style.setProperty("--panel-from", fromHeight + "px");
+        panel.style.setProperty("--panel-to", toHeight + "px");
+        panel.setAttribute("data-resizing", "");
+      }
     }
   }
 
@@ -644,7 +659,7 @@ export function mountWorkbench(root, host) {
   function renderWatchChips() {
     watchChips.replaceChildren();
     if (!watchEntries.length) {
-      watchChips.append(make("span", { class: "wb-note", text: "当前记录没有监视属性，可以改用控件状态或事件搜索。" }));
+      watchChips.append(make("span", { class: "text-caption text-muted", text: "当前记录没有监视属性，可以改用控件状态或事件搜索。" }));
       syncGoalKind();
       return;
     }
@@ -652,7 +667,7 @@ export function mountWorkbench(root, host) {
     for (const item of watchEntries) {
       const node = make("button", {
         type: "button",
-        class: "wb-chip-btn",
+        class: "wb-choice",
         dataset: { wbAction: "goal-path", path: item.path },
         "aria-pressed": item.path === goalPath ? "true" : "false",
         text: `${item.path} · ${item.kind}`,
@@ -727,7 +742,7 @@ export function mountWorkbench(root, host) {
     for (const label of targets) {
       const node = make("button", {
         type: "button",
-        class: "wb-chip-btn",
+        class: "wb-choice",
         dataset: { wbAction: "goal-candidate-target" },
         "aria-label": `使用控件候选 ${label}`,
         text: `控件：${label}`,
@@ -741,7 +756,7 @@ export function mountWorkbench(root, host) {
     for (const name of events) {
       const node = make("button", {
         type: "button",
-        class: "wb-chip-btn",
+        class: "wb-choice",
         dataset: { wbAction: "goal-candidate-event" },
         "aria-label": `使用事件候选 ${name}`,
         text: `事件：${name}`,
@@ -757,7 +772,7 @@ export function mountWorkbench(root, host) {
       return;
     }
     setHidden(goalCandidates, false);
-    goalCandidates.append(make("span", { class: "wb-caption", text: "候选" }), ...nodes);
+    goalCandidates.append(make("span", { class: "text-caption text-muted", text: "候选" }), ...nodes);
   }
 
   function clearGoalCandidates() {
@@ -1115,7 +1130,6 @@ export function mountWorkbench(root, host) {
   function dispose() {
     if (disposed) return;
     disposed = true;
-    panelResize?.cancel();
     for (const tool of TOOLS) {
       const state = ui[tool];
       state.runToken++;

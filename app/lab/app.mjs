@@ -49,7 +49,8 @@ function workbenchSnapshot() {
 function workbenchFailure(error) {
   const root = $("workbench");
   if (!root) return;
-  const note = tag("p", "验证工具暂时不可用。请重新载入页面后再试。\n原始诊断：" + (error?.message || String(error)), "workbench-error");
+  const note = tag("p", "验证工具暂时不可用。请重新载入页面后再试。\n原始诊断：" + (error?.message || String(error)),
+    "rounded-[10px] border border-[#e5b9aa] bg-[#f9ded3] px-[13px] py-[11px] text-label text-[#7c241d]");
   note.setAttribute("role", "alert");
   root.replaceChildren(note);
 }
@@ -190,7 +191,7 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
   live = { asset, log: trace, position, runtime, pair, backup, views,
     module: runtime === "aot" ? asset.artifact.blob : null };
   $("screens").replaceChildren(...views.map(v => v.figure));
-  $("screens").classList.toggle("dual", pair);
+  $("screens").toggleAttribute("data-dual", pair);
   for (const view of old?.views ?? []) view.dispose();
   syncNavigation();
   inputControls(views[0].driver, send);
@@ -268,19 +269,35 @@ async function openSample(id) {
 }
 
 function sampleButton(item) {
-  const b = button("", () => chooseSample(item), "sample");
+  const classic = item.featured === false;
+  const b = button("", () => chooseSample(item),
+    "sample group relative flex w-full items-center gap-2.5 overflow-hidden rounded-[10px] text-left " +
+    "aria-pressed:border-accent aria-pressed:bg-accent-soft mobile:gap-1 " +
+    (classic
+      ? "min-h-[60px] bg-transparent p-1.5 enabled:hover:bg-accent-soft"
+      : "min-h-[62px] p-2 mobile:min-h-0 mobile:flex-col mobile:items-stretch mobile:p-1"));
   b.dataset.id = item.id;
   b.setAttribute("aria-label", item.name + " · " + item.topic);
+  const thumbnail = "aspect-[16/10] w-auto max-w-[76px] flex-none rounded-md bg-[#e6dfd1] object-cover mobile:h-11 " +
+    (classic ? "basis-[26%] mobile:max-w-16 mobile:basis-[28%]" : "basis-[30%] mobile:w-full mobile:max-w-none mobile:basis-auto");
   if (item.image) {
-    const img = tag("img");
+    const img = tag("img", undefined, thumbnail +
+      " motion-safe:transition-transform motion-safe:duration-160 motion-safe:ease-out motion-safe:group-hover:scale-104");
     img.src = item.image;
     img.alt = "";
     b.append(img);
-  } else b.append(tag("span", ".riv", "own"));
-  const check = tag("span", "", "sample-check");
+  } else b.append(tag("span", ".riv", thumbnail + " grid place-items-center font-mono text-label"));
+  const check = tag("span", "",
+    "check-mark pointer-events-none absolute top-1.5 left-1.5 z-1 grid size-[18px] place-items-center rounded-full " +
+    "bg-accent text-surface opacity-0 ring-2 ring-surface group-aria-pressed:opacity-100 mobile:top-1 mobile:left-1 mobile:size-4 " +
+    "motion-safe:scale-60 motion-safe:group-aria-pressed:scale-100 motion-safe:[transition:opacity_110ms,scale_180ms_var(--ease-out)]");
   check.setAttribute("aria-hidden", "true");
-  const text = tag("div");
-  text.append(tag("b", item.name), tag("small", item.topic));
+  const text = tag("div", undefined, "grid min-w-0 gap-[3px]");
+  text.append(
+    tag("b", item.name, "line-clamp-2 text-label leading-[1.3] font-[650] mobile:line-clamp-1 mobile:leading-tight" +
+      (classic ? "" : " mobile:text-caption")),
+    tag("small", item.topic, "truncate text-fine mobile:hidden"),
+  );
   b.append(check, text);
   return b;
 }

@@ -4,13 +4,14 @@ import { byId as $, tag } from "./elements.mjs";
 import { titles } from "./documents.mjs";
 
 export async function stage(engine, trace, until, board, send) {
-  const figure = tag("figure"), canvas = tag("canvas");
+  const figure = tag("figure", undefined, "grid h-full min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)_auto] gap-[7px]");
+  const canvas = tag("canvas", undefined, "h-full cursor-crosshair outline-offset-[3px]");
   const scale = Math.min(2, 1440 / Math.max(1, board.width, board.height));
   canvas.width = Math.max(1, Math.round(board.width * scale));
   canvas.height = Math.max(1, Math.round(board.height * scale));
-  const caption = tag("figcaption");
-  const values = tag("span");
-  const emptyNote = tag("p", "当前帧没有可绘制的图形", "empty-note");
+  const caption = tag("figcaption", undefined, "flex w-full flex-wrap justify-between gap-1.5 text-caption text-[#415574]");
+  const values = tag("span", undefined, "max-w-full truncate text-fine");
+  const emptyNote = tag("p", "当前帧没有可绘制的图形", "text-caption text-muted");
   emptyNote.hidden = true;
   emptyNote.setAttribute("role", "status");
   caption.append(tag("b", titles[engine.runtime]), values);

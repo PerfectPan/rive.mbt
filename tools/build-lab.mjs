@@ -82,9 +82,8 @@ const { outputFiles } = await build({
   minify: true, bundle: true, write: false, target: "es2020",
 });
 const header = outputFiles[0].text + "\nconst {" + Object.values(helpers).join(",") + "}=support;\n";
-const [template, baseCss, pickerCss, workbenchCss, notices, validation, license, tailwind, apache] = await Promise.all([
-  file("app/lab/index.html", "utf8"), file("app/lab/style.css", "utf8"),
-  file("app/shared/picker.css", "utf8"), file("app/lab/workbench.css", "utf8"),
+const [template, css, notices, validation, license, tailwind, apache] = await Promise.all([
+  file("app/lab/index.html", "utf8"), file("_build/lab-ui.css", "utf8"),
   file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
   file("LICENSE", "utf8"),
   file("node_modules/tailwindcss/LICENSE", "utf8"),
@@ -93,7 +92,6 @@ const [template, baseCss, pickerCss, workbenchCss, notices, validation, license,
 for (const marker of ["/* STYLE */", "/* SCRIPT */", 'id="workbench"']) {
   if (!template.includes(marker)) throw Error("Missing Lab template marker: " + marker);
 }
-const css = [await file("_build/lab-ui.css", "utf8"), baseCss, pickerCss, workbenchCss].join("\n");
 const shell = template.replace("/* STYLE */", () => css)
   .replace("</body>", () => "<!--\n" + [license, notices, "Valibot", validation, "Tailwind CSS", tailwind, "Rabbita and MoonBack", apache].join("\n") + "\n--></body>");
 const gatePair = [gateBytes(.75), gateBytes(.9)]

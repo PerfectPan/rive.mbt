@@ -16,30 +16,52 @@ priv struct Target {
 ///|
 fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
   fn button(label : String, key : String) {
+    let (style, motion) = match key {
+      "aot-compile" => ("primary-action w-full", "")
+      "aot-download" =>
+        ("flex-1", "motion-safe:compiled:animate-download [--from-center:12px]")
+      "aot-html" =>
+        (
+          "flex-1", "motion-safe:compiled:animate-download [--from-center:-12px]",
+        )
+      _ => ("flex-1", "")
+    }
     @html.button(
       type_="button",
-      class=if key == "aot-compile" {
-        "wb-btn wb-btn-primary w-full"
-      } else {
-        "wb-btn flex-1"
-      },
+      class="wb-btn group min-h-[42px] text-center text-body " + style,
       disabled=self.busy || self.name == "",
       attrs=@html.Attrs::build().attribute("data-wb-action", key),
       on_click=@cmd.custom_cmd(_ => action(key)),
-      [@html.span(label)],
+      [
+        @html.span(
+          class="inline-block motion-safe:transition-transform motion-safe:duration-120 motion-safe:ease-out motion-safe:group-active:scale-96 " +
+            motion,
+          label,
+        ),
+      ],
     )
   }
+  fn format(extension : String, description : String) {
+    @html.p(class="flex items-center gap-3 text-muted", [
+      @html.code(
+        class="min-w-[54px] rounded-sm bg-paper p-1 text-center font-mono text-caption leading-[normal] font-semibold text-ink",
+        extension,
+      ),
+      @html.span(description),
+    ])
+  }
+
   @html.div(class="grid gap-4", [
     @html.p(
-      class="wb-note",
+      class="text-label leading-[1.6] text-muted",
       "把当前画板和播放模式编译成 JavaScript。生成的控件无需加载 .riv 文件或 Rive 运行时。",
     ),
-    @html.div(class="wb-target grid gap-1", [
+    @html.div(class="grid gap-1 rounded-lg bg-paper px-3.5 py-3", [
       @html.div(class="flex items-center justify-between gap-2", [
         @html.strong(self.name),
-        @html.span(class="wb-mono", self.size),
+        @html.span(class="wb-mono whitespace-nowrap", self.size),
       ]),
-      @html.p(class="wb-note", self.mode),
+      @html.p(class="text-label leading-[1.6] text-muted", self.mode),
     ]),
     button("编译当前控件", "aot-compile"),
     if self.failed {
@@ -57,12 +79,16 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
         "素材或播放模式已更改，请重新编译。",
       )
     } else if self.output != "" {
-      @html.div(class="wb-artifacts grid gap-3", [
+      @html.div(class="grid gap-3", [
         @html.div(
           class="flex flex-wrap items-center justify-between gap-2",
           attrs=@html.Attrs::build().role("status"),
           [
-            @html.strong("编译完成"),
+            @html.strong(
+              class="check-mark inline-flex items-center gap-[7px] whitespace-nowrap text-ok " +
+                "before:-mt-[3px] before:ml-px before:h-[7px] before:w-[13px] motion-safe:compiled:before:animate-check",
+              "编译完成",
+            ),
             @html.span(class="wb-mono", self.output + " · " + self.elapsed),
           ],
         ),
@@ -72,22 +98,19 @@ fn Target::view(self : Target, action : (String) -> Unit) -> @html.Html {
         ]),
         @html.details(class="wb-details", [
           @html.summary("编译信息"),
-          @html.pre(class="wb-code", self.info),
+          @html.pre(
+            class="mx-0 mt-1.5 mb-0 rounded-md border border-line bg-paper px-2 py-[7px] font-mono text-fine leading-[1.45] whitespace-pre-wrap",
+            self.info,
+          ),
         ]),
       ])
     } else {
-      @html.div(class="wb-formats grid min-h-28 gap-3", [
+      @html.div(class="grid min-h-28 gap-3 text-label", [
         @html.div(attrs=@html.Attrs::build().role("status"), [
           @html.strong("输出格式"),
         ]),
-        @html.p([
-          @html.code(".mjs"),
-          @html.span("集成到应用的独立模块"),
-        ]),
-        @html.p([
-          @html.code(".html"),
-          @html.span("双击即可运行的控件页"),
-        ]),
+        format(".mjs", "集成到应用的独立模块"),
+        format(".html", "双击即可运行的控件页"),
       ])
     },
   ])

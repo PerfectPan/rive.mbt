@@ -41,10 +41,16 @@ export function createDom(doc) {
     if (node.hidden !== value) node.hidden = value;
   }
 
+  const tones = {
+    ok: "border-ok-edge bg-ok-soft text-ok",
+    warn: "border-warn-edge bg-warn-soft text-warn",
+    bad: "border-bad-edge bg-bad-soft text-bad",
+  };
+
   function statusChip(status, label = null) {
     const info = describePairStatus(status);
     return make("span", {
-      class: `wb-chip wb-chip-${info.tone}`,
+      class: "wb-chip " + tones[info.tone],
       text: label ?? info.label,
     });
   }
@@ -61,9 +67,9 @@ export function createDom(doc) {
   }
 
   function diffBlock(first, leftLabel = "左", rightLabel = "右") {
-    const block = make("div", { class: "wb-diff" });
+    const block = make("div", { class: "grid min-w-0 gap-1.5 border-t border-line pt-[7px] group-data-[stale=true]/result:opacity-55" });
     block.append(
-      make("p", { class: "wb-diff-head" }, [
+      make("p", {}, [
         make("strong", { text: `第 ${first.index} 步 · ${first.op} · ${first.field}` }),
       ]),
       make("p", { class: "wb-mono", text: `${leftLabel}：${formatValue(first.left)}` }),
@@ -73,7 +79,7 @@ export function createDom(doc) {
       const labels = first.targets.map(chain => Array.isArray(chain)
         ? chain.map(part => part.label).filter(Boolean).join(" / ")
         : "").filter(Boolean);
-      if (labels.length) block.append(make("p", { class: "wb-note", text: "目标：" + labels.join(" | ") }));
+      if (labels.length) block.append(make("p", { class: "text-caption text-muted", text: "目标：" + labels.join(" | ") }));
     }
     return block;
   }
@@ -88,9 +94,9 @@ export function createDom(doc) {
   }
 
   function outcomeFigure(caption) {
-    const canvas = make("canvas", { class: "wb-canvas", "aria-label": caption });
-    const title = make("figcaption", { text: caption });
-    const figure = make("figure", { class: "wb-outcome" }, [title, canvas]);
+    const canvas = make("canvas", { class: "h-auto cursor-default rounded-md border border-line bg-paper", "aria-label": caption });
+    const title = make("figcaption", { class: "text-fine leading-[1.4] text-muted", text: caption });
+    const figure = make("figure", { class: "grid min-w-0 gap-[5px] rounded-lg border border-line bg-surface p-[7px] group-data-[stale=true]/result:opacity-55" }, [title, canvas]);
     return { figure, canvas, title };
   }
 

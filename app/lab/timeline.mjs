@@ -46,7 +46,10 @@ export function drawTimeline({ log, position, backup }, seek, markStep = false) 
   const first = Math.max(0, position - 14);
   const items = [];
   const stepButton = (index, title) => {
-    const b = button(title, () => seek(index), index > position ? "future" : "");
+    const b = button(title, () => seek(index),
+      "max-w-[230px] shrink-0 truncate font-medium enabled:hover:bg-accent-soft " +
+      "aria-[current=step]:border-accent aria-[current=step]:bg-accent-soft aria-[current=step]:text-accent-text " +
+      (index > position ? "border-dashed border-[#c7c0b2] bg-transparent text-muted" : "border-transparent bg-paper"));
     if (index === position) b.setAttribute("aria-current", "step");
     return b;
   };
@@ -54,12 +57,12 @@ export function drawTimeline({ log, position, backup }, seek, markStep = false) 
   if (first) items.push(stepButton(first, "… " + first));
   for (let i = first; i < Math.min(steps.length, position + 6); i++) {
     const b = stepButton(i + 1, label(steps[i]));
-    b.prepend(tag("small", i + 1));
+    b.prepend(tag("small", i + 1, "mr-[5px] font-mono"));
     items.push(b);
   }
   list.replaceChildren(...items);
   const here = list.querySelector("[aria-current]");
-  if (markStep) here.classList.add("step-arrival");
+  if (markStep) here.classList.add("motion-safe:animate-step");
   list.scrollLeft = here.offsetLeft - list.offsetLeft - list.clientWidth * .5;
   $("position").textContent = position + " / " + steps.length;
   $("cursor").value = 0;

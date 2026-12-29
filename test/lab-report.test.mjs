@@ -141,8 +141,15 @@ test("the built replay opens the same trace as the CLI without a server or a pre
   const file = name => readFileSync(new URL("../_build/lab/" + name, import.meta.url), "utf8");
   const read = html => JSON.parse(html.match(/<script type="application\/json" id="recording">([^<]+)<\/script>/)[1]);
   const lab = file("index.html"), report = file("pulse-replay.html");
+  const styles = file("../lab-ui.css");
   assert.equal(read(lab), null);
+  // Why: dropping any source from the Tailwind scan still produces a valid stylesheet.
+  assert.match(styles, /position:\s*sticky/, "Lab header");
+  assert.match(styles, /@keyframes offer-download\b/, "MoonBit compiler controls");
+  assert.match(styles, /@keyframes mark-step\b/, "JavaScript timeline controls");
+  assert.ok(styles.includes(".rv-picker-menu"), "shared picker");
   for (const page of [lab, report]) {
+    assert.ok(page.includes(`<style>${styles}</style>`), "inline the compiled stylesheet in each offline page");
     assert.equal(page.match(/<\/script>/gi).length, 2);
     assert.doesNotMatch(page, /<script\s[^>]*src=/i);
     assert.ok(page.includes("Copyright (c) Fabian Hiller"));

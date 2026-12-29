@@ -1,3 +1,19 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "../shared/picker.css";
+
+@theme inline {
+  --spacing: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-ink: var(--ink);
+  --color-line: var(--line);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-muted: var(--muted);
+}
+
 :root {
   --paper: #f3f0e8;
   --surface: #fffdf8;
@@ -105,6 +121,7 @@ h2 svg {width:16px;color:var(--muted)}
 .example svg {position:absolute;right:8px;top:8px;border-radius:100%;background:var(--accent);color:#fff;opacity:0;width:16px;height:16px;stroke-width:3;padding:2px;box-shadow:0 0 0 2px var(--surface)}
 .example[aria-pressed=true],.example[aria-pressed=true]:hover {background:var(--accent-soft);color:var(--ink);border-color:var(--accent)}
 .example[aria-pressed=true] svg {opacity:1}
+.rv-picker-option.is-active { @apply shadow-[inset_3px_0_0_var(--accent)]; }
 .rv-picker-trigger[aria-expanded=true] {border-color:var(--accent)}
 .panel {flex:1}
 #inputs {overflow:visible}

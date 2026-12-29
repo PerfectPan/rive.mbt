@@ -28,12 +28,12 @@ const previewFeatured = featured.map(({ id, name, topic, bytes }) => {
   return { id, name, topic, data: Buffer.from(bytes).toString("base64") };
 });
 
-const [source, css, pickerCss, license, notices, bundled] = await Promise.all([
+const [source, styles, license, notices, tailwind, bundled] = await Promise.all([
   readFile(new URL("app/preview/index.html", base), "utf8"),
-  readFile(new URL("app/preview/style.css", base), "utf8"),
-  readFile(new URL("app/shared/picker.css", base), "utf8"),
+  readFile(new URL("_build/preview.css", base), "utf8"),
   readFile(new URL("LICENSE", base), "utf8"),
   readFile(new URL("THIRD_PARTY_NOTICES.md", base), "utf8"),
+  readFile(new URL("node_modules/tailwindcss/LICENSE", base), "utf8"),
   build({
     absWorkingDir: fileURLToPath(base),
     entryPoints: ["app/preview/app.mjs"],
@@ -48,8 +48,8 @@ const [source, css, pickerCss, license, notices, bundled] = await Promise.all([
   }),
 ]);
 if (
-  !pickerCss.includes(".rv-picker-trigger") ||
-  !pickerCss.includes(".rv-picker-menu")
+  !styles.includes(".rv-picker-trigger") ||
+  !styles.includes(".rv-picker-menu")
 ) {
   throw Error("The shared custom picker stylesheet is missing required rules.");
 }
@@ -68,11 +68,10 @@ for (const [marker, location] of [
   }
 }
 const js = bundled.outputFiles[0].text.replace(/<\/script/gi, "<\\/script");
-const styles = `${css}\n${pickerCss}`;
 const output = source.replace(/\/\* (STYLE|BUNDLE) \*\/|<\/body>/g, (marker, name) => {
   if (name === "STYLE") return styles;
   if (name === "BUNDLE") return js;
-  return `<!--\n${license}\n${notices}-->\n${marker}`;
+  return `<!--\n${license}\n${notices}\nTailwind CSS\n${tailwind}-->\n${marker}`;
 });
 await writeFile(new URL("index.html", base), output);
 console.log("Offline preview built at index.html");

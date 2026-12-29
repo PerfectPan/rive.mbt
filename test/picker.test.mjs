@@ -523,6 +523,20 @@ test("geometry clamps width, flips above and respects viewport offsets", () => {
   assert.equal(isTriggerVisible({ left: 0, top: 0, width: 0, height: 10 }, viewport), false);
 });
 
+test("a short picker opening above anchors its lower edge to the trigger", () => {
+  const doc = new FakeDocument();
+  const { select } = makeSelect(doc, {
+    id: "mode", value: "a",
+    options: [{ value: "a", label: "Alpha" }, { value: "b", label: "Beta" }],
+  });
+  const picker = enhanceSelect(select);
+  picker.trigger._rect = { left: 20, top: 800, width: 140, height: 36 };
+  picker.open();
+  assert.equal(picker.menu.dataset.placement, "above");
+  assert.equal(picker.menu.style.top, `${800 - PICKER_GAP}px`);
+  picker.destroy();
+});
+
 test("enhanceSelect hides the source, moves its label and commits one change", () => {
   const doc = new FakeDocument();
   const { select, label } = makeSelect(doc, {

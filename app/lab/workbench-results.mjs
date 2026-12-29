@@ -74,13 +74,13 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     const leftTitle = isLocal ? "旧版" : result.leftName;
     const rightTitle = isLocal ? "新版" : result.rightName;
     const statusLabel = isLocal && result.status === "no-difference" ? "限定范围内未发现差异" : null;
-    state.resultEl.append(make("div", { class: "wb-result-head" }, [
-      make("h3", { class: "wb-result-title", text: isLocal ? "本地文件对照" : "内置示例对照" }),
+    state.resultEl.append(make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]" }, [
+      make("h3", { class: "text-label leading-[1.35] font-bold", text: isLocal ? "本地文件对照" : "内置示例对照" }),
       statusChip(result.status, statusLabel),
       make("span", { class: "wb-chip", text: result.backendLabel }),
     ]));
     state.resultEl.append(make("p", {
-      class: "wb-note",
+      class: "text-caption text-muted",
       text: isLocal
         ? `本机文件对照：旧版 ${result.leftName}，新版 ${result.rightName}。不修改当前素材与记录。` +
           (result.method === "composed"
@@ -91,7 +91,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
         : "内置示例对照，与当前素材无关。",
     }));
     if (result.status === "different" && result.first) {
-      state.resultEl.append(make("p", { class: "wb-diff-head" }, [
+      state.resultEl.append(make("p", {}, [
         make("strong", { text: describeDifference(result.first) }),
       ]));
     }
@@ -127,7 +127,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       const raw = make("details", { class: "wb-details" });
       raw.append(make("summary", { text: "原始差异" }), diffBlock(result.first, leftTitle, rightTitle));
       state.resultEl.append(raw);
-      const grid = make("div", { class: "wb-outcomes" });
+      const grid = make("div", { class: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2" });
       const left = outcomeFigure(leftTitle);
       const right = outcomeFigure(rightTitle);
       grid.append(left.figure, right.figure);
@@ -147,7 +147,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
 
   function renderGoalResult(state, result, token) {
     if (result.status === "reached") {
-      state.resultEl.append(make("p", { class: "wb-note", text: "已在本轮范围内找到目标，并再次验证了同一终点。" }));
+      state.resultEl.append(make("p", { class: "text-caption text-muted", text: "已在本轮范围内找到目标，并再次验证了同一终点。" }));
       if (result.first) {
         state.resultEl.append(make("p", {
           class: "wb-mono",
@@ -155,7 +155,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
         }));
       }
       const figure = outcomeFigure("MoonBit · 到达目标时的画面");
-      const endpointText = make("p", { class: "wb-note" });
+      const endpointText = make("p", { class: "text-caption text-muted" });
       state.resultEl.append(figure.figure, endpointText);
       const trace = result.witness;
       if (trace) {
@@ -173,12 +173,12 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       }
     } else if (result.status === "not-found") {
       state.resultEl.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: "在本轮限定的深度和尝试次数内未找到目标，没有可复现的步骤。可查看限制因素后重新运行。",
       }));
     } else {
       state.resultEl.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: "本轮检查未完成，暂时无法判断目标是否可达。请查看限制因素后重新运行。",
       }));
     }
@@ -187,7 +187,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
   function renderCoverageDetails(state, coverage, failures) {
     const details = make("details", { class: "wb-details" });
     details.append(make("summary", { text: "覆盖明细" }));
-    const rows = make("ul", { class: "wb-list" });
+    const rows = make("ul", { class: "wb-steps" });
     for (const input of coverage.inputs ?? []) {
       rows.append(make("li", {
         class: "wb-mono",
@@ -197,13 +197,13 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       }));
     }
     details.append(make("p", {
-      class: "wb-note",
+      class: "text-caption text-muted",
       text: `语义动作 ${coverage.semanticActions?.length ?? 0} 个 · 未覆盖 ${coverage.uncovered?.count ?? 0} 项 · 其它状态或事件变化 ${coverage.rawChanges ?? 0} 次 · 仅输入值更新 ${coverage.writeEchoes ?? 0} 次`,
     }));
     const actions = coverage.semanticActions ?? [];
     if (actions.length) {
       details.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: "语义动作：" + actions.slice(0, 32).map(item =>
           `${item.target?.label ?? item.name ?? "控件"}${item.action && item.action !== "tap" ? "·" + item.action : ""}`
         ).join("、") + (actions.length > 32 ? " …" : ""),
@@ -211,7 +211,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     }
     const uncovered = coverage.uncovered?.items ?? [];
     if (uncovered.length) {
-      const list = make("ul", { class: "wb-list" });
+      const list = make("ul", { class: "wb-steps" });
       for (const item of uncovered.slice(0, 32)) {
         list.append(make("li", {
           class: "wb-mono",
@@ -220,13 +220,13 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
         }));
       }
       details.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: `未覆盖明细（显示 ${Math.min(32, uncovered.length)} / ${coverage.uncovered.count}）：`,
       }), list);
     }
     if (failures?.length) {
       details.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: `回放失败 ${failures.length} 条：` + failures.slice(0, 4).map(item => item.error).join("。"),
       }));
     }
@@ -242,13 +242,13 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     }
     const token = begin(state);
     const isGoal = result.kind === "goal";
-    state.resultEl.append(make("div", { class: "wb-result-head" }, [
-      make("h3", { class: "wb-result-title", text: isGoal ? "目标搜索" : "覆盖检查" }),
+    state.resultEl.append(make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]" }, [
+      make("h3", { class: "text-label leading-[1.35] font-bold", text: isGoal ? "目标搜索" : "覆盖检查" }),
       statusChip(result.status),
       make("span", { class: "wb-chip", text: isGoal ? "MoonBit" : "MoonBit 对比官方 SDK" }),
     ]));
     state.resultEl.append(make("p", {
-      class: "wb-note",
+      class: "text-caption text-muted",
       text: `${result.assetName} · ${result.mode} · ` +
         (result.position > 0 ? `使用前 ${result.position} 步记录` : "从起点开始") +
         (isGoal ? " · 目标：" + describeGoal(result.goal) : ""),
@@ -272,7 +272,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
     if (isGoal) {
       renderGoalResult(state, result, token);
     } else if (result.status === "different" && result.first) {
-      state.resultEl.append(make("p", { class: "wb-diff-head" }, [
+      state.resultEl.append(make("p", {}, [
         make("strong", { text: describeDifference(result.first, { left: "MoonBit", right: "官方 SDK" }) }),
       ]));
       const raw = make("details", { class: "wb-details" });
@@ -281,7 +281,7 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       const leftTrace = result.reduced?.trace;
       const rightTrace = result.peerTrace;
       if (leftTrace && rightTrace) {
-        const grid = make("div", { class: "wb-outcomes" });
+        const grid = make("div", { class: "grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-2" });
         const left = outcomeFigure("MoonBit");
         const right = outcomeFigure("官方 SDK");
         grid.append(left.figure, right.figure);
@@ -292,12 +292,12 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       }
     } else if (result.status === "no-difference") {
       state.resultEl.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: "已在固定范围内完成覆盖，MoonBit 与官方 SDK 未发现可观察差异（不比较像素）。",
       }));
     } else {
       state.resultEl.append(make("p", {
-        class: "wb-note",
+        class: "text-caption text-muted",
         text: "本轮检查未完成，暂时无法判断。请查看限制因素。",
       }));
     }
@@ -316,8 +316,8 @@ export function createResults({ host, dom, setError, onCandidates, onDone }) {
       return;
     }
     begin(state);
-    state.resultEl.append(make("div", { class: "wb-result-head" }, [
-      make("h3", { class: "wb-result-title", text: "重放结果" }),
+    state.resultEl.append(make("div", { class: "flex min-w-0 flex-wrap items-center gap-[5px]" }, [
+      make("h3", { class: "text-label leading-[1.35] font-bold", text: "重放结果" }),
       statusChip("replayed"),
       make("span", { class: "wb-chip", text: result.runtimeLabel }),
       make("span", { class: "wb-chip", text: `位置 ${result.position} / ${result.total}` }),

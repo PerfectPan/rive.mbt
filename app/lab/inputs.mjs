@@ -5,8 +5,8 @@ import { observation } from "../../packages/lab/session.mjs";
 export function showValues(driver, first, peer) {
   const rows = [];
   function add(label, value) {
-    const row = tag("div", undefined, "reading");
-    row.append(tag("span", label), tag("b", value));
+    const row = tag("div", undefined, "flex items-baseline justify-between gap-[7px] text-caption wrap-anywhere text-muted");
+    row.append(tag("span", label), tag("b", value, "max-w-[65%] text-right font-[620] text-ink"));
     rows.push(row);
   }
   for (const [name, value] of Object.entries(first.values)) add(name, format(value));
@@ -22,7 +22,7 @@ export function showValues(driver, first, peer) {
     if (el !== document.activeElement) el.value = el.dataset.current;
   }
   const diff = peer && difference(observation(first), observation(peer));
-  $("indicator").classList.toggle("problem", Boolean(diff));
+  $("indicator").toggleAttribute("data-diff", Boolean(diff));
   $("indicator").textContent = diff ? "差异 · " + diff.field : peer ? "当前观测一致" : "";
 }
 
@@ -33,7 +33,7 @@ export function inputControls(driver, send) {
   driver.inputs.forEach(({ kind, name, range }, index) => {
     const change = value => send([{ op: "input", index, value }, zero]);
     if (kind === "number") {
-      const field = tag("input");
+      const field = tag("input", undefined, "w-full min-w-[55px] accent-accent");
       field.type = range?.length === 2 ? "range" : "number";
       if (field.type === "range") [field.min, field.max] = range;
       field.step = "any";
@@ -41,7 +41,7 @@ export function inputControls(driver, send) {
       field.value = slots[index];
       field.onblur = () => { field.value = field.dataset.current; };
       field.onchange = () => change(field.valueAsNumber);
-      const label = tag("label", name);
+      const label = tag("label", name, "heading");
       label.append(field);
       widgets.push(label);
     } else {

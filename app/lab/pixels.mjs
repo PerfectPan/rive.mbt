@@ -22,7 +22,7 @@ export function highlight(left, right, output) {
 export function showPixels(views) {
   const [a, b] = views.map(v => v.figure.querySelector("canvas"));
   const { width, height } = a;
-  const layer = tag("canvas");
+  const layer = tag("canvas", undefined, "mt-3 h-auto cursor-default");
   layer.width = width;
   layer.height = height;
   layer.setAttribute("aria-label", "当前帧像素差异");

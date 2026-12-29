@@ -51,7 +51,7 @@ function transitions(report, load, trace) {
       edges.some(e => e.from === i && e.target?.label === h && e.via === via))));
   if (matrix) {
     output.append(tag("p", "行是起点，列是目标。点击格子重放实际指针操作。"));
-    const grid = tag("div", undefined, "matrix");
+    const grid = tag("div", undefined, "grid grid-cols-4 items-center gap-1 text-center [&>span]:truncate [&>span]:text-fine");
     for (const label of ["起点", ...headers]) grid.append(tag("span", label));
     for (const [i, name] of names.entries()) {
       grid.append(tag("span", name));
@@ -59,7 +59,9 @@ function transitions(report, load, trace) {
         const pair = edges.filter(e => e.from === i && e.target.label === label);
         const pointer = pair.find(e => e.via === "pointer");
         const match = pair.every(e => e.selected);
-        const b = button(match ? "✓" : "!", () => follow(pointer), match ? "" : "changed");
+        const b = button(match ? "✓" : "!", () => follow(pointer),
+          "min-h-[30px] border-transparent p-1 text-caption enabled:hover:bg-accent-soft enabled:hover:text-accent-text " +
+          (match ? "bg-[#dfeee7] text-[#145a47]" : "bg-[#f7dfd3] text-bad"));
         b.title = name + " → " + label + (match ? "，两条路径都选中目标" : "，未全部选中");
         b.setAttribute("aria-label", b.title);
         grid.append(b);
@@ -67,14 +69,14 @@ function transitions(report, load, trace) {
     }
     output.append(grid, tag("small", "✓ 表示语义操作和指针操作后都选中了目标。"));
   } else {
-    const list = tag("div", undefined, "action-list");
+    const list = tag("div", undefined, "grid gap-[5px]");
     const shown = edges.filter(e => e.change || e.selected === false);
     for (const e of shown) {
       const target = e.target?.label || e.name || (e.via === "grid"
         ? Math.round(e.steps[0].x) + ", " + Math.round(e.steps[0].y) : "");
       const end = e.to === null ? "未展开" : names[e.to] || "状态 " + e.to;
       const via = { pointer: "指针", semantic: "语义", tap: "点击", input: "输入", grid: "网格", wait: "等待" }[e.via] || e.via;
-      list.append(button(e.from + " · " + via + " " + target + " → " + end, () => follow(e)));
+      list.append(button(e.from + " · " + via + " " + target + " → " + end, () => follow(e), "px-2 py-1.5 text-left"));
     }
     output.append(shown.length ? list : tag("p", "本轮没有观察到变化。可尝试其他控件或指定时序。"));
   }
@@ -82,12 +84,12 @@ function transitions(report, load, trace) {
 }
 
 function timeControls(targets, scan) {
-  const which = tag("select");
+  const which = tag("select", undefined, "min-w-0");
   which.id = "scanTarget";
   which.setAttribute("aria-label", "扫描对象");
   targets.forEach((n, i) => which.add(new Option(n.label || "控件 " + (i + 1), String(i))));
-  const group = tag("div", undefined, "scan-settings");
-  const methods = tag("div", undefined, "seg");
+  const group = tag("div", undefined, "grid gap-[7px]");
+  const methods = tag("div", undefined, "segmented *:px-0.5 *:py-[5px] *:text-fine");
   methods.setAttribute("role", "group");
   methods.setAttribute("aria-label", "扫描方式");
   let method = "pointer";
@@ -102,9 +104,10 @@ function timeControls(targets, scan) {
   }
   if (targets.length > 1) group.append(which);
   group.append(methods);
-  const range = tag("div", undefined, "scale");
+  const range = tag("div", undefined, "grid grid-cols-3 gap-1.5");
   const fields = [["起点 ms", 1450], ["终点 ms", 1550], ["间隔 ms", 2]].map(([name, n]) => {
-    const label = tag("label", name), input = tag("input");
+    const label = tag("label", name, "grid gap-[3px] text-fine text-muted");
+    const input = tag("input", undefined, "w-full min-w-0 px-1.5 py-1");
     input.type = "number";
     input.min = name === "间隔 ms" ? "1" : "0";
     input.value = String(n);
@@ -128,7 +131,7 @@ function timing(report, load, trace) {
   const changed = samples.filter(s => s.change);
   const missing = samples.filter(s => s.missing).length;
   const status = tag("h3", samples.length + " 个时点，" + changed.length + " 处差异");
-  const heat = tag("div", undefined, "heat");
+  const heat = tag("div", undefined, "flex gap-px");
   const detail = tag("p");
   const show = s => {
     detail.textContent = s.ms + " ms · " + (s.change
@@ -138,7 +141,10 @@ function timing(report, load, trace) {
     load({ ...trace, steps: s.steps }, true);
   };
   for (const s of samples) {
-    const b = button("", () => show(s), s.change ? "changed" : "");
+    const b = button("", () => show(s),
+      "min-h-[34px] min-w-0 flex-1 rounded-[3px] border-0 p-0 disabled:bg-[#b8b4aa] " +
+      "outline-offset-1 outline-ink hover:z-1 hover:outline-2 aria-[current=true]:z-1 aria-[current=true]:outline-2 " +
+      (s.change ? "bg-accent" : "bg-[#8fc9b5]"));
     b.title = s.ms + " ms" + (s.missing ? " 缺少目标" : s.change ? " 有差异" : " 一致");
     b.setAttribute("aria-label", b.title);
     b.disabled = Boolean(s.missing);
@@ -148,7 +154,7 @@ function timing(report, load, trace) {
     (missing ? "有 " + missing + " 个时点缺少目标。" : "")));
   if (changed.length) {
     const first = changed[0];
-    output.append(button("重放到首个差异（" + first.ms + " ms）", () => show(first), "solid"));
+    output.append(button("重放到首个差异（" + first.ms + " ms）", () => show(first), "primary-action"));
   } else if (!missing) detail.textContent = "当前范围内没有发现可观察差异。";
 }
 
@@ -198,6 +204,6 @@ export function installAnalysis({ current, engine, replace, task }) {
         JSON.stringify(first.left) + " / " + JSON.stringify(first.right)),
       tag("p", "复现从 " + trace.steps.length + " 步缩到 " + reduced.trace.steps.length + " 步。" +
         (reduced.minimal ? "逐项删除后无法保持同一差异。" : "已达到本次尝试上限。")),
-      button("载入缩减记录", () => load(reduced.trace, true), "solid"));
+      button("载入缩减记录", () => load(reduced.trace, true), "primary-action"));
   }, "比对中");
 }
