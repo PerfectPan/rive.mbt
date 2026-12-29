@@ -32,3 +32,4 @@
 | Question / 问题 | Document / 文档 |
 | --- | --- |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
+| Lab 工具布局与编译流程 / Lab tools and compilation | [Workbench](plans/lab-workbench.md) |
