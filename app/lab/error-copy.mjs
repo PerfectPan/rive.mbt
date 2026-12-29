@@ -7,6 +7,12 @@ export function aotRejection(raw) {
   const property = /^unsupported property (\d+) on (\w+)$/.exec(raw);
   if (property) return `AOT 暂不支持文件中 ${property[2]} 对象的属性 ${property[1]}。`;
   if (/require their state machine/.test(raw)) return "这个控件需要在「播放模式」中选择状态机才能用 AOT 编译。";
+  if (/limit exceeded|budget exceeded|^file exceeds /i.test(raw)) {
+    return `AOT 编译超出资源限制（${raw}）。请精简素材，或改用完整播放器。`;
+  }
+  if (/^(?:invalid (?:string|Solo|model path name)|duplicate Solo option name|string control|unsupported (?:Solo|string control|rig component in string control)|one semantic target|mixed control bindings|animated (?:Solo|semantic control|target geometry)|unsupported animated target property|unsupported control fill|misplaced semantic control)/.test(raw)) {
+    return `字符串/Solo 控件未通过 AOT 检查：${raw}。请核对根字符串路径和 Solo 子项名称，或继续使用 MoonBit 播放器。`;
+  }
   if (/[\u4e00-\u9fff]/.test(raw)) return raw;
   return "AOT 编译未通过。\n" + raw;
 }

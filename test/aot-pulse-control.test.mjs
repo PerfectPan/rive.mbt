@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { aotRejection } from "../app/lab/error-copy.mjs";
 import { createCanvas } from "@napi-rs/canvas";
 import { compile } from "../packages/aot/compile.mjs";
 import { CompileError } from "../packages/aot/source.mjs";
@@ -325,6 +326,22 @@ test("AOT compiled adapter replays visits, string writes and rejects wrong types
   assert.equal(first.driver.do({ op: "act", key: anchor.key, action: "tap" }), true);
   assert.equal(first.driver.read().values.lastPressed, "pulse");
   assert.equal(second.driver.read().values.lastPressed, "none");
+});
+
+test("Lab copy maps string-control and limit diagnostics", () => {
+  const root = aotRejection("invalid string control root reference");
+  assert.match(root, /根字符串路径/);
+  assert.ok(root.includes("invalid string control root reference"));
+  const path = aotRejection("invalid string binding path");
+  assert.match(path, /根字符串路径/);
+  assert.ok(path.includes("invalid string binding path"));
+  const size = aotRejection("file exceeds 1 MiB");
+  assert.match(size, /资源限制/);
+  assert.ok(size.includes("file exceeds 1 MiB"));
+  const record = aotRejection("record limit exceeded");
+  assert.match(record, /资源限制/);
+  assert.ok(record.includes("record limit exceeded"));
+  assert.match(aotRejection("string controls require their state machine"), /播放模式/);
 });
 
 test("all ten built-in Lab samples compile in their default mode", async () => {
