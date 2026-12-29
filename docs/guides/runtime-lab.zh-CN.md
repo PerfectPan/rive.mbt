@@ -2,7 +2,7 @@
 
 [English](runtime-lab.md) | 简体中文
 
-打开[在线 Rive Lab](https://perfectpan.github.io/rive.mbt/lab/)，或[从源码构建](../../README.zh-CN.md#从源码构建)后打开 `_build/lab/index.html`。这个页面内置官方 SDK，可离线对照。根目录的 `index.html` 是只使用 MoonBit 播放器的预览页。0.1.3 工具包发布早于当前工作台和精选样本；其中的早期 Lab 仍包含下文所述的经典样本。
+可以直接打开[在线 Rive Lab](https://perfectpan.github.io/rive.mbt/lab/)。如需离线使用，请先[解压工具包](../../README.zh-CN.md#浏览器工具和命令行)或[从源码构建](../../README.zh-CN.md#从源码构建)，再打开 `_build/lab/index.html`。这个页面内置官方 SDK，可离线对照。根目录的 `index.html` 是只使用 MoonBit 播放器的预览页。
 
 本地文件的默认状态机依赖嵌入脚本时，Lab 会选择其它受支持的状态机、第一条时间线或静态画板，并持续显示画板、状态机、原因和当前模式。脚本状态机仍以禁用状态保留在模式选择器中，可直接改选其它受支持模式。导入的记录、复现页和显式选择的模式会保持原画板、状态机和片段时间，不会自动替换；切换失败时保留原视图、选择器和记录。合法的时间线或静态画板也可能不包含可绘制图形（0 draws），因此打开成功不代表画面一定可见。MoonBit 视图绘制命令数为 0 时，Lab 会在画布下方显示“当前帧没有可绘制的图形”，直到某一帧有可绘制内容后消失。
 

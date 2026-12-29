@@ -100,7 +100,7 @@
   "install.api": "MoonBit API docs",
   "install.github": "GitHub repository",
   "install.toolkit": "Download offline toolkit",
-  "install.offlineNote": "The 0.1.3 offline package keeps the earlier interface and samples. Files are processed only on this machine.",
+  "install.offlineNote": "The toolkit includes the offline preview and Rive Lab with ten built-in samples. Your files stay on your device.",
   "footer.tagline": "rive.mbt — a Rive runtime and toolchain written in MoonBit.",
   "footer.license": "License",
   "static.note": "Enable JavaScript to switch the sky, adjust the radio, and view version comparison and operation replay.",

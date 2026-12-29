@@ -2,7 +2,7 @@
 
 English | [简体中文](runtime-lab.zh-CN.md)
 
-Open [Rive Lab online](https://perfectpan.github.io/rive.mbt/lab/) or [build from source](../../README.md#build-from-source) and open `_build/lab/index.html`. This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player. The 0.1.3 toolkit ZIP predates the current workbench and featured samples; its earlier Lab still contains the classic samples described below.
+Open [Rive Lab online](https://perfectpan.github.io/rive.mbt/lab/). For offline use, open `_build/lab/index.html` in the [extracted toolkit](../../README.md#browser-tools-and-cli) or a [local build](../../README.md#build-from-source). This page bundles the official SDK for offline comparison. The simpler `index.html` in the repository root uses only the MoonBit player.
 
 When a local file's default state machine relies on embedded scripts, Lab selects another supported machine, the first timeline or the static board and keeps a notice showing the board, machine, reason and current mode. The scripted machine stays in the mode selector as disabled; choose another supported mode directly. Imported recordings, replay pages and explicit mode choices keep their exact board, machine and clip and never substitute another mode; a failed switch leaves the previous view, selectors and recording intact. Valid timelines or the static board may contain no drawable shapes (0 draws), so an opened mode is not a guarantee of visible content. When the MoonBit view draws zero commands, Lab shows “当前帧没有可绘制的图形” below the canvas until a frame has drawable content.
 

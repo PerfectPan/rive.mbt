@@ -100,7 +100,7 @@
   "install.api": "MoonBit API 文档",
   "install.github": "GitHub 仓库",
   "install.toolkit": "下载离线工具包",
-  "install.offlineNote": "离线包 0.1.3 保留旧版界面和示例。文件只在本机处理。",
+  "install.offlineNote": "工具包包含离线预览页和带有 10 个内置样本的 Rive Lab。文件只在本机处理。",
   "footer.tagline": "rive.mbt — MoonBit 编写的 Rive 运行时与工具链。",
   "footer.license": "许可",
   "static.note": "启用 JavaScript 后可切换天色、调节收音机，并查看版本对照与操作回放。",
