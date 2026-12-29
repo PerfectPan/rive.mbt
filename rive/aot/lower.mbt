@@ -9,6 +9,7 @@ fn fields(
 ) -> Array[Int32] raise {
   match kind {
     23 | 62 | 63 | 64 => []
+    9 if !tabs && !control => [5]
     1 =>
       if tabs {
         [4, 7, 8, 9, 10, 11, 12, 18, 23, 196, 236, 494, 583]
@@ -207,12 +208,21 @@ fn clips_json(clips : Array[@rive.Clip], board : Int32) -> Array[Json] raise {
 fn require_board(
   movie : @player.Movie,
   index : Int32,
+  bindable_boards : Array[Bool],
 ) -> @player.BoardInfo raise {
   guard movie.info.boards.get(index) is Some(b) else {
     fail("unknown artboard")
   }
   guard b.width > 0 && b.height > 0 else { fail("empty artboard") }
-  guard b.warnings.is_empty() else { fail("unsupported " + b.warnings[0]) }
+  let allow_bindable = match bindable_boards.get(index) {
+    Some(value) => value
+    None => false
+  }
+  for warning in b.warnings {
+    guard allow_bindable && warning == "BindableProperty" else {
+      fail("unsupported " + warning)
+    }
+  }
   b
 }
 
@@ -347,6 +357,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
   }
+  let bindable_boards = check_bindable_slots(source)
   check_constraints(source)
   if !tabs {
     check_root_styles(source, layout)
@@ -365,7 +376,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let edges = check_nested_graph(graph_objects, all_clips)
   check_rig_graph(graph_objects, all_clips)
   let movie = @player.load(data)
-  let b = require_board(movie, board)
+  let b = require_board(movie, board, bindable_boards)
   let clips = clips_json(all_clips, board)
   let definitions : Array[Json] = []
   if !tabs {
@@ -389,7 +400,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       for idx in 0..<boards {
         if seen[idx] && idx != board {
           let (start, stop) = board_bounds(starts, idx, source.objects.length())
-          let def_board = require_board(movie, idx)
+          let def_board = require_board(movie, idx, bindable_boards)
           let def_records = board_records_json(source.objects, start, stop)
           let def_clips = clips_json(all_clips, idx)
           let def_draws = movie.vector_geometry(board=idx)

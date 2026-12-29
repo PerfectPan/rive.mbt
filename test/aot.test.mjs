@@ -11,7 +11,7 @@ import { Board, packBoards, rgb, stored, write } from "../tools/artboards/format
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
-import { moduleFor, rejectsBoard } from "./aot-fixtures.mjs";
+import { moduleFor, rejectsBoard, strokeBoard } from "./aot-fixtures.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { mat, mul, pack, skinProps, tendonProps } from "./rig-helpers.mjs";
 import { compare } from "./reference.mjs";
@@ -327,6 +327,26 @@ const cases = [
     timeSteps(1 / 60, .27, .5, .75)],
   ["layout/layout_vertical", () => load("layout/layout_vertical.riv"), { machine: 0 },
     timeSteps(1 / 60, .27, .5, .75)],
+  ["shapetest", () => load("shapetest.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["dependency_test", () => load("dependency_test.riv"), { clip: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["trim_path_linear", () => load("trim_path_linear.riv"), { clip: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["two_artboards", () => load("two_artboards.riv"), { board: 0, static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["two_artboards_clip", () => load("two_artboards.riv"), { board: 1, clip: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["fix_rectangle", () => load("fix_rectangle.riv"), { clip: 0 },
+    timeSteps(1 / 60, 4 / 60, 5 / 60, 1 / 60, 9 / 60, 7 / 60, .57)],
+  ["stroke_width_default", () => strokeBoard().b.bytes(), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["stroke_width_zero", () => strokeBoard({
+    width: 12, keys: [[0, 12], [12, 0], [24, 12]], duration: 24, loop: 1, fill: true, slot: true,
+  }).b.bytes(), { clip: 0 }, timeSteps(.1, .1, .1, .1)],
+  ["stroke_width_missing_initial", () => strokeBoard({
+    keys: [[0, 8], [12, 0], [24, 8]], duration: 24, loop: 1, fill: true,
+  }).b.bytes(), { clip: 0 }, timeSteps(.1, .1, .1, .1)],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {

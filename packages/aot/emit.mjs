@@ -281,15 +281,21 @@ function bounds(paths) {
 
 function emitPaints(lines, nodes, d, shape, transform, alpha, constant, contours) {
   for (const [i, p] of d.paints.entries()) {
-    const { source, trim } = nodes[d.paintIds[i]];
+    const paint = nodes[d.paintIds[i]];
+    const { source, trim } = paint;
     const path = trim ? `trim(${shape},${value(nodes[trim], 115, 0)})` : p.paths ? contours(p.paths) : shape;
-    const stroke = p.width ? [p.width, ["butt", "round", "square"][p.cap],
-      ["miter", "round", "bevel"][p.join]] : 0;
     const args = ["ctx", transform, path, `${alpha}*${p.opacity}`, brush(nodes, p, source)];
-    if (stroke || p.evenodd || modes[p.blend]) args.push(stroke ? constant(stroke) : 0);
+    const cap = ["butt", "round", "square"][p.cap];
+    const join = ["miter", "round", "bevel"][p.join];
+    const dynamic = p.width && paint.kind === 24 && paint.slots.has(47);
+    const stroke = dynamic ? `[w,${literal(cap)},${literal(join)}]` : p.width
+      ? constant([p.width, cap, join]) : null;
+    if (stroke !== null || p.evenodd || modes[p.blend]) args.push(stroke ?? 0);
     if (p.evenodd || modes[p.blend]) args.push(p.evenodd ? '"evenodd"' : 0);
     if (modes[p.blend]) args.push(literal(modes[p.blend]));
-    lines.push(`paint(${args});`);
+    lines.push(dynamic
+      ? `{const w=pose[${paint.slots.get(47)}];if(w>0)paint(${args});}`
+      : `paint(${args});`);
   }
 }
 

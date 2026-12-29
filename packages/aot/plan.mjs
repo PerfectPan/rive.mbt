@@ -28,14 +28,15 @@ const owners = new Map([
 ]);
 const animated = new Map([
   [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
-  [18, [37]], [19, [38]], [47, [115]], [668, [997]], [92, [13, 14, 15, 16, 17, 18]],
-  [40, [15]], [41, [15, 91]],
+  [18, [37]], [19, [38]], [24, [47]], [47, [115]], [668, [997]],
+  [92, [13, 14, 15, 16, 17, 18]], [40, [15]], [41, [15, 91]],
 ]);
 
-// Why: interpolator and validated constraint records are inert components.
+// Why: interpolator, validated constraint (whose fixed transforms are
+// precomputed into draws) and kind 9 shape-slot records are inert components.
 // They keep their slot in the artboard object table so draw ids and animation
-// targets remain aligned; constraint results are baked into draw transforms.
-const inert = new Set([28, 138, 174, 82, 83, 87, 88, 89, 165]);
+// targets remain aligned.
+const inert = new Set([9, 28, 138, 174, 82, 83, 87, 88, 89, 165]);
 
 function components(records, allowEvents = false, allowLayoutShapes = false) {
   const nodes = [];
@@ -243,7 +244,7 @@ function allocate(nodes, clips) {
       const { target, property } = track;
       const { props, slots } = nodes[target];
       if (!slots.has(property)) {
-        const fallback = { 16: 1, 17: 1, 18: 1, 37: 0xff747474, 38: 0xffffffff };
+        const fallback = { 16: 1, 17: 1, 18: 1, 37: 0xff747474, 38: 0xffffffff, 47: 1 };
         slots.set(property, initial.length);
         initial.push(props[property] ?? fallback[property] ?? 0);
       }

@@ -37,6 +37,12 @@ Compilation checks the **whole file**, including unselected artboards. Use `node
 
 See the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs) for precise eligibility. A successful build still needs interaction tests. On rejection, the CLI or Lab reports the reason and produces no partial module. Lab keeps the current view, runtime, selectors and recording. See [verification](../development/verification.md#aot-compatibility-report) for measured coverage.
 
+### Animated outlines and older vector files
+
+A scaling stroke can animate its thickness. Its initial width must be positive and defaults to 1. A nonpositive animated width hides just that stroke. Other strokes and fills keep drawing.
+
+Some vector files contain a `BindableProperty` record (type 9) with only a reference to its parent shape. The compiler [checks each record](../../rive/aot/bindable.mbt) and preserves its position so later animation targets keep the same IDs. A child, a second such record on the same shape or a track targeting the record prevents export. See the [stroke and record tests](../../test/aot-strokes.test.mjs).
+
 ### Fixed vector constraints
 
 On a single artboard, the compiler can resolve one translation, rotation, scale, transform, distance or follow-path constraint on a shape. The module keeps the resulting transform and the selected playback clock. The file can contain empty timelines and a state machine. Any keyed track, even on another timeline, rules out this optimization.
