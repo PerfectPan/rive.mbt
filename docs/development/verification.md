@@ -53,27 +53,32 @@ node tools/check-aot-coverage.mjs
 
 The tool opens each verified file with `Movie`, selects board 0 using `fallbackMode` and passes the result through `compileTarget` to `generate`. It writes `_build/reports/aot-coverage.json`. The report separates load failures, unsupported or invalid structures, resource limits, unexpected compiler errors and successful generation. Unexpected errors produce a nonzero exit code. For each rejection, inspect the first failure and the result of trying up to 32 other eligible modes on that board. An incomplete search without a match reports `unknown`.
 
-To reproduce the measurements, follow [development setup](../../CONTRIBUTING.md#development-setup) in clean checkouts of `2962de1` and `387b0b8`. Run `npm run fixtures && npm run build` in each. Copy `tools/check-aot-coverage.mjs` from `a0d6cae` to that same path in both checkouts, run the command above and compare the two JSON reports. Both use upstream revision `8f65f9129ea55002c5021a4c631a1642368de7c2`.
+To reproduce each row, follow [development setup](../../CONTRIBUTING.md#development-setup) in a clean checkout of the listed commit. Run `npm run fixtures && npm run build`, then the command above. Compare the JSON reports by suite, filename and mode. All rows use upstream revision `8f65f9129ea55002c5021a4c631a1642368de7c2`.
 
 | State | Upstream files | Load failures | Generated | Rejected | Eligible alternate modes tried |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Before (`2962de1`) | 647 | 1 | 14 | 632 | 1313, none compiled |
-| After (`387b0b8`) | 647 | 1 | 14 | 632 | 1313, none compiled |
+| 0.1.4 (`dff5987`) | 647 | 1 | 14 | 632 | 1313, none compiled |
+| Fixed constraints (`bb434ee`) | 647 | 1 | 22 | 624 | 1306, none compiled |
+| Fixed layouts (`7f75c50`) | 647 | 1 | 27 | 619 | 1296, none compiled |
+| Vector shapes and stroke widths (`8d2db4d`) | 647 | 1 | 32 | 614 | 1293, none compiled |
+| Solo selections (`2963ccf`) | 647 | 1 | 34 | 612 | 1289, none compiled |
 
-The reports match file by file. Of 646 loaded files, 610 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred. The [built-in sample tests](../../test/aot-pulse-control.test.mjs) and browser checks cover a separate set that includes Pulse. Generation there rose from 9/10 to 10/10.
+At `2963ccf`, 34 of the 646 loaded files generated a standalone module (5.26%). All 14 successes from 0.1.4 still compiled. The [renderer tests](../../test/aot.test.mjs) compare the 20 additional files with the MoonBit player and the official renderer. Of the remaining files, 590 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
 
-The table groups rejected files by the first reported reason. Each file contributes once.
+The [built-in samples](../../test/aot-pulse-control.test.mjs) stayed at 10/10 throughout the table. That separate set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
+
+The table groups rejections at `2963ccf` by the first reported reason. Each file contributes once.
 
 | First rejection | Files | Next work |
 | --- | ---: | --- |
 | FontAsset | 144 | Text and fonts |
 | ScriptModuleAsset or ScriptAsset | 136 | Embedded scripts stay excluded and never run |
 | ViewModel | 92 | Nested models, lists and converters |
-| LayoutComponent | 33 | Dynamic layout |
 | ImageAsset | 31 | Images |
+| LayoutComponent property 196 | 22 | Clipping inside layout boxes |
 | File over 1 MiB | 18 | Keep the file-size limit |
 | Record limit | 4 | Keep the record limit |
-| Other first rejections | 174 | Scrolling, nested machines, constraints, clipping, transitions and other vector features |
+| Other first rejections | 165 | Scrolling, nested machines, constraints, clipping, transitions and other vector features |
 
 These counts measure generation rejections only. They do not predict interaction or pixel compatibility, or which feature will yield the next gains. Independent artboard selection remains in [#6](https://github.com/PerfectPan/rive.mbt/issues/6).
 
