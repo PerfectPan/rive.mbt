@@ -7,7 +7,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createCanvas } from "@napi-rs/canvas";
 import { compile, CompileError } from "../packages/aot/compile.mjs";
-import { Board, packBoards, rgb } from "../tools/artboards/format.mjs";
+import { Board, packBoards, rgb, stored, write } from "../tools/artboards/format.mjs";
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
@@ -77,6 +77,16 @@ function linearFallbackBoard() {
       [0, 10, 2], [20, 70, 3, 0xffffffff], [40, 130, 4], [60, 170, 1, 0xffffffff], [80, 10],
     ]],
   ], 1);
+}
+
+function distanceConstraintBytes(mode, ownerX = 20) {
+  const board = new Board("Distance", 160, 100);
+  const owner = board.rect(0, ownerX, 40, 20, 20, 0, "3366CC");
+  const target = board.rect(0, 120, 40, 20, 20, 0, "CC6633");
+  board.add(82, { 5: owner.id, 173: target.id, 177: 30 });
+  if (mode === undefined) return board.bytes();
+  board.records[board.records.length - 1][1][178] = mode;
+  return write(board.records, id => id === 178 ? "uint" : stored(id));
 }
 
 function cubicEaseBoard() {
@@ -285,6 +295,28 @@ const cases = [
   ["trim_path_board1", () => load("trim_path.riv"), { board: 1, clip: 0 },
     timeSteps(.5, .5, .2)],
   ["trim_path_static", () => load("trim_path.riv"), { board: 1, static: true }, [{}]],
+  ["rotation_constraint", () => load("rotation_constraint.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["translation_constraint", () => load("translation_constraint.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["scale_constraint", () => load("scale_constraint.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["transform_constraint", () => load("transform_constraint.riv"), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["distance_constraint", () => load("distance_constraint.riv"), { clip: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["follow_path", () => load("follow_path.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["follow_path_with_0_opacity", () => load("follow_path_with_0_opacity.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["follow_path_path_0_opacity", () => load("follow_path_path_0_opacity.riv"), { machine: 0 },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["distance_constraint_closer", () => distanceConstraintBytes(), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["distance_constraint_further", () => distanceConstraintBytes(1, 105), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
+  ["distance_constraint_exact", () => distanceConstraintBytes(2, 70), { static: true },
+    timeSteps(1 / 60, .27, .5, .75)],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {
@@ -309,7 +341,7 @@ for (const [name, bytesFor, options, sequence, events] of cases) {
     const bytes = bytesFor();
     const { info, createPlayer } = await moduleFor(bytes, options);
     const p = createPlayer();
-    const canvas = createCanvas(info.width, info.height);
+    const canvas = createCanvas(Math.round(info.width), Math.round(info.height));
     const ctx = canvas.getContext("2d");
     const steps = sequence.map(({ dt = 0, click, input }, index) => ({
       dt, input,

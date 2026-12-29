@@ -73,6 +73,8 @@ fn fields(kind : Int32, tabs : Bool, control : Bool) -> Array[Int32] raise {
     117 => [227, 228]
     118 => [227, 229]
     668 => [5, 982, 983, 984, 985, 986, 987]
+    82 if !tabs && !control => [5, 173, 177, 178]
+    83 | 87 | 88 | 89 | 165 if !tabs && !control => [5, 173]
     84 => [67, 181]
     654 => [138, 224]
     658 | 669 => [965]
@@ -385,6 +387,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
   }
+  check_constraints(source)
   if !tabs {
     check_root_styles(source)
   }

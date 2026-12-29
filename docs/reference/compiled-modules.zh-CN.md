@@ -37,6 +37,12 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 具体限制见[记录检查](../../rive/aot/lower.mbt)和[编译检查](../../packages/aot/plan.mjs)。编译成功后仍需验证交互。编译器拒绝文件时，命令行或 Lab 会说明原因，不会生成残缺的模块。Lab 会保留当前画面、运行时、选择器和操作记录。实测覆盖情况见[验证指南](../development/verification.zh-CN.md#aot-兼容性报告)。
 
+### 固定的矢量约束
+
+对于单画板文件，编译器可以预先计算一个作用于形状的平移、旋转、缩放、变换、距离或沿路径约束。导出模块保留计算出的变换和所选模式的播放时钟。文件可以包含空时间线和状态机。只要有轨道包含关键帧，即使在未选中的时间线上，也不能使用这项优化。
+
+沿路径约束的目标可以是 `PointsPath`，也可以是直接包含一条 `PointsPath` 的形状。路径及其祖先节点的缩放比例必须为 1。目标完全透明时，形状仍会沿路径定位。详见[约束检查](../../rive/aot/constraints.mbt)和[拒绝用例](../../test/aot-constraints.test.mjs)。
+
 ### 字符串绑定的 Solo 控件
 
 根视图模型的一个字符串属性按名称选择 Solo 的子项。Solo 有 2 到 64 个具名的静态 Node 子项。文件须包含一个画板和一台状态机。唯一的监听器在指针点击或语义点按时写入指定的字符串。点击目标位于 Solo 外部，是一个带有单个 `SemanticData` 子节点的填充圆角矩形。支持的记录见[绑定校验](../../rive/aot/control.mbt)和[几何检查](../../packages/aot/string-control.mjs)。

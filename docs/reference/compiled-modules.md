@@ -37,6 +37,12 @@ Compilation checks the **whole file**, including unselected artboards. Use `node
 
 See the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs) for precise eligibility. A successful build still needs interaction tests. On rejection, the CLI or Lab reports the reason and produces no partial module. Lab keeps the current view, runtime, selectors and recording. See [verification](../development/verification.md#aot-compatibility-report) for measured coverage.
 
+### Fixed vector constraints
+
+On a single artboard, the compiler can resolve one translation, rotation, scale, transform, distance or follow-path constraint on a shape. The module keeps the resulting transform and the selected playback clock. The file can contain empty timelines and a state machine. Any keyed track, even on another timeline, rules out this optimization.
+
+A follow-path target can be a `PointsPath` or a shape with one direct `PointsPath`. The path and its ancestors must use unit scale. A transparent target still guides the shape. See the [constraint checks](../../rive/aot/constraints.mbt) and [rejection tests](../../test/aot-constraints.test.mjs).
+
 ### String-bound Solo controls
 
 A string property on the root view model selects one of 2 to 64 named, static Node children of a Solo. The file must contain one artboard and one state machine. A single listener writes a literal string on a click or semantic tap. Its target is a filled rounded rectangle outside the Solo with one `SemanticData` child. See [binding validation](../../rive/aot/control.mbt) and [geometry checks](../../packages/aot/string-control.mjs) for the supported records.

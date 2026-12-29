@@ -32,9 +32,10 @@ const animated = new Map([
   [40, [15]], [41, [15, 91]],
 ]);
 
-// Why: interpolator records are inert components. They keep their slot in the
-// artboard object table so draw ids and animation targets remain aligned.
-const inert = new Set([28, 138, 174]);
+// Why: interpolator and validated constraint records are inert components.
+// They keep their slot in the artboard object table so draw ids and animation
+// targets remain aligned; constraint results are baked into draw transforms.
+const inert = new Set([28, 138, 174, 82, 83, 87, 88, 89, 165]);
 
 function components(records, allowEvents = false) {
   const nodes = [];
