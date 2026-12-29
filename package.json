@@ -29,7 +29,7 @@
   },
   "devDependencies": {
     "@napi-rs/canvas": "1.2.1",
-    "@perfectpan/lint-config": "https://codeload.github.com/PerfectPan/lint-config/tar.gz/bcf1725940205e90dbbed9c72a36fd5b8f8e00ed",
+    "@perfectpan/lint-config": "github:PerfectPan/lint-config#v0.13.0",
     "@rive-app/canvas-advanced": "2.59.0",
     "esbuild": "0.28.2",
     "valibot": "1.6.0"
