@@ -399,10 +399,23 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
     const needsHit = targetIds.has(d.id);
     const { alpha, transform } = project(nodes, d, info, constant, dynamic, needsHit ? hits : undefined);
     const rigDraw = rig?.draws.get(d.id);
-    const shape = rigDraw
-      ? rigShape(render, dynamic, needsHit ? hits : undefined, nodes, d.id,
-        rigDraw, constant, bones.expr)
-      : contours(d.paths);
+    let shape;
+    if (d.dynamicPaths) {
+      const dynamicPaths = new Map(d.dynamicPaths.map(entry => [entry.index, entry]));
+      const exprs = d.paths.map((path, index) => {
+        const dynamicPath = dynamicPaths.get(index);
+        return dynamicPath
+          ? `points(pose,${constant(dynamicPath.spec)})`
+          : constant([Number(path.closed), ...path.segments]);
+      });
+      shape = `ps${d.id}`;
+      render.push(`const ${shape}=[${exprs.join(",")}];`);
+    } else if (rigDraw) {
+      shape = rigShape(render, dynamic, needsHit ? hits : undefined, nodes, d.id,
+        rigDraw, constant, bones.expr);
+    } else {
+      shape = contours(d.paths);
+    }
     const paintLines = [];
     emitPaints(paintLines, nodes, d, shape, transform, alpha, constant, contours);
     if (d.option !== undefined) {
@@ -624,12 +637,16 @@ export const helpers = {
   rig: "invert, skinned",
   pointer: "box, flatten, hit",
   player: "describe, player, stringControls, tabs, inputTaps",
+  points: "points",
 };
-const imports = Object.entries(helpers).map(([name, symbols]) =>
-  `import { ${symbols} } from "./${name}.mjs";`).join("\n");
+const imports = Object.entries(helpers)
+  .filter(([name]) => name !== "points")
+  .map(([name, symbols]) => `import { ${symbols} } from "./${name}.mjs";`).join("\n");
+const pointImports = `${imports}\nimport { ${helpers.points} } from "./points.mjs";`;
 
-export function emit(plan, prelude = imports) {
-  if (plan.nested) return emitNested(plan, prelude);
+export function emit(plan, prelude) {
+  const head = prelude ?? (plan.points ? pointImports : imports);
+  if (plan.nested) return emitNested(plan, head);
   const { info, clips, layers, initial } = plan;
   const eventful = plan.eventful;
   const clicks = plan.clicks ?? [];
@@ -647,7 +664,7 @@ export function emit(plan, prelude = imports) {
   }
   const clear = info.inputs.map((v, i) => v.kind === "trigger" ? `inputs[${i}]=0;` : "");
   return `
-    ${prelude}
+    ${head}
     export const info=describe(${literal(info)});
     ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
     ${info.string ? "Object.freeze(info.string);" : ""}

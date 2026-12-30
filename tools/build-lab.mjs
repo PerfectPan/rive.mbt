@@ -73,16 +73,23 @@ for (const { id, name, topic, bytes, featured } of assets) {
   });
 }
 
-// The browser cannot run native esbuild. Bind the same fixed helper set once
-// here; the CLI additionally eliminates unused helpers for each asset.
-const exports = Object.entries(helpers).map(([mod, symbols]) =>
-  'export { ' + symbols + ' } from "./' + mod + '.mjs";').join("\n");
-const { outputFiles } = await build({
-  stdin: { contents: exports, resolveDir: root + "packages/aot" },
-  format: "iife", globalName: "support", platform: "neutral",
-  minify: true, bundle: true, write: false, target: "es2020",
-});
-const header = outputFiles[0].text + "\nconst {" + Object.values(helpers).join(",") + "}=support;\n";
+// Why: Lab runs offline without esbuild. Ship separate code for animated
+// vertices so a control with fixed paths keeps its existing download size.
+async function prebundle(modules, globalName) {
+  const exports = Object.entries(modules).map(([mod, symbols]) =>
+    'export { ' + symbols + ' } from "./' + mod + '.mjs";').join("\n");
+  const { outputFiles } = await build({
+    stdin: { contents: exports, resolveDir: root + "packages/aot" },
+    format: "iife", globalName, platform: "neutral",
+    minify: true, bundle: true, write: false, target: "es2020",
+  });
+  return outputFiles[0].text + "\nconst {" + Object.values(modules).join(",") + "}=" + globalName + ";\n";
+}
+const { points, ...common } = helpers;
+const [core, pointSupport] = await Promise.all([
+  prebundle(common, "support"),
+  prebundle({ points }, "pointSupport"),
+]);
 const [template, css, notices, validation, license, tailwind, apache] = await Promise.all([
   file("app/lab/index.html", "utf8"), file("_build/lab-ui.css", "utf8"),
   file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
@@ -106,7 +113,7 @@ const bundle = await build({
     LAB_SHELL: JSON.stringify(shell),
     LAB_EXAMPLES: JSON.stringify(catalog),
     LAB_GATE_PAIR: JSON.stringify(gatePair),
-    LAB_PRELUDE: JSON.stringify("/*!\n" + license + "\n*/\n" + header),
+    LAB_PRELUDE: JSON.stringify({ core: "/*!\n" + license + "\n*/\n" + core, points: pointSupport }),
   },
   loader: { ".wasm": "binary" },
 });

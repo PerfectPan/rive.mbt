@@ -255,6 +255,7 @@ const cases = [
   ["svg_clip_test", () => load("svg_clip_test.riv"), { machine: 0 }, timeSteps(.17, .21)],
   ["svg_clip_test_clip", () => load("svg_clip_test.riv"), { clip: 0 }, timeSteps(.17, .21)],
   ["svg_clip_test_static", () => load("svg_clip_test.riv"), { static: true }, [{}]],
+  ["juice", () => load("juice.riv"), { clip: 0 }, timeSteps(.016, .03, .08, .12, .25)],
   // Why: cubic_value_test.riv starts at frame 5, so upstream frames 11 and 15
   // are reached after 6/60 and 10/60 seconds; elastic_easing_test.cpp samples
   // its clip at frames 7 and 14.
@@ -431,6 +432,29 @@ for (const [name, bytesFor, options, sequence, events] of cases) {
     p.dispose();
   });
 }
+
+test("AOT juice walk clip moves points and keeps host timing", async () => {
+  const bytes = load("juice.riv");
+  const { createPlayer, info } = await moduleFor(bytes, { clip: 0 });
+  const p = createPlayer();
+  const width = Math.round(info.width), height = Math.round(info.height);
+  const ctx = createCanvas(width, height).getContext("2d");
+  const frame = () => {
+    p.draw(ctx);
+    return Buffer.from(ctx.getImageData(0, 0, width, height).data);
+  };
+  const initial = p.current();
+  assert.deepEqual(initial.frames, [30]);
+  const first = frame();
+  p.advance(.2);
+  const moved = frame();
+  assert.ok(!moved.equals(first), "expected juice walk geometry to move");
+  assert.notDeepEqual(p.current().frames, initial.frames);
+  p.advance(.4);
+  const later = frame();
+  assert.ok(!later.equals(moved), "expected later juice walk frames to move");
+  p.dispose();
+});
 
 test("AOT preserves gesture boundaries, input isolation and disposal", async () => {
   const { createPlayer, info } = await moduleFor(example("signal"));

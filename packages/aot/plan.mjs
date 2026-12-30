@@ -29,8 +29,15 @@ const owners = new Map([
   [17, [20, 24]], [18, [20, 24]], [22, [20, 24]], [19, [17, 22]], [47, [24]],
   [92, [1, 2, 3]], [96, [92]],
 ]);
+const pointProperties = new Map([
+  [5, [24, 25]],
+  [6, [24, 25, 84, 85, 86, 87]],
+  [34, [24, 25, 79, 80, 81]],
+  [35, [24, 25, 82, 83]],
+]);
 const animated = new Map([
   [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
+  ...pointProperties,
   [18, [37]], [19, [38]], [24, [47]], [47, [115]], [668, [997]],
   [92, [13, 14, 15, 16, 17, 18]], [98, [202]], [40, [15]], [41, [15, 91]], [147, [296]],
 ]);
@@ -1055,6 +1062,183 @@ function soloDraws(nodes, sceneDraws, machines, records) {
   return { draws: sceneDraws.filter(d => !collapsed.has(d.id)), collapsed };
 }
 
+function pointClosed(node) {
+  return flagValue(node.props[32], false);
+}
+
+function pointNumber(node, key, fallback, reason) {
+  return rigNumber(node.props, key, fallback, reason);
+}
+
+function pointChannel(node, key) {
+  if (node.slots.has(key)) return [node.slots.get(key)];
+  return pointNumber(node, key, 0, "invalid animated point vertex");
+}
+
+function pointVertexSpec(node) {
+  const channels = pointProperties.get(node.kind).map(key => pointChannel(node, key));
+  if (node.kind === 5) {
+    channels.push(pointNumber(node, 26, 0, "invalid animated point vertex"));
+  }
+  return [node.kind, ...channels];
+}
+
+function pointTransform(node) {
+  return matrix(
+    pointNumber(node, 13, 0, "invalid animated point transform"),
+    pointNumber(node, 14, 0, "invalid animated point transform"),
+    pointNumber(node, 15, 0, "invalid animated point transform"),
+    pointNumber(node, 16, 1, "invalid animated point transform"),
+    pointNumber(node, 17, 1, "invalid animated point transform"),
+  );
+}
+
+function pointPathContext(nodes, pathId, animatedTargets) {
+  const path = nodes[pathId];
+  check(path?.kind === 16, "invalid animated point path target");
+  const vertexIds = [];
+  for (const child of path.children) {
+    const node = nodes[child];
+    check(node && pointProperties.has(node.kind),
+      "unsupported animated point path child");
+    vertexIds.push(child);
+  }
+  check(vertexIds.length >= 2, "animated point path requires at least two vertices");
+  const groups = [];
+  let at = path.parent;
+  while (at && nodes[at]?.kind === 2) {
+    groups.push(at);
+    at = nodes[at].parent;
+  }
+  check(at && nodes[at]?.kind === 3, "unsupported animated point path hierarchy");
+  for (const id of groups) {
+    check(!animatedTargets.has(id), `animated local path group ${id} is unsupported`);
+  }
+  check(!animatedTargets.has(pathId), "unsupported animated point path");
+  let transform = pointTransform(path);
+  for (const id of groups) {
+    transform = compose(pointTransform(nodes[id]), transform);
+  }
+  check(transform.every(Number.isFinite), "invalid animated point transform");
+  return { shapeId: at, vertexIds, transform };
+}
+
+function pointOutlinePaths(nodes, shapeId) {
+  const paths = [];
+  function visit(id, depth) {
+    check(depth <= 96, "invalid animated point path hierarchy");
+    for (const child of nodes[id].children) {
+      const kind = nodes[child].kind;
+      if (kind === 16) {
+        let vertices = 0;
+        for (const vertex of nodes[child].children) {
+          if (pointProperties.has(nodes[vertex].kind)) vertices++;
+        }
+        if (vertices > 1) paths.push(child);
+      } else if (kind === 4 || kind === 7 || kind === 8 || kind === 51 || kind === 52) {
+        paths.push(child);
+      } else if (kind === 2) {
+        visit(child, depth + 1);
+      } else if (kind === 40 || kind === 41 || kind === 147 || kind === 508) {
+        check(false, "unsupported animated point path hierarchy");
+      }
+    }
+  }
+  visit(shapeId, 0);
+  return paths;
+}
+
+function planPointPaths(scene, nodes, draws, listeners, shapeIds) {
+  const animatedPaths = new Set();
+  const animatedTargets = new Set();
+  for (const clip of scene.clips) {
+    for (const track of clip.tracks) {
+      if (!Number.isInteger(track.target) || track.target < 0) continue;
+      animatedTargets.add(track.target);
+      const target = nodes[track.target];
+      if (!target || !pointProperties.has(target.kind)) continue;
+      check(Number.isInteger(target.parent) && target.parent > 0 &&
+        nodes[target.parent]?.kind === 16, "invalid animated point path target");
+      animatedPaths.add(target.parent);
+    }
+  }
+  if (animatedPaths.size === 0) return false;
+  check(!scene.tabs && !scene.string && !scene.taps,
+    "animated point paths do not support controls");
+  check(!scene.definitions || scene.definitions.length === 0,
+    "animated point paths do not support nested artboards");
+  for (const node of nodes) {
+    check(![40, 41, 43, 44, 45, 46].includes(node.kind),
+      "animated point paths do not support rigging");
+    check(![147, 409, 82, 83, 87, 88, 89, 165,
+      654, 658, 668, 669, 670].includes(node.kind),
+      "unsupported animated point path scene");
+  }
+  for (const { kind } of scene.records) {
+    check(![114, 115, 117, 118, 128, 168, 169, 654, 658, 668, 669, 670].includes(kind),
+      "animated point paths do not support interactive controls");
+  }
+  const shapes = new Map();
+  for (const pathId of animatedPaths) {
+    const context = pointPathContext(nodes, pathId, animatedTargets);
+    if (!shapes.has(context.shapeId)) shapes.set(context.shapeId, []);
+    shapes.get(context.shapeId).push({ pathId, ...context });
+  }
+  let dynamic = false;
+  for (const [shapeId, paths] of shapes) {
+    const shape = nodes[shapeId];
+    check(shape?.kind === 3, "unsupported animated point path shape");
+    check(!shapeIds.has(shapeId), "animated point path cannot be an interaction target");
+    for (const { target } of listeners) {
+      check(!(nodeIsAncestor(nodes, target, shapeId) ||
+        nodeIsAncestor(nodes, shapeId, target)),
+        "animated point path cannot be an interaction target");
+    }
+    const draw = draws.find(candidate => candidate.id === shapeId);
+    check(draw, "animated point path shape has no draw");
+    check(!draw.paints.some(paint => paint.paths),
+      "animated point paths do not support trim or winding overrides");
+    for (const child of shape.children) {
+      const paint = nodes[child];
+      if (!paint || (paint.kind !== 20 && paint.kind !== 24)) continue;
+      check(!paint.children.some(id => nodes[id].kind === 47),
+        "animated point paths do not support trim or winding overrides");
+      check(paint.props[40] !== 2 && paint.props[50] !== false,
+        "animated point paths do not support trim or winding overrides");
+    }
+    const outline = pointOutlinePaths(nodes, shapeId);
+    check(outline.length === draw.paths.length,
+      "unsupported animated point path hierarchy");
+    const contourIndex = new Map();
+    for (const [index, pathId] of outline.entries()) {
+      contourIndex.set(pathId, index);
+      if (nodes[pathId].kind === 16) {
+        check(draw.paths[index].closed === pointClosed(nodes[pathId]),
+          "unsupported animated point path hierarchy");
+      }
+    }
+    const dynamicPaths = [];
+    for (const entry of paths) {
+      const index = contourIndex.get(entry.pathId);
+      check(index !== undefined, "animated point path contour is missing");
+      if (!entry.vertexIds.some(id => nodes[id].slots.size > 0)) continue;
+      dynamicPaths.push({
+        index,
+        spec: [
+          pointClosed(nodes[entry.pathId]),
+          entry.transform,
+          entry.vertexIds.map(id => pointVertexSpec(nodes[id])),
+        ],
+      });
+    }
+    if (dynamicPaths.length) {
+      draw.dynamicPaths = dynamicPaths;
+      dynamic = true;
+    }
+  }
+  return dynamic;
+}
+
 export function plan(scene, { board, machine, clip, still }) {
   const nodes = components(scene.records, {
     allowEvents: true,
@@ -1098,6 +1282,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
   validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null);
   const { clicks, shapeIds } = planClicks(nodes, draws, active?.clickListeners ?? []);
+  const points = planPointPaths(scene, nodes, draws, listeners, shapeIds);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
   const controls = tabs || (scene.taps && inputTapPlan(scene.taps, nodes, active, clips, check));
   const rig = planRig(nodes, draws, listeners, shapeIds);
@@ -1112,7 +1297,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const eventful = Boolean(firing[machine]) || clicks.length > 0;
   const result = {
     info, nodes, draws, clips, initial, listeners, clicks, layers, controls, eventful,
-    ...(rig ? { rig } : {}), ...(string ? { string } : {}),
+    ...(rig ? { rig } : {}), ...(string ? { string } : {}), ...(points ? { points } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;
   return buildNested(scene, { board, machine, clip, still }, result);

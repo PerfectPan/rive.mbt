@@ -343,6 +343,20 @@ test("bounded search abort releases its instances and surfaces an abort", async 
   assert.equal(stats.active, 0);
 });
 
+test("Lab includes point animation code only for the selected moving timeline", () => {
+  const b = new Board("Sail", 160, 120);
+  const sail = b.path(0, "FFB560", [[15, 100], [75, 20], [90, 100]]);
+  b.clip("Still", 60, []);
+  b.clip("Wind", 60, [[sail.path + 1, 24, [[0, 15], [60, 40]]]]);
+  const bytes = b.bytes();
+  const support = { core: "/* core */", points: "/* points */" };
+  for (const mode of [{ static: true }, { clip: 0 }, { clip: 1 }]) {
+    const { contents } = generate(bytes, mode, support);
+    assert.ok(contents.includes(support.core));
+    assert.equal(contents.includes(support.points), mode.clip === 1);
+  }
+});
+
 test("AOT compile reports real UTF-8 size, refuses oversize, and preserves compiler errors", async () => {
   const bytes = skyBytes();
   const sha256 = await assetDigest(bytes);

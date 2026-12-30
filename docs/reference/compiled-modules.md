@@ -60,6 +60,14 @@ A scaling stroke can animate its thickness. Its initial width must be positive a
 
 Some vector files contain a `BindableProperty` record (type 9) with only a reference to its parent shape. The compiler [checks each record](../../rive/aot/bindable.mbt) and preserves its position so later animation targets keep the same IDs. A child, a second such record on the same shape or a track targeting the record prevents export. See the [stroke and record tests](../../test/aot-strokes.test.mjs).
 
+### Animated path vertices
+
+On a single artboard, a `PointsPath` can animate straight and cubic vertices. Keyframes can move an anchor, change the angle or length of its control handles, or do both. Detached, asymmetric and mirrored handles follow their authored relationships. A rounded corner responds to changes in the adjacent handles even when its own radius is constant.
+
+Choose the timeline or state machine that moves the path. A static export keeps the authored outline. Lab [includes the additional drawing code](../../tools/build-lab.mjs) only when the chosen playback mode uses animated vertices. Other paths in the same shape can stay fixed.
+
+Use unskinned vector artwork. Animated point paths cannot act as clipping sources or interaction targets. Rigging, nested artboards, layout boxes and trim effects on the moving shape are outside this subset. See the [point animation tests](../../test/aot-points.test.mjs).
+
 ### Fixed vector masks
 
 On a single artboard, a fixed shape can clip another shape or a group. A group passes its mask to the shapes inside it. When a draw has several masks, only the area inside all of them remains visible. A hidden fill on a clipping source keeps its outline available without painting it.

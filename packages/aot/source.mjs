@@ -24,5 +24,8 @@ export function generate(bytes, options = {}, prelude) {
   const scene = JSON.parse(lower(bytes, board));
   if (scene.error) throw new CompileError(scene.error.replace(/^Failure: .*? FAILED: /, ""));
   const program = plan(scene, { board, clip, machine, still });
-  return { contents: emit(program, prelude), info: program.info };
+  const header = prelude && typeof prelude === "object"
+    ? prelude.core + (program.points ? prelude.points : "")
+    : prelude;
+  return { contents: emit(program, header), info: program.info };
 }

@@ -92,6 +92,21 @@ fn rig_matrix_det(
 }
 
 ///|
+fn point_vertex_property(kind : Int32, property : Int32) -> Bool {
+  if kind == 5 {
+    property is (24 | 25)
+  } else if kind == 6 {
+    property is (24 | 25 | 84 | 85 | 86 | 87)
+  } else if kind == 34 {
+    property is (24 | 25 | 79 | 80 | 81)
+  } else if kind == 35 {
+    property is (24 | 25 | 82 | 83)
+  } else {
+    false
+  }
+}
+
+///|
 /// Why: every artboard is checked before any board is selected or expanded.
 /// Unsupported bone parents, branching chains, cycles, singular bind matrices,
 /// bad weight indices, misplaced records and unsupported tracks reject the
@@ -99,6 +114,7 @@ fn rig_matrix_det(
 fn check_rig_graph(
   objects : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
+  point_scope : Bool,
 ) -> Unit raise {
   let starts = board_starts(objects)
   let boards = starts.length()
@@ -316,8 +332,17 @@ fn check_rig_graph(
               t.property == 15 || t.property == 91
             } else if kind == 16 && skin_on_path[t.target] >= 0 {
               false
+            } else if kind is (5 | 6 | 34 | 35) {
+              let path = parents[t.target]
+              point_scope &&
+              boards == 1 &&
+              path > 0 &&
+              path < n &&
+              objects[start + path].kind == 16 &&
+              skin_on_path[path] < 0 &&
+              point_vertex_property(kind, t.property)
             } else {
-              !(kind is (43 | 44 | 45 | 46 | 5 | 6 | 34 | 35))
+              !(kind is (43 | 44 | 45 | 46))
             }
             guard ok else {
               fail(

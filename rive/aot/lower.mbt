@@ -626,7 +626,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   check_nested_graph(
     graph_objects, all_clips, host_edges, parent_boards, predecessor, board, reachable,
   )
-  check_rig_graph(graph_objects, all_clips)
+  let point_scope = !tabs && !string_control && !layout && !solo
+  check_rig_graph(graph_objects, all_clips, point_scope)
   let movie = @player.load(data)
   if empty_model {
     validate_empty_model_movie(movie, empty_model_name, empty_instance_name)
