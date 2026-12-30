@@ -104,6 +104,12 @@ A primary pointer press and release must both fall inside the current filled out
 
 For controls with a fixed hit area, pointer click and semantic tap can share one number or trigger input write. Use `semanticNodes()` and `semanticAction(key, "tap")` on the same player. These methods can be available without an enum binding. See the [input control examples](../../test/aot-tabs.test.mjs).
 
+### Timeline events
+
+On a single artboard, export a forward timeline that plays once or loops. You can also export a single-layer state machine that enters the timeline directly and stays there. An event key reports its name when playback crosses the key. An unnamed timeline event reports an empty string.
+
+Read `player.current().events` after each advance. Reading again or drawing the frame preserves that batch. The next advance, including `advance(0)`, replaces it. Each player keeps up to 256 names per batch. If one step crosses multiple loops, the player reports the initial pass and the final partial pass. Advance in smaller steps to observe every pass. See the [timing and playback tests](../../test/aot-timeline-events.test.mjs).
+
 ### Named events fired by clicks
 
 For supported group clicks, press and release the primary button inside the union of filled outlines. Crossing children still fires once. Releasing outside or cancelling does not fire. Check `current().events` immediately, before another input or advance replaces the batch. See the [event examples](../../test/aot-click.test.mjs).

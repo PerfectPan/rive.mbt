@@ -107,21 +107,28 @@ function emitBlend({ driver, sources }, index) {
   })(clock());`;
 }
 
-function emitTimeline(index, { clip, speed }, machine) {
+function emitTimeline(index, { clip, speed }, machine, callbacks, constant) {
   const source = clip === undefined ? "null" : `c${clip}`;
+  if (callbacks?.length) {
+    const callbackData = constant(callbacks);
+    return `const time${index}=clock(), run${index}=(dt,contributions,events)=>{
+    advanceTimeline(advance,time${index},dt,${source},${speed},${callbackData},events);
+    return apply(${source},time${index},1,${speed},true,${machine});
+  };`;
+  }
   return `const time${index}=clock(), run${index}=dt=>{
     advance(time${index},dt,${source},${speed});
     return apply(${source},time${index},1,${speed},true,${machine});
   };`;
 }
 
-function emitLayer({ states, entry, any }, index) {
+function emitLayer({ states, entry, any }, index, callbacks, constant) {
   const first = states[entry].edges;
   const target = states[first[0]?.to];
   if (first.length === 1 && !first[0].ms && !first[0].conditions.length &&
     !target.edges.length && !states[any]?.edges.length && !target.enters.length) {
     if (target.kind === 76) return emitBlend(target, index);
-    return emitTimeline(index, target, true);
+    return emitTimeline(index, target, true, callbacks?.get(target.clip), constant);
   }
   const table = states.map(s =>
     `[${s.clip === undefined ? "null" : "c" + s.clip},${s.speed}${s.enters.length ? "," + literal(s.enters) : ""}]`);
@@ -638,16 +645,24 @@ export const helpers = {
   pointer: "box, flatten, hit",
   player: "describe, player, stringControls, tabs, inputTaps",
   points: "points",
+  callbacks: "advanceTimeline",
 };
 const imports = Object.entries(helpers)
-  .filter(([name]) => name !== "points")
+  .filter(([name]) => name !== "points" && name !== "callbacks")
   .map(([name, symbols]) => `import { ${symbols} } from "./${name}.mjs";`).join("\n");
-const pointImports = `${imports}\nimport { ${helpers.points} } from "./points.mjs";`;
+function importsFor(plan) {
+  let result = imports;
+  if (plan.points) result += `\nimport { ${helpers.points} } from "./points.mjs";`;
+  if (plan.callbacks?.size) {
+    result += `\nimport { ${helpers.callbacks} } from "./callbacks.mjs";`;
+  }
+  return result;
+}
 
 export function emit(plan, prelude) {
-  const head = prelude ?? (plan.points ? pointImports : imports);
+  const head = prelude ?? importsFor(plan);
   if (plan.nested) return emitNested(plan, head);
-  const { info, clips, layers, initial } = plan;
+  const { info, clips, layers, initial, callbacks } = plan;
   const eventful = plan.eventful;
   const clicks = plan.clicks ?? [];
   const { constant, lines } = constantPool();
@@ -657,11 +672,12 @@ export function emit(plan, prelude) {
   const string = plan.string ?? null;
   const bounds = string ? emitStringBounds(plan, constant) : null;
   const controls = emitControls(plan, constant, bounds?.name);
-  const constants = lines();
-  const steps = layers.map((l, i) => emitLayer(l, i));
+  const steps = layers.map((l, i) => emitLayer(l, i, callbacks, constant));
   if (info.clip !== undefined) {
-    steps.push(emitTimeline(0, { clip: info.clip, speed: 1 }, false));
+    steps.push(emitTimeline(0, { clip: info.clip, speed: 1 }, false,
+      callbacks?.get(info.clip), constant));
   }
+  const constants = lines();
   const clear = info.inputs.map((v, i) => v.kind === "trigger" ? `inputs[${i}]=0;` : "");
   return `
     ${head}

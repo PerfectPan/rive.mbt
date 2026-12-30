@@ -25,7 +25,8 @@ export function generate(bytes, options = {}, prelude) {
   if (scene.error) throw new CompileError(scene.error.replace(/^Failure: .*? FAILED: /, ""));
   const program = plan(scene, { board, clip, machine, still });
   const header = prelude && typeof prelude === "object"
-    ? prelude.core + (program.points ? prelude.points : "")
+    ? prelude.core + (program.points ? prelude.points : "") +
+      (program.callbacks?.size ? prelude.callbacks ?? "" : "")
     : prelude;
   return { contents: emit(program, header), info: program.info };
 }

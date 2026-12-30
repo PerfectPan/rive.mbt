@@ -380,6 +380,10 @@ const cases = [
     { board: 0, clip: 0 }, timeSteps(2.5, 7.5)],
   ["solos_with_nested_artboards_board1_clip", () => load("solos_with_nested_artboards.riv"),
     { board: 1, clip: 0 }, timeSteps(2.5, 7.5)],
+  ["timeline_event_test", () => load("timeline_event_test.riv"), { machine: 0 },
+    timeSteps(0, .2, .2), []],
+  ["looping_timeline_events", () => load("looping_timeline_events.riv"), { machine: 0 },
+    timeSteps(0, 0), []],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {

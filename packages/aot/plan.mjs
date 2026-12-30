@@ -57,6 +57,35 @@ function clipSourceIds(nodes) {
   return sources;
 }
 
+function validateEvents(nodes, callbackTargets = new Set()) {
+  for (const [index, node] of nodes.entries()) {
+    if (node.kind !== 128) continue;
+    const props = node.props;
+    check(props[5] === undefined || (Number.isInteger(props[5]) && props[5] === 0),
+      "unsupported event parent");
+    if (callbackTargets.has(index)) {
+      check(props[4] === undefined ||
+        (typeof props[4] === "string" && props[4].length <= 4096), "invalid event name");
+      for (const key of Object.keys(props)) {
+        check(["4", "5", "396", "397"].includes(key),
+          `unsupported event property ${key}`);
+      }
+      for (const key of ["396", "397"]) {
+        if (props[key] !== undefined) {
+          check(typeof props[key] === "number" && Number.isFinite(props[key]) &&
+            Math.abs(props[key]) <= 1_000_000, "invalid event coordinate");
+        }
+      }
+    } else {
+      check(typeof props[4] === "string" && props[4].length > 0 && props[4].length <= 4096,
+        "invalid event name");
+      for (const key of Object.keys(props)) {
+        check(key === "4" || key === "5", `unsupported event property ${key}`);
+      }
+    }
+  }
+}
+
 function components(records, {
   allowEvents = false, allowLayoutShapes = false, allowSoloShapes = false,
   allowParents = false,
@@ -65,16 +94,7 @@ function components(records, {
   for (const { kind, props } of records) {
     if (kind === 31 || kind === 53) break;
     const inertKind = inert.has(kind) || kind === 128;
-    if (kind === 128) {
-      check(allowEvents, "unsupported event scope");
-      check(props[5] === undefined || (Number.isInteger(props[5]) && props[5] === 0),
-        "unsupported event parent");
-      check(typeof props[4] === "string" && props[4].length > 0 && props[4].length <= 4096,
-        "invalid event name");
-      for (const key of Object.keys(props)) {
-        check(key === "4" || key === "5", `unsupported event property ${key}`);
-      }
-    }
+    if (kind === 128) check(allowEvents, "unsupported event scope");
     const parentComponent = allowParents && [92, 95, 98, 148].includes(kind);
     check(!nodes.length ? kind === 1 : inertKind || owners.has(kind) || parentComponent,
       kind === 168 ? "unsupported record 168" : `misplaced component ${kind}`);
@@ -121,7 +141,10 @@ function components(records, {
 function eventName(nodes, id) {
   check(Number.isInteger(id) && id >= 0 && id < nodes.length && nodes[id]?.kind === 128,
     "invalid event reference");
-  return nodes[id].props[4];
+  const name = nodes[id].props[4];
+  check(typeof name === "string" && name.length > 0 && name.length <= 4096,
+    "invalid event name");
+  return name;
 }
 
 // Why: the player already validated references and typed conditions. Keep the
@@ -254,7 +277,7 @@ function readMachine(records, machine, scene, nodes, structural = false) {
 }
 
 function sections(scene, nodes, structural = false) {
-  const machines = [];
+  const machines = [], callbacks = new Map(), callbackTargets = new Set();
   let i = nodes.length, clip = 0;
   while (i < scene.records.length) {
     const header = scene.records[i++].kind;
@@ -265,15 +288,39 @@ function sections(scene, nodes, structural = false) {
       machines.push(readMachine(records, scene.machines[machines.length], scene, nodes, structural));
       continue;
     }
-    const c = scene.clips[clip++];
-    let target, track, count = 0, keys = 0;
+    const clipIndex = clip++;
+    const c = scene.clips[clipIndex];
+    let target, track, property, count = 0, keys = 0;
+    let callbackProperty, callbackTarget, callbackFrames, callbackLast;
+    const clipCallbacks = [];
+    const closeCallback = () => {
+      if (callbackProperty !== 395) return;
+      check(callbackFrames.length > 0, "empty callback track");
+      clipCallbacks.push({ target: callbackTarget, frames: callbackFrames });
+      callbackProperty = undefined;
+      callbackTarget = undefined;
+      callbackFrames = undefined;
+      callbackLast = null;
+    };
     for (const { kind, props } of records) {
       if (kind === 25) {
+        closeCallback();
         target = props[51] ?? 0;
         track = undefined;
+        property = undefined;
       } else if (kind === 26) {
+        closeCallback();
+        property = props[53];
+        if (property === 395) {
+          callbackProperty = 395;
+          callbackTarget = target;
+          callbackFrames = [];
+          callbackLast = null;
+          track = undefined;
+          continue;
+        }
         track = c.tracks[count++];
-        check(track && track.target === target && track.property === props[53], "invalid animation track");
+        check(track && track.target === target && track.property === property, "invalid animation track");
         check(animated.get(nodes[target]?.kind)?.includes(track.property),
           `unsupported animated property ${track.property} on component ${target}`);
         check(track.keys.length && track.keys.every(([f], k) => !k || f > track.keys[k - 1][0]),
@@ -284,18 +331,51 @@ function sections(scene, nodes, structural = false) {
           return Array.isArray(ease) && [2, 3, 4].includes(ease[0]) &&
             ease.length === (ease[0] === 4 ? 4 : 5) && ease.every(Number.isFinite);
         }), "invalid keyframe easing");
+      } else if (kind === 171) {
+        check(callbackProperty === 395, property === undefined
+          ? "misplaced callback keyframe" : `unsupported callback property ${property}`);
+        const frame = props[67] ?? 0;
+        check(Number.isInteger(frame) && frame >= 0, "invalid callback frame");
+        check(callbackLast === null || frame > callbackLast, "unordered callback keyframes");
+        callbackFrames.push(frame);
+        callbackLast = frame;
       } else {
+        if (callbackProperty === 395) {
+          if ([30, 37, 84, 50].includes(kind)) {
+            throw new CompileError(`unsupported callback keyframe ${kind}`);
+          }
+          closeCallback();
+          callbackProperty = undefined;
+        }
         check(track && (kind === 30 || kind === 37 || kind === 84 || kind === 50),
           `misplaced animation record ${kind}`);
         if (kind === 50) check(track.property === 296, "invalid Solo key record");
         keys++;
       }
     }
+    closeCallback();
+    if (clipCallbacks.length) {
+      check(Number.isInteger(c.fps) && c.fps > 0, "invalid callback clip fps");
+      check(Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start,
+        "invalid callback clip span");
+      check(Number.isFinite(c.speed) && c.speed > 0, "invalid callback clip speed");
+      check(c.mode === 0 || c.mode === 1, "unsupported callback loop mode");
+      for (const callback of clipCallbacks) {
+        check(Number.isInteger(callback.target) && callback.target >= 0 &&
+          callback.target < nodes.length && nodes[callback.target]?.kind === 128,
+          "invalid callback event reference");
+        for (const frame of callback.frames) {
+          check(frame >= c.start && frame <= c.end, "invalid callback frame");
+        }
+        callbackTargets.add(callback.target);
+      }
+      callbacks.set(clipIndex, clipCallbacks);
+    }
     check(c.mode <= 2 && count === c.tracks.length &&
       keys === c.tracks.reduce((n, t) => n + t.keys.length, 0), "unsupported loop or invalid keys");
   }
   check(clip === scene.clips.length && machines.length === scene.machines.length, "incomplete artboard");
-  return machines;
+  return { machines, callbacks, callbackTargets };
 }
 
 // Why: only values keyed by an active clip need a mutable slot per instance.
@@ -522,7 +602,8 @@ function validateDisconnected(entries) {
     withBoardPath([entry.board], () => {
       const nodes = components(entry.records,
         entry.parent ? { allowParents: true } : { allowEvents: true });
-      sections(entry, nodes, true);
+      const { callbackTargets } = sections(entry, nodes, true);
+      validateEvents(nodes, callbackTargets);
     });
   }
 }
@@ -1239,6 +1320,27 @@ function planPointPaths(scene, nodes, draws, listeners, shapeIds) {
   return dynamic;
 }
 
+function simpleCallbackClip(active) {
+  check(active?.layers.length === 1, "unsupported timeline callback machine");
+  const layer = active.layers[0], states = layer.states;
+  check(Number.isInteger(layer.entry) && layer.entry >= 0 && layer.entry < states.length,
+    "unsupported timeline callback machine");
+  const entry = states[layer.entry];
+  check(entry?.kind === 63 && entry.edges.length === 1,
+    "unsupported timeline callback transitions");
+  const edge = entry.edges[0], target = states[edge.to];
+  check(Number.isInteger(edge.to) && edge.to >= 0 && edge.to < states.length &&
+    !edge.ms && !edge.conditions.length && edge.exit === undefined &&
+    target?.kind === 61 && !target.edges.length && !target.enters.length &&
+    !target.sources.length &&
+    states.every((state, index) => index === layer.entry || !state.edges.length),
+    "unsupported timeline callback transitions");
+  check(Number.isFinite(target.speed) && target.speed > 0,
+    "unsupported timeline callback speed");
+  check(Number.isInteger(target.clip) && target.clip >= 0, "invalid callback timeline");
+  return target.clip;
+}
+
 export function plan(scene, { board, machine, clip, still }) {
   const nodes = components(scene.records, {
     allowEvents: true,
@@ -1246,8 +1348,16 @@ export function plan(scene, { board, machine, clip, still }) {
     allowSoloShapes: !scene.tabs && !scene.string,
   });
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
+  const { machines, callbacks: rawCallbacks, callbackTargets } = sections(scene, nodes);
+  validateEvents(nodes, callbackTargets);
+  const callbacks = new Map();
+  for (const [clipIndex, tracks] of rawCallbacks) {
+    callbacks.set(clipIndex, tracks.map(track => ({
+      name: nodes[track.target].props[4] ?? "",
+      frames: track.frames,
+    })));
+  }
   const geometry = scene.string ? stringGeometry(scene, check) : null;
-  const machines = sections(scene, nodes);
   const firing = machines.map(candidate => candidate.layers.some(layer =>
     layer.states.some(state => state.enters.length > 0)) || candidate.clickListeners.length > 0);
   if (!still && machine === undefined && clip === undefined) {
@@ -1269,6 +1379,26 @@ export function plan(scene, { board, machine, clip, still }) {
     for (const state of states) {
       if (state.clip !== undefined) selected.add(state.clip);
       for (const source of state.sources) selected.add(source.clip);
+    }
+  }
+  const selectedCallbacks = new Map();
+  const selectedCallbackIds = [...selected].filter(id => callbacks.has(id));
+  if (selectedCallbackIds.length) {
+    check(!scene.tabs && !scene.string && !scene.taps,
+      "timeline callbacks do not support controls");
+    check(!scene.definitions || scene.definitions.length === 0,
+      "timeline callbacks do not support nested artboards");
+    if (machine === undefined) {
+      check(!still && clip !== undefined && selected.size === 1 &&
+        selectedCallbackIds.length === 1 && selectedCallbackIds[0] === clip,
+        "unsupported timeline callback scope");
+      selectedCallbacks.set(clip, callbacks.get(clip));
+    } else {
+      const targetClip = simpleCallbackClip(active);
+      check(selectedCallbackIds.length === 1 &&
+        selectedCallbackIds[0] === targetClip && callbacks.has(targetClip),
+        "unsupported timeline callback scope");
+      selectedCallbacks.set(targetClip, callbacks.get(targetClip));
     }
   }
   const clips = scene.clips.flatMap((c, id) => selected.has(id) ? [{ ...c, id }] : []);
@@ -1294,10 +1424,11 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
   };
   const layers = active?.layers ?? [];
-  const eventful = Boolean(firing[machine]) || clicks.length > 0;
+  const eventful = Boolean(firing[machine]) || clicks.length > 0 || selectedCallbacks.size > 0;
   const result = {
     info, nodes, draws, clips, initial, listeners, clicks, layers, controls, eventful,
     ...(rig ? { rig } : {}), ...(string ? { string } : {}), ...(points ? { points } : {}),
+    ...(selectedCallbacks.size ? { callbacks: selectedCallbacks } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;
   return buildNested(scene, { board, machine, clip, still }, result);

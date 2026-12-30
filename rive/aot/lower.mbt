@@ -64,8 +64,9 @@ fn fields(
     75 => [165, 166]
     76 => [167]
     174 => [5, 405, 406, 407]
-    128 => if tabs { tab_fields(kind) } else { [4, 5] }
+    128 => if tabs { tab_fields(kind) } else { [4, 5, 396, 397] }
     169 => if tabs { tab_fields(kind) } else { [392, 393] }
+    171 if !tabs && !control => [67]
     92 =>
       if tabs {
         tab_fields(kind)
@@ -179,6 +180,9 @@ fn key_ease(k : @rive.Key) -> Json {
 fn lower_clip(c : @rive.Clip) -> Json raise {
   let tracks : Array[Json] = []
   for t in c.tracks {
+    if t.property == 395 {
+      continue
+    }
     let keys : Array[Json] = []
     for k in t.keys {
       let color = t.property == 37 || t.property == 38
@@ -330,6 +334,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   }
   let starts = board_starts(source.objects)
   let boards = starts.length()
+  let has_callbacks = source.objects.any(obj => obj.kind == 171)
   let masks_enabled = mask_scene_supported(
     source.objects,
     boards,
@@ -389,6 +394,9 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       empty_model,
     ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
+    }
+    if obj.kind == 171 && boards != 1 {
+      fail(record_message("timeline callbacks require a single artboard"))
     }
     if text_component_kind(obj.kind) &&
       on_board >= 0 &&
@@ -459,6 +467,15 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       obj.get(197) is Some(@rive.Uint(v)) &&
       v == 0xFFFF_FFFFU {
       fail(record_message("unassigned nested artboard"))
+    }
+    if obj.kind == 128 {
+      for key in [396, 397] {
+        match obj.get(key) {
+          None => ()
+          Some(@rive.Float32(_)) if has_callbacks => ()
+          _ => fail(record_message("unsupported property \{key} on Event"))
+        }
+      }
     }
     let props = props_json(obj, Some(allowed)) catch {
       e => fail(record_message(failure_reason(e.to_string())))
