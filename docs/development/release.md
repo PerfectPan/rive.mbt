@@ -77,6 +77,7 @@ Run the local server above and check both a desktop browser and a phone-width br
 2. Choose `Night` in the Rive state buttons. The `sky.riv` window changes state, the status text reports `Night`, and the independent lake stage follows it.
 3. Open `http://127.0.0.1:8000/?lang=en&scene=canvas`. The page states that it is using the 2D paper-cut renderer, and switching `Night` still updates the stage.
 4. Scroll to the radio sample and move the frequency slider away from `93.0 MHz`. The readout, pointer and knob update without playing audio.
-5. Open `Rive Lab` at `/lab/` and the offline preview at `/preview/`. On the phone-width view check that the featured sample, its controls and the tools panel are reachable; then open **更多样本** / **经典示例** and check `山湖天色` still switches `Night`.
+5. At phone width, open Rive Lab at `/lab/`. Check the featured sample, playback and tools. Open **更多样本**, choose **山湖天色** and select **Night**. Switch to **AOT** and verify that the night scene and recording stay in place.
+6. Open the offline preview at `/preview/`. Expand **经典示例** and select **调频电台**. To check **Night** here, use **打开 .riv** to open `_build/lab/sky.riv` from the toolkit and choose **Night** under the semantic actions.
 
 On GitHub Pages, run `gh workflow run ci.yml --ref main -f deploy_pages=true` from the repository directory. Deployment happens only when this flag is selected manually on `main` and the full CI check passes. Regular CI and pull requests never deploy.
