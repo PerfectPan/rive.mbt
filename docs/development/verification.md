@@ -62,12 +62,15 @@ To reproduce each row, follow [development setup](../../CONTRIBUTING.md#developm
 | Fixed layouts (`7f75c50`) | 647 | 1 | 27 | 619 | 1296, none compiled |
 | Vector shapes and stroke widths (`8d2db4d`) | 647 | 1 | 32 | 614 | 1293, none compiled |
 | Solo selections (`2963ccf`) | 647 | 1 | 34 | 612 | 1289, none compiled |
+| 0.1.5 (`d8e2514`) | 647 | 1 | 34 | 612 | 1289, none compiled |
+| Independent controls (`543dc6e`) | 647 | 1 | 34 | 612 | 1289, none compiled |
+| Animated children (`46c0d50`) | 647 | 1 | 36 | 610 | 1285, none compiled |
 
-At `2963ccf`, 34 of the 646 loaded files generated a standalone module (5.26%). All 14 successes from 0.1.4 still compiled. The [renderer tests](../../test/aot.test.mjs) compare the 20 additional files with the MoonBit player and the official renderer. Of the remaining files, 590 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
+At `46c0d50`, 36 of the 646 loaded files generated a standalone module (5.57%). All 34 successes from 0.1.5 still compiled. The [renderer tests](../../test/aot.test.mjs) compare the child in `joystick_nested_remap.riv` and both animated children in `solos_with_nested_artboards.riv` with the MoonBit player and the official renderer. The report counts board 0 once per file. Of the remaining files, 588 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
 
 The [built-in samples](../../test/aot-pulse-control.test.mjs) stayed at 10/10 throughout the table. That separate set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
 
-The table groups rejections at `2963ccf` by the first reported reason. Each file contributes once.
+The table groups rejections at `46c0d50` by the first reported reason. Each file contributes once.
 
 | First rejection | Files | Next work |
 | --- | ---: | --- |
@@ -78,9 +81,26 @@ The table groups rejections at `2963ccf` by the first reported reason. Each file
 | LayoutComponent property 196 | 22 | Clipping inside layout boxes |
 | File over 1 MiB | 18 | Keep the file-size limit |
 | Record limit | 4 | Keep the record limit |
-| Other first rejections | 165 | Scrolling, nested machines, constraints, clipping, transitions and other vector features |
+| Other first rejections | 163 | Scrolling, nested machines, constraints, clipping, transitions and other vector features |
 
-These counts measure generation rejections only. They do not predict interaction or pixel compatibility, or which feature will yield the next gains. Independent artboard selection remains in [#6](https://github.com/PerfectPan/rive.mbt/issues/6).
+These counts measure generation rejections only. They do not predict interaction or pixel compatibility, or which feature will yield the next gains.
+
+### Download size for two independent controls
+
+To reproduce [#6](https://github.com/PerfectPan/rive.mbt/issues/6), use the [two-board example](../reference/compiled-modules.md#select-one-artboard). In `before.riv`, the Overview and Checkout boards each use [gateBoard](../../tools/artboards/gate.mjs) with a threshold of 0.75. Compare exporting each board from that file with compiling its own `.bytes()` at board 0. Select machine 0 in all four exports. The [interaction tests](../../test/aot-artboards.test.mjs) exercise the same inputs and clicks.
+
+| Resources delivered for both controls | Bytes | gzip bytes |
+| --- | ---: | ---: |
+| CLI, two ESM files from separate sources | 16,418 | 8,289 |
+| CLI, two ESM files from the combined source | 16,418 | 8,291 |
+| CLI, two standalone HTML pages from the combined source | 30,334 | 16,283 |
+| Lab, two ESM files from the combined source | 32,760 | 15,097 |
+| Lab, two standalone HTML pages from the combined source | 52,118 | 26,295 |
+| Two separate source files, SDK cached | 788 | 621 |
+| Combined source file, SDK cached | 778 | 328 |
+| Combined source file and one cold SDK download | 2,622,695 | 1,067,445 |
+
+Measured on Node.js 26.13.1 with gzip level 9 per resource. The [SDK measurement](../../tools/measure-aot.mjs) counts `canvas_advanced.mjs` and `rive.wasm` from `@rive-app/canvas-advanced` 2.59.0 once. The CLI bundles the helpers used by each export. The offline [Lab build](../../tools/build-lab.mjs) embeds a prepared set of playback helpers in each module. With the SDK already cached, the combined source file has the smallest transfer for this example.
 
 ## The two host backends
 
