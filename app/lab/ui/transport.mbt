@@ -38,9 +38,7 @@ fn play_button(playing : Bool) -> @html.Html {
     id="play",
     title=label,
     attrs=@html.Attrs::build().aria_label(label),
-    class="transport-button inline-flex h-[38px] w-auto min-w-[38px] items-center justify-center gap-1.5 rounded-control " +
-      "bg-frame px-2.5 text-surface enabled:hover:bg-frame-active enabled:hover:text-surface " +
-      "mobile:h-[34px] mobile:min-w-12 mobile:px-2 compact:min-w-11 compact:px-1.5",
+    class="transport-button",
     [
       @svg.svg(class="fill-current", view_box="0 0 24 24", [@svg.path(d=path)]),
       @html.span(
@@ -55,81 +53,80 @@ fn play_button(playing : Bool) -> @html.Html {
 ///|
 fn Transport::view(self : Transport) -> @html.Html {
   let first = self.position == 0
-  @html.div(
-    class="flex flex-wrap items-center gap-[5px] px-[13px] py-[9px] mobile:gap-1 mobile:px-2 mobile:py-[5px]",
-    [
-      transport_button(
-        "home",
-        "回到开头",
-        "M5 8V3M5 8h5M5 8a8 8 0 1 1-1 8",
-        disabled=first,
-      ),
-      transport_button(
-        "back",
-        "上一步",
-        "M6 6v12M18 6l-9 6 9 6z",
-        disabled=first,
-      ),
-      play_button(self.playing),
-      transport_button(
-        "forward",
-        if self.position == self.total {
-          "推进一帧并记录"
-        } else {
-          "下一步"
-        },
-        "M18 6v12M6 6l9 6-9 6z",
-      ),
-      @html.input(
-        id="cursor",
-        input_type=Range,
-        min=0,
-        max=self.total.max(1),
-        value=self.position.to_string(),
-        attrs=@html.Attrs::build()
-          .aria_label("回放到第几步")
-          .disabled(self.total == 0),
-        class="playhead mx-2.5 my-0 min-w-9 flex-1 mobile:mx-[5px] mobile:min-w-[22px] compact:order-1 compact:basis-full tiny:basis-[55%]",
-      ),
-      @html.output(
-        id="clock",
-        class="min-w-16 text-right font-mono text-caption mobile:min-w-[52px]",
-        for_="cursor",
-        self.clock + " s",
-      ),
-      @html.button(
-        id="pixels",
-        class="ml-1 whitespace-nowrap text-accent",
-        title="查看当前帧的像素差异",
-        hidden=!self.pair,
-        "像素差异",
-      ),
-      @html.span(
-        id="responseHint",
-        class="ml-auto hidden items-center text-caption whitespace-nowrap stacked:inline-flex tiny:order-2",
-        hidden=self.interactions == 0,
-        [
-          @html.a(
-            id="responseJump",
-            class="inline-flex items-center gap-0.5 px-1 py-2.5 font-[650] text-accent no-underline",
-            href="#response",
-            escape=true,
-            attrs=@html.Attrs::build().aria_label(
-              "查看语义与输入（\{self.interactions} 项）",
-            ),
-            [
-              @html.text("交互 \{self.interactions}"),
-              @svg.svg(
-                class="size-3 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]",
-                view_box="0 0 16 16",
-                [@svg.path(d="M8 2v12m-5-5 5 5 5-5")],
-              ),
-            ],
+  let played = self.position.to_double() * 100.0 / self.total.max(1).to_double()
+  @html.div(class="playback-rail", [
+    transport_button(
+      "home",
+      "回到开头",
+      "M5 8V3M5 8h5M5 8a8 8 0 1 1-1 8",
+      disabled=first,
+    ),
+    transport_button(
+      "back",
+      "上一步",
+      "M6 6v12M18 6l-9 6 9 6z",
+      disabled=first,
+    ),
+    play_button(self.playing),
+    transport_button(
+      "forward",
+      if self.position == self.total {
+        "推进一帧并记录"
+      } else {
+        "下一步"
+      },
+      "M18 6v12M6 6l9 6-9 6z",
+    ),
+    @html.input(
+      id="cursor",
+      input_type=Range,
+      min=0,
+      max=self.total.max(1),
+      value=self.position.to_string(),
+      attrs=@html.Attrs::build()
+        .aria_label("回放到第几步")
+        .attribute("style", "--played: \{played}%")
+        .disabled(self.total == 0),
+      class="playhead",
+    ),
+    @html.output(
+      id="clock",
+      class="text-right font-mono text-caption",
+      for_="cursor",
+      self.clock + " s",
+    ),
+    @html.button(
+      id="pixels",
+      class="ml-1 whitespace-nowrap text-accent",
+      title="查看当前帧的像素差异",
+      hidden=!self.pair,
+      "像素差异",
+    ),
+    @html.span(
+      id="responseHint",
+      class="ml-auto hidden items-center text-caption whitespace-nowrap stacked:inline-flex tiny:order-2",
+      hidden=self.interactions == 0,
+      [
+        @html.a(
+          id="responseJump",
+          class="inline-flex items-center gap-0.5 px-1 py-2.5 font-[650] text-accent no-underline",
+          href="#response",
+          escape=true,
+          attrs=@html.Attrs::build().aria_label(
+            "查看语义与输入（\{self.interactions} 项）",
           ),
-        ],
-      ),
-    ],
-  )
+          [
+            @html.text("交互 \{self.interactions}"),
+            @svg.svg(
+              class="size-3 fill-none stroke-current stroke-[1.8] [stroke-linecap:round] [stroke-linejoin:round]",
+              view_box="0 0 16 16",
+              [@svg.path(d="M8 2v12m-5-5 5 5 5-5")],
+            ),
+          ],
+        ),
+      ],
+    ),
+  ])
 }
 
 ///|

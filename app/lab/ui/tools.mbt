@@ -40,26 +40,15 @@ fn Tool::title(self : Tool) -> String {
 ///|
 fn tabs(active : Tool, action : (String, String) -> Unit) -> @html.Html {
   let tools = [Compile, Compare, Coverage, History]
-  let position = match active {
-    Compile => "before:translate-x-0"
-    Compare => "before:translate-x-full"
-    Coverage => "before:translate-x-[200%]"
-    History => "before:translate-x-[300%]"
-  }
   @html.div(
     id="wbToolbar",
-    class="relative isolate mb-[22px] grid grid-cols-4 rounded-control bg-subtle mobile:mb-3 " +
-      "before:absolute before:inset-y-0 before:left-0 before:-z-1 before:w-1/4 before:rounded-control before:bg-selected " +
-      "motion-safe:before:transition-transform motion-safe:before:duration-210 motion-safe:before:ease-out motion-reduce:before:hidden " +
-      position,
+    class="tool-tabs",
     attrs=@html.Attrs::build().role("tablist").aria_label("开发工具"),
     tools.map(fn(tool) {
       let selected = active == tool
       @html.button(
         id="wbTab-" + tool.key(),
-        class="min-h-10 appearance-none rounded-control border-0 bg-transparent px-0.5 py-1.5 font-medium whitespace-nowrap text-muted " +
-          "aria-[selected=false]:hover:bg-subtle aria-[selected=false]:hover:text-ink aria-selected:font-[650] aria-selected:text-surface aria-selected:enabled:hover:bg-transparent aria-selected:enabled:hover:text-surface " +
-          "aria-selected:transition-none motion-reduce:aria-selected:bg-selected motion-reduce:aria-selected:enabled:hover:bg-selected mobile:text-caption compact:px-0",
+        class="tool-tab",
         type_="button",
         attrs=@html.Attrs::build()
           .role("tab")
@@ -68,7 +57,21 @@ fn tabs(active : Tool, action : (String, String) -> Unit) -> @html.Html {
           .tabindex(if selected { 0 } else { -1 })
           .attribute("data-wb-tool", tool.key()),
         on_click=@cmd.custom_cmd(_ => action("tab", tool.key())),
-        tool.label(),
+        [
+          icon(
+            match tool {
+              Compile =>
+                "M6.6 5.8 2 10l4.6 4.2m6.8-8.4L18 10l-4.6 4.2M11.6 3 8.4 17"
+              Compare =>
+                "M7.4 3.2H3.8c-.9 0-1.6.7-1.6 1.6v10.4c0 .9.7 1.6 1.6 1.6h3.6M12.6 3.2h3.6c.9 0 1.6.7 1.6 1.6v10.4c0 .9-.7 1.6-1.6 1.6h-3.6M10 1.8v16.4"
+              Coverage =>
+                "M17.5 10a7.5 7.5 0 1 1-7.5-7.5M14 10a4 4 0 1 1-4-4m0 4 7-7m-3 0v3h3"
+              History =>
+                "M2.4 7.2A7.6 7.6 0 1 1 2.8 13M2 3.4v4.3h4.2M10 5.7v4.6l3.2 1.9"
+            },
+          ),
+          @html.text(tool.label()),
+        ],
       )
     }),
   )

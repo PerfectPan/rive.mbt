@@ -11,6 +11,7 @@ import { examples, describeAsset, selection, engineFor, titles, download, compil
 import { byId as $, size } from "./elements.mjs";
 import { inputControls, mountInspectorRuntime, showValues } from "./inputs.mjs";
 import { stage } from "./stage.mjs";
+import { sceneLighting, trackLight } from "./material.mjs";
 import { showPixels } from "./pixels.mjs";
 import { checkedTrace, packPage, unpackPage } from "./reproduction.mjs";
 import { canAutoFallback, checkSelection, labMode, playback } from "./timeline.mjs";
@@ -32,6 +33,8 @@ const presentRuntime = mountInspectorRuntime();
 const controls = mountControls($("controls"), send);
 const { pause, animate, drawTimeline } = playback(() => live, seek, send, showError);
 const scene = () => ({ primary: live.views[0], trace: live.views[0].trace() });
+const reflect = sceneLighting($("surround"));
+trackLight(document.querySelector("main"), reducedMotion);
 enhanceSelect($("board"));
 enhanceSelect($("mode"));
 
@@ -163,6 +166,7 @@ function syncRuntime(rejection = "") {
 
 function refresh(markStep = false) {
   const [first, peer] = live.views.map(view => view.render());
+  reflect(live.asset.id, live.pair, live.views[0].figure, first);
   const operations = controls.update(first);
   showValues(live.views[0].driver, first, peer);
   drawTimeline(markStep, operations + live.inputCount);
@@ -188,7 +192,14 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
     throw Error(titles[pending] + " · " + error.message, { cause: error });
   }
   const old = live;
-  if (old?.asset !== asset) $("settle").checked = ["signal", "airship"].includes(asset.id);
+  if (old?.asset !== asset) {
+    $("settle").checked = ["signal", "airship"].includes(asset.id);
+    if (old && !reducedMotion.matches) {
+      $("screens").animate?.([{ opacity: .5 }, { opacity: 1 }], {
+        duration: 240, easing: "cubic-bezier(.16,1,.3,1)",
+      });
+    }
+  }
   if (old?.asset !== asset || old.log.board !== log.board || old.log.machine !== log.machine) {
     const machine = asset.boards[log.board].machines[log.machine];
     $("hover").checked = Boolean(machine?.listeners.some(l => [0, 1, 4].includes(l.event)));

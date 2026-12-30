@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { parseHTML } from "linkedom";
+import { sceneLighting } from "../app/lab/material.mjs";
 import { connectSiteHome } from "../app/lab/navigation.mjs";
 import { mountSamples, mountSceneHeader, renderLab } from "../app/lab/ui/_build/js/release/build/lab.js";
 import { playback } from "../app/lab/timeline.mjs";
@@ -65,6 +66,44 @@ test("the built Lab embeds the real gate pair and the workbench action definitio
   assert.match(lab, /wbToolbar/);
   assert.match(lab, /wbTab-/);
   assert.match(lab, /wbPanel/);
+});
+
+test("the stage reflects only built-in controls and never samples a local file or comparison", t => {
+  const document = labDOM(t, renderLab());
+  const reduced = { matches: false };
+  window.matchMedia = () => reduced;
+  const surround = document.getElementById("surround");
+  const source = document.createElement("figure");
+  const art = document.createElement("canvas");
+  source.append(art);
+  const samples = [];
+  for (const canvas of surround.children) {
+    canvas.getContext = () => ({
+      canvas, clearRect() {}, drawImage(target) { samples.push(target); },
+    });
+  }
+  const reflect = sceneLighting(surround);
+  const frame = { values: { mood: "soft" }, inputs: [] };
+  reflect("aurora", false, source, frame);
+  assert.equal(surround.hidden, false);
+  reflect("aurora", false, source, frame);
+  assert.deepEqual(samples, [art]);
+  frame.values.mood = "burst";
+  reflect("aurora", false, source, frame);
+  assert.deepEqual(samples, [art, art]);
+  reflect("local", false, source, frame);
+  assert.equal(surround.hidden, true);
+  reflect("aurora", true, source, frame);
+  assert.equal(surround.hidden, true);
+  reduced.matches = true;
+  reflect("reef", false, source, frame);
+  assert.equal(surround.hidden, true);
+  assert.equal(samples.length, 2);
+
+  reduced.matches = false;
+  surround.firstElementChild.getContext = () => null;
+  sceneLighting(surround)("reef", false, source, frame);
+  assert.equal(surround.hidden, true);
 });
 
 test("an unloaded Lab offers recovery without exposing controls that require a scene", () => {

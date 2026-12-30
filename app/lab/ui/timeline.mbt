@@ -66,9 +66,12 @@ fn History::view(self : History, seek : (Int32) -> Unit) -> @html.Html {
     steps.push(step(self.first + i + 1, text, true))
   }
   @html.fragment([
-    @html.div(class="heading flex-wrap", [
+    @html.div(class="heading history-head flex-wrap", [
       @html.div(class="flex items-center gap-2", [
-        @html.h2(id="historyTitle", "操作记录"),
+        @html.h2(id="historyTitle", [
+          icon("M2 10h3l2.7-6 4.5 12L15 10h3"),
+          @html.text("操作记录"),
+        ]),
         @html.small(
           id="position",
           class="font-mono text-caption",

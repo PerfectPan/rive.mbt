@@ -31,5 +31,4 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
-| Ship the Lab workspace / 上线工作台 | [Lab stage and controls / 画布与操作区](plans/lab-stage.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |

@@ -28,25 +28,32 @@ fn stage_template() -> @html.Html {
 
 ///|
 fn scene_panel() -> @html.Html {
+  fn reflection() {
+    @html.canvas(
+      attrs=@html.Attrs::build()
+        .attribute("width", "48")
+        .attribute("height", "30"),
+      @html.nothing,
+    )
+  }
   @html.section(
     id="scene",
     hidden=true,
-    class="min-w-0",
+    class="stage-shell",
     attrs=@html.Attrs::build().aria_labelledby("title"),
     [
+      @html.div(
+        id="surround",
+        hidden=true,
+        attrs=@html.Attrs::build().aria_hidden("true"),
+        [reflection(), reflection()],
+      ),
       @html.div(id="sceneHeader", @html.nothing),
       @html.section(
-        class="panel overflow-hidden",
+        class="stage-view",
         attrs=@html.Attrs::build().aria_label("交互画布"),
         [
-          @html.div(
-            id="screens",
-            class="grid h-[clamp(330px,47dvh,550px)] min-h-0 items-stretch gap-3.5 bg-stage p-4.5 text-frame-muted " +
-              "data-dual:grid-cols-2 data-dual:p-3 data-dual:*:gap-1.5 stacked:h-[clamp(160px,26dvh,210px)] stacked:p-2.5 compact:h-[clamp(160px,calc(100dvh-628px),210px)] " +
-              "stacked:data-dual:gap-[7px] stacked:data-dual:px-[9px] stacked:data-dual:py-2 " +
-              "max-[520px]:data-dual:h-[clamp(340px,calc(100vw+52px),520px)] max-[520px]:data-dual:grid-cols-1 max-[520px]:data-dual:grid-rows-2",
-            @html.nothing,
-          ),
+          @html.div(id="screens", class="stage-screens", @html.nothing),
           @html.div(id="transport", @html.nothing),
         ],
       ),
@@ -105,70 +112,57 @@ fn SceneHeader::options(self : SceneHeader) -> Array[@html.Html] {
 fn SceneHeader::view(self : SceneHeader) -> @html.Html {
   let single = self.boards.length() <= 1
   @html.fragment([
-    @html.div(
-      class="mb-2.5 flex flex-wrap items-end justify-between gap-[9px] mobile:mb-[7px] mobile:items-start mobile:gap-[5px]",
-      [
-        @html.div(
-          class="flex min-w-0 flex-1 basis-[270px] flex-wrap items-baseline gap-x-3 gap-y-1 mobile:basis-full",
-          [
-            file_label(
-              self.title,
-              identity=self.digest,
-              label=@html.h1(
-                id="title",
-                class="text-[25px] leading-[1.23] font-[680] tracking-tight wrap-anywhere mobile:text-[21px] " +
-                  "group-open/file:text-label group-open/file:leading-normal group-open/file:tracking-normal",
-                self.title,
-              ),
-            ),
-            @html.span(
-              id="meta",
-              class="font-mono text-caption whitespace-nowrap text-muted",
-              self.meta,
-            ),
-            @html.span(
-              id="phase",
-              class="text-caption font-[650] text-ok empty:hidden",
-              @html.nothing,
-            ),
-          ],
+    @html.div(class="scene-bar", [
+      @html.div(class="scene-title", [
+        file_label(
+          self.title,
+          identity=self.digest,
+          label=@html.h1(
+            id="title",
+            class="text-[25px] leading-[1.23] font-[680] tracking-tight wrap-anywhere mobile:text-[21px] " +
+              "group-open/file:text-label group-open/file:leading-normal group-open/file:tracking-normal",
+            self.title,
+          ),
         ),
-        @html.div(
-          class="flex max-w-full flex-wrap items-center gap-[7px] mobile:w-full mobile:gap-[5px]",
-          [
-            @html.label(class="check-option min-h-9 whitespace-nowrap", [
-              @html.input(id="split", input_type=Checkbox, checked=self.pair),
-              @html.text("并排对照"),
-            ]),
-            @html.div(id="boardField", class="picker-slot", hidden=single, [
-              @html.select(
-                id="board",
-                hidden=single,
-                attrs=@html.Attrs::build().aria_label("画板"),
-                self.boards.mapi(fn(i, name) {
-                  @html.option(
-                    value=i.to_string(),
-                    selected=i == self.board,
-                    if name == "" {
-                      "画板 \{i+1}"
-                    } else {
-                      name
-                    },
-                  )
-                }),
-              ),
-            ]),
-            @html.div(id="modeField", class="picker-slot", [
-              @html.select(
-                id="mode",
-                attrs=@html.Attrs::build().aria_label("播放模式"),
-                self.options(),
-              ),
-            ]),
-          ],
+        @html.span(id="meta", class="text-caption whitespace-nowrap", self.meta),
+        @html.span(
+          id="phase",
+          class="text-caption font-[650] empty:hidden",
+          @html.nothing,
         ),
-      ],
-    ),
+      ]),
+      @html.div(class="scene-switches", [
+        @html.label(class="check-option min-h-9 whitespace-nowrap", [
+          @html.input(id="split", input_type=Checkbox, checked=self.pair),
+          @html.text("并排对照"),
+        ]),
+        @html.div(id="boardField", class="picker-slot", hidden=single, [
+          @html.select(
+            id="board",
+            hidden=single,
+            attrs=@html.Attrs::build().aria_label("画板"),
+            self.boards.mapi(fn(i, name) {
+              @html.option(
+                value=i.to_string(),
+                selected=i == self.board,
+                if name == "" {
+                  "画板 \{i+1}"
+                } else {
+                  name
+                },
+              )
+            }),
+          ),
+        ]),
+        @html.div(id="modeField", class="picker-slot", [
+          @html.select(
+            id="mode",
+            attrs=@html.Attrs::build().aria_label("播放模式"),
+            self.options(),
+          ),
+        ]),
+      ]),
+    ]),
     @html.p(
       id="modeNotice",
       class="mb-2.5 rounded-panel border border-warn-edge bg-warn-soft px-[11px] py-2 text-caption leading-[1.55] wrap-anywhere text-warn",

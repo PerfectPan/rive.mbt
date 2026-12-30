@@ -102,7 +102,7 @@ fn inspector() -> @html.Html {
   @html.aside(
     id="inspector",
     hidden=true,
-    class="mx-5.5 grid min-w-0 border-t border-line narrow:mx-4 stacked:mx-0 stacked:rounded-panel stacked:border-0 stacked:bg-surface stacked:px-4.5 mobile:px-3.5 [&>section]:py-4.5 stacked:[&>section]:py-[15px] [&>section+section]:border-t [&>section+section]:border-line",
+    class="min-w-0",
     attrs=@html.Attrs::build().aria_label("交互与运行时"),
     [
       @html.section(id="response", class="min-w-0", [

@@ -38,6 +38,15 @@ fn Target::view(
       attrs=@html.Attrs::build().attribute("data-wb-action", key),
       on_click=@cmd.custom_cmd(_ => action(key)),
       [
+        if key == "aot-compile" {
+          icon(
+            "m10 1.8 7.1 4v8.3l-7.1 4-7.1-4V5.8L10 1.8Zm0 8.2 7-4M10 10 3 6m7 4v8M6.5 3.8l7 4",
+          )
+        } else if key == "aot-download" || key == "aot-html" {
+          icon("M10 2v10m-4-4 4 4 4-4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3")
+        } else {
+          @html.nothing
+        },
         @html.span(
           class="inline-block motion-safe:transition-transform motion-safe:duration-120 motion-safe:ease-out motion-safe:group-active:scale-96 " +
             motion,
@@ -56,12 +65,12 @@ fn Target::view(
     ])
   }
 
-  @html.div(class="grid gap-[18px] mobile:gap-3", [
+  @html.div(class="build-recipe", [
     @html.p(
-      class="text-label leading-[1.75] text-muted",
-      "把当前画板和播放模式编译成 JavaScript。生成的控件无需加载 .riv 文件或 Rive 运行时。",
+      class="compile-description text-label leading-[1.75] text-muted",
+      "将当前画板和播放模式编译为独立 JavaScript，无需原始 .riv 文件或 Rive 运行时。",
     ),
-    @html.div(class="grid gap-1 border-y border-line py-[13px] mobile:py-2", [
+    @html.div(class="compile-source", [
       @html.div(class="flex flex-wrap items-center justify-between gap-2", [
         file_label(
           self.name,
@@ -88,7 +97,7 @@ fn Target::view(
         "素材或播放模式已更改，请重新编译。",
       )
     } else if self.output != "" {
-      @html.div(class="grid gap-3", [
+      @html.div(class="output-ready", [
         @html.div(
           class="flex flex-wrap items-center justify-between gap-2",
           attrs=@html.Attrs::build().role("status"),
@@ -114,7 +123,7 @@ fn Target::view(
         ]),
       ])
     } else {
-      @html.div(class="grid gap-2.5 text-label", [
+      @html.div(class="output-formats", [
         @html.div(attrs=@html.Attrs::build().role("status"), [
           @html.strong(class="font-semibold", "输出格式"),
         ]),

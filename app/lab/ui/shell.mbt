@@ -18,45 +18,40 @@ fn lab_alert() -> @html.Html {
 
 ///|
 fn lab_workspace() -> @html.Html {
-  @html.main_(
-    class="mx-auto mt-[25px] mb-[42px] grid w-[min(1500px,calc(100%-56px))] grid-cols-[minmax(0,1fr)_clamp(370px,32vw,460px)] items-start gap-6.5 " +
-      "narrow:w-[calc(100%-32px)] narrow:grid-cols-[minmax(0,1fr)_360px] narrow:gap-4.5 " +
-      "stacked:mt-2.5 stacked:w-[calc(100%-24px)] stacked:grid-cols-1 stacked:gap-2.5",
-    [
-      @html.div(class="grid min-w-0 gap-5.5 stacked:contents", [
-        @html.section(
-          id="sampleShelf",
-          class="min-w-0 pb-0.5",
-          attrs=@html.Attrs::build().aria_labelledby("samplesHeading"),
-          @html.nothing,
-        ),
-        scene_panel(),
-        @html.section(
-          id="history",
-          hidden=true,
-          class="min-w-0 px-px stacked:order-last mobile:mt-2.5",
-          attrs=@html.Attrs::build().aria_labelledby("historyTitle"),
-          @html.nothing,
-        ),
-      ]),
-      @html.div(class="panel grid stacked:contents", [
-        @html.section(
-          id="workbench",
-          class="panel px-5.5 pt-5 pb-5.5 wrap-anywhere narrow:px-4 stacked:px-5 stacked:pt-4.5 stacked:pb-5 compact:px-3.5 compact:pt-3 compact:pb-4",
-          attrs=@html.Attrs::build().aria_label("开发工具"),
-          @html.nothing,
-        ),
-        @html.p(
-          id="workbenchFailure",
-          class="rounded-panel border border-bad-edge bg-bad-soft px-[13px] py-[11px] text-label wrap-anywhere text-bad",
-          attrs=@html.Attrs::build().role("alert"),
-          hidden=true,
-          "",
-        ),
-        inspector(),
-      ]),
-    ],
-  )
+  @html.main_(class="lab-workspace", [
+    @html.div(class="studio-column", [
+      scene_panel(),
+      @html.section(
+        id="sampleShelf",
+        class="min-w-0 pb-0.5",
+        attrs=@html.Attrs::build().aria_labelledby("samplesHeading"),
+        @html.nothing,
+      ),
+      @html.section(
+        id="history",
+        hidden=true,
+        class="min-w-0 stacked:order-last",
+        attrs=@html.Attrs::build().aria_labelledby("historyTitle"),
+        @html.nothing,
+      ),
+    ]),
+    @html.div(class="tool-column", [
+      @html.section(
+        id="workbench",
+        class="min-w-0 wrap-anywhere",
+        attrs=@html.Attrs::build().aria_label("开发工具"),
+        @html.nothing,
+      ),
+      @html.p(
+        id="workbenchFailure",
+        class="rounded-panel border border-bad-edge bg-bad-soft px-[13px] py-[11px] text-label wrap-anywhere text-bad",
+        attrs=@html.Attrs::build().role("alert"),
+        hidden=true,
+        "",
+      ),
+      inspector(),
+    ]),
+  ])
 }
 
 ///|

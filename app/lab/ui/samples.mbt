@@ -14,29 +14,10 @@ fn Sample::button(
   current : String,
   select : (String) -> Unit,
 ) -> @html.Html {
-  let style = if self.featured {
-    "min-h-[62px] gap-3 rounded-sm border-transparent bg-transparent px-2 py-1.5 text-paper " +
-    "aria-pressed:border-paper aria-pressed:bg-frame-active aria-[pressed=false]:hover:bg-frame-active " +
-    "focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-action " +
-    "min-[1320px]:pr-6 narrow:gap-2 mobile:min-h-0 mobile:flex-col mobile:items-stretch mobile:gap-[5px] mobile:p-1"
-  } else {
-    "min-h-[60px] gap-2.5 bg-transparent p-1.5 enabled:hover:bg-accent-soft aria-pressed:border-accent aria-pressed:bg-accent-soft mobile:gap-1"
-  }
-  let thumbnail = "aspect-[16/10] w-auto flex-none bg-subtle object-cover text-ink mobile:h-11 " +
-    (if self.featured {
-      "max-w-[88px] basis-[30%] rounded-xs narrow:max-w-[70px] mobile:w-full mobile:max-w-none mobile:basis-auto"
-    } else {
-      "max-w-[76px] basis-[26%] rounded-md mobile:max-w-16 mobile:basis-[28%]"
-    })
-  let mark = if self.featured {
-    "top-1 left-1 min-[1320px]:top-2 min-[1320px]:right-2 min-[1320px]:left-auto mobile:top-[3px] mobile:left-[3px]"
-  } else {
-    "top-1.5 left-1.5 outline-2 outline-surface"
-  }
+  let thumbnail = "sample-thumb"
   @html.button(
     type_="button",
-    class="sample group relative flex w-full min-w-0 items-center overflow-hidden text-left " +
-      style,
+    class="sample",
     attrs=@html.Attrs::build()
       .attribute("data-id", self.id)
       .aria_label(self.name + " · " + self.topic)
@@ -45,23 +26,14 @@ fn Sample::button(
     [
       if self.image == "" {
         @html.span(
-          class=thumbnail +
-            " grid min-w-[88px] place-items-center font-mono text-label narrow:min-w-[70px] mobile:min-w-0",
+          class=thumbnail + " grid place-items-center font-mono text-label",
           ".riv",
         )
       } else {
-        @html.img(
-          class=thumbnail +
-            " motion-safe:transition-transform motion-safe:duration-160 motion-safe:ease-out motion-safe:group-hover:scale-104",
-          src=self.image,
-          alt="",
-        )
+        @html.img(class=thumbnail, src=self.image, alt="")
       },
       @html.span(
-        class="check-mark pointer-events-none absolute z-1 grid size-4 place-items-center rounded-full bg-action text-action-ink " +
-          "opacity-0 before:h-1 before:w-2 group-aria-pressed:opacity-100 motion-safe:scale-60 motion-safe:group-aria-pressed:scale-100 " +
-          "motion-safe:[transition:opacity_110ms,scale_180ms_var(--ease-out)] " +
-          mark,
+        class="check-mark sample-selected",
         attrs=@html.Attrs::build().aria_hidden("true"),
         @html.nothing,
       ),
@@ -71,8 +43,7 @@ fn Sample::button(
           self.name,
         ),
         @html.small(
-          class="truncate text-caption font-normal mobile:hidden" +
-            (if self.featured { " text-frame-muted" } else { "" }),
+          class="truncate text-caption font-normal mobile:hidden",
           self.topic,
         ),
       ]),
@@ -86,33 +57,30 @@ fn sample_heading(
   expanded : Bool,
   toggle : @cmd.Cmd,
 ) -> @html.Html {
-  @html.div(
-    class="mb-2 flex flex-wrap items-center gap-x-2.5 gap-y-[5px] mobile:mb-1.5 mobile:gap-x-2 mobile:gap-y-1",
-    [
-      @html.h2(id="samplesHeading", class="flex-none", "精选样本"),
-      @html.small(id="total", class="mr-auto whitespace-nowrap", total),
-      @html.button(
-        id="moreSamples",
-        type_="button",
-        class="group ml-auto inline-flex min-h-7 items-center gap-1.5 rounded-full border-0 bg-transparent px-[9px] py-1 text-caption " +
-          "font-medium whitespace-nowrap text-muted enabled:hover:bg-subtle enabled:hover:text-ink " +
-          "compact:min-h-[26px] compact:gap-[5px] compact:px-2 compact:py-[3px]",
-        attrs=@html.Attrs::build()
-          .aria_expanded(expanded.to_string())
-          .aria_controls("classicList"),
-        on_click=toggle,
-        [
-          @html.span("更多样本"),
-          @html.i(
-            class="-mt-[3px] inline-block size-[7px] rotate-45 border-r-[1.6px] border-b-[1.6px] border-current " +
-              "motion-safe:transition-[rotate,margin-top] motion-safe:duration-140 group-aria-expanded:mt-[3px] group-aria-expanded:-rotate-135",
-            attrs=@html.Attrs::build().aria_hidden("true"),
-            @html.nothing,
-          ),
-        ],
-      ),
-    ],
-  )
+  @html.div(class="shelf-heading", [
+    @html.h2(id="samplesHeading", class="flex-none", "精选样本"),
+    @html.small(id="total", class="mr-auto whitespace-nowrap", total),
+    @html.button(
+      id="moreSamples",
+      type_="button",
+      class="group ml-auto inline-flex min-h-7 items-center gap-1.5 rounded-full border-0 bg-transparent px-[9px] py-1 text-caption " +
+        "font-medium whitespace-nowrap text-muted enabled:hover:bg-subtle enabled:hover:text-ink " +
+        "compact:min-h-[26px] compact:gap-[5px] compact:px-2 compact:py-[3px]",
+      attrs=@html.Attrs::build()
+        .aria_expanded(expanded.to_string())
+        .aria_controls("classicList"),
+      on_click=toggle,
+      [
+        @html.span("更多样本"),
+        @html.i(
+          class="-mt-[3px] inline-block size-[7px] rotate-45 border-r-[1.6px] border-b-[1.6px] border-current " +
+            "motion-safe:transition-[rotate,margin-top] motion-safe:duration-140 group-aria-expanded:mt-[3px] group-aria-expanded:-rotate-135",
+          attrs=@html.Attrs::build().aria_hidden("true"),
+          @html.nothing,
+        ),
+      ],
+    ),
+  ])
 }
 
 ///|
@@ -160,7 +128,7 @@ pub fn mount_samples(
         @html.div(id="samples", class="grid gap-2", [
           @html.div(
             id="featured",
-            class="grid gap-1 rounded-panel bg-frame p-1.5 mobile:gap-0.5 mobile:p-1 " +
+            class="sample-strip " +
               (if has_file {
                 "grid-cols-4 narrow:grid-cols-2 stacked:grid-cols-4"
               } else {
@@ -171,7 +139,7 @@ pub fn mount_samples(
           ),
           @html.div(
             id="classicList",
-            class="grid grid-cols-[repeat(auto-fit,minmax(190px,1fr))] gap-2 pt-0.5 motion-safe:animate-unfold mobile:grid-cols-2",
+            class="classic-strip",
             hidden=!expanded,
             classic.map(item => item.button(current, select)),
           ),

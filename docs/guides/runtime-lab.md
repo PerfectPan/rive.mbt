@@ -8,7 +8,9 @@ When a local file's default state machine relies on embedded scripts, Lab select
 
 ## Start with a featured sample
 
-Choose **首页** in the header to return to the project showcase. If you have a recording or backup branch, cancel the prompt to export your work first. When you open Lab or a replay from disk, the link opens the online showcase in a new tab and keeps the local page open.
+Use the moon or sun button to switch between light and dark. The frame picks up color from built-in samples. Local files and side-by-side comparisons use a neutral frame. Enable reduced motion or reduced transparency in the system settings to limit these effects where the browser supports those preferences.
+
+Select the **Rive Lab** logo in the header to return to the project showcase. If you have a recording or backup branch, cancel the prompt to export your work first. When you open Lab or a replay from disk, the link opens the online showcase in a new tab and keeps the local page open.
 
 Lab opens on `极光观测站`. The sample shelf offers `极光观测站`, `珊瑚潮汐` and `铸造车间`. Use the playback control or the controls on the scene to start; semantic and input controls appear under `语义与输入` (on narrow screens the `交互` link jumps there). Older examples such as `山湖天色` and `脉冲信标` are in **更多样本**.
 
