@@ -1,6 +1,12 @@
 export const RIV_EXTENSION_MESSAGE = "请选择扩展名为 .riv 的文件。";
 
 export function aotRejection(raw) {
+  if (raw === "animated clipping source is unsupported") {
+    return `AOT 目前只支持固定遮罩。请检查裁剪源及其上级节点的关键帧。\n${raw}`;
+  }
+  if (raw === "cyclic clipping masks") {
+    return `遮罩之间存在循环引用。请检查每个遮罩的裁剪源及其所在的组。\n${raw}`;
+  }
   if (raw === "unsupported record 435 ViewModel") return "AOT 暂不支持这个素材的视图模型（435 ViewModel）。换播放模式也无法编译。";
   const record = /^unsupported record (\d+ \w+)$/.exec(raw);
   if (record) return `文件中含有 AOT 暂不支持的对象（${record[1]}）。编译时会检查所有画板。`;

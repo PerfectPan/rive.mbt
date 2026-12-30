@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createCanvas } from "@napi-rs/canvas";
+import { aotRejection } from "../app/lab/error-copy.mjs";
 import { compile } from "../packages/aot/compile.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
 import { moduleFor } from "./aot-fixtures.mjs";
@@ -181,6 +182,17 @@ function baseMask() {
   const mask = b.add(42, { 5: owner, 92: source.id });
   return { b, owner, target, source, mask };
 }
+
+test("Lab explains unsupported mask motion and cycles while retaining the compiler reason", () => {
+  for (const [reason, hint] of [
+    ["animated clipping source is unsupported", /固定遮罩.*关键帧/],
+    ["cyclic clipping masks", /遮罩.*循环引用/],
+  ]) {
+    const message = aotRejection(reason);
+    assert.match(message, hint);
+    assert.ok(message.includes(reason));
+  }
+});
 
 test("AOT rejects malformed, animated, cyclic and over-budget masks before emission", async () => {
   for (const [field, value, pattern] of [
