@@ -45,6 +45,7 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
   });
   return {
     width: info.width, height: info.height, inputs: info.inputs, capabilities: Object.keys(handlers),
+    ...(info.buttonMask ? { buttonMask: info.buttonMask } : {}),
     do(step) {
       if (!Object.hasOwn(handlers, step.op)) throw Error("Unsupported compiled operation " + step.op);
       return handlers[step.op](step) ?? null;

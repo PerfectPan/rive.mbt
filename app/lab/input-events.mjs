@@ -8,6 +8,7 @@ const TOUCH_SLOP = 6;
 
 export function connect(canvas, driver, send, hover) {
   const allowed = op => driver.capabilities.includes(op);
+  const buttonMask = driver.buttonMask ?? 1;
   if (allowed("pointerDown")) {
     let captured = false;
     let touch = null;
@@ -19,6 +20,7 @@ export function connect(canvas, driver, send, hover) {
     };
     const bridge = createPointerBridge({
       getMovie: () => pointer, getBoard: () => driver, getRect: () => canvas.getBoundingClientRect(),
+      buttonMask,
       capture(id) {
         canvas.setPointerCapture(id);
         captured = true;
@@ -82,7 +84,8 @@ export function connect(canvas, driver, send, hover) {
     };
     canvas.onpointerdown = e => {
       if (e?.pointerType === "touch") {
-        if (!touch && e.isPrimary !== false && (e.button === 0 || e.button === undefined)) {
+        if (!touch && (buttonMask & 1) && e.isPrimary !== false &&
+          (e.button === 0 || e.button === undefined)) {
           touch = {
             pointerId: e.pointerId ?? 0,
             start: e,
@@ -91,7 +94,8 @@ export function connect(canvas, driver, send, hover) {
         }
         return;
       }
-      bridge.down(e);
+      const button = bridge.down(e);
+      if (button > 0 && typeof e?.preventDefault === "function") e.preventDefault();
     };
     canvas.onpointermove = e => {
       if (e?.pointerType === "touch") {
@@ -105,12 +109,21 @@ export function connect(canvas, driver, send, hover) {
         touchUp(e);
         return;
       }
-      bridge.up(e);
+      const button = bridge.up(e);
+      if (button > 0 && typeof e?.preventDefault === "function") e.preventDefault();
     };
     canvas.onpointerleave = e => {
       if (e?.pointerType === "touch") return;
       if (hover()) bridge.leave();
     };
+    if (buttonMask & 2) {
+      const onMenu = e => {
+        if (e?.button === 2) e.preventDefault?.();
+      };
+      if (typeof canvas.addEventListener === "function") {
+        canvas.addEventListener("contextmenu", onMenu);
+      } else canvas.oncontextmenu = onMenu;
+    }
     canvas.onpointercancel = canvas.onlostpointercapture = e => {
       if (e?.pointerType === "touch") {
         // Secondary fingers and late lost-capture events must never clear or

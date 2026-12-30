@@ -12,7 +12,8 @@ fn fields(
   empty_model : Bool,
 ) -> Array[Int32] raise {
   match kind {
-    23 | 62 | 63 | 64 => []
+    23 => [1148]
+    62 | 63 | 64 => []
     9 if !tabs && !control => [5]
     50 if !tabs && !control && solo => [67, 122]
     1 =>
@@ -100,6 +101,7 @@ fn fields(
     83 | 87 | 88 | 89 | 165 if !tabs && !control => [5, 173]
     84 => [67, 181]
     654 => [138, 224]
+    155 if !tabs && !control => [468, 965]
     658 | 669 => [965]
     670 => []
     42 if !tabs && !control && masks => [5, 92, 93, 94]
@@ -344,6 +346,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   )
   let empty_model = masks_enabled && empty_model_declaration(source.objects)
   let host_edges = nested_host_edges(source.objects, starts)
+  let has_nested_hosts = host_edges.any(edges => edges.length() > 0)
   let (reachable, predecessor) = board_reachability(host_edges, board)
   let candidates = if !tabs && !string_control && board >= 0 && board < boards {
     parent_candidates(source.objects, starts, host_edges, reachable)
@@ -415,7 +418,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         fail("unsupported event outside selected artboard")
       }
     }
-    if !tabs && obj.kind is (668 | 84 | 654 | 658 | 669 | 670) {
+    if !tabs && obj.kind is (668 | 84 | 669 | 670) {
       guard current == board else {
         fail(
           record_message(
@@ -438,6 +441,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       in_tail = false
     } else if obj.kind == 23 {
       guard i == 0 else { fail("misplaced backboard") }
+      if obj.get(1148) is Some(_) {
+        guard obj.get(1148) is Some(@rive.Uint(0U)) && !has_nested_hosts else {
+          fail("unsupported property 1148 on Backboard")
+        }
+      }
     } else if definition {
       guard current < 0 else { fail("misplaced enum definition") }
       defs.push(obj)
@@ -677,7 +685,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         let (start, stop) = board_bounds(starts, bi, source.objects.length())
         let mut has_event_records = false
         for j = start; j < stop; j = j + 1 {
-          if source.objects[j].kind is (128 | 169 | 168) {
+          if source.objects[j].kind
+            is (128 | 169 | 168 | 654 | 658 | 155 | 117 | 115 | 118 | 114) {
             has_event_records = true
             break
           }

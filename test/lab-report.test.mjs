@@ -102,6 +102,77 @@ test("Ordinary wheel and touch pan add zero trace steps", async () => {
   assert.deepEqual(actions.map(s => s.op), ["pointerDown", "advance", "pointerMove", "pointerMove", "pointerUp", "advance"]);
 });
 
+test("the Lab input bridge opts into non-primary buttons without changing primary defaults", async () => {
+  const { connect } = await import("../app/lab/input-events.mjs");
+  const pointer = button => {
+    const event = {
+      pointerId: 1, pointerType: "mouse", isPrimary: true, button,
+      clientX: 50, clientY: 50, prevented: 0,
+    };
+    event.preventDefault = () => { event.prevented++; };
+    return event;
+  };
+  const setup = buttonMask => {
+    const actions = [], menus = [];
+    const surface = {
+      getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }),
+      setPointerCapture() {}, releasePointerCapture() {},
+      addEventListener(type, fn) { if (type === "contextmenu") menus.push(fn); },
+    };
+    const driver = {
+      width: 100, height: 100, capabilities: ["pointerDown", "pointerExit"],
+      ...(buttonMask === undefined ? {} : { buttonMask }),
+    };
+    connect(surface, driver, steps => { actions.push(...steps); return true; }, () => true);
+    const trace = () => actions.filter(step => step.op.startsWith("pointer"))
+      .map(step => [step.op, step.button]);
+    const fire = (kind, event) => (kind === "down" ? surface.onpointerdown : surface.onpointerup)(event);
+    return { surface, actions, menus, trace, fire };
+  };
+  const optIn = setup(7);
+  assert.equal(optIn.menus.length, 1);
+  for (const [dom, rive, suppressed] of [[0, 0, false], [2, 1, true], [1, 2, true]]) {
+    optIn.actions.length = 0;
+    const down = pointer(dom), up = pointer(dom);
+    optIn.fire("down", down);
+    optIn.fire("up", up);
+    assert.equal(down.prevented, suppressed ? 1 : 0);
+    assert.equal(up.prevented, suppressed ? 1 : 0);
+    assert.deepEqual(optIn.trace(), [["pointerDown", rive], ["pointerUp", rive]]);
+  }
+  const menu = pointer(2), primaryMenu = pointer(0);
+  optIn.menus[0](menu);
+  optIn.menus[0](primaryMenu);
+  assert.equal(menu.prevented, 1);
+  assert.equal(primaryMenu.prevented, 0);
+  optIn.actions.length = 0;
+  const touch = { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, clientX: 50, clientY: 50 };
+  optIn.surface.onpointerdown(touch);
+  optIn.surface.onpointermove({ ...touch, clientY: 140 });
+  optIn.surface.onpointercancel({ ...touch, clientY: 140 });
+  assert.deepEqual(optIn.trace(), []);
+  optIn.surface.onpointerdown(touch);
+  optIn.surface.onpointerup(touch);
+  assert.deepEqual(optIn.trace(), [["pointerDown", 0], ["pointerUp", 0]]);
+
+  const defaults = setup(undefined);
+  assert.equal(defaults.menus.length, 0);
+  for (const button of [2, 1]) {
+    const down = pointer(button), up = pointer(button);
+    defaults.fire("down", down);
+    defaults.fire("up", up);
+    assert.equal(down.prevented, 0);
+    assert.equal(up.prevented, 0);
+  }
+  assert.equal(defaults.actions.length, 0);
+  const down = pointer(0), up = pointer(0);
+  defaults.fire("down", down);
+  defaults.fire("up", up);
+  assert.equal(down.prevented, 0);
+  assert.equal(up.prevented, 0);
+  assert.deepEqual(defaults.trace(), [["pointerDown", 0], ["pointerUp", 0]]);
+});
+
 test("the stage records hover, exit, captured drag and physical keys only in the active frame", async () => {
   const { connect } = await import("../app/lab/input-events.mjs");
   const actions = [];

@@ -384,6 +384,9 @@ const cases = [
     timeSteps(0, .2, .2), []],
   ["looping_timeline_events", () => load("looping_timeline_events.riv"), { machine: 0 },
     timeSteps(0, 0), []],
+  ["pointer_buttons", () => load("pointer_buttons.riv"), { machine: 0 }, timeSteps(0)],
+  ["pointer_button_secondary", () => load("pointer_button_secondary.riv"), { machine: 0 },
+    timeSteps(0), []],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {

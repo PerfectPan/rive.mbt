@@ -9,7 +9,7 @@ export function describe(info) {
   return Object.freeze(info);
 }
 
-export function player(info, inputs, tick, render, pointer, controls, events) {
+export function player(info, inputs, tick, render, pointer, controls, events, preserveInputEvents = false) {
   let state, contributions, disposed = false;
   function check() {
     if (disposed) throw Error("player disposed");
@@ -46,7 +46,7 @@ export function player(info, inputs, tick, render, pointer, controls, events) {
         throw RangeError("invalid input value");
       }
       inputs[index] = value;
-      advance(0);
+      step(0, preserveInputEvents);
     },
     pointerDown: (x, y, button) => dispatch(2, x, y, button),
     pointerUp: (x, y, button) => dispatch(3, x, y, button),

@@ -155,10 +155,70 @@ function readMachine(records, machine, scene, nodes, structural = false) {
   const controls = (scene.tabs || scene.taps || scene.string) &&
     controlMachine(records, check, scene.taps ? machine.inputs : undefined, Boolean(scene.string));
   const layers = [];
-  let layer, state, edge, listener;
-  let actions = 0, eventActions = 0, inputs = 0;
-  const rawListeners = [];
+  let layer, state, edge, listener, modern;
+  let actions = 0, eventActions = 0, inputs = 0, modernActions = 0;
+  const rawListeners = [], buttonListeners = [];
+  const finishModern = () => {
+    if (!modern) return;
+    check(modern.trigger, "button listener requires one input");
+    check(modern.actions.length > 0, "button listener requires an action");
+    buttonListeners.push({
+      target: modern.target,
+      event: modern.trigger.event,
+      button: modern.trigger.button,
+      actions: modern.actions,
+    });
+    modern = undefined;
+  };
   for (const { kind, props: p } of controls?.body ?? records) {
+    if (modern && [115, 118].includes(kind)) {
+      throw new CompileError("unsupported button listener action");
+    }
+    if (modern && ![654, 658, 155, 117, 168].includes(kind)) finishModern();
+    if (kind === 654) {
+      finishModern();
+      const target = p[224];
+      const node = Number.isInteger(target) && target >= 0 ? nodes[target] : undefined;
+      check(node?.kind === 3, "invalid button listener target");
+      modern = { target, trigger: undefined, actions: [], inputs: new Set() };
+      listener = undefined;
+      continue;
+    }
+    if (kind === 658 || kind === 155) {
+      check(modern, "misplaced button listener input");
+      check(!modern.trigger, "duplicate button listener input");
+      let button = 0;
+      if (kind === 155) {
+        const raw = p[468] ?? 0;
+        check(Number.isInteger(raw) && raw >= 0 && raw <= 2, "invalid button value");
+        button = raw;
+      }
+      const event = p[965];
+      check(Number.isInteger(event) && [2, 3, 6].includes(event),
+        "unsupported button listener input");
+      modern.trigger = { event, button };
+      continue;
+    }
+    if (kind === 117 && modern) {
+      check(modern.trigger, "button listener action before input");
+      const input = p[227];
+      const info = Number.isInteger(input) && input >= 0 ? machine.inputs[input] : undefined;
+      check(info && info.kind === "boolean", "invalid listener input");
+      check(!modern.inputs.has(input), "duplicate listener input");
+      const value = p[228] ?? 1;
+      check(value === 0 || value === 1 || value === 2, "unsupported listener action");
+      modern.inputs.add(input);
+      modern.actions.push({ kind: 117, input, value });
+      modernActions++;
+      continue;
+    }
+    if (kind === 168 && modern) {
+      check(modern.trigger, "button listener action before input");
+      check(modern.trigger.event === 6, "unsupported button listener event");
+      modern.actions.push({ kind: 168, name: eventName(nodes, p[389]) });
+      modernActions++;
+      continue;
+    }
     if ([56, 58, 59].includes(kind)) {
       check(!layer && !listener, "misplaced machine input");
       inputs++;
@@ -247,8 +307,9 @@ function readMachine(records, machine, scene, nodes, structural = false) {
       throw new CompileError(`misplaced machine record ${kind}`);
     }
   }
+  finishModern();
   check(layers.length && layers.length <= 32 && layers.length === machine.layers, "invalid layer count");
-  check(actions + eventActions <= 256, "listener action limit exceeded");
+  check(actions + eventActions + modernActions <= 256, "listener action limit exceeded");
   check(inputs === machine.inputs.length &&
     (structural || actions === machine.listeners.length), "incomplete machine");
   for (const { states, entry, any } of layers) {
@@ -273,7 +334,13 @@ function readMachine(records, machine, scene, nodes, structural = false) {
     clickListeners.push({ target: listener.target, events: listener.events });
   }
   check(!clickListeners.length || actions === 0, "unsupported mixed listener scopes");
-  return { ...machine, layers, listeners: controls?.listeners ?? machine.listeners, clickListeners };
+  check(!buttonListeners.length ||
+    (!rawListeners.length && actions === 0 && eventActions === 0),
+    "unsupported mixed listener scopes");
+  return {
+    ...machine, layers, listeners: controls?.listeners ?? machine.listeners,
+    clickListeners, buttonListeners,
+  };
 }
 
 function sections(scene, nodes, structural = false) {
@@ -1359,7 +1426,9 @@ export function plan(scene, { board, machine, clip, still }) {
   }
   const geometry = scene.string ? stringGeometry(scene, check) : null;
   const firing = machines.map(candidate => candidate.layers.some(layer =>
-    layer.states.some(state => state.enters.length > 0)) || candidate.clickListeners.length > 0);
+    layer.states.some(state => state.enters.length > 0)) || candidate.clickListeners.length > 0 ||
+    candidate.buttonListeners.some(listener =>
+      listener.actions.some(action => action.kind === 168)));
   if (!still && machine === undefined && clip === undefined) {
     if (machines.length) machine = scene.defaultMachine < 0 ? 0 : scene.defaultMachine;
     else if (scene.clips.length) clip = 0;
@@ -1408,7 +1477,14 @@ export function plan(scene, { board, machine, clip, still }) {
     ? soloDraws(nodes, scene.draws, machines, scene.records)
     : null;
   const draws = solo ? solo.draws : scene.draws;
-  const listeners = active?.listeners ?? [];
+  const modernListeners = active?.buttonListeners ?? [];
+  check(!modernListeners.length ||
+    (!scene.tabs && !scene.string && !scene.taps &&
+      (!scene.definitions || scene.definitions.length === 0) &&
+      !nodes.some(node => node.kind === 92)), "unsupported button listener scope");
+  const listeners = [...(active?.listeners ?? []), ...modernListeners];
+  const buttonMask = modernListeners.reduce((mask, listener) =>
+    mask | (1 << listener.button), 0);
   const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
   validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null);
   const { clicks, shapeIds } = planClicks(nodes, draws, active?.clickListeners ?? []);
@@ -1420,13 +1496,17 @@ export function plan(scene, { board, machine, clip, still }) {
     width: scene.width, height: scene.height, name: scene.name, board,
     ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
     inputs: active?.inputs ?? [], pointer: listeners.length > 0 || clicks.length > 0,
+    ...(buttonMask & 6 ? { buttonMask } : {}),
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
     ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
   };
   const layers = active?.layers ?? [];
-  const eventful = Boolean(firing[machine]) || clicks.length > 0 || selectedCallbacks.size > 0;
+  const eventful = Boolean(firing[machine]) || selectedCallbacks.size > 0;
+  const appendEvents = eventful &&
+    (selectedCallbacks.size > 0 || modernListeners.length > 0);
   const result = {
     info, nodes, draws, clips, initial, listeners, clicks, layers, controls, eventful,
+    ...(appendEvents ? { appendEvents } : {}),
     ...(rig ? { rig } : {}), ...(string ? { string } : {}), ...(points ? { points } : {}),
     ...(selectedCallbacks.size ? { callbacks: selectedCallbacks } : {}),
   };

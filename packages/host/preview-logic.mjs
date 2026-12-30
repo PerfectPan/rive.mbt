@@ -408,9 +408,15 @@ export function createPointerBridge({
   release,
   onAction,
   onCursor,
+  buttonMask = 1,
 } = {}) {
   let hovered = false;
   let activePointerId = null;
+  const mask = Number.isInteger(buttonMask) ? buttonMask : 1;
+  function domButton(e) {
+    const button = e?.button === 0 ? 0 : e?.button === 2 ? 1 : e?.button === 1 ? 2 : -1;
+    return button >= 0 && (mask & (1 << button)) !== 0 ? button : -1;
+  }
 
   function locate(e) {
     const board = getBoard?.();
@@ -459,11 +465,13 @@ export function createPointerBridge({
       }
     },
     down(e) {
-      if (e.isPrimary === false || e.button !== 0) return;
+      if (e?.isPrimary === false) return -1;
+      const button = domButton(e);
+      if (button < 0) return -1;
       const movie = getMovie?.();
-      if (!movie) return;
+      if (!movie) return -1;
       const pt = locate(e);
-      if (!pt || !pt.inside) return;
+      if (!pt || !pt.inside) return -1;
       hovered = true;
       activePointerId = e.pointerId ?? 0;
       try {
@@ -471,29 +479,33 @@ export function createPointerBridge({
       } catch {
         // ignore capture errors on synthetic events
       }
-      const changed = !!movie.pointerDown(pt.x, pt.y, e.button);
+      const changed = !!movie.pointerDown(pt.x, pt.y, button);
       if (changed) onAction?.("down");
+      return button;
     },
     up(e) {
-      if (e.isPrimary === false || e.button !== 0) return;
+      if (e?.isPrimary === false) return -1;
+      const button = domButton(e);
+      if (button < 0) return -1;
       const pid = e.pointerId ?? 0;
-      if (activePointerId !== null && pid !== activePointerId) return;
+      if (activePointerId !== null && pid !== activePointerId) return -1;
       const wasCaptured = activePointerId !== null;
       activePointerId = null;
       if (wasCaptured) releasePointer(pid);
       const movie = getMovie?.();
-      if (!movie) return;
+      if (!movie) return -1;
       const pt = locate(e);
-      if (!pt) return;
+      if (!pt) return -1;
       // Movie.pointerUp already handles click dispatch internally; never issue a
       // separate legacy pointer(target, 6) call or clicks would fire twice.
-      const changed = !!movie.pointerUp(pt.x, pt.y, e.button);
+      const changed = !!movie.pointerUp(pt.x, pt.y, button);
       if (changed) onAction?.("up");
       if (!pt.inside && hovered) {
         hovered = false;
         onCursor?.(false, pt);
         if (movie.pointerExit(pt.x, pt.y)) onAction?.("exit");
       }
+      return button;
     },
     cancel(e) {
       const pid = e?.pointerId ?? activePointerId;

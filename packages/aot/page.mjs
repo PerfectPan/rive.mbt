@@ -71,18 +71,27 @@ function render(){
   }
 }
 if(info.pointer){
+  const mask=info.buttonMask??1
+  const buttonOf=e=>e.button===0?0:e.button===2?1:e.button===1?2:-1
+  const allowed=e=>{const b=buttonOf(e);return b>=0&&(mask&(1<<b))?b:-1}
   canvas.style.cursor="pointer"
   function point(e){
     const r=canvas.getBoundingClientRect(),k=Math.min(r.width/info.width,r.height/info.height)
     return [(e.clientX-r.left-r.width/2)/k+info.width/2,(e.clientY-r.top-r.height/2)/k+info.height/2]
   }
   canvas.onpointerdown=e=>{
-    if(!e.isPrimary||e.button!==0)return
+    const button=allowed(e)
+    if(!e.isPrimary||button<0)return
+    if(button>0)e.preventDefault()
     canvas.setPointerCapture(e.pointerId)
-    p.pointerDown(...point(e));render()
+    p.pointerDown(...point(e),button);render()
   }
-  canvas.onpointerup=e=>{if(e.isPrimary&&e.button===0){p.pointerUp(...point(e));render()}}
+  canvas.onpointerup=e=>{
+    const button=allowed(e)
+    if(e.isPrimary&&button>=0){if(button>0)e.preventDefault();p.pointerUp(...point(e),button);render()}
+  }
   canvas.onpointercancel=()=>p.pointerExit(-1,-1)
+  if(mask&2)canvas.oncontextmenu=e=>{if(buttonOf(e)===1)e.preventDefault()}
 }
 let last,frame=0
 function tick(now){
