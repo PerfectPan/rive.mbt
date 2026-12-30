@@ -31,4 +31,5 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
+| Export interactive events / 导出交互事件 | [Timeline events and mouse buttons / 时间线事件与鼠标按键](plans/aot-control-events.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
