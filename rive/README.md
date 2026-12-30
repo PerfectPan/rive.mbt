@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 **PerfectPan/rive** is the MoonBit runtime in the [rive.mbt toolchain](https://github.com/PerfectPan/rive.mbt). It decodes Rive 7.x files (`.riv`), plays timelines and runs state machines. You supply elapsed time and user input, and the runtime returns drawing commands for each frame.
 
-The runtime supports JS, Wasm-GC and Native and depends only on the MoonBit standard library. [Download the full toolchain](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.4/rive.mbt-0.1.4.zip) for Rive Lab, the CLI and the compiler for standalone controls.
+The runtime supports JS, Wasm-GC and Native and depends only on the MoonBit standard library. [Download the full toolchain](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.5/rive.mbt-0.1.5.zip) for Rive Lab, the CLI and the compiler for standalone controls.
 
 ## Installation
 
@@ -22,7 +22,7 @@ Place `rive.mbt/` alongside your `app/` directory, with the module in `rive.mbt/
 
 ```text
 import {
-  "PerfectPan/rive@0.1.4",
+  "PerfectPan/rive@0.1.5",
 }
 ```
 
