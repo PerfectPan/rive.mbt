@@ -8,6 +8,8 @@ fn fields(
   layout : Bool,
   solo : Bool,
   parent : Bool,
+  masks : Bool,
+  empty_model : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 | 62 | 63 | 64 => []
@@ -16,7 +18,7 @@ fn fields(
     1 =>
       if tabs {
         [4, 7, 8, 9, 10, 11, 12, 18, 23, 196, 236, 494, 583]
-      } else if control {
+      } else if control || empty_model {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494, 583]
       } else {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494]
@@ -99,6 +101,9 @@ fn fields(
     654 => [138, 224]
     658 | 669 => [965]
     670 => []
+    42 if !tabs && !control && masks => [5, 92, 93, 94]
+    435 if !tabs && !control && empty_model => [557]
+    437 if !tabs && !control && empty_model => [4, 566]
     134 => [4, 5, 13, 14]
     135 => [4, 5, 268, 272]
     137 => [4, 5, 274]
@@ -290,6 +295,26 @@ fn lower_definition(
 }
 
 ///|
+/// Why: keep one vertex estimate for geometry expansion checks and masks.
+fn geometry_vertex_cost(obj : @rive.RivObject) -> Int32 raise {
+  let kind = obj.kind
+  if kind is (51 | 52) {
+    let sides = match obj.get(125) {
+      Some(@rive.Uint(n)) if n >= 2U && n <= 512U => n.reinterpret_as_int()
+      None => 5
+      _ => fail("invalid polygon or star side count")
+    }
+    sides * 4
+  } else if kind is (4 | 7 | 8) {
+    8
+  } else if kind is (5 | 6 | 34 | 35) {
+    2
+  } else {
+    0
+  }
+}
+
+///|
 fn lower(data : Bytes, board : Int32) -> Json raise {
   guard data.length() <= 1048576 else { fail("file exceeds 1 MiB") }
   let source = @rive.decode(data)
@@ -305,6 +330,14 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   }
   let starts = board_starts(source.objects)
   let boards = starts.length()
+  let masks_enabled = mask_scene_supported(
+    source.objects,
+    boards,
+    board,
+    tabs,
+    string_control,
+  )
+  let empty_model = masks_enabled && empty_model_declaration(source.objects)
   let host_edges = nested_host_edges(source.objects, starts)
   let (reachable, predecessor) = board_reachability(host_edges, board)
   let candidates = if !tabs && !string_control && board >= 0 && board < boards {
@@ -326,6 +359,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let defs : Array[@rive.RivObject] = []
   let components : Array[@rive.RivObject] = []
   let mut mask : @rive.RivObject? = None
+  let mask_ids : Array[Int32] = []
   let mut current = -1
   let mut vertices = 0
   let mut projections = 0
@@ -351,6 +385,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       layout,
       solo,
       parent_board,
+      masks_enabled,
+      empty_model,
     ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
     }
@@ -407,10 +443,17 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       check_enum_binding(obj)
     }
     if obj.kind == 42 {
-      guard mask is None else {
-        fail("multiple clipping shapes are unsupported")
+      if tabs {
+        guard mask is None else {
+          fail("multiple clipping shapes are unsupported")
+        }
+        mask = Some(obj)
+      } else if masks_enabled {
+        guard current == board && i >= starts[board] else {
+          fail("misplaced clipping shape")
+        }
+        mask_ids.push(i - starts[board])
       }
-      mask = Some(obj)
     }
     if obj.kind == 92 &&
       obj.get(197) is Some(@rive.Uint(v)) &&
@@ -433,18 +476,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       v != 0U {
       fail(record_message("unsupported interpolator parent"))
     }
-    if obj.kind is (51 | 52) {
-      let sides = match obj.get(125) {
-        Some(@rive.Uint(n)) if n >= 2U && n <= 512U => n.reinterpret_as_int()
-        None => 5
-        _ => fail(record_message("invalid polygon or star side count"))
-      }
-      vertices += sides * 4
-    } else if obj.kind is (4 | 7 | 8) {
-      vertices += 8
-    } else if obj.kind is (5 | 6 | 34 | 35) {
-      vertices += 2
+    let vertex_cost = geometry_vertex_cost(obj) catch {
+      e => fail(record_message(failure_reason(e.to_string())))
     }
+    vertices += vertex_cost
     // Why: a path override can copy every contour once per paint.
     if obj.kind == 47 ||
       obj.get(40) is Some(@rive.Uint(2U)) ||
@@ -481,6 +516,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
   }
+  let (empty_model_name, empty_instance_name) = if empty_model {
+    validate_empty_model_defs(defs, source.objects, starts[0])
+  } else {
+    ("", "")
+  }
   let bindable_boards = check_bindable_slots(source)
   check_constraints(source) catch {
     e =>
@@ -515,6 +555,17 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     check_mask(components, m)
   }
   let all_clips = @rive.animations(source)
+  if masks_enabled {
+    validate_masks(
+      source.objects,
+      starts[0],
+      source.objects.length(),
+      all_clips,
+      mask_ids,
+      vertices,
+      projections,
+    )
+  }
   let parent_boards = if !tabs &&
     !string_control &&
     board >= 0 &&
@@ -577,7 +628,13 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   )
   check_rig_graph(graph_objects, all_clips)
   let movie = @player.load(data)
+  if empty_model {
+    validate_empty_model_movie(movie, empty_model_name, empty_instance_name)
+  }
   let b = require_board(movie, board, bindable_boards)
+  if empty_model && b.view_model_id != 0 {
+    fail("invalid ViewModel reference")
+  }
   let clips = clips_json(all_clips, board)
   let definitions : Array[Json] = []
   if !tabs && board >= 0 && board < boards {

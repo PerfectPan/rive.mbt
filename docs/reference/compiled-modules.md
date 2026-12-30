@@ -60,6 +60,12 @@ A scaling stroke can animate its thickness. Its initial width must be positive a
 
 Some vector files contain a `BindableProperty` record (type 9) with only a reference to its parent shape. The compiler [checks each record](../../rive/aot/bindable.mbt) and preserves its position so later animation targets keep the same IDs. A child, a second such record on the same shape or a track targeting the record prevents export. See the [stroke and record tests](../../test/aot-strokes.test.mjs).
 
+### Fixed vector masks
+
+On a single artboard, a fixed shape can clip another shape or a group. A group passes its mask to the shapes inside it. When a draw has several masks, only the area inside all of them remains visible. A hidden fill on a clipping source keeps its outline available without painting it.
+
+Use this for vector artwork with fixed clipping geometry. A source can have a static transform. Animating the source or one of its ancestors, clipping a pointer target or combining ordinary masks with layout, rigging or nested artboards falls outside this subset. An empty model and its instance are allowed after reference checks. This does not enable property bindings. See the [mask checks](../../rive/aot/masks.mbt) for the geometry and projection limits.
+
 ### Fixed vector constraints
 
 On a single artboard, the compiler can resolve one translation, rotation, scale, transform, distance or follow-path constraint on a shape. The module keeps the resulting transform and the selected playback clock. The file can contain empty timelines and a state machine. Any keyed track, even on another timeline, rules out this optimization.

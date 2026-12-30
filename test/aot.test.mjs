@@ -250,6 +250,11 @@ const cases = [
   ]],
   ["artboardclipping", () => load("artboardclipping.riv"), { board: 1 }, [{}]],
   ["trim", () => load("trim.riv"), {}, [{}]],
+  ["circle_clips", () => load("circle_clips.riv"), { clip: 0 }, timeSteps(.17, .21, .25)],
+  ["circle_clips_static", () => load("circle_clips.riv"), { static: true }, [{}]],
+  ["svg_clip_test", () => load("svg_clip_test.riv"), { machine: 0 }, timeSteps(.17, .21)],
+  ["svg_clip_test_clip", () => load("svg_clip_test.riv"), { clip: 0 }, timeSteps(.17, .21)],
+  ["svg_clip_test_static", () => load("svg_clip_test.riv"), { static: true }, [{}]],
   // Why: cubic_value_test.riv starts at frame 5, so upstream frames 11 and 15
   // are reached after 6/60 and 10/60 seconds; elastic_easing_test.cpp samples
   // its clip at frames 7 and 14.

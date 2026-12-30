@@ -375,14 +375,25 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
   const targetIds = new Set([...listeners.map(listener => listener.target), ...memberIds]);
   const contours = paths => constant(paths.map(p => [Number(p.closed), ...p.segments]));
   const bones = rigBonesSetup(nodes, rig, constant, dynamic);
-  let mask;
+  let maskSignature = null;
+  let maskDepth = 0;
   for (const d of draws) {
-    const clip = d.masks[0];
-    const nextMask = clip && `${contours(clip.paths)},${clip.evenodd}`;
-    if (mask !== nextMask) {
-      if (mask) render.push("});");
-      if (nextMask) render.push(`masked(ctx,${nextMask},()=>{`);
-      mask = nextMask;
+    const rendered = d.masks.map(clip => ({ paths: contours(clip.paths), evenodd: clip.evenodd }));
+    const nextMask = rendered.length
+      ? rendered.map(({ paths, evenodd }) => `${paths},${evenodd}`).join("|")
+      : null;
+    if (maskSignature !== nextMask) {
+      while (maskDepth > 0) {
+        render.push("});");
+        maskDepth--;
+      }
+      if (nextMask) {
+        for (const { paths, evenodd } of rendered) {
+          render.push(`masked(ctx,${paths},${evenodd},()=>{`);
+          maskDepth++;
+        }
+      }
+      maskSignature = nextMask;
     }
     const actions = listeners.filter(l => l.target === d.id);
     const needsHit = targetIds.has(d.id);
@@ -404,7 +415,10 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
     if (actions.length) emitPointer(d, actions, shape, transform, targets, pointer, declared);
     if (memberIds.has(d.id)) members.set(d.id, { transform, shape, bounds: bounds(d.paths) });
   }
-  if (mask) render.push("});");
+  while (maskDepth > 0) {
+    render.push("});");
+    maskDepth--;
+  }
   clicks.forEach((group, index) =>
     emitClickGroup(group, index, members, targets, pointer, declared));
   const dispatch = emitDispatch(hits, pointer, clicks, eventful);

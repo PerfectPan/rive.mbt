@@ -14,6 +14,9 @@ function check(ok, reason) {
   if (!ok) throw new CompileError(reason);
 }
 
+const MAX_CLIP_MASKS_PER_DRAW = 8;
+const MAX_CLIP_MASK_CONTOURS = 4096;
+
 const owners = new Map([
   [2, [1, 2, 3, 40, 41, 147]], [3, [1, 2, 3, 40, 41]],
   [147, [1, 2, 3, 40, 41]],
@@ -37,6 +40,15 @@ const animated = new Map([
 // They keep their slot in the artboard object table so draw ids and animation
 // targets remain aligned.
 const inert = new Set([9, 28, 138, 174, 82, 83, 87, 88, 89, 165]);
+
+function clipSourceIds(nodes) {
+  const sources = new Set();
+  for (const node of nodes) {
+    if (node.kind === 42 && node.props[94] !== false &&
+      Number.isInteger(node.props[92])) sources.add(node.props[92]);
+  }
+  return sources;
+}
 
 function components(records, {
   allowEvents = false, allowLayoutShapes = false, allowSoloShapes = false,
@@ -64,6 +76,7 @@ function components(records, {
       children: [], slots: new Map(),
     });
   }
+  const clipSources = clipSourceIds(nodes);
   for (let i = 1; i < nodes.length; i++) {
     const { kind, parent, props } = nodes[i];
     if (inert.has(kind) || kind === 128) continue;
@@ -81,10 +94,16 @@ function components(records, {
       check(nodes[parent].props[494] === i, "unmatched layout style");
     }
     if (kind === 3) {
-      for (let at = parent; at; at = nodes[at].parent) nodes[at].hasShapes = true;
+      let steps = 0;
+      for (let at = parent; at; at = nodes[at].parent) {
+        check(++steps <= nodes.length, "invalid component hierarchy");
+        nodes[at].hasShapes = true;
+      }
     }
     if (kind === 20 || kind === 24) {
-      check((props[41] ?? true) && (props[50] ?? true) && (props[47] ?? 1) > 0,
+      const disabledSourcePaint = props[41] === false && clipSources.has(parent);
+      check(((props[41] ?? true) || disabledSourcePaint) &&
+        (props[50] ?? true) && (props[47] ?? 1) > 0,
         `unsupported invisible or non-scaling paint ${i}`);
       check((props[48] ?? 0) <= 2 && (props[49] ?? 0) <= 2, "invalid stroke cap or join");
     }
@@ -290,15 +309,39 @@ function allocate(nodes, clips) {
   return initial;
 }
 
+function nodeIsAncestor(nodes, ancestor, id) {
+  let at = id, steps = 0;
+  while (at && steps <= nodes.length) {
+    if (at === ancestor) return true;
+    at = nodes[at]?.parent;
+    steps++;
+  }
+  return false;
+}
+
 function validateDraws(nodes, draws, listeners, clips, collapsed = null) {
   const drawn = new Map(draws.map(d => [d.id, d]));
+  const clipSources = clipSourceIds(nodes);
+  const visibleClips = nodes.filter(node => node.kind === 42 && node.props[94] !== false);
   for (const [i, node] of nodes.entries()) {
     if (node.kind === 409 || node.props[494] !== undefined) {
       const style = nodes[node.props[494]];
       check(style?.kind === 420 && style.parent === i, "invalid layout style reference");
     }
     if (node.kind === 42) {
-      for (let at = node.props[92]; at; at = nodes[at].parent) {
+      const sourceId = node.props[92];
+      check(Number.isInteger(sourceId) && sourceId > 0 && sourceId < nodes.length &&
+        nodes[sourceId]?.kind === 3, "clipping requires a shape source");
+      check(node.parent !== sourceId &&
+        !nodeIsAncestor(nodes, node.parent, sourceId) &&
+        !nodeIsAncestor(nodes, sourceId, node.parent), "invalid clipping hierarchy");
+      check(node.props[93] === undefined || [0, 1, 2].includes(node.props[93]),
+        "invalid clipping fill rule");
+      check(node.props[94] === undefined || typeof node.props[94] === "boolean",
+        "invalid clipping visibility");
+      let steps = 0;
+      for (let at = sourceId; at; at = nodes[at].parent) {
+        check(++steps <= nodes.length, "invalid clipping hierarchy");
         check(!nodes[at].slots.size, "animated clipping source is unsupported");
       }
     }
@@ -313,7 +356,9 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null) {
     if (node.kind === 20 || node.kind === 24) {
       const sources = node.children.filter(id => nodes[id].kind !== 47);
       const hasDraw = drawn.has(node.parent);
-      check(sources.length === 1 && (hasDraw || collapsed?.has(node.parent) === true),
+      const disabledSourcePaint = node.props[41] === false && clipSources.has(node.parent);
+      check(sources.length === 1 &&
+        (hasDraw || collapsed?.has(node.parent) === true || disabledSourcePaint),
         `incomplete or hidden paint ${i}`);
       node.source = sources[0];
       const trims = node.children.filter(id => nodes[id].kind === 47);
@@ -338,10 +383,31 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null) {
       }
     }
   }
+  let totalMaskContours = 0;
   for (const d of draws) {
     check(Object.values(d.transform).every(Number.isFinite), "non-finite transform");
-    d.paintIds = nodes[d.id].children.filter(i => [20, 24].includes(nodes[i].kind));
-    check(d.paintIds.length === d.paints.length && d.masks.length <= 1, "unsupported paint projection");
+    d.paintIds = nodes[d.id].children.filter(i =>
+      [20, 24].includes(nodes[i].kind) && nodes[i].props[41] !== false);
+    check(d.paintIds.length === d.paints.length, "unsupported paint projection");
+    check(Array.isArray(d.masks) && d.masks.length <= MAX_CLIP_MASKS_PER_DRAW,
+      "clipping mask limit exceeded");
+    for (const mask of d.masks) {
+      check(mask && Array.isArray(mask.paths) && mask.paths.length > 0 &&
+        typeof mask.evenodd === "boolean", "invalid clipping mask");
+      for (const path of mask.paths) {
+        check(Array.isArray(path?.segments) && path.segments.length >= 2 &&
+          path.segments.every(segment => Array.isArray(segment) &&
+            segment.every(Number.isFinite)), "invalid clipping mask");
+      }
+      totalMaskContours += mask.paths.length;
+      check(totalMaskContours <= MAX_CLIP_MASK_CONTOURS, "clipping projection limit exceeded");
+    }
+    const expected = visibleClips.filter(clip => nodeIsAncestor(nodes, clip.parent, d.id)).length;
+    check(d.masks.length === expected, "clipping mask projection mismatch");
+  }
+  for (const clip of visibleClips) {
+    check(draws.some(d => nodeIsAncestor(nodes, clip.parent, d.id)),
+      "clipping shape has no display target");
   }
   for (const { target } of listeners) {
     const shape = drawn.get(target);

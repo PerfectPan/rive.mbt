@@ -240,6 +240,23 @@ test("AOT refuses malformed models, mismatched selection keys and dynamic tab or
   }
 });
 
+test("AOT invisible tab mask does not clip the moving dot", async () => {
+  const board = transport();
+  board.records.find(record => record[0] === 42)[1][94] = 0;
+  const bytes = board.bytes();
+  const { createPlayer, info } = await standalone(bytes);
+  const p = createPlayer();
+  const ctx = createCanvas(info.width, info.height).getContext("2d");
+  p.advance(0);
+  p.draw(ctx);
+  const [r, g, b, a] = ctx.getImageData(10, 100, 1, 1).data;
+  assert.ok(a > 0 && g > 150 && r < 180 && b < 150,
+    `expected unclipped dot at (10,100), got ${r},${g},${b},${a}`);
+  p.dispose();
+  assertStrictPixels("invisible tab mask",
+    await compare(bytes, { machine: 0, bind: true, steps: [{}, { dt: .1 }] }));
+});
+
 function oneShotButton({ exit = 100, loop = 0, mix = 0, keys = [[0, true]] } = {}) {
   const b = new Board("One shot", 80, 64);
   const button = b.oval(0, 40, 32, 48, 48, "2B8C76");
