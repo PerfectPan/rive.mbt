@@ -31,4 +31,5 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
+| Export masks and paths / 导出遮罩与路径 | [Vector geometry / 矢量几何](plans/aot-vector-paths.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
