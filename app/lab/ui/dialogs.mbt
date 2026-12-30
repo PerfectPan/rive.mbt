@@ -1,10 +1,14 @@
 ///|
 fn close_heading(id : String, label : String) -> @html.Html {
-  @html.form(method_="dialog", [
-    @html.div(class="heading", [
-      @html.h2(id~, label),
-      @html.button(type_="submit", "关闭"),
-    ]),
+  @html.form(method_="dialog", class="dialog-heading", [
+    @html.h2(id~, label),
+    @html.button(
+      type_="submit",
+      class="dialog-close",
+      title="关闭",
+      attrs=@html.Attrs::build().aria_label("关闭"),
+      icon("M4 4l12 12M16 4 4 16"),
+    ),
   ])
 }
 

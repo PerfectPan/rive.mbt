@@ -148,6 +148,9 @@ test("the built replay opens the same trace as the CLI without a server or a pre
   assert.match(styles, /@keyframes offer-download\b/, "MoonBit compiler controls");
   assert.match(styles, /@keyframes mark-step\b/, "MoonBit timeline controls");
   assert.ok(styles.includes(".rv-picker-menu"), "shared picker");
+  assert.match(styles, /\.rv-picker-option[^{]*:hover\s*\{[^}]*background/, "option hover");
+  assert.match(styles, /html:has\(dialog:modal\)\s*\{[^}]*overflow:\s*hidden/, "modal scroll lock");
+  assert.match(styles, /\.dialog-heading\s*\{[^}]*position:\s*sticky/, "reachable dialog close button");
   for (const page of [lab, report]) {
     assert.ok(page.includes(`<style>${styles}</style>`), "inline the compiled stylesheet in each offline page");
     assert.equal(page.match(/<\/script>/gi).length, 2);

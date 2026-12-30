@@ -8,7 +8,7 @@ import { mountControls } from "./controls.mjs";
 import { MAX_STEPS, MAX_TRACE_BYTES, parseTrace } from "../../packages/lab/trace.mjs";
 import { hint, installAnalysis } from "./analysis.mjs";
 import { examples, describeAsset, selection, engineFor, titles, download, compileAot } from "./documents.mjs";
-import { byId as $, size } from "./elements.mjs";
+import { byId as $, showDialog, size } from "./elements.mjs";
 import { inputControls, mountInspectorRuntime, showValues } from "./inputs.mjs";
 import { stage } from "./stage.mjs";
 import { sceneLighting, trackLight } from "./material.mjs";
@@ -311,7 +311,7 @@ $("pixels").onclick = () => {
   pause();
   try { showPixels(live.views); } catch (error) { showError(error); }
 };
-$("help").onclick = () => $("guide").showModal();
+$("help").onclick = () => showDialog($("guide"));
 $("dismiss").onclick = () => { $("alert").hidden = true; };
 
 function selectMode(board, requested) {
@@ -419,7 +419,7 @@ function exportPage(notify = null) {
   dialog.returnValue = "";
   pageNotify = notify;
   try {
-    dialog.showModal();
+    showDialog(dialog);
   } catch (error) {
     pageNotify = null;
     showError(error);

@@ -3,7 +3,7 @@
   .stage-screens { transition:height 270ms var(--ease-out); }
   button:enabled:active { scale:.977; }
   .lab-header,.tool-column,#history,#inspector,#workbench { transition:background-color 210ms ease,box-shadow 210ms ease; }
-  button,.sample-selected,.check-option input,.theme-switch svg,.lab-mark .sail,.lab-mark .jib {
+  button,.sample-selected,.check-option input,.theme-switch,.theme-switch svg,.lab-mark .sail,.lab-mark .jib {
     transition:background-color 160ms ease, color 160ms ease, box-shadow 210ms ease,
       transform 270ms var(--ease-out), scale 200ms var(--ease-out), opacity 160ms ease;
   }
@@ -46,6 +46,7 @@
   #surround { display:none; }
   .playback-rail { background:#30465a; backdrop-filter:none; }
   .lab-header { backdrop-filter:none; }
+  dialog::backdrop { backdrop-filter:none; background:rgb(7 28 45 / 55%); }
 }
 @media (forced-colors:active) {
   .check-option input,#cursor { appearance:auto; }

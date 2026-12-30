@@ -1,4 +1,4 @@
-import { byId as $ } from "./elements.mjs";
+import { byId as $, showDialog } from "./elements.mjs";
 
 export function highlight(left, right, output) {
   if (left.length !== right.length || left.length !== output.length) throw Error("两幅画面的尺寸不同");
@@ -33,5 +33,5 @@ export function showPixels(views) {
   const text = width + " × " + height + "，最大通道差 " + max + "。橙色标出通道差超过 8 的 " +
     changed.toLocaleString("zh-CN") + " 个像素。";
   $("pixelSummary").textContent = text;
-  $("pixelDialog").showModal();
+  showDialog($("pixelDialog"));
 }

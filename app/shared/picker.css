@@ -43,6 +43,10 @@
 
 .rv-picker-option.is-active { @apply bg-accent-soft; }
 .rv-picker-option[aria-selected="true"] { @apply font-[650]; }
+@media (hover:hover) {
+  .rv-picker-option:not([aria-disabled="true"]):hover { @apply bg-accent/10; }
+  .rv-picker-option.is-active:not([aria-disabled="true"]):hover { @apply bg-accent/20; }
+}
 .rv-picker-option.is-disabled,
 .rv-picker-option[aria-disabled="true"] { @apply cursor-not-allowed text-muted opacity-68; }
 

@@ -16,6 +16,22 @@ import { skyBytes } from "../tools/artboards/sky.mjs";
 const lab = readFileSync(new URL("../_build/lab/index.html", import.meta.url), "utf8");
 const base64 = bytes => Buffer.from(bytes).toString("base64");
 
+test("Lab help and pixel details use named icon buttons that close the native dialog", () => {
+  const { document } = parseHTML(renderLab());
+  const help = document.getElementById("help");
+  assert.equal(help.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(help.getAttribute("aria-controls"), "guide");
+  for (const id of ["guide", "pixelDialog"]) {
+    const dialog = document.getElementById(id);
+    const heading = dialog.querySelector('form[method="dialog"]');
+    assert.equal(heading.querySelector("h2").id, dialog.getAttribute("aria-labelledby"));
+    const close = heading.querySelector('button[type="submit"]');
+    assert.equal(close.getAttribute("aria-label"), "关闭");
+    assert.ok(close.querySelector("svg"));
+    assert.equal(close.textContent.trim(), "");
+  }
+});
+
 test("Home stays inside the published site and protects recordings without breaking standalone replays", () => {
   const header = lab.match(/<header\b[^>]*>.*?<\/header>/s)[0];
   const home = () => parseHTML(header).document.querySelector("#siteHome");

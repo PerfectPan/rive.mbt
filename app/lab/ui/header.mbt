@@ -53,7 +53,10 @@ fn lab_header() -> @html.Html {
         id="help",
         class="chrome-action",
         title="使用说明",
-        attrs=@html.Attrs::build().aria_label("使用说明"),
+        attrs=@html.Attrs::build()
+          .aria_label("使用说明")
+          .aria_controls("guide")
+          .attribute("aria-haspopup", "dialog"),
         [
           icon(
             "M18 10a8 8 0 1 0-16 0 8 8 0 1 0 16 0M7.6 7.5a2.4 2.4 0 0 1 4.8 0C12.4 9.4 10 9.5 10 11.3M10 14v.1",

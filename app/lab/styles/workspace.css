@@ -83,15 +83,41 @@ button, summary { touch-action: manipulation; }
 .theme-switch svg { position: absolute; pointer-events: none; }
 .theme-switch svg:last-child, .theme-switch:has(:checked) svg:first-of-type { opacity:0; transform:rotate(-68deg) scale(.5); }
 .theme-switch:has(:checked) svg:last-child { opacity:1; transform:rotate(0) scale(1); }
-#help:hover,.theme-switch:hover { color:var(--color-ink); background:var(--hairline); }
+#help:is(:hover,:focus-visible),.theme-switch:hover {
+  color:var(--color-accent);
+  background:var(--color-surface);
+  box-shadow:var(--lens);
+}
 #pick { color:var(--color-ink); background:var(--sheet); padding-inline:16px; box-shadow: var(--lens); }
 #pick:hover { background:var(--color-surface); color:var(--color-accent); }
 .lab-workspace { margin-block: 24px 44px; display: grid; grid-template-columns: minmax(0,1fr) clamp(385px,31.2vw,464px); gap: 24px; align-items: start; }
 .studio-column { display:grid; min-width:0; gap:22px; }
 .tool-column, #history, dialog { border-radius:22px; background:var(--sheet); box-shadow:var(--rim),var(--shade); }
 .tool-column { min-width:0; padding:16px 22px 0; }
-dialog { background:var(--color-surface); }
-dialog::backdrop { backdrop-filter: blur(6px); background:rgb(7 28 45 / 35%); }
+html { scrollbar-gutter:stable; }
+html:has(dialog:modal) { overflow:hidden; overscroll-behavior:none; }
+dialog { background:var(--color-surface); overscroll-behavior:contain; }
+dialog::backdrop { backdrop-filter:blur(6px); background:rgb(7 28 45 / 35%); touch-action:pinch-zoom; }
+dialog:has(.dialog-heading) { padding-top:0; }
+#guide { width:min(620px,92vw); }
+#guide p { font-size:14px; line-height:1.65; }
+#guide p > b:first-child { margin-right:4px; color:var(--color-ink); }
+.dialog-heading {
+  position:sticky; top:0; z-index:1;
+  display:flex; align-items:center; justify-content:space-between; gap:12px;
+  margin:0; padding:12px 0;
+  background:var(--color-surface); border-bottom:1px solid var(--color-line);
+}
+.dialog-heading h2 { font-size:18px; }
+.dialog-close {
+  display:grid; place-items:center; flex:none;
+  width:38px; height:38px; padding:0; border:0; border-radius:50%;
+  color:var(--color-muted); background:var(--color-subtle);
+}
+.dialog-close:is(:hover,:focus-visible) { color:var(--color-accent-text); background:var(--color-accent-soft); }
+@media (pointer:coarse) {
+  .dialog-close { width:44px; height:44px; }
+}
 .shelf-heading,.history-head,.history-head h2 { display:flex; align-items:center; gap:10px; }
 .shelf-heading { margin:0 2px 10px; }
 .shelf-heading #total { min-width:0; white-space:normal; text-wrap:balance; }
