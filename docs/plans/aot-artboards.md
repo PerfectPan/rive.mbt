@@ -15,6 +15,8 @@ Keep decoded objects in their original order. Validate file framing, resource li
 
 A disconnected event control must be validated without exporting its code, events or names. Allow only understood, independently checkable sibling structures. Keep unrecognized records, executable content, external or unproven shared resources, invalid component and animation references, cycles, and unsupported combinations as explicit failures. Filtering raw bytes or renumbering components before validation would risk changing IDs and hiding malformed data. The portable player remains unchanged.
 
+Dependencies point from a host to its child. A parent outside the selected graph may use a nested machine or remap animation to drive the selected board. Validate its host, controller, timeline and machine references before omitting it. Check the local axis and selection IDs in the two measured parent families. Keep refusing the same unsupported controller when the export reaches it. The pinned `joystick_nested_remap.riv` child and both `solos_with_nested_artboards.riv` children provide independent playback references.
+
 ## 3. Failure and recovery
 
 A problem in a reachable dependency identifies the selected board, the path of board indices and the specific reason. Retain the original diagnostic where there is no dependency path. Report a normal compile refusal without creating partial files or replacing the current Lab view. A caller may use the full player or export separate boards. Preserve the original single-board public API and standalone output.

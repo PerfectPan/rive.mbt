@@ -104,6 +104,7 @@ fn nested_measure(
 fn check_nested_graph(
   objects : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
+  host_edges : Array[Array[Int32]],
 ) -> Array[Array[Int32]] raise {
   let starts = board_starts(objects)
   let boards = starts.length()
@@ -186,9 +187,9 @@ fn check_nested_graph(
           _ => fail("unsupported nested blend mode")
         }
         hosts[component] = target
-        edges[bi].push(target)
       }
     }
+    edges[bi] = if bi < host_edges.length() { host_edges[bi] } else { [] }
     let mut animation_started = false
     for j = start; j < stop; j = j + 1 {
       let obj = objects[j]
@@ -252,4 +253,131 @@ fn check_nested_graph(
     ignore(nested_measure(bi, edges, depth_memo, count_memo, 0))
   }
   edges
+}
+
+///|
+/// Why: keep host extraction in authored record order with multiplicity for
+/// nested instance budgets; reachability visits this adjacency directly and
+/// first occurrence per target gives a deterministic original-index path.
+fn nested_host_edges(
+  objects : Array[@rive.RivObject],
+  starts : Array[Int32],
+) -> Array[Array[Int32]] {
+  let boards = starts.length()
+  Array::makei(boards, fn(bi) {
+    let (start, stop) = board_bounds(starts, bi, objects.length())
+    let mut comp_stop = stop
+    for j = start + 1; j < stop; j = j + 1 {
+      if objects[j].kind is (31 | 53) {
+        comp_stop = j
+        break
+      }
+    }
+    let targets : Array[Int32] = []
+    for j = start + 1; j < comp_stop; j = j + 1 {
+      let obj = objects[j]
+      if obj.kind == 92 {
+        match obj.get(197) {
+          Some(@rive.Uint(v)) if v <= 8192U && v.reinterpret_as_int() < boards =>
+            targets.push(v.reinterpret_as_int())
+          _ => ()
+        }
+      }
+    }
+    targets
+  })
+}
+
+///|
+fn board_reachability(
+  adjacency : Array[Array[Int32]],
+  root : Int32,
+) -> (Array[Bool], Array[Int32]) {
+  let boards = adjacency.length()
+  let seen = Array::makei(boards, fn(_) { false })
+  let predecessor = Array::makei(boards, fn(_) { -1 })
+  if root >= 0 && root < boards {
+    seen[root] = true
+    let queue : Array[Int32] = [root]
+    let mut head = 0
+    while head < queue.length() {
+      let at = queue[head]
+      head += 1
+      for target in adjacency[at] {
+        if !seen[target] {
+          seen[target] = true
+          predecessor[target] = at
+          queue.push(target)
+        }
+      }
+    }
+  }
+  (seen, predecessor)
+}
+
+///|
+fn board_path(
+  predecessor : Array[Int32],
+  root : Int32,
+  target : Int32,
+) -> Array[Int32] {
+  if target < 0 || target >= predecessor.length() {
+    return []
+  }
+  let chain : Array[Int32] = []
+  let mut at = target
+  let mut steps = 0
+  while at >= 0 && steps <= predecessor.length() {
+    chain.push(at)
+    if at == root {
+      break
+    }
+    at = predecessor[at]
+    steps += 1
+  }
+  if chain.is_empty() || chain[chain.length() - 1] != root {
+    return []
+  }
+  let out : Array[Int32] = []
+  for i in 0..<chain.length() {
+    out.push(chain[chain.length() - 1 - i])
+  }
+  out
+}
+
+///|
+fn board_path_label(path : Array[Int32]) -> String {
+  if path.is_empty() {
+    return "artboard"
+  }
+  let mut label = "artboard " + path[0].to_string()
+  for i in 1..<path.length() {
+    label = label + " -> " + path[i].to_string()
+  }
+  label
+}
+
+///|
+fn board_message(
+  predecessor : Array[Int32],
+  root : Int32,
+  bi : Int32,
+  dependency : Bool,
+  message : String,
+) -> String {
+  if dependency {
+    board_path_label(board_path(predecessor, root, bi)) + ": " + message
+  } else {
+    message
+  }
+}
+
+///|
+/// Why: nested catches must retain the authored reason without source
+/// locations from the throwing site.
+fn failure_reason(text : String) -> String {
+  match text.split_once(" FAILED: ") {
+    Some((_, reason)) => reason.to_owned()
+    None => text
+  }
 }

@@ -94,7 +94,7 @@ function eventName(nodes, id) {
 
 // Why: the player already validated references and typed conditions. Keep the
 // order of transitions, including conditional edges out of Entry.
-function readMachine(records, machine, scene, nodes) {
+function readMachine(records, machine, scene, nodes, structural = false) {
   check(machine, "unsupported machine");
   check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
   const controls = (scene.tabs || scene.taps || scene.string) &&
@@ -153,16 +153,32 @@ function readMachine(records, machine, scene, nodes) {
       check(kind !== 71 || (p[156] ?? 0) <= 1, "invalid boolean comparison");
       edge.conditions.push({ kind, input: p[155], op: p[156] ?? 0, value: p[157] ?? 0 });
     } else if (kind === 114) {
-      check([2, 3, 6].includes(p[225]) && p[224] !== undefined, "unsupported pointer listener");
-      listener = { target: p[224], kind: p[225], writes: 0, events: [] };
+      if (structural) {
+        const event = p[225] ?? 0;
+        check([0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 17].includes(event),
+          "unsupported pointer listener");
+        const target = p[224];
+        const node = Number.isInteger(target) && target >= 0 ? nodes[target] : undefined;
+        check(node && [2, 3, 409].includes(node.kind), "invalid listener target");
+        listener = { target, kind: event, writes: 0, events: [] };
+      } else {
+        check([2, 3, 6].includes(p[225]) && p[224] !== undefined, "unsupported pointer listener");
+        listener = { target: p[224], kind: p[225], writes: 0, events: [] };
+      }
       rawListeners.push(listener);
     } else if ([115, 117, 118].includes(kind)) {
       check(listener && (kind !== 117 || (p[228] ?? 1) <= 2), "unsupported listener action");
+      if (structural) {
+        const input = p[227];
+        const info = Number.isInteger(input) && input >= 0 ? machine.inputs[input] : undefined;
+        const expected = kind === 115 ? "trigger" : kind === 117 ? "boolean" : "number";
+        check(info && info.kind === expected, "invalid listener input");
+      }
       listener.writes++;
       actions++;
     } else if (kind === 168) {
       check(listener, "unsupported record 168");
-      check(listener.kind === 6, "unsupported listener event type");
+      check(structural || listener.kind === 6, "unsupported listener event type");
       listener.events.push(eventName(nodes, p[389]));
       eventActions++;
     } else {
@@ -171,7 +187,8 @@ function readMachine(records, machine, scene, nodes) {
   }
   check(layers.length && layers.length <= 32 && layers.length === machine.layers, "invalid layer count");
   check(actions + eventActions <= 256, "listener action limit exceeded");
-  check(inputs === machine.inputs.length && actions === machine.listeners.length, "incomplete machine");
+  check(inputs === machine.inputs.length &&
+    (structural || actions === machine.listeners.length), "incomplete machine");
   for (const { states, entry, any } of layers) {
     check(entry >= 0 && states.length <= 256, "invalid state count or missing entry");
     const first = states[entry].edges;
@@ -197,7 +214,7 @@ function readMachine(records, machine, scene, nodes) {
   return { ...machine, layers, listeners: controls?.listeners ?? machine.listeners, clickListeners };
 }
 
-function sections(scene, nodes) {
+function sections(scene, nodes, structural = false) {
   const machines = [];
   let i = nodes.length, clip = 0;
   while (i < scene.records.length) {
@@ -206,7 +223,7 @@ function sections(scene, nodes) {
     while (i < scene.records.length && ![31, 53].includes(scene.records[i].kind)) i++;
     const records = scene.records.slice(start, i);
     if (header === 53) {
-      machines.push(readMachine(records, scene.machines[machines.length], scene, nodes));
+      machines.push(readMachine(records, scene.machines[machines.length], scene, nodes, structural));
       continue;
     }
     const c = scene.clips[clip++];
@@ -412,6 +429,15 @@ function planClicks(nodes, draws, clickListeners) {
     clicks.push({ target, shapes, events: events.slice() });
   }
   return { clicks, shapeIds };
+}
+
+function validateDisconnected(entries) {
+  for (const entry of entries ?? []) {
+    withBoardPath([entry.board], () => {
+      const nodes = components(entry.records, { allowEvents: true });
+      sections(entry, nodes, true);
+    });
+  }
 }
 
 function readHosts(nodes) {
@@ -760,6 +786,20 @@ function planRig(nodes, draws, listeners, eventShapes = new Set()) {
   return rig;
 }
 
+function withBoardPath(path, run) {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof CompileError && Array.isArray(path) && path.length > 0) {
+      const label = `artboard ${path.join(" -> ")}`;
+      if (!error.message.startsWith(label + ": ")) {
+        throw new CompileError(`${label}: ${error.message}`);
+      }
+    }
+    throw error;
+  }
+}
+
 function buildNested(scene, options, root) {
   const { board } = options;
   const drafts = new Map();
@@ -782,21 +822,23 @@ function buildNested(scene, options, root) {
   const childBoards = [];
   const definitions = [...scene.definitions].sort((a, b) => a.index - b.index);
   for (const definition of definitions) {
+    const path = definition.path;
     check(!drafts.has(definition.index), "duplicate nested artboard");
-    const nodes = components(definition.records);
-    check(!definition.records.some(record => record.kind === 169), "unsupported nested event");
+    const nodes = withBoardPath(path, () => components(definition.records));
+    withBoardPath(path, () =>
+      check(!definition.records.some(record => record.kind === 169), "unsupported nested event"));
     const pseudo = {
       records: definition.records, clips: definition.clips, machines: [], tabs: false,
     };
-    sections(pseudo, nodes);
-    const hosts = readHosts(nodes);
+    withBoardPath(path, () => sections(pseudo, nodes));
+    const hosts = withBoardPath(path, () => readHosts(nodes));
     const props = nodes[0].props;
     const ox = Number(props[11] ?? 0) || 0;
     const oy = Number(props[12] ?? 0) || 0;
     const dx = ox * definition.width, dy = oy * definition.height;
     const draws = normalizeChildDraws(definition.draws, dx, dy);
     const entry = {
-      key: definition.index, width: definition.width, height: definition.height,
+      key: definition.index, path, width: definition.width, height: definition.height,
       nodes, draws, clips: [], initial: [], listeners: [], clicks: [], hosts,
       vertices: boardVertices(nodes),
       offset: [0, 0], clipRect: flagValue(props[196], true),
@@ -818,10 +860,12 @@ function buildNested(scene, options, root) {
       entry.clipMap.set(index, copy);
       return [copy];
     });
-    entry.initial = allocate(entry.nodes, entry.clips);
-    check(entry.initial.length <= 2048, "animated property limit exceeded");
-    validateDraws(entry.nodes, entry.draws, [], entry.clips);
-    entry.rig = planRig(entry.nodes, entry.draws, []);
+    withBoardPath(entry.path, () => {
+      entry.initial = allocate(entry.nodes, entry.clips);
+      check(entry.initial.length <= 2048, "animated property limit exceeded");
+      validateDraws(entry.nodes, entry.draws, [], entry.clips);
+      entry.rig = planRig(entry.nodes, entry.draws, []);
+    });
     delete entry.allClips;
   }
   const boards = [rootBoard, ...childBoards];
@@ -954,6 +998,7 @@ export function plan(scene, { board, machine, clip, still }) {
   firing.forEach((fires, index) =>
     check(index === machine || !fires, "unsupported event outside selected machine"));
   check(clip === undefined || scene.clips[clip], "unknown timeline");
+  validateDisconnected(scene.validation);
   const selected = new Set();
   if (clip !== undefined) selected.add(clip);
   for (const { states } of active?.layers ?? []) {

@@ -1292,13 +1292,13 @@ test("AOT rejects unsupported event records, scopes and firing rules", async () 
   const child = new Board("Child event", 40, 40);
   child.rect(0, 5, 5, 20, 20, 0, "3366CC");
   child.add(128, { 4: "Nested", 5: 0 });
-  await assert.rejects(compile(packBoards([plain, child])),
-    /unsupported event outside selected artboard/);
+  await compile(packBoards([plain, child]), { board: 0, static: true });
+  await compile(packBoards([plain, child]), { board: 1, static: true });
   const root = new Board("Root host", 80, 60);
   root.rect(0, 5, 5, 20, 20, 0, "EEAA33");
   root.add(92, { 5: 0, 197: 1 });
   await assert.rejects(compile(packBoards([root, child]), { board: 0 }),
-    /unsupported event outside selected artboard/);
+    /artboard 0 -> 1: unsupported event outside selected artboard/);
   await rejectsBoard(eventShapeBoard("Machines", (b, shape, event) => {
     b.clip("Idle", 60, [[shape.id, 13, [[0, 10]]]], 0);
     b.add(53, { 55: "First" });
@@ -1315,12 +1315,13 @@ test("AOT rejects unsupported event records, scopes and firing rules", async () 
   }), /unsupported event outside selected machine/, { machine: 0 });
   const childFire = new Board("Child fire", 40, 40);
   childFire.rect(0, 5, 5, 20, 20, 0, "3366CC");
+  childFire.clip("Idle", 60, []);
   childFire.add(53, { 55: "SM" });
   childFire.add(57);
   childFire.add(61, { 149: 0 });
+  childFire.add(169, { 392: 0, 393: 0 });
   childFire.add(63);
   childFire.add(65, { 151: 0 });
-  childFire.add(169, { 392: 0, 393: 0 });
   await assert.rejects(compile(packBoards([plain, childFire])),
-    /unsupported event outside selected artboard/);
+    compileError(/artboard 1: invalid event reference/));
 });

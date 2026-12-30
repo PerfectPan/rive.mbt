@@ -95,6 +95,9 @@ fn fields(
     654 => [138, 224]
     658 | 669 => [965]
     670 => []
+    134 => [4, 5, 13, 14]
+    135 => [4, 5, 268, 272]
+    137 => [4, 5, 274]
     _ if tabs => tab_fields(kind)
     _ if control => control_fields(kind)
     _ => fail("unsupported record \{kind} " + @rive.type_name(kind))
@@ -256,6 +259,33 @@ fn board_records_json(
 }
 
 ///|
+fn lower_definition(
+  movie : @player.Movie,
+  source : @rive.RivFile,
+  start : Int32,
+  stop : Int32,
+  all_clips : Array[@rive.Clip],
+  idx : Int32,
+  bindable_boards : Array[Bool],
+  path : Array[Int32],
+) -> Json raise {
+  let def_board = require_board(movie, idx, bindable_boards)
+  let def_records = board_records_json(source.objects, start, stop)
+  let def_clips = clips_json(all_clips, idx)
+  let def_draws = movie.vector_geometry(board=idx)
+  {
+    "index": idx,
+    "path": @json.to_json(path),
+    "name": def_board.name,
+    "width": def_board.width,
+    "height": def_board.height,
+    "records": @json.to_json(def_records),
+    "clips": @json.to_json(def_clips),
+    "draws": @json.to_json(def_draws),
+  }
+}
+
+///|
 fn lower(data : Bytes, board : Int32) -> Json raise {
   guard data.length() <= 1048576 else { fail("file exceeds 1 MiB") }
   let source = @rive.decode(data)
@@ -269,6 +299,21 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     None
   }
+  let starts = board_starts(source.objects)
+  let boards = starts.length()
+  let host_edges = nested_host_edges(source.objects, starts)
+  let (reachable, predecessor) = board_reachability(host_edges, board)
+  let text_boards = Array::makei(boards, fn(_) { false })
+  let text_candidates = Array::makei(boards, fn(_) { false })
+  for bi in 0..<boards {
+    let (start, stop) = board_bounds(starts, bi, source.objects.length())
+    for j = start + 1; j < stop; j = j + 1 {
+      if text_component_kind(source.objects[j].kind) {
+        text_candidates[bi] = true
+        break
+      }
+    }
+  }
   let defs : Array[@rive.RivObject] = []
   let components : Array[@rive.RivObject] = []
   let mut mask : @rive.RivObject? = None
@@ -279,13 +324,41 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let mut in_tail = false
   let records : Array[Json] = []
   for i, obj in source.objects {
-    let allowed = fields(obj.kind, tabs, string_control, layout, solo)
+    let on_board = if obj.kind == 1 { current + 1 } else { current }
+    let is_dependency = on_board >= 0 &&
+      on_board < boards &&
+      on_board != board &&
+      reachable[on_board]
+    fn record_message(message : String) -> String {
+      board_message(predecessor, board, on_board, is_dependency, message)
+    }
+    let allowed = fields(obj.kind, tabs, string_control, layout, solo) catch {
+      e => fail(record_message(failure_reason(e.to_string())))
+    }
+    if text_component_kind(obj.kind) &&
+      on_board >= 0 &&
+      on_board < boards &&
+      (on_board == board || reachable[on_board]) {
+      fail(
+        record_message(
+          "unsupported record \{obj.kind} " + @rive.type_name(obj.kind),
+        ),
+      )
+    }
     if obj.kind is (128 | 169 | 168) && current != board {
-      fail("unsupported event outside selected artboard")
+      if is_dependency {
+        fail(record_message("unsupported event outside selected artboard"))
+      } else if current < 0 {
+        fail("unsupported event outside selected artboard")
+      }
     }
     if !tabs && obj.kind is (668 | 84 | 654 | 658 | 669 | 670) {
       guard current == board else {
-        fail("unsupported semantic control outside selected artboard")
+        fail(
+          record_message(
+            "unsupported semantic control outside selected artboard",
+          ),
+        )
       }
       if obj.kind == 668 && !string_control {
         tap_count += 1
@@ -293,7 +366,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
     if obj.kind == 65 && obj.get(160) is Some(_) && current != board {
-      fail("unsupported exit time outside selected artboard")
+      fail(record_message("unsupported exit time outside selected artboard"))
     }
     let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432) ||
       (string_control && obj.kind is (443 | 433))
@@ -323,27 +396,29 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     if obj.kind == 92 &&
       obj.get(197) is Some(@rive.Uint(v)) &&
       v == 0xFFFF_FFFFU {
-      fail("unassigned nested artboard")
+      fail(record_message("unassigned nested artboard"))
     }
-    let props = props_json(obj, Some(allowed))
+    let props = props_json(obj, Some(allowed)) catch {
+      e => fail(record_message(failure_reason(e.to_string())))
+    }
     for field in [16, 17] {
       if obj.get(field) is Some(@rive.Float32(scale)) && scale.abs() > 256 {
-        fail("scale limit exceeded")
+        fail(record_message("scale limit exceeded"))
       }
     }
     if obj.kind is (30 | 37) && obj.get(68) is Some(@rive.Uint(v)) && v > 4U {
-      fail("unsupported interpolation")
+      fail(record_message("unsupported interpolation"))
     }
     if obj.kind is (28 | 138 | 174) &&
       obj.get(5) is Some(@rive.Uint(v)) &&
       v != 0U {
-      fail("unsupported interpolator parent")
+      fail(record_message("unsupported interpolator parent"))
     }
     if obj.kind is (51 | 52) {
       let sides = match obj.get(125) {
         Some(@rive.Uint(n)) if n >= 2U && n <= 512U => n.reinterpret_as_int()
         None => 5
-        _ => fail("invalid polygon or star side count")
+        _ => fail(record_message("invalid polygon or star side count"))
       }
       vertices += sides * 4
     } else if obj.kind is (4 | 7 | 8) {
@@ -358,7 +433,21 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       projections += 1
     }
     guard vertices <= 32768 && vertices * projections <= 131072 else {
-      fail("geometry limit exceeded")
+      fail(record_message("geometry limit exceeded"))
+    }
+    if obj.kind == 1 &&
+      on_board >= 0 &&
+      on_board < boards &&
+      on_board != board &&
+      !reachable[on_board] &&
+      text_candidates[on_board] {
+      let (start, stop) = board_bounds(
+        starts,
+        on_board,
+        source.objects.length(),
+      )
+      validate_text_sibling(source.objects, start, stop)
+      text_boards[on_board] = true
     }
     if current == board {
       if tabs {
@@ -394,45 +483,72 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     Some(spec) => aligned_control_objects(source.objects, spec.directive)
     None => source.objects
   }
-  let edges = check_nested_graph(graph_objects, all_clips)
+  if !tabs && board >= 0 && board < boards {
+    for bi in 0..<boards {
+      if bi != board && reachable[bi] {
+        let (start, stop) = board_bounds(starts, bi, source.objects.length())
+        for j = start; j < stop; j = j + 1 {
+          if source.objects[j].kind == 53 {
+            fail(
+              board_message(
+                predecessor, board, bi, true, "nested state machine is unsupported",
+              ),
+            )
+          }
+        }
+      }
+    }
+  }
+  ignore(check_nested_graph(graph_objects, all_clips, host_edges))
   check_rig_graph(graph_objects, all_clips)
   let movie = @player.load(data)
   let b = require_board(movie, board, bindable_boards)
   let clips = clips_json(all_clips, board)
   let definitions : Array[Json] = []
+  if !tabs && board >= 0 && board < boards {
+    for idx in 0..<boards {
+      if reachable[idx] && idx != board {
+        let (start, stop) = board_bounds(starts, idx, source.objects.length())
+        let path = board_path(predecessor, board, idx)
+        let definition = lower_definition(
+          movie, source, start, stop, all_clips, idx, bindable_boards, path,
+        ) catch {
+          e =>
+            fail(board_path_label(path) + ": " + failure_reason(e.to_string()))
+        }
+        definitions.push(definition)
+      }
+    }
+  }
+  let validation : Array[Json] = []
   if !tabs {
-    let starts = board_starts(source.objects)
-    let boards = starts.length()
-    if board >= 0 && board < boards {
-      let seen = Array::makei(boards, fn(_) { false })
-      let queue : Array[Int32] = [board]
-      seen[board] = true
-      let mut cursor = 0
-      while cursor < queue.length() {
-        let at = queue[cursor]
-        cursor += 1
-        for target in edges[at] {
-          if !seen[target] {
-            seen[target] = true
-            queue.push(target)
+    for bi in 0..<boards {
+      if bi != board && !reachable[bi] && !text_boards[bi] {
+        let (start, stop) = board_bounds(starts, bi, source.objects.length())
+        let mut has_event_records = false
+        for j = start; j < stop; j = j + 1 {
+          if source.objects[j].kind is (128 | 169 | 168) {
+            has_event_records = true
+            break
           }
         }
-      }
-      for idx in 0..<boards {
-        if seen[idx] && idx != board {
-          let (start, stop) = board_bounds(starts, idx, source.objects.length())
-          let def_board = require_board(movie, idx, bindable_boards)
-          let def_records = board_records_json(source.objects, start, stop)
-          let def_clips = clips_json(all_clips, idx)
-          let def_draws = movie.vector_geometry(board=idx)
-          definitions.push({
-            "index": idx,
-            "name": def_board.name,
-            "width": def_board.width,
-            "height": def_board.height,
-            "records": @json.to_json(def_records),
-            "clips": @json.to_json(def_clips),
-            "draws": @json.to_json(def_draws),
+        if has_event_records {
+          let board_info = require_board(movie, bi, bindable_boards) catch {
+            e =>
+              fail(
+                "artboard " +
+                bi.to_string() +
+                ": " +
+                failure_reason(e.to_string()),
+              )
+          }
+          let val_records = board_records_json(source.objects, start, stop)
+          let val_clips = clips_json(all_clips, bi)
+          validation.push({
+            "board": bi,
+            "records": @json.to_json(val_records),
+            "clips": @json.to_json(val_clips),
+            "machines": @json.to_json(board_info.machines),
           })
         }
       }
@@ -488,6 +604,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "machines": @json.to_json(b.machines),
     "draws": @json.to_json(draws),
     "definitions": @json.to_json(definitions),
+    "validation": @json.to_json(validation),
   }
 }
 

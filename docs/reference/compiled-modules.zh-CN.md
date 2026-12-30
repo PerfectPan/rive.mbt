@@ -33,9 +33,24 @@ node tools/compile.mjs examples/signal.riv --html -o _build/switch.html
 
 ## 支持范围
 
-编译器检查**整个文件**，包括未选中的画板。选择参数见 `node tools/compile.mjs --help`。超过 1 MiB 的文件、文字、图片、脚本、通用数据绑定和动态布局不在支持范围内。遇到拒绝时请保留原件，改用[完整播放器](runtime.zh-CN.md)验证。
+编译器对**整个文件**检查结构和资源用量。选中的画板及其依赖的画板都必须在渲染支持范围内。超过 1 MiB 的文件、脚本、图片、通用数据绑定和动态布局仍不受支持。遇到拒绝时请保留原件，改用[完整播放器](runtime.zh-CN.md)验证。
 
 具体限制见[记录检查](../../rive/aot/lower.mbt)和[编译检查](../../packages/aot/plan.mjs)。编译成功后仍需验证交互。编译器拒绝文件时，命令行或 Lab 会说明原因，不会生成残缺的模块。Lab 会保留当前画面、运行时、选择器和操作记录。实测覆盖情况见[验证指南](../development/verification.zh-CN.md#aot-兼容性报告)。
+
+### 单独导出一个画板
+
+使用原文件里从 0 开始的画板编号。解压[工具包](../../README.zh-CN.md#浏览器工具和命令行)并安装命令行依赖后，在解压目录里分别导出 `before.riv` 中的两个独立控件。
+
+```sh
+node tools/compile.mjs before.riv --board 0 --machine 0 -o _build/overview.mjs
+node tools/compile.mjs before.riv --board 1 --machine 0 --html -o _build/checkout.html
+```
+
+打开 `checkout.html`，将 `progress` 设为 `0.75` 并点击控件，指示点会向右移动，按钮变绿。换用 `after.riv` 和新的输出文件名重复操作，在相同进度下，Checkout 仍保持关闭。两份文件的 Overview 表现一致。
+
+各独立控件可以有各自的输入、事件和点击监听器。未被引用的控件名称和动作不会写入导出模块。多个实例共用一份嵌套画板定义，各自保留独立时钟。报错 `artboard 0 -> 2 -> 1: unsupported record 134 Text` 表示画板 0 引用了画板 2，而画板 2 又依赖画板 1 上的文字。
+
+如果单独的静态文字画板只使用本地样式和纯色填充，编译器可以在检查后略过它。编译器仍不能渲染文字。未知记录、无效引用、循环依赖、不安全内容或资源超限仍可能阻止整个文件导出。详见[画板选择测试](../../test/aot-artboards.test.mjs)和[下载体积测量](../development/verification.zh-CN.md#aot-兼容性报告)。
 
 ### 动态描边与旧版矢量文件
 

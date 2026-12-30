@@ -33,9 +33,24 @@ For live playback keep the player between frames, pass elapsed seconds to `advan
 
 ## Supported scope
 
-Compilation checks the **whole file**, including unselected artboards. Use `node tools/compile.mjs --help` for selection flags. Files over 1 MiB, text, images, scripts, general data binding and dynamic layout are outside the supported subset. On rejection, keep the source and try the [full player](runtime.md).
+Compilation checks the **whole file** for structural errors and resource limits. The selected artboard and the boards it uses must fit the supported rendering subset. Files over 1 MiB, scripts, images, general data binding and dynamic layout remain unsupported. On rejection, keep the source and try the [full player](runtime.md).
 
 See the [record checks](../../rive/aot/lower.mbt) and [compiler checks](../../packages/aot/plan.mjs) for precise eligibility. A successful build still needs interaction tests. On rejection, the CLI or Lab reports the reason and produces no partial module. Lab keeps the current view, runtime, selectors and recording. See [verification](../development/verification.md#aot-compatibility-report) for measured coverage.
+
+### Select one artboard
+
+Use the zero-based board index from the original file. From the extracted [toolkit](../../README.md#browser-tools-and-cli) with the CLI dependencies installed, export the two independent controls in `before.riv` separately.
+
+```sh
+node tools/compile.mjs before.riv --board 0 --machine 0 -o _build/overview.mjs
+node tools/compile.mjs before.riv --board 1 --machine 0 --html -o _build/checkout.html
+```
+
+Open `checkout.html`, set `progress` to `0.75` and click the control. The indicator moves to the right and the button turns green. Repeat with `after.riv` and a new output name. At the same progress the Checkout control stays closed. Overview behaves identically in both files.
+
+An independent control can have its own inputs, events and click listeners. Its names and actions stay out of the selected module. Shared nested definitions appear once, and each instance keeps its own clock. A dependency error such as `artboard 0 -> 2 -> 1: unsupported record 134 Text` means that board 0 uses board 2, which in turn needs text on board 1.
+
+The compiler can omit a separate, validated static text label with a local style and solid fill. It cannot render text. Unknown records, invalid references, cycles, unsafe content and excess resources can still block the entire file. See the [selection tests](../../test/aot-artboards.test.mjs) and [download measurements](../development/verification.md#aot-compatibility-report).
 
 ### Animated outlines and older vector files
 
