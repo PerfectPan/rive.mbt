@@ -7,6 +7,7 @@ fn fields(
   control : Bool,
   layout : Bool,
   solo : Bool,
+  parent : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 | 62 | 63 | 64 => []
@@ -70,6 +71,9 @@ fn fields(
         [4, 5, 13, 14, 15, 16, 17, 18, 23, 197]
       }
     96 => if tabs { tab_fields(kind) } else { [4, 5, 198, 199, 200, 201] }
+    95 if !tabs && !control && parent => [4, 5, 198]
+    98 if !tabs && !control && parent => [4, 5, 198, 202]
+    148 if !tabs && !control && parent => [4, 5, 301, 302]
     409 if !tabs && !control => [4, 5, 7, 8, 494]
     420 =>
       if tabs {
@@ -303,6 +307,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   let boards = starts.length()
   let host_edges = nested_host_edges(source.objects, starts)
   let (reachable, predecessor) = board_reachability(host_edges, board)
+  let candidates = if !tabs && !string_control && board >= 0 && board < boards {
+    parent_candidates(source.objects, starts, host_edges, reachable)
+  } else {
+    Array::makei(boards, fn(_) { false })
+  }
   let text_boards = Array::makei(boards, fn(_) { false })
   let text_candidates = Array::makei(boards, fn(_) { false })
   for bi in 0..<boards {
@@ -332,7 +341,17 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     fn record_message(message : String) -> String {
       board_message(predecessor, board, on_board, is_dependency, message)
     }
-    let allowed = fields(obj.kind, tabs, string_control, layout, solo) catch {
+    let parent_board = on_board >= 0 &&
+      on_board < boards &&
+      candidates[on_board]
+    let allowed = fields(
+      obj.kind,
+      tabs,
+      string_control,
+      layout,
+      solo,
+      parent_board,
+    ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
     }
     if text_component_kind(obj.kind) &&
@@ -463,9 +482,31 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
   }
   let bindable_boards = check_bindable_slots(source)
-  check_constraints(source)
+  check_constraints(source) catch {
+    e =>
+      fail(
+        dependency_board_message(
+          predecessor,
+          board,
+          reachable,
+          constraint_failure_board(source.objects, starts),
+          failure_reason(e.to_string()),
+        ),
+      )
+  }
   if !tabs {
-    check_root_styles(source, layout)
+    check_root_styles(source, layout) catch {
+      e =>
+        fail(
+          dependency_board_message(
+            predecessor,
+            board,
+            reachable,
+            board_index_for_kind(source.objects, starts, 409),
+            failure_reason(e.to_string()),
+          ),
+        )
+    }
   }
   guard !tabs || (current == 0 && board == 0) else {
     fail("enum tabs require a single artboard")
@@ -474,10 +515,42 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     check_mask(components, m)
   }
   let all_clips = @rive.animations(source)
-  let solo_spec = if string_control {
+  let parent_boards = if !tabs &&
+    !string_control &&
+    board >= 0 &&
+    board < boards {
+    validate_parent_boards(source.objects, starts, all_clips, candidates)
+  } else {
+    Array::makei(boards, fn(_) { false })
+  }
+  let mut solo_outside_parents = false
+  if solo {
+    for bi in 0..<boards {
+      if !parent_boards[bi] {
+        let (start, stop) = board_bounds(starts, bi, source.objects.length())
+        for j = start; j < stop; j = j + 1 {
+          if source.objects[j].kind == 147 {
+            solo_outside_parents = true
+          }
+        }
+      }
+    }
+  }
+  let solo_spec = if string_control || !solo_outside_parents {
     None
   } else {
-    validate_solos(source, all_clips)
+    validate_solos(source, all_clips) catch {
+      e =>
+        fail(
+          dependency_board_message(
+            predecessor,
+            board,
+            reachable,
+            board_index_for_kind(source.objects, starts, 147),
+            failure_reason(e.to_string()),
+          ),
+        )
+    }
   }
   let graph_objects = match string_spec {
     Some(spec) => aligned_control_objects(source.objects, spec.directive)
@@ -499,7 +572,9 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
   }
-  ignore(check_nested_graph(graph_objects, all_clips, host_edges))
+  check_nested_graph(
+    graph_objects, all_clips, host_edges, parent_boards, predecessor, board, reachable,
+  )
   check_rig_graph(graph_objects, all_clips)
   let movie = @player.load(data)
   let b = require_board(movie, board, bindable_boards)
@@ -532,7 +607,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
             break
           }
         }
-        if has_event_records {
+        let is_parent = bi < parent_boards.length() && parent_boards[bi]
+        if has_event_records || is_parent {
           let board_info = require_board(movie, bi, bindable_boards) catch {
             e =>
               fail(
@@ -546,6 +622,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
           let val_clips = clips_json(all_clips, bi)
           validation.push({
             "board": bi,
+            "parent": is_parent,
             "records": @json.to_json(val_records),
             "clips": @json.to_json(val_clips),
             "machines": @json.to_json(board_info.machines),

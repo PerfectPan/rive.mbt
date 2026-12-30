@@ -105,9 +105,14 @@ fn check_nested_graph(
   objects : Array[@rive.RivObject],
   clips : Array[@rive.Clip],
   host_edges : Array[Array[Int32]],
-) -> Array[Array[Int32]] raise {
+  parent_boards : Array[Bool],
+  predecessor : Array[Int32],
+  board : Int32,
+  reachable : Array[Bool],
+) -> Unit raise {
   let starts = board_starts(objects)
   let boards = starts.length()
+  guard host_edges.length() == boards else { fail("invalid nested graph") }
   let bounds : Array[(Int32, Int32)] = Array::makei(boards, fn(i) {
     board_bounds(starts, i, objects.length())
   })
@@ -135,21 +140,36 @@ fn check_nested_graph(
           if kind == 92 {
             guard t.property >= 13 && t.property <= 18 else {
               fail(
-                "unsupported animated property \{t.property} on component \{t.target}",
+                dependency_board_message(
+                  predecessor,
+                  board,
+                  reachable,
+                  c.artboard,
+                  "unsupported animated property \{t.property} on component \{t.target}",
+                ),
               )
             }
           } else if kind == 96 {
             fail(
-              "unsupported animated property \{t.property} on component \{t.target}",
+              dependency_board_message(
+                predecessor,
+                board,
+                reachable,
+                c.artboard,
+                "unsupported animated property \{t.property} on component \{t.target}",
+              ),
             )
           }
         }
       }
     }
   }
-  let edges : Array[Array[Int32]] = Array::makei(boards, fn(_) { [] })
   for bi, bound in bounds {
     let (start, stop) = bound
+    let is_parent = bi < parent_boards.length() && parent_boards[bi]
+    fn board_error(message : String) -> String {
+      dependency_board_message(predecessor, board, reachable, bi, message)
+    }
     let hosts : Map[Int32, Int32] = Map([])
     let animated : Map[Int32, Bool] = Map([])
     let mut in_animations = false
@@ -159,62 +179,68 @@ fn check_nested_graph(
       if obj.kind is (31 | 53) {
         in_animations = true
       } else if obj.kind == 92 {
-        guard !in_animations else { fail("misplaced nested artboard") }
+        guard !in_animations else {
+          fail(board_error("misplaced nested artboard"))
+        }
         let parent = match obj.get(5) {
           None => 0
           Some(@rive.Uint(v)) if v <= 8192U => v.reinterpret_as_int()
-          _ => fail("unsupported nested parent")
+          _ => fail(board_error("unsupported nested parent"))
         }
         guard parent >= 0 &&
           parent < stop - start &&
-          objects[start + parent].kind is (1 | 2 | 3) else {
-          fail("unsupported nested parent")
+          (
+            objects[start + parent].kind is (1 | 2 | 3) ||
+            (is_parent && objects[start + parent].kind == 147)
+          ) else {
+          fail(board_error("unsupported nested parent"))
         }
         let target = match obj.get(197) {
-          None => fail("unassigned nested artboard")
+          None => fail(board_error("unassigned nested artboard"))
           Some(@rive.Uint(v)) if v == 0xFFFF_FFFFU =>
-            fail("unassigned nested artboard")
+            fail(board_error("unassigned nested artboard"))
           Some(@rive.Uint(v)) if v <= 8192U && v.reinterpret_as_int() < boards =>
             v.reinterpret_as_int()
-          _ => fail("invalid nested artboard reference")
+          _ => fail(board_error("invalid nested artboard reference"))
         }
-        guard !has_machine[target] else {
-          fail("nested state machine is unsupported")
+        guard is_parent || !has_machine[target] else {
+          fail(board_error("nested state machine is unsupported"))
         }
         match obj.get(23) {
           None => ()
           Some(@rive.Uint(v)) if v == 3U => ()
-          _ => fail("unsupported nested blend mode")
+          _ => fail(board_error("unsupported nested blend mode"))
         }
         hosts[component] = target
       }
     }
-    edges[bi] = if bi < host_edges.length() { host_edges[bi] } else { [] }
     let mut animation_started = false
     for j = start; j < stop; j = j + 1 {
       let obj = objects[j]
       if obj.kind is (31 | 53) {
         animation_started = true
       } else if obj.kind == 96 {
-        guard !animation_started else { fail("misplaced nested animation") }
+        guard !animation_started else {
+          fail(board_error("misplaced nested animation"))
+        }
         let parent = match obj.get(5) {
           Some(@rive.Uint(v)) if v <= 8192U => v.reinterpret_as_int()
-          _ => fail("nested animation has no host")
+          _ => fail(board_error("nested animation has no host"))
         }
         guard hosts.contains(parent) else {
-          fail("nested animation has no host")
+          fail(board_error("nested animation has no host"))
         }
         guard !animated.get_or_default(parent, false) else {
-          fail("multiple nested animations")
+          fail(board_error("multiple nested animations"))
         }
         animated[parent] = true
         let target = hosts.get(parent).unwrap()
         let animation = match obj.get(198) {
           Some(@rive.Uint(v)) if v <= 2147483647U => v.reinterpret_as_int()
-          _ => fail("invalid nested animation")
+          _ => fail(board_error("invalid nested animation"))
         }
         guard animation >= 0 && animation < clip_counts[target] else {
-          fail("invalid nested animation")
+          fail(board_error("invalid nested animation"))
         }
         let speed = match obj.get(199) {
           None => 1.0
@@ -222,37 +248,38 @@ fn check_nested_graph(
             if number_value(value) is Some(v) {
               v
             } else {
-              fail("invalid nested speed")
+              fail(board_error("invalid nested speed"))
             }
         }
-        guard speed.is_finite() else { fail("invalid nested speed") }
+        guard speed.is_finite() else {
+          fail(board_error("invalid nested speed"))
+        }
         let mix = match obj.get(200) {
           None => 1.0
           Some(value) =>
             if number_value(value) is Some(v) {
               v
             } else {
-              fail("unsupported nested mix")
+              fail(board_error("unsupported nested mix"))
             }
         }
-        guard mix == 1.0 else { fail("unsupported nested mix") }
+        guard mix == 1.0 else { fail(board_error("unsupported nested mix")) }
         match obj.get(201) {
           None => ()
           Some(@rive.Flag(_)) => ()
           Some(@rive.Uint(v)) if v == 0U || v == 1U => ()
           Some(@rive.Float32(v)) if v == 0.0 || v == 1.0 => ()
-          _ => fail("invalid nested playing flag")
+          _ => fail(board_error("invalid nested playing flag"))
         }
       }
     }
   }
-  nested_cycles(boards, edges)
+  nested_cycles(boards, host_edges)
   let depth_memo = Array::makei(boards, fn(_) { -1 })
   let count_memo = Array::makei(boards, fn(_) { -1 })
   for bi in 0..<boards {
-    ignore(nested_measure(bi, edges, depth_memo, count_memo, 0))
+    ignore(nested_measure(bi, host_edges, depth_memo, count_memo, 0))
   }
-  edges
 }
 
 ///|
@@ -355,6 +382,62 @@ fn board_path_label(path : Array[Int32]) -> String {
     label = label + " -> " + path[i].to_string()
   }
   label
+}
+
+///|
+fn board_path_message(path : Array[Int32], message : String) -> String {
+  if path.is_empty() {
+    message
+  } else {
+    board_path_label(path) + ": " + message
+  }
+}
+
+///|
+fn dependency_board_message(
+  predecessor : Array[Int32],
+  board : Int32,
+  reachable : Array[Bool],
+  bi : Int32,
+  message : String,
+) -> String {
+  if bi >= 0 && bi != board && bi < reachable.length() && reachable[bi] {
+    board_path_message(board_path(predecessor, board, bi), message)
+  } else {
+    message
+  }
+}
+
+///|
+fn board_index_for_object(
+  starts : Array[Int32],
+  total : Int32,
+  index : Int32,
+) -> Int32 {
+  for bi, start in starts {
+    let (_, stop) = board_bounds(starts, bi, total)
+    if index >= start && index < stop {
+      return bi
+    }
+  }
+  -1
+}
+
+///|
+fn board_index_for_kind(
+  objects : Array[@rive.RivObject],
+  starts : Array[Int32],
+  kind : Int32,
+) -> Int32 {
+  for bi in 0..<starts.length() {
+    let (start, stop) = board_bounds(starts, bi, objects.length())
+    for j = start; j < stop; j = j + 1 {
+      if objects[j].kind == kind {
+        return bi
+      }
+    }
+  }
+  -1
 }
 
 ///|

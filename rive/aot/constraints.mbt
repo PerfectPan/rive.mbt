@@ -251,3 +251,22 @@ fn check_constraints(source : @rive.RivFile) -> Unit raise {
     fail("dependent constraint target")
   }
 }
+
+///|
+fn constraint_failure_board(
+  objects : Array[@rive.RivObject],
+  starts : Array[Int32],
+) -> Int32 {
+  let mut count = 0
+  let mut cid = -1
+  for i, obj in objects {
+    if constraint_kind(obj.kind) {
+      count += 1
+      cid = i
+    }
+  }
+  if count != 1 {
+    return -1
+  }
+  board_index_for_object(starts, objects.length(), cid)
+}

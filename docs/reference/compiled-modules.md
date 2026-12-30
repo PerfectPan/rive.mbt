@@ -50,6 +50,8 @@ Open `checkout.html`, set `progress` to `0.75` and click the control. The indica
 
 An independent control can have its own inputs, events and click listeners. Its names and actions stay out of the selected module. Shared nested definitions appear once, and each instance keeps its own clock. A dependency error such as `artboard 0 -> 2 -> 1: unsupported record 134 Text` means that board 0 uses board 2, which in turn needs text on board 1.
 
+You can also select a child without exporting the parent that drives it. For example, exporting the child of a joystick-controlled timeline gives it an independent playback clock. The compiler [checks the parent references](../../rive/aot/parents.mbt), including joystick axes, remapped timelines and nested state machines selected by a Solo. Exporting the parent itself still requires support for those behaviors.
+
 The compiler can omit a separate, validated static text label with a local style and solid fill. It cannot render text. Unknown records, invalid references, cycles, unsafe content and excess resources can still block the entire file. See the [selection tests](../../test/aot-artboards.test.mjs) and [download measurements](../development/verification.md#aot-compatibility-report).
 
 ### Animated outlines and older vector files

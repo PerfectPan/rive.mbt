@@ -362,6 +362,18 @@ const cases = [
   ["solo_motion", () => soloBytes(soloBoard({
     name: "Solo motion", width: 120, height: 80, keys: true, machine: true,
   })), { machine: 0 }, timeSteps(.1, .1, .05, .15, .2)],
+  ["joystick_nested_remap", () => load("joystick_nested_remap.riv"), { board: 0, machine: 0 },
+    timeSteps(.5, .5)],
+  ["joystick_nested_remap_clip", () => load("joystick_nested_remap.riv"), { board: 0, clip: 0 },
+    timeSteps(.5, .5)],
+  ["solos_with_nested_artboards", () => load("solos_with_nested_artboards.riv"),
+    { board: 0, machine: 0 }, timeSteps(2.5, 7.5)],
+  ["solos_with_nested_artboards_board1_machine", () => load("solos_with_nested_artboards.riv"),
+    { board: 1, machine: 0 }, timeSteps(2.5, 7.5)],
+  ["solos_with_nested_artboards_board0_clip", () => load("solos_with_nested_artboards.riv"),
+    { board: 0, clip: 0 }, timeSteps(2.5, 7.5)],
+  ["solos_with_nested_artboards_board1_clip", () => load("solos_with_nested_artboards.riv"),
+    { board: 1, clip: 0 }, timeSteps(2.5, 7.5)],
 ];
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {

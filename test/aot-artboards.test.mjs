@@ -275,3 +275,37 @@ test("AOT emits a shared diamond dependency once and rejects malformed event sib
       compileError(pattern));
   }
 });
+
+test("AOT prefixes reachable layout, constraint, Solo and nested host failures", async () => {
+  const multiHop = (leaf, extra = []) => {
+    const root = new Board("Root", 60, 40);
+    root.add(92, { 4: "Second", 5: 0, 197: 2 });
+    root.add(92, { 4: "First", 5: 0, 197: 1 });
+    const first = new Board("First", 60, 40);
+    first.add(92, { 5: 0, 197: 3 });
+    const second = new Board("Second", 60, 40);
+    second.add(92, { 5: 0, 197: 3 });
+    return packBoards([root, first, second, leaf, ...extra]);
+  };
+  const layout = new Board("Layout leaf", 60, 40);
+  layout.add(409, { 4: "Box", 5: 0, 7: 40, 8: 40, 494: 0 });
+  await assert.rejects(compile(multiHop(layout), { board: 0, static: true }),
+    compileError(/artboard 0 -> 2 -> 3: layout requires a single artboard/));
+  const constraint = new Board("Constraint leaf", 60, 40);
+  constraint.add(82, { 5: 0, 173: 1, 177: 30 });
+  await assert.rejects(compile(multiHop(constraint), { board: 0, static: true }),
+    compileError(/artboard 0 -> 2 -> 3: constraints require a single artboard/));
+  const solo = new Board("Solo leaf", 60, 40);
+  solo.add(147, { 4: "Solo", 5: 0, 13: 0, 14: 0 });
+  await assert.rejects(compile(multiHop(solo), { board: 0, static: true }),
+    compileError(/artboard 0 -> 2 -> 3: unsupported Solo feature NestedArtboard/));
+  const blend = new Board("Blend leaf", 60, 40);
+  blend.add(92, { 4: "Fourth", 5: 0, 197: 4, 23: 1 });
+  const tail = new Board("Tail", 60, 40);
+  await assert.rejects(compile(multiHop(blend, [tail]), { board: 0, static: true }),
+    compileError(/artboard 0 -> 2 -> 3: unsupported nested blend mode/));
+  const badTarget = new Board("Bad target leaf", 60, 40);
+  badTarget.add(92, { 4: "Bad", 5: 0, 197: 10 });
+  await assert.rejects(compile(multiHop(badTarget), { board: 0, static: true }),
+    compileError(/artboard 0 -> 2 -> 3: invalid nested artboard reference/));
+});

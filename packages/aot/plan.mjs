@@ -29,7 +29,7 @@ const owners = new Map([
 const animated = new Map([
   [1, [18]], [2, [13, 14, 15, 16, 17, 18]], [3, [13, 14, 15, 16, 17, 18]],
   [18, [37]], [19, [38]], [24, [47]], [47, [115]], [668, [997]],
-  [92, [13, 14, 15, 16, 17, 18]], [40, [15]], [41, [15, 91]], [147, [296]],
+  [92, [13, 14, 15, 16, 17, 18]], [98, [202]], [40, [15]], [41, [15, 91]], [147, [296]],
 ]);
 
 // Why: interpolator, validated constraint (whose fixed transforms are
@@ -40,6 +40,7 @@ const inert = new Set([9, 28, 138, 174, 82, 83, 87, 88, 89, 165]);
 
 function components(records, {
   allowEvents = false, allowLayoutShapes = false, allowSoloShapes = false,
+  allowParents = false,
 } = {}) {
   const nodes = [];
   for (const { kind, props } of records) {
@@ -55,7 +56,8 @@ function components(records, {
         check(key === "4" || key === "5", `unsupported event property ${key}`);
       }
     }
-    check(!nodes.length ? kind === 1 : inertKind || owners.has(kind),
+    const parentComponent = allowParents && [92, 95, 98, 148].includes(kind);
+    check(!nodes.length ? kind === 1 : inertKind || owners.has(kind) || parentComponent,
       kind === 168 ? "unsupported record 168" : `misplaced component ${kind}`);
     nodes.push({
       kind, props, parent: inertKind ? 0 : props[5] ?? 0,
@@ -66,7 +68,11 @@ function components(records, {
     const { kind, parent, props } = nodes[i];
     if (inert.has(kind) || kind === 128) continue;
     const parentKind = nodes[parent]?.kind;
-    check(owners.get(kind).includes(parentKind) ||
+    let owner = owners.get(kind)?.includes(parentKind);
+    if (allowParents && kind === 92) owner = [1, 2, 3, 147].includes(parentKind);
+    else if (allowParents && (kind === 95 || kind === 98)) owner = parentKind === 92;
+    else if (allowParents && kind === 148) owner = [1, 2, 3, 40, 41].includes(parentKind);
+    check(owner ||
       (allowLayoutShapes && kind === 3 && parentKind === 409) ||
       (allowSoloShapes && kind === 3 && parentKind === 147),
       `unsupported parent of component ${i}`);
@@ -151,6 +157,13 @@ function readMachine(records, machine, scene, nodes, structural = false) {
     } else if ([68, 70, 71].includes(kind)) {
       check(edge && !listener, "misplaced condition");
       check(kind !== 71 || (p[156] ?? 0) <= 1, "invalid boolean comparison");
+      if (structural) {
+        const input = p[155];
+        const info = Number.isInteger(input) && input >= 0 ? machine.inputs[input] : undefined;
+        const expected = kind === 68 ? "trigger" : kind === 71 ? "boolean" : "number";
+        check(info && info.kind === expected && (p[156] ?? 0) <= 5,
+          "invalid condition input");
+      }
       edge.conditions.push({ kind, input: p[155], op: p[156] ?? 0, value: p[157] ?? 0 });
     } else if (kind === 114) {
       if (structural) {
@@ -434,7 +447,8 @@ function planClicks(nodes, draws, clickListeners) {
 function validateDisconnected(entries) {
   for (const entry of entries ?? []) {
     withBoardPath([entry.board], () => {
-      const nodes = components(entry.records, { allowEvents: true });
+      const nodes = components(entry.records,
+        entry.parent ? { allowParents: true } : { allowEvents: true });
       sections(entry, nodes, true);
     });
   }
