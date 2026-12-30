@@ -68,8 +68,12 @@ To reproduce each row, follow [development setup](../../CONTRIBUTING.md#developm
 | 0.1.6 (`3b3994a`) | 647 | 1 | 36 | 610 | 1285, none compiled |
 | Fixed vector masks (`1ac99c3`) | 647 | 1 | 38 | 608 | 1282, none compiled |
 | Animated path vertices (`f129d98`) | 647 | 1 | 39 | 607 | 1269, none compiled |
+| Timeline events (`52371c9`) | 647 | 1 | 41 | 605 | 1265, none compiled |
+| Mouse buttons (`be03c9b`) | 647 | 1 | 43 | 603 | 1263, none compiled |
 
-At `f129d98`, 39 of the 646 loaded files generated a standalone module (6.04%). All 36 successes from 0.1.6 still compiled. The [renderer tests](../../test/aot.test.mjs) compare intersecting masks in `circle_clips.riv`, a clipped group in `svg_clip_test.riv` and animated paths in `juice.riv` with the MoonBit player and the official renderer. The report counts the default mode of board 0 once per file. The [13 timelines tested separately](../../test/aot-points.test.mjs) in `juice.riv` contribute one success. Of the remaining files, 585 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
+At `be03c9b`, 43 of the 646 loaded files generated a standalone module (6.66%). All 39 successes from 0.1.8 still compiled. Of the remaining files, 581 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred. Each file contributes only the default mode on board 0. Exercising the Hop board in `pointer_buttons.riv` or [13 timelines](../../test/aot-points.test.mjs) in `juice.riv` leaves that count unchanged.
+
+The [renderer tests](../../test/aot.test.mjs) compare pinned fixtures with the MoonBit player and the official renderer. [Timeline tests](../../test/aot-timeline-events.test.mjs) check event timing, loop boundaries and repeated reads. [Button tests](../../test/aot-buttons.test.mjs) check input changes and click events. Lab runs [preflight](../../packages/lab/guard.mjs) before handing an external file to the official SDK. For example, AOT can compile `looping_timeline_events.riv`, but switching to the official SDK in Lab stops at property 396 on its Event record.
 
 The [built-in samples](../../test/aot-pulse-control.test.mjs) stayed at 10/10 throughout the table. That separate set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
 
@@ -94,16 +98,16 @@ To reproduce [#6](https://github.com/PerfectPan/rive.mbt/issues/6), use the [two
 
 | Resources delivered for both controls | Bytes | gzip bytes |
 | --- | ---: | ---: |
-| CLI, two ESM files from separate sources | 16,418 | 8,289 |
-| CLI, two ESM files from the combined source | 16,418 | 8,291 |
-| CLI, two standalone HTML pages from the combined source | 30,334 | 16,283 |
-| Lab, two ESM files from the combined source | 32,760 | 15,097 |
-| Lab, two standalone HTML pages from the combined source | 52,118 | 26,295 |
+| CLI, two ESM files from separate sources | 16,432 | 8,298 |
+| CLI, two ESM files from the combined source | 16,432 | 8,300 |
+| CLI, two standalone HTML pages from the combined source | 31,122 | 16,619 |
+| Lab, two ESM files from the combined source | 32,774 | 15,119 |
+| Lab, two standalone HTML pages from the combined source | 52,914 | 26,624 |
 | Two separate source files, SDK cached | 788 | 621 |
 | Combined source file, SDK cached | 778 | 328 |
 | Combined source file and one cold SDK download | 2,622,695 | 1,067,445 |
 
-Measured on Node.js 26.13.1 with gzip level 9 per resource. The [SDK measurement](../../tools/measure-aot.mjs) counts `canvas_advanced.mjs` and `rive.wasm` from `@rive-app/canvas-advanced` 2.59.0 once. The CLI bundles the helpers used by each export. The offline [Lab build](../../tools/build-lab.mjs) embeds a common set of playback helpers and adds vertex animation code only for modes that need it. With the SDK already cached, the combined source file has the smallest transfer for this example.
+Measured on Node.js 26.13.1 with gzip level 9 per resource. The [SDK measurement](../../tools/measure-aot.mjs) counts `canvas_advanced.mjs` and `rive.wasm` from `@rive-app/canvas-advanced` 2.59.0 once. The CLI bundles the helpers used by each export. The offline [Lab build](../../tools/build-lab.mjs) embeds a common set of playback helpers and adds vertex animation and timeline callback code only for modes that need them. With the SDK already cached, the combined source file has the smallest transfer for this example.
 
 ## The two host backends
 
