@@ -31,4 +31,5 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
+| AOT pointer actions / AOT 指针交互 | [Design / 方案](plans/aot-pointer-actions.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
