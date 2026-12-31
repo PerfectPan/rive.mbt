@@ -26,7 +26,7 @@ moon add PerfectPan/rive
 
 ### Browser tools and CLI
 
-[Download the 0.1.13 toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.13/rive.mbt-0.1.13.zip), extract it and open `rive.mbt/index.html` to preview a local `.riv` file. Open `rive.mbt/_build/lab/index.html` to try the [quick start](#quick-start) offline with all ten built-in samples.
+[Download the 0.1.14 toolkit (ZIP)](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.14/rive.mbt-0.1.14.zip), extract it and open `rive.mbt/index.html` to preview a local `.riv` file. Open `rive.mbt/_build/lab/index.html` to try the [quick start](#quick-start) offline with all ten built-in samples.
 
 To use the CLI, install Node.js 20 or later and run `npm ci --ignore-scripts` in the extracted `rive.mbt` directory.
 

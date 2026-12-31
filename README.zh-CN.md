@@ -26,7 +26,7 @@ moon add PerfectPan/rive
 
 ### 浏览器工具和命令行
 
-[下载 0.1.13 工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.13/rive.mbt-0.1.13.zip)，解压后打开 `rive.mbt/index.html`，即可预览本地 `.riv` 文件。打开 `rive.mbt/_build/lab/index.html`，即可按照[快速开始](#快速开始)离线体验全部 10 个内置样本。
+[下载 0.1.14 工具包（ZIP）](https://github.com/PerfectPan/rive.mbt/releases/download/v0.1.14/rive.mbt-0.1.14.zip)，解压后打开 `rive.mbt/index.html`，即可预览本地 `.riv` 文件。打开 `rive.mbt/_build/lab/index.html`，即可按照[快速开始](#快速开始)离线体验全部 10 个内置样本。
 
 使用命令行工具需要安装 Node.js 20 或更高版本，并在解压后的 `rive.mbt` 目录中运行 `npm ci --ignore-scripts`。
 
