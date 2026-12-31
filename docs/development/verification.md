@@ -72,22 +72,26 @@ To reproduce each row, follow [development setup](../../CONTRIBUTING.md#developm
 | Mouse buttons (`be03c9b`) | 647 | 1 | 43 | 603 | 1263, none compiled |
 | Reversible blends (`2657a15`) | 647 | 1 | 45 | 601 | 1255, none compiled |
 | Boolean switches (`ef5e943`) | 647 | 1 | 47 | 599 | 1250, none compiled |
+| Color and Solo bindings (`db0e71b`) | 647 | 1 | 49 | 597 | 1246, none compiled |
+| Position and color interpolation (`8b370ed`) | 647 | 1 | 50 | 596 | 1244, none compiled |
 
-At `ef5e943`, 47 of the 646 loaded files generated a standalone module (7.28%). All 43 successes from 0.1.9 still compiled. Each file contributes only the default mode on board 0. Of the remaining files, 577 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
+At `8b370ed`, 50 of the 646 loaded files generated a standalone module (7.74%). All 47 successes from 0.1.10 still compiled. Each file contributes only the default mode on board 0. Of the remaining files, 574 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
+
+[Color and position tests](../../test/aot-scalar.test.mjs) compare a recolored artboard, two shapes sharing one color and a moving shape with a one-second time converter. They cover deferred updates, retargeting and the fully transparent frame. [Replay checks](../../test/lab-scalar.test.mjs) compare all four color channels across the three runtimes. The file named `scripted_color.riv` contains no script records.
 
 The two reset-blend fixtures have no paint. [Reversal tests](../../test/aot-reversals.test.mjs) check their clip positions, contribution weights and empty output directly, and compare painted versions of the same controls to both renderers. [Boolean tests](../../test/aot-boolean.test.mjs) check the visible reversal in `early_exit_reversal.riv` and the host-readable value in `scripted_boolean.riv`. The latter contains no script records.
 
 The [renderer tests](../../test/aot.test.mjs) compare pinned fixtures with the MoonBit player and the official renderer. [Timeline tests](../../test/aot-timeline-events.test.mjs) check event timing, loop boundaries and repeated reads. [Button tests](../../test/aot-buttons.test.mjs) check input changes and click events. Lab runs [preflight](../../packages/lab/guard.mjs) before handing an external file to the official SDK. For example, AOT can compile `looping_timeline_events.riv`, but switching to the official SDK in Lab stops at property 396 on its Event record.
 
-The [built-in samples](../../test/aot-pulse-control.test.mjs) stayed at 10/10 throughout the table. That separate set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
+All 11 [built-in samples](../../test/aot-pulse-control.test.mjs) compiled in their default modes, including [Tide](../../test/lab-tide.test.mjs). The 10 original samples still compile. That separate set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
 
-The table groups rejections at `ef5e943` by the first reported reason. Each file contributes once.
+The table groups rejections at `8b370ed` by the first reported reason. Each file contributes once.
 
 | First rejection | Files | Next work |
 | --- | ---: | --- |
 | FontAsset | 145 | Text and fonts |
 | ScriptModuleAsset or ScriptAsset | 136 | Embedded scripts stay excluded and never run |
-| ViewModel | 87 | Nested models, lists and converters |
+| ViewModel | 84 | Nested models, lists and converters |
 | ImageAsset | 32 | Images |
 | LayoutComponent property 196 | 25 | Clipping inside layout boxes |
 | File over 1 MiB | 18 | Keep the file-size limit |
@@ -104,9 +108,9 @@ To reproduce [#6](https://github.com/PerfectPan/rive.mbt/issues/6), use the [two
 | --- | ---: | ---: |
 | CLI, two ESM files from separate sources | 16,432 | 8,299 |
 | CLI, two ESM files from the combined source | 16,432 | 8,300 |
-| CLI, two standalone HTML pages from the combined source | 31,546 | 16,748 |
+| CLI, two standalone HTML pages from the combined source | 31,128 | 16,625 |
 | Lab, two ESM files from the combined source | 32,774 | 15,119 |
-| Lab, two standalone HTML pages from the combined source | 53,338 | 26,758 |
+| Lab, two standalone HTML pages from the combined source | 52,920 | 26,630 |
 | Two separate source files, SDK cached | 788 | 621 |
 | Combined source file, SDK cached | 778 | 328 |
 | Combined source file and one cold SDK download | 2,622,695 | 1,067,445 |

@@ -31,5 +31,4 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
-| Color and number bindings in standalone controls / 独立控件的颜色和数值绑定 | [Design / 方案](plans/aot-color-bindings.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
