@@ -672,10 +672,21 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
 
   document.getElementById("wbTab-aot").click();
   await flush();
+  compile = {
+    contents: "export const x = 1",
+    info: { layouts: [
+      { id: 3, name: "帆影", x: 240, y: 0, width: 240, height: 210 },
+      { id: 8, name: "", x: 0, y: 210, width: 100, height: 60 },
+    ] },
+  };
   action("aot-compile").click();
   await flush();
   assert.deepEqual(downloads, []);
   assert.match(root.querySelector("#wbCompile [role=status]").textContent, /编译完成/);
+  const layout = root.querySelector("#wbCompile .layout-boxes");
+  assert.match(layout.textContent, /帆影/);
+  assert.match(layout.textContent, /240 × 210/);
+  assert.match(layout.textContent, /#8/);
   assert.ok(root.querySelector(".wb-just-compiled"));
   document.getElementById("wbTab-compare").click();
   await flush();
@@ -695,6 +706,7 @@ test("workbench mounts on first update and never reports unconfirmed actions as 
   await flush();
   assert.deepEqual(downloads, ["sky-control.html", "sky.mjs"]);
   assert.equal(action("aot-html"), null);
+  assert.equal(root.querySelector("#wbCompile .layout-boxes"), null);
   assert.match(root.textContent, /重新编译/);
   workbench.update(snapshot);
   await flush();

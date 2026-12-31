@@ -26,6 +26,7 @@ const owners = new Map([
   ...[5, 6, 34, 35].map(kind => [kind, [16]]),
   [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
   [409, [1, 409]], [420, [1, 409]], [668, [3, 409]],
+  [1058, [409]], [1068, [409]],
   [17, [20, 24]], [18, [20, 24]], [22, [20, 24]], [19, [17, 22]], [47, [24]],
   [92, [1, 2, 3]], [96, [92]],
 ]);
@@ -716,7 +717,46 @@ function nodeIsAncestor(nodes, ancestor, id) {
   return false;
 }
 
-function validateDraws(nodes, draws, listeners, clips, collapsed = null) {
+function activeLayoutClipCount(nodes, layoutBoxes, id) {
+  let count = 0;
+  for (let at = id; at > 0; at = nodes[at].parent) {
+    const node = nodes[at];
+    if (node.kind === 409 && node.props[196]) {
+      const box = layoutBoxes.get(at);
+      if (box && box.width > 0 && box.height > 0) count++;
+    }
+  }
+  return count;
+}
+
+function validateLayoutBoxes(scene, nodes) {
+  if (scene.layouts === undefined || scene.layouts === null) {
+    check(!nodes.some(node => node.kind === 409), "missing layout boxes");
+    return null;
+  }
+  check(Array.isArray(scene.layouts) && scene.layouts.length <= 8192,
+    "invalid layout boxes");
+  const boxes = [], seen = new Set();
+  for (const raw of scene.layouts) {
+    check(raw && typeof raw === "object" && !Array.isArray(raw), "invalid layout box");
+    const { id, name, x, y, width, height } = raw;
+    check(Number.isInteger(id) && id > 0 && id < nodes.length && !seen.has(id) &&
+      nodes[id]?.kind === 409, "invalid layout box");
+    check(typeof name === "string" && name.length <= 4096, "invalid layout box");
+    check([x, y, width, height].every(value =>
+      typeof value === "number" && Number.isFinite(value)) && width >= 0 && height >= 0,
+      "invalid layout box");
+    seen.add(id);
+    boxes.push({ id, name, x, y, width, height });
+  }
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i].kind === 409) check(seen.has(i), "missing layout box");
+  }
+  return boxes;
+}
+
+function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts = null) {
+  const layoutBoxes = layouts && new Map(layouts.map(box => [box.id, box]));
   const drawn = new Map(draws.map(d => [d.id, d]));
   const clipSources = clipSourceIds(nodes);
   const visibleClips = nodes.filter(node => node.kind === 42 && node.props[94] !== false);
@@ -799,7 +839,8 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null) {
       totalMaskContours += mask.paths.length;
       check(totalMaskContours <= MAX_CLIP_MASK_CONTOURS, "clipping projection limit exceeded");
     }
-    const expected = visibleClips.filter(clip => nodeIsAncestor(nodes, clip.parent, d.id)).length;
+    const expected = visibleClips.filter(clip => nodeIsAncestor(nodes, clip.parent, d.id)).length +
+      (layoutBoxes ? activeLayoutClipCount(nodes, layoutBoxes, d.id) : 0);
     check(d.masks.length === expected, "clipping mask projection mismatch");
   }
   for (const clip of visibleClips) {
@@ -1778,6 +1819,7 @@ export function plan(scene, { board, machine, clip, still }) {
     allowLayoutShapes: !scene.tabs,
     allowSoloShapes: !scene.tabs && !scene.string,
   });
+  const layouts = validateLayoutBoxes(scene, nodes);
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
   check(!scene.boolean || (!scene.tabs && !scene.string && !scene.taps),
     "unsupported mixed boolean controls");
@@ -1884,7 +1926,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const buttonMask = modernListeners.reduce((mask, listener) =>
     mask | (1 << listener.button), 0);
   const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
-  validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null);
+  validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null, layouts);
   const { clicks, shapeIds } = planClicks(nodes, draws, active?.clickListeners ?? []);
   const points = planPointPaths(scene, nodes, draws, listeners, shapeIds);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
@@ -1899,6 +1941,7 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
     ...(scene.boolean ? { boolean: { path: scene.boolean.path, initial: scene.boolean.initial } } : {}),
     ...(scalar ? { color: { path: scalar.color.path, initial: scalar.color.initial } } : {}),
+    ...(layouts ? { layouts } : {}),
     ...(scalar?.number ? {
       number: scalar.timed ? {
         path: scalar.number.path, initial: scalar.number.initial,

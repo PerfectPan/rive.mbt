@@ -1,7 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
-import { parseHTML } from "linkedom";
 import { createCanvas } from "@napi-rs/canvas";
 import { compile, CompileError } from "../packages/aot/compile.mjs";
 import { generate } from "../packages/aot/source.mjs";
@@ -10,6 +8,7 @@ import { drawFrame } from "../packages/host/canvas.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { Board, stored, write } from "../tools/artboards/format.mjs";
 import { moduleFor } from "./aot-fixtures.mjs";
+import { renderControlPage } from "./fixtures/aot-page.mjs";
 import { compare } from "./reference.mjs";
 import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { load } from "./upstream/snapshot.mjs";
@@ -511,17 +510,10 @@ test("AOT standalone scalar page exposes labeled color alpha and Solo number fie
     const imports = [...page.matchAll(/\bimport\s+(?:[^"'\n]*?\s+from\s+)?"([^"]+)"/g)].map(found => found[1]);
     assert.deepEqual(imports, [match[1]]);
 
-    const { document } = parseHTML(page);
-    const source = document.querySelector("script").textContent;
     const { createPlayer } = await import(match[1]);
     const player = createPlayer();
-    const ctx = createCanvas(info.width, info.height).getContext("2d");
-    document.querySelector("canvas").getContext = () => ctx;
     try {
-      // Run the emitted controls with their real compiled player and no animation loop.
-      runInNewContext(source.replace(/^import .*$/m, ""), {
-        document, info, createPlayer: () => player, requestAnimationFrame: () => 1,
-      });
+      const { document } = renderControlPage(page, info, player);
       const [color, alpha, index] = document.querySelectorAll("input");
       assert.equal(color.getAttribute("aria-label"), info.color.path + " 颜色");
       assert.equal(alpha.getAttribute("aria-label"), info.color.path + " 不透明度");

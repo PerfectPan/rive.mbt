@@ -1,5 +1,16 @@
 ///|
 #derive(@json.FromJson)
+priv struct CompiledBox {
+  id : Int32
+  name : String
+  x : Double
+  y : Double
+  width : Double
+  height : Double
+}
+
+///|
+#derive(@json.FromJson)
 priv struct Target {
   name : String
   mode : String
@@ -11,6 +22,44 @@ priv struct Target {
   output : String
   elapsed : String
   info : String
+  layout_count : Int32
+  layouts : Array[CompiledBox]
+}
+
+///|
+fn Target::layout_boxes(self : Target) -> @html.Html {
+  if self.layouts.is_empty() {
+    return @html.text("")
+  }
+  @html.details(class="wb-details layout-boxes", [
+    @html.summary("布局框（\{self.layout_count}）"),
+    @html.ul(
+      class="mx-0 mt-2 mb-0 grid max-h-72 min-w-0 list-none gap-1.5 overflow-auto overscroll-contain p-0",
+      self.layouts.map(box => {
+        @html.li(
+          class="flex flex-wrap items-center justify-between gap-x-2 rounded-md bg-paper px-2 py-1.5 text-caption",
+          [
+            @html.strong(
+              class="min-w-0 wrap-anywhere",
+              "#\{box.id} \{box.name}",
+            ),
+            @html.span(
+              class="wb-mono text-muted wrap-anywhere",
+              "x \{box.x}   y \{box.y}    \{box.width} × \{box.height}",
+            ),
+          ],
+        )
+      }),
+    ),
+    @html.p(
+      class="mt-1.5 text-caption text-muted",
+      if self.layouts.length() < self.layout_count {
+        "这里只显示前 \{self.layouts.length()} 项。下载 HTML 后可查看所有布局框。"
+      } else {
+        "坐标以画板为准。下载 HTML 后可逐个查看边界。"
+      },
+    ),
+  ])
 }
 
 ///|
@@ -114,6 +163,7 @@ fn Target::view(
           button("下载 .mjs", "aot-download"),
           button("下载 .html", "aot-html"),
         ]),
+        self.layout_boxes(),
         @html.details(class="wb-details", [
           @html.summary("编译信息"),
           @html.pre(

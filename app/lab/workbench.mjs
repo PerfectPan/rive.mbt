@@ -99,6 +99,8 @@ export function mountWorkbench(root, host) {
         example: asset?.id !== "foundry", stale: Boolean(result && staleFor("aot", result, snapshot)),
         output: result ? formatBytes(result.utf8Bytes) : "", elapsed: result ? formatDuration(result.elapsedMs) : "",
         info: result?.details ?? "",
+        layout_count: result?.info?.layouts?.length ?? 0,
+        layouts: result?.info?.layouts?.slice(0, 32) ?? [],
       },
     });
   }

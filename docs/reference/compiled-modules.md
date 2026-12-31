@@ -82,9 +82,13 @@ A follow-path target can be a `PointsPath` or a shape with one direct `PointsPat
 
 ### Fixed layout
 
-The compiler can place fixed-size boxes directly under a single artboard. Each box has its own style and holds painted vector shapes. The root style can set direction, horizontal gap, wrapping and alignment. Resizing the canvas scales the composition as a whole.
+The compiler resolves supported flex, stack and grid layouts at the artboard's authored size. This includes nested boxes, clipping, explicit grid placement and independent artboards made up of fixed layouts. Resizing the canvas scales the whole composition. It does not recalculate line breaks or track sizes.
 
-Keyed tracks, nested artboards, rigging and constraints cannot be combined with these boxes. See the [layout checks](../../rive/aot/layout.mbt) and [layout tests](../../test/aot-layout.test.mjs).
+Read `info.layouts` for the resolved boxes, in the same order as `Movie.picture().layouts`. Each entry has a component `id`, a `name` that may be empty, and `x`, `y`, `width` and `height` in artboard units. These are layout coordinates before artwork transforms. The array and entries are frozen in the exported module. A layout with no paint still reports its boxes and draws a transparent frame.
+
+Open a standalone HTML control and use **查看布局** to outline all boxes or one component. The overlay leaves the actual canvas untouched. See [the Atlas example](../../tools/artboards/atlas.mjs) and [page checks](../../test/aot-layout-page.test.mjs).
+
+Keep the drawables in each nested box together in the file. Interleaving siblings' children can change the clipping order. The compiler rejects disjoint subtrees, mixed layout and plain boards, animated layout tracks, scrolling, nested artboards, rigging and constraints in this subset. See the [layout checks](../../rive/aot/layout.mbt) and [layout tests](../../test/aot-layout.test.mjs).
 
 ### Fixed and animated Solo selections
 

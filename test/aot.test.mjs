@@ -399,6 +399,15 @@ test("every compiled upstream asset has an independent renderer comparison", asy
   covered.add("scripted_color.riv"); // covered by the scalar suite
   covered.add("collapsable_data_binding.riv"); // covered by the scalar suite
   covered.add("data_converter_interpolator_reset.riv"); // covered by the scalar suite
+  covered.add("layout/grid_2x2.riv"); // covered by the layout suite
+  covered.add("layout/grid_auto_rows.riv"); // covered by the layout suite
+  covered.add("layout/grid_track_types.riv"); // covered by the layout suite
+  covered.add("layout/grid_min_content.riv"); // covered by the layout suite
+  covered.add("layout/stack.riv"); // covered by the layout suite
+  covered.add("layout/styled_flex.riv"); // covered by the layout suite
+  covered.add("layout/transform_offset.riv"); // covered by the layout suite
+  covered.add("layout/transform_offset_legacy.riv"); // covered by the layout suite
+  covered.add("layout/artboard_percent_margin.riv"); // covered by the layout suite
   for (const suite of corpus()) {
     for (const name of suite.files) {
       try {

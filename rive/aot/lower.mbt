@@ -81,7 +81,7 @@ fn fields(
     95 if !tabs && !control && parent => [4, 5, 198]
     98 if !tabs && !control && parent => [4, 5, 198, 202]
     148 if !tabs && !control && parent => [4, 5, 301, 302]
-    409 if !tabs && !control => [4, 5, 7, 8, 494]
+    409 if !tabs && !control => [4, 5, 7, 8, 13, 14, 196, 494]
     420 =>
       if tabs {
         tab_fields(kind)
@@ -89,11 +89,14 @@ fn fields(
         control_fields(kind)
       } else if layout {
         [
-          5, 498, 598, 604, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626, 632,
+          5, 498, 499, 508, 509, 510, 511, 512, 513, 514, 515, 598, 604, 606, 607,
+          608, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626, 632, 655, 656, 1059,
         ]
       } else {
         [5, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626]
       }
+    1058 if !tabs && !control && layout => [5, 1061, 1062, 1063, 1064, 1065]
+    1068 if !tabs && !control && layout => [5, 1047, 1048, 1049, 1050]
     114 => [138, 224, 225]
     168 => [389]
     115 => [227]
@@ -881,6 +884,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
           }
       }
   }
+  let layouts = if layout {
+    @json.to_json(movie.play_static(board~).picture().layouts)
+  } else {
+    Json::null()
+  }
   {
     "name": b.name,
     "width": b.width,
@@ -895,6 +903,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "clips": @json.to_json(clips),
     "machines": @json.to_json(b.machines),
     "draws": @json.to_json(draws),
+    "layouts": layouts,
     "definitions": @json.to_json(definitions),
     "validation": @json.to_json(validation),
   }

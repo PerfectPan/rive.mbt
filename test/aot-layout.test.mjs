@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createCanvas } from "@napi-rs/canvas";
 import { compile, CompileError } from "../packages/aot/compile.mjs";
+import { drawFrame } from "../packages/host/canvas.mjs";
+import { Movie } from "../packages/host/runtime.mjs";
 import { Board, packBoards } from "../tools/artboards/format.mjs";
+import { moduleFor } from "./aot-fixtures.mjs";
+import { compare } from "./reference.mjs";
+import { assertStrictPixels } from "./layout-fixtures.mjs";
+import { load } from "./upstream/snapshot.mjs";
 
 const compileError = pattern => error => error instanceof CompileError && pattern.test(error.message);
 
@@ -116,4 +123,225 @@ test("AOT rejects animated and combined fixed layout scenes", async () => {
   });
   await assert.rejects(compile(combined.bytes(), { static: true }),
     compileError(/unsupported constraint scene feature LayoutComponent/));
+});
+
+async function layoutRuntime(bytes, board = 0, options = {}) {
+  const { createPlayer, info } = await moduleFor(bytes, { ...options, board });
+  assert.ok(Array.isArray(info.layouts), `expected layouts for board ${board}`);
+  assert.equal(Object.isFrozen(info.layouts), true);
+  for (const box of info.layouts) {
+    assert.equal(Object.isFrozen(box), true);
+    assert.ok(Number.isInteger(box.id) && box.id > 0);
+    assert.equal(typeof box.name, "string");
+    for (const key of ["x", "y", "width", "height"]) {
+      assert.ok(typeof box[key] === "number" && Number.isFinite(box[key]));
+    }
+  }
+  const player = createPlayer(), movie = new Movie(bytes);
+  try {
+    const width = Math.round(info.width), height = Math.round(info.height);
+    const canvas = createCanvas(width, height), peer = createCanvas(width, height);
+    player.draw(canvas.getContext("2d"));
+    movie.select(board, info.clip ?? -1, info.machine ?? -1);
+    const picture = movie.picture(0);
+    drawFrame(peer.getContext("2d"), movie.board, picture);
+    const pixels = Buffer.from(canvas.getContext("2d").getImageData(0, 0, width, height).data);
+    const expected = Buffer.from(peer.getContext("2d").getImageData(0, 0, width, height).data);
+    assert.ok(pixels.equals(expected), `compiled layout pixels match Movie on board ${board}`);
+    assert.deepEqual(info.layouts, picture.layouts);
+    return { info, pixels };
+  } finally {
+    player.dispose();
+    movie.dispose();
+  }
+}
+
+function paintedGridBoard({ disjoint = false, noTracks = false, alter } = {}) {
+  const b = new Board("Painted Grid", 200, 100);
+  const root = b.add(409, { 4: "Root", 5: 0, 7: 200, 8: 100, 196: true });
+  const left = b.add(409, { 4: "Left", 5: root, 7: 100, 8: 100, 196: true });
+  let leftShape = null;
+  if (!disjoint) leftShape = b.rect(left, 55, 20, 70, 60, 0, "3d7cd9");
+  b.paint(left, "d94f3d");
+  const right = b.add(409, { 4: "Right", 5: root, 7: 100, 8: 100 });
+  const rightShape = b.rect(right, 20, 20, 60, 60, 0, "f2c14e");
+  if (disjoint) leftShape = b.rect(left, 55, 20, 70, 60, 0, "3d7cd9");
+  const tracks = noTracks ? [] : [
+    b.add(1058, { 5: root, 1062: 1, 1063: 100 }),
+    b.add(1058, { 5: root, 1062: 1, 1063: 100 }),
+    b.add(1058, { 5: root, 1061: 1, 1062: 1, 1063: 100 }),
+  ];
+  const rootStyle = b.add(420, { 5: root, 1059: 1 });
+  const leftStyle = b.add(420, { 5: left });
+  const rightStyle = b.add(420, { 5: right });
+  b.records[root + 1][1][494] = rootStyle;
+  b.records[left + 1][1][494] = leftStyle;
+  b.records[right + 1][1][494] = rightStyle;
+  if (alter) alter(b, { root, left, right, leftShape, rightShape, tracks, rootStyle, leftStyle, rightStyle });
+  return b;
+}
+
+const GEOMETRY_ONLY_LAYOUTS = [
+  ["layout/grid_2x2", 0, [[0, 0, 0, 0], [0, 0, 100, 50], [100, 0, 100, 50], [0, 50, 200, 50]]],
+  ["layout/grid_auto_rows", 0, [
+    [0, 0, 0, 0], [0, 0, 100, 50], [100, 0, 100, 50],
+    [0, 50, 100, 40], [100, 50, 100, 40], [0, 90, 100, 40],
+  ]],
+  ["layout/grid_track_types", 0, [
+    [0, 0, 200, 200], [0, 0, 60, 50], [60, 0, 50, 50], [110, 0, 90, 50],
+  ]],
+  ["layout/stack", 0, [[0, 0, 200, 200], [0, 0, 200, 200], [160, 160, 40, 40]]],
+  ["layout/styled_flex", 0, [[5, 5, 200, 200], [15, 25, 160, 140]]],
+  ["layout/transform_offset", 0, [[0, 0, 200, 200], [0, 0, 50, 50]]],
+  ["layout/transform_offset_legacy", 0, [[0, 0, 200, 200], [0, 0, 50, 50]]],
+];
+
+test("AOT solved fixed layout boxes are exact, frozen and ink-free when geometry-only", async () => {
+  for (const [file, board, expected] of GEOMETRY_ONLY_LAYOUTS) {
+    const { info, pixels } = await layoutRuntime(load(file + ".riv"), board);
+    assert.deepEqual(info.layouts.map(({ x, y, width, height }) => [x, y, width, height]),
+      expected, file);
+    for (let i = 3; i < pixels.length; i += 4) {
+      assert.equal(pixels[i], 0, `${file} produced ink`);
+    }
+  }
+  const plain = new Board("Plain", 40, 40);
+  plain.rect(0, 5, 5, 20, 20, 0, "EEAA33");
+  const { info: plainInfo } = await moduleFor(plain.bytes(), { static: true });
+  assert.equal("layouts" in plainInfo, false);
+});
+
+test("AOT fixed layout paints, grids and multiple layout-only boards match Movie and official", async () => {
+  const painted = load("layout/artboard_percent_margin.riv");
+  const margin = await layoutRuntime(painted, 0);
+  assert.deepEqual(margin.info.layouts.map(({ x, y, width, height }) => [x, y, width, height]), [
+    [0, 0, 501, 89], [0, 0, 501, 0], [0, 0, 501, 89], [0, 0, 172, 89],
+    [172, 0, 157, 89], [329, 0, 172, 89],
+  ]);
+  assert.ok(margin.pixels.some((value, index) => index % 4 === 3 && value !== 0));
+  assertStrictPixels("artboard_percent_margin", await compare(painted, { board: 0 }));
+
+  const grids = load("layout/grid_min_content.riv");
+  for (let board = 0; board < 5; board++) {
+    const result = await layoutRuntime(grids, board);
+    assert.ok(result.info.layouts.length > 0, `grid_min_content board ${board}`);
+    assert.ok(result.pixels.some((value, index) => index % 4 === 3 && value !== 0),
+      `grid_min_content board ${board} paints`);
+    assertStrictPixels(`grid_min_content board ${board}`, await compare(grids, { board }));
+  }
+});
+
+test("AOT preserves frozen layouts for prior fixed controls", async () => {
+  for (const file of [
+    "layout/layout_center", "layout/layout_horizontal", "layout/layout_horizontal_gaps",
+    "layout/layout_horizontal_wrap", "layout/layout_vertical",
+  ]) {
+    await layoutRuntime(load(file + ".riv"), 0, { machine: 0 });
+  }
+});
+
+test("enum selections keep the exported layout boxes at their original positions", async t => {
+  const bytes = load("semantic/tabtest.riv");
+  const { info } = await moduleFor(bytes, { machine: 0 });
+  const movie = new Movie(bytes);
+  t.after(() => movie.dispose());
+  movie.select(0, -1, 0);
+  for (const value of info.enum.values) {
+    movie.vmSetEnum(info.enum.path, value);
+    movie.advance(.62);
+    assert.deepEqual(info.layouts, movie.picture().layouts, value);
+  }
+});
+
+test("AOT clips a painted grid and refuses disjoint drawable order", async () => {
+  const bytes = paintedGridBoard().bytes();
+  const result = await layoutRuntime(bytes, 0);
+  assert.deepEqual(result.info.layouts.map(({ name, x, y, width, height }) => [name, x, y, width, height]), [
+    ["Root", 0, 0, 200, 100],
+    ["Left", 0, 0, 100, 100],
+    ["Right", 100, 0, 100, 100],
+  ]);
+  assert.ok(result.pixels.some((value, index) => index % 4 === 3 && value !== 0));
+  const colors = new Set();
+  for (let i = 0; i < result.pixels.length; i += 4) {
+    if (result.pixels[i + 3] !== 0) {
+      colors.add(`${result.pixels[i]},${result.pixels[i + 1]},${result.pixels[i + 2]}`);
+    }
+  }
+  assert.ok(colors.size >= 2, "painted grid shows multiple colors");
+  assertStrictPixels("painted_grid", await compare(bytes, { board: 0 }));
+  await assert.rejects(
+    compile(paintedGridBoard({ disjoint: true }).bytes(), { board: 0 }),
+    compileError(/disjoint layout drawable order/),
+  );
+});
+
+test("AOT rejects empty direct layout boxes with only clip or offset flags", async () => {
+  for (const [label, props] of [
+    ["clip false", { 196: false }],
+    ["clip true", { 196: true }],
+    ["offset", { 13: 3 }],
+    ["clip and offset", { 196: true, 13: 3, 14: 4 }],
+  ]) {
+    const bytes = layoutBoard((b, { box }) => {
+      Object.assign(b.records[box + 1][1], props);
+    }, { empty: true }).bytes();
+    await assert.rejects(
+      compile(bytes, { static: true }),
+      compileError(/empty layout box/),
+      label,
+    );
+  }
+});
+
+test("AOT rejects malformed extended layout owners, styles, tracks and placements", async () => {
+  await assert.rejects(
+    compile(paintedGridBoard({ noTracks: true }).bytes(), { board: 0 }),
+    compileError(/invalid layout grid tracks/),
+  );
+  const cases = {
+    trackBadCollection: (b, { tracks }) => { b.records[tracks[0] + 1][1][1061] = 4; },
+    trackBadType: (b, { tracks }) => { b.records[tracks[0] + 1][1][1062] = 4; },
+    trackBadValue: (b, { tracks }) => { b.records[tracks[0] + 1][1][1063] = -1; },
+    trackUnpairedMax: (b, { tracks }) => { b.records[tracks[0] + 1][1][1064] = 2; },
+    trackNotGrid: (b, { rootStyle }) => { b.records[rootStyle + 1][1][1059] = 0; },
+    gridTrackOnFlex: (b, { left }) => {
+      b.add(1058, { 5: left, 1062: 1, 1063: 10 });
+    },
+    styleBadLayoutType: (b, { rootStyle }) => { b.records[rootStyle + 1][1][1059] = 3; },
+    styleBadScale: (b, { leftStyle }) => { b.records[leftStyle + 1][1][655] = 3; },
+    styleBadUnits: (b, { leftStyle }) => { b.records[leftStyle + 1][1][617] = 3; },
+    styleUnsupportedFlag: (b, { rootStyle }) => { b.records[rootStyle + 1][1][596] = 1; },
+    styleScroll: (b, { rootStyle }) => { b.records[rootStyle + 1][1][605] = 1; },
+    badParentIndex: (b, { right }) => { b.records[right + 1][1][5] = 99; },
+    parentCycle: (b, { right }) => { b.records[right + 1][1][5] = right; },
+    shapeOutsideBox: (b, { leftShape }) => { b.records[leftShape.id + 1][1][5] = 0; },
+    duplicatePlacement: (b, { left }) => {
+      b.add(1068, { 5: left, 1047: 2 });
+      b.add(1068, { 5: left, 1049: 2 });
+    },
+    placementOnNonGrid: (b, { left, right }) => {
+      b.records[right + 1][1][5] = left;
+      b.add(1068, { 5: right, 1047: 2 });
+    },
+    placementBadSpan: (b, { root, left }) => {
+      const p = b.add(1068, { 5: left, 1047: 2 });
+      b.records[p + 1][1][1049] = 65;
+    },
+    participant: b => { b.add(1066, { 5: 1 }); },
+    scroll: b => { b.add(521, { 5: 1 }); },
+    text: (b, { root }) => { b.add(134, { 5: root }); },
+    misplacedStyle: (b, { rightStyle }) => { b.records[rightStyle + 1][1][5] = 1; },
+  };
+  for (const [label, alter] of Object.entries(cases)) {
+    await assert.rejects(
+      compile(paintedGridBoard({ alter }).bytes(), { board: 0 }),
+      error => error instanceof CompileError,
+      label,
+    );
+  }
+  await assert.rejects(
+    compile(packBoards([new Board("Plain", 40, 40), layoutBoard()]), { board: 0 }),
+    compileError(/layout requires a single artboard/),
+  );
 });

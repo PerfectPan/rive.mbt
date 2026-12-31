@@ -15,6 +15,7 @@ import { drawFrame } from "../packages/host/canvas.mjs";
 import { skyBytes } from "./artboards/sky.mjs";
 import { pulseBytes } from "./artboards/pulse.mjs";
 import { tideBytes } from "./artboards/tide.mjs";
+import { atlasBytes } from "./artboards/atlas.mjs";
 import { featuredSamples } from "./artboards/featured.mjs";
 import { gateBytes } from "./artboards/gate.mjs";
 
@@ -28,6 +29,7 @@ if (!Array.isArray(featured) ||
 }
 const moreSamples = [
   ["tide", "双生水母", "换色与图层切换", tideBytes()],
+  ["atlas", "旅行图鉴", "网格与裁剪", atlasBytes()],
   ["sky", "山湖天色", "语义选择", skyBytes()],
   ["pulse", "脉冲信标", "动态命中", pulseBytes()],
   ["signal", "轻触开关", "触发器"],

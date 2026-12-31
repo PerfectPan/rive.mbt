@@ -794,12 +794,15 @@ export function emit(plan, prelude) {
       callbacks?.get(info.clip), constant));
   }
   const constants = lines();
+  const freezeMetadata = ["string", "boolean", "color", "number"]
+    .filter(key => info[key]).map(key => `Object.freeze(info.${key});`).join("") +
+    (info.layouts ? "for(const box of info.layouts)Object.freeze(box);Object.freeze(info.layouts);" : "");
   const clear = info.inputs.map((v, i) => v.kind === "trigger" ? `inputs[${i}]=0;` : "");
   return `
     ${head}
     export const info=describe(${literal(info)});
     ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
-    ${info.string ? "Object.freeze(info.string);" : ""}${info.boolean ? "Object.freeze(info.boolean);" : ""}${info.color ? "Object.freeze(info.color);" : ""}${info.number ? "Object.freeze(info.number);" : ""}
+    ${freezeMetadata}
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[]${buttonState ? ", bphase=[], bbutton=[], bheld=[]" : ""};

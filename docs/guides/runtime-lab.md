@@ -18,6 +18,8 @@ All built-in samples support **AOT** in their default mode. In a local build, ch
 
 To try a color change, open **更多样本** → **双生水母**. Keep the state machine selected and switch **运行时** to **AOT**. In **语义与输入**, set **荧光** to `#ffcc4480` and press Tab. Change **水母** from `0` to `1` and press Tab again. The pale yellow light moves from left to right. Click step 2 to bring it back to the left, then step 4 to see it on the right. Switch to MoonBit or the official SDK to replay the same steps. See [color records](../reference/interaction-records.md#record-a-color-change) for the file format.
 
+To inspect fixed layout, open **更多样本** → **旅行图鉴**, then select **静态编译** → **编译当前控件**. Expand **布局框**. The list shows the artboard grid and six pictures. Download the HTML, open it offline and select **帆影** from **查看布局**. Its box is 240 × 210 at (240, 0). Switch back to the first option to hide the outline.
+
 In `珊瑚潮汐`, choose `风暴`, tap `投喂` and advance a frame, then select **AOT** under **运行时** to replay. If compilation fails, the runtime panel explains why and Lab keeps the current view and recording.
 
 ## Scroll and selectors
