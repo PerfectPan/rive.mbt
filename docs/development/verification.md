@@ -115,13 +115,15 @@ To reproduce [#6](https://github.com/PerfectPan/rive.mbt/issues/6), use the [two
 | CLI, two ESM files from separate sources | 16,432 | 8,299 |
 | CLI, two ESM files from the combined source | 16,432 | 8,300 |
 | CLI, two standalone HTML pages from the combined source | 31,128 | 16,625 |
-| Lab, two ESM files from the combined source | 32,774 | 15,119 |
-| Lab, two standalone HTML pages from the combined source | 52,920 | 26,630 |
+| Lab, two ESM files from the combined source | 24,042 | 11,353 |
+| Lab, two standalone HTML pages from the combined source | 41,272 | 21,108 |
 | Two separate source files, SDK cached | 788 | 621 |
 | Combined source file, SDK cached | 778 | 328 |
 | Combined source file and one cold SDK download | 2,622,695 | 1,067,445 |
 
 Measured on Node.js 26.13.1 with gzip level 9 per resource. The [SDK measurement](../../tools/measure-aot.mjs) counts `canvas_advanced.mjs` and `rive.wasm` from `@rive-app/canvas-advanced` 2.59.0 once. The CLI bundles the helpers used by each export. The offline [Lab build](../../tools/build-lab.mjs) embeds a common set of playback helpers and includes extra helpers only when the selected mode needs them. With the SDK already cached, the combined source file has the smallest transfer for this example.
+
+At `df54fd5`, offline Lab [selects playback helpers from the compilation plan](../../test/aot-prelude.test.mjs). Compared with 0.1.12, the Lab page itself grew by 1,118 bytes (1,200 bytes gzip). For the 72 upstream files that compile in the default mode and 12 built-in samples at that revision, select static mode, each timeline and each state machine on every artboard. Of 268 combinations, 219 exported and 49 still failed compilation. Every export was smaller. JS modules totaled 4,206,551 bytes, down from 5,726,283 (26.54% smaller raw, 31.02% smaller after gzip). Standalone HTML totaled 6,778,285 bytes, down from 8,804,577 (23.01% smaller raw, 25.9% smaller after gzip). The corresponding CLI modules were byte-for-byte identical.
 
 ## The two host backends
 
