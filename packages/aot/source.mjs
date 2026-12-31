@@ -29,7 +29,7 @@ export function generate(bytes, options = {}, prelude) {
       (program.callbacks?.size ? prelude.callbacks ?? "" : "") +
       (program.reversals ? prelude.reversals ?? "" : "") +
       (program.info.boolean ? prelude.boolean ?? "" : "") +
-      (program.scalar ? prelude.scalar ?? "" : "")
+      (program.scalar ? (program.timedScalar ? prelude.timed ?? "" : prelude.scalar ?? "") : "")
     : prelude;
   return { contents: emit(program, header), info: program.info };
 }

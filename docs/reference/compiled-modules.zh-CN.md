@@ -125,6 +125,24 @@ player.draw(ctx);
 
 写入后立即可以读到新值，直接绑定的画面在下次推进时更新。请使用单个画板、单个根视图模型和一台简单状态机。可编译的文件与拒绝情况见[绑定示例](../../test/aot-scalar.test.mjs)。
 
+### 位置和颜色的插值
+
+同一个默认时间转换器可以把根数值属性绑定到形状的横坐标，把根颜色属性绑定到一处纯色绘制。横坐标接受 Float32 范围内的有限数值，包括负数和小数。在这种模式下，`info.number` 没有 `options` 字段。
+
+刚开始播放时写入，画面可能直接跳到目标值。想从初始姿态开始过渡，先让播放器推进两次，每次时长都大于 0。重复读取或推进 0 毫秒都不计入这两次。
+
+```js
+player.advance(1 / 60);
+player.advance(1 / 60);
+player.vmSetNumber(info.number.path, 150.5);
+player.vmSetColor(info.color.path, 0xff00aacc);
+player.advance(0);
+player.advance(0.25);
+player.draw(ctx);
+```
+
+推进 0 毫秒会让两个目标值生效。过渡持续一秒，最后一次推进后画面到达四分之一处。途中更改目标时，上一段运动仍会影响新过渡的起点。`vmGet` 读到的是写入的目标值。这个子集暂不支持自定义曲线、其他时长或串联多个转换器。
+
 ### 字符串绑定的 Solo 控件
 
 根视图模型的一个字符串属性按名称选择 Solo 的子项。Solo 有 2 到 64 个具名的静态 Node 子项。文件须包含一个画板和一台状态机。唯一的监听器在指针点击或语义点按时写入指定的字符串。点击目标位于 Solo 外部，是一个带有单个 `SemanticData` 子节点的填充圆角矩形。支持的记录见[绑定校验](../../rive/aot/control.mbt)和[几何检查](../../packages/aot/string-control.mjs)。

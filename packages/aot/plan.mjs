@@ -690,10 +690,17 @@ function allocate(nodes, clips, scalar = null) {
       initial.push(scalar.color.initial);
     }
     if (scalar.number) {
-      const node = nodes[scalar.number.solo];
-      check(!node.slots.has(296), "scalar Solo binding conflicts with animation");
-      node.slots.set(296, initial.length);
-      initial.push(node.props[296]);
+      if (scalar.timed) {
+        const node = nodes[scalar.number.target];
+        check(!node.slots.has(13), "scalar number binding conflicts with animation");
+        node.slots.set(13, initial.length);
+        initial.push(scalar.number.initial);
+      } else {
+        const node = nodes[scalar.number.solo];
+        check(!node.slots.has(296), "scalar Solo binding conflicts with animation");
+        node.slots.set(296, initial.length);
+        initial.push(node.props[296]);
+      }
     }
   }
   return initial;
@@ -1446,10 +1453,19 @@ function soloDraws(nodes, sceneDraws, machines, records) {
   return { draws: sceneDraws.filter(d => !collapsed.has(d.id)), collapsed };
 }
 
+function scalarEaseState(value) {
+  return {
+    from: value, to: value, current: value, elapsed: 0, previous: null, count: 0,
+  };
+}
+
 function scalarPlan(scene, nodes, check) {
   const source = scene.scalar;
   check(source && typeof source === "object" && !Array.isArray(source),
     "invalid scalar model");
+  check(source.timed === undefined || typeof source.timed === "boolean",
+    "invalid scalar model");
+  const timed = source.timed === true;
   const color = source.color;
   check(color && typeof color === "object" &&
     typeof color.path === "string" && color.path.length > 0 &&
@@ -1463,13 +1479,21 @@ function scalarPlan(scene, nodes, check) {
     check(typeof number.path === "string" && number.path.length > 0 &&
       number.path.length <= 4096 && !number.path.includes("/") &&
       number.path !== color.path && typeof number.initial === "number" &&
-      Number.isFinite(number.initial) && Number.isInteger(number.initial) &&
-      number.initial >= 0 && number.initial <= 2147483647, "invalid scalar number property");
+      Number.isFinite(number.initial) && Number.isFinite(Math.fround(number.initial)),
+      "invalid scalar number property");
+    if (timed) {
+      check(number.options === undefined, "invalid scalar number property");
+    } else {
+      check(Number.isInteger(number.initial) && number.initial >= 0 &&
+        number.initial <= 2147483647, "invalid scalar number property");
+    }
+  } else {
+    check(!timed, "invalid scalar number property");
   }
   check(Array.isArray(source.bindings) && source.bindings.length > 0 &&
     source.bindings.length <= 1024, "invalid scalar bindings");
   const targets = [], colorTargets = new Set();
-  let solo = -1;
+  let solo = -1, numberTarget = -1;
   for (const binding of source.bindings) {
     check(binding && typeof binding === "object" &&
       Number.isInteger(binding.target) && binding.target > 0 &&
@@ -1480,12 +1504,27 @@ function scalarPlan(scene, nodes, check) {
       colorTargets.add(binding.target);
       targets.push(binding.target);
     } else if (binding.property === "number") {
-      check(number && nodes[binding.target].kind === 147 && solo < 0,
-        "invalid scalar number binding target");
-      solo = binding.target;
+      if (timed) {
+        check(number && numberTarget < 0 && nodes[binding.target].kind === 3,
+          "invalid scalar number binding target");
+        numberTarget = binding.target;
+      } else {
+        check(number && nodes[binding.target].kind === 147 && solo < 0,
+          "invalid scalar number binding target");
+        solo = binding.target;
+      }
     } else {
       throw new CompileError("invalid scalar binding property");
     }
+  }
+  if (timed) {
+    check(targets.length === 1 && numberTarget > 0,
+      "timed scalar control requires color and number bindings");
+    return {
+      color: { path: color.path, initial: color.initial, targets },
+      number: { path: number.path, initial: number.initial, target: numberTarget },
+      timed: true,
+    };
   }
   check(targets.length > 0, "scalar color requires a binding");
   let options = 0, optionIds = null;
@@ -1510,7 +1549,7 @@ function scalarPlan(scene, nodes, check) {
 }
 
 function scalarDraws(nodes, sceneDraws, scalar, check) {
-  if (!scalar.number) return sceneDraws;
+  if (!scalar.number || scalar.timed) return sceneDraws;
   const solo = scalar.number.solo;
   const slot = nodes[solo].slots.get(296);
   check(slot !== undefined, "missing scalar Solo selection slot");
@@ -1861,7 +1900,9 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(scene.boolean ? { boolean: { path: scene.boolean.path, initial: scene.boolean.initial } } : {}),
     ...(scalar ? { color: { path: scalar.color.path, initial: scalar.color.initial } } : {}),
     ...(scalar?.number ? {
-      number: {
+      number: scalar.timed ? {
+        path: scalar.number.path, initial: scalar.number.initial,
+      } : {
         path: scalar.number.path, initial: scalar.number.initial, options: scalar.number.options,
       },
     } : {}),
@@ -1870,8 +1911,15 @@ export function plan(scene, { board, machine, clip, still }) {
     color: {
       path: scalar.color.path, value: scalar.color.initial,
       targets: scalar.color.targets.map(id => nodes[id].slots.get(37)),
+      ...(scalar.timed ? { ease: scalarEaseState(scalar.color.initial) } : {}),
     },
-    ...(scalar.number ? {
+    ...(scalar.number ? (scalar.timed ? {
+      number: {
+        path: scalar.number.path, value: scalar.number.initial,
+        target: nodes[scalar.number.target].slots.get(13),
+        ease: scalarEaseState(scalar.number.initial),
+      },
+    } : {
       number: {
         path: scalar.number.path, value: scalar.number.initial,
         options: scalar.number.options,
@@ -1880,7 +1928,7 @@ export function plan(scene, { board, machine, clip, still }) {
           ids: scalar.number.optionIds.slice(),
         },
       },
-    } : {}),
+    }) : {}),
   } : null;
   const layers = active?.layers ?? [];
   const eventful = Boolean(firing[machine]) || selectedCallbacks.size > 0;
@@ -1893,6 +1941,7 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(rig ? { rig } : {}), ...(string ? { string } : {}), ...(points ? { points } : {}),
     ...(selectedCallbacks.size ? { callbacks: selectedCallbacks } : {}),
     ...(scalar ? { scalar: scalarRuntime } : {}),
+    ...(scalar?.timed ? { timedScalar: true } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;
   return buildNested(scene, { board, machine, clip, still }, result);

@@ -743,11 +743,12 @@ export const helpers = {
   reversals: "reversible",
   boolean: "booleanControls",
   scalar: "applyScalar, scalarControls",
+  timed: "applyTimedScalar, scalarControls",
 };
 const imports = Object.entries(helpers)
   .filter(([name]) =>
     name !== "points" && name !== "callbacks" && name !== "reversals" &&
-    name !== "boolean" && name !== "scalar")
+    name !== "boolean" && name !== "scalar" && name !== "timed")
   .map(([name, symbols]) => `import { ${symbols} } from "./${name}.mjs";`).join("\n");
 function importsFor(plan) {
   let result = imports;
@@ -762,7 +763,9 @@ function importsFor(plan) {
     result += `\nimport { ${helpers.boolean} } from "./boolean.mjs";`;
   }
   if (plan.scalar) {
-    result += `\nimport { ${helpers.scalar} } from "./scalar.mjs";`;
+    result += plan.timedScalar
+      ? `\nimport { ${helpers.timed} } from "./timed.mjs";`
+      : `\nimport { ${helpers.scalar} } from "./scalar.mjs";`;
   }
   return result;
 }
@@ -807,7 +810,7 @@ export function emit(plan, prelude) {
       ${scalar ? `const scalar=${literal(scalar)};` : ""}${bounds ? bounds.code : ""}
       ${animations.join("\n")}
       ${steps.join("\n")}
-      return player(info,inputs,(dt,contributions)=>{${scalar ? "applyScalar(pose,scalar);" : ""}
+      return player(info,inputs,(dt,contributions)=>{${scalar ? (plan.timedScalar ? "applyTimedScalar(pose,scalar,dt);" : "applyScalar(pose,scalar);") : ""}
         const result=[${steps.map((_, i) => `run${i}(dt,contributions${eventful ? ",events" : ""})`)}];
         ${clear.join("\n")}
         ${string ? "const s=names.indexOf(control.value);if(s>=0)control.choice=s;" : ""}

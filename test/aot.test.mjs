@@ -398,6 +398,7 @@ test("every compiled upstream asset has an independent renderer comparison", asy
   covered.add("scripted_boolean.riv"); // covered by the Boolean suite
   covered.add("scripted_color.riv"); // covered by the scalar suite
   covered.add("collapsable_data_binding.riv"); // covered by the scalar suite
+  covered.add("data_converter_interpolator_reset.riv"); // covered by the scalar suite
   for (const suite of corpus()) {
     for (const name of suite.files) {
       try {

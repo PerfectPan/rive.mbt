@@ -4,10 +4,13 @@
 /// closed shape so unrelated view models keep their earlier rejection and the
 /// direct scalar subset stays explicit.
 fn scalar_model_shape(objects : Array[@rive.RivObject]) -> Bool {
-  guard objects.length() >= 6 && objects[0].kind == 23 && objects[1].kind == 435 else {
-    return false
+  guard objects.length() >= 6 && objects[0].kind == 23 else { return false }
+  let mut i = 1
+  if i < objects.length() && objects[i].kind == 534 {
+    i += 1
   }
-  let mut i = 2
+  guard i < objects.length() && objects[i].kind == 435 else { return false }
+  i += 1
   let mut colors = 0
   let mut numbers = 0
   for _ in 0..<2 {
@@ -61,6 +64,7 @@ priv struct ScalarControlSpec {
   number_path : String
   number_initial : Double
   number_index : Int32
+  timed : Bool
   bindings : Array[ScalarBinding]
   directives : Array[Int32]
   option_ids : Array[Int32]
@@ -169,12 +173,42 @@ fn validate_scalar_control(
   guard objects[start].kind == 1 else {
     fail("invalid scalar control artboard")
   }
-  let mut i = 2
+  let timed = objects[1].kind == 534
+  if timed {
+    let converter = objects[1]
+    for key, value in converter.props {
+      match key {
+        662 =>
+          match value {
+            @rive.Text(name) if name.length() <= 4096 => ()
+            _ => fail("invalid scalar converter name")
+          }
+        756 =>
+          match value {
+            @rive.Float32(seconds) if seconds == 1.0 => ()
+            _ => fail("unsupported scalar converter duration")
+          }
+        757 =>
+          match value {
+            @rive.Uint(1U) => ()
+            _ => fail("unsupported scalar converter interpolation")
+          }
+        758 =>
+          match value {
+            @rive.Uint(v) if v == 0xFFFF_FFFFU => ()
+            _ => fail("unsupported scalar converter easing")
+          }
+        _ => fail("unsupported scalar converter property")
+      }
+    }
+  }
+  let model_at = if timed { 2 } else { 1 }
+  let mut i = if timed { 3 } else { 2 }
   let mut color_index = -1
   let mut number_index = -1
   let mut color_path = ""
   let mut number_path = ""
-  let model_name = control_text(objects[1], 557, "model name")
+  let model_name = control_text(objects[model_at], 557, "model name")
   guard !model_name.contains("/") else { fail("invalid model path name") }
   let mut property_count = 0
   while i < start && objects[i].kind is (431 | 440) {
@@ -205,6 +239,9 @@ fn validate_scalar_control(
   control_uint(instance, 566, 0U, "model instance reference")
   guard property_count >= 1 && property_count <= 2 && color_index >= 0 else {
     fail("scalar control requires one color property")
+  }
+  guard !timed || number_index >= 0 else {
+    fail("timed scalar control requires one number property")
   }
   guard number_index < 0 || number_path != color_path else {
     fail("duplicate model property name")
@@ -260,7 +297,7 @@ fn validate_scalar_control(
   guard i == start && seen_color && (number_index < 0 || seen_number) else {
     fail("invalid scalar model instance values")
   }
-  if number_index >= 0 && !scalar_solo_default_ok(number_initial) {
+  if number_index >= 0 && !timed && !scalar_solo_default_ok(number_initial) {
     fail("invalid Solo number default")
   }
   let stop = objects.length()
@@ -290,7 +327,9 @@ fn validate_scalar_control(
     }
   }
   let option_ids : Array[Int32] = []
-  if number_index >= 0 {
+  if timed {
+    guard solo < 0 else { fail("unsupported scalar Solo") }
+  } else if number_index >= 0 {
     guard solo > 0 else { fail("scalar number property requires one Solo") }
     let solo_obj = objects[raw_ids[solo]]
     let parent = component_parent_id(solo_obj, n)
@@ -374,7 +413,8 @@ fn validate_scalar_control(
       fail("invalid scalar binding flags")
     }
     match obj.get(660) {
-      None => ()
+      Some(@rive.Uint(0U)) if timed => ()
+      None if !timed => ()
       _ => fail("unsupported scalar binding converter")
     }
     guard j > start + 1 else { fail("invalid scalar binding placement") }
@@ -399,6 +439,7 @@ fn validate_scalar_control(
         bindings.push({ property: 37, target, })
       }
       Some(@rive.Uint(296U)) => {
+        guard !timed else { fail("invalid scalar binding property") }
         guard number_index >= 0 else {
           fail("unexpected scalar number binding")
         }
@@ -414,6 +455,22 @@ fn validate_scalar_control(
         number_targets[target] = true
         bindings.push({ property: 296, target, })
       }
+      Some(@rive.Uint(13U)) if timed => {
+        guard number_index >= 0 else {
+          fail("unexpected scalar number binding")
+        }
+        guard target_obj.kind == 3 else {
+          fail("invalid scalar number binding target")
+        }
+        guard scalar_path_ok(obj, number_index) else {
+          fail("invalid scalar binding path")
+        }
+        guard !number_targets.contains(target) else {
+          fail("duplicate scalar number binding")
+        }
+        number_targets[target] = true
+        bindings.push({ property: 13, target, })
+      }
       _ => fail("invalid scalar binding property")
     }
   }
@@ -426,15 +483,21 @@ fn validate_scalar_control(
     .filter(fn(binding) { binding.property == 37 })
     .length()
   let number_count = bindings
-    .filter(fn(binding) { binding.property == 296 })
+    .filter(fn(binding) { binding.property != 37 })
     .length()
-  guard color_count > 0 else { fail("scalar color requires a binding") }
-  if number_index >= 0 {
-    guard number_count == 1 else {
-      fail("scalar number requires one Solo binding")
+  if timed {
+    guard color_count == 1 && number_count == 1 else {
+      fail("timed scalar control requires one color and one number binding")
     }
   } else {
-    guard number_count == 0 else { fail("unexpected scalar number binding") }
+    guard color_count > 0 else { fail("scalar color requires a binding") }
+    if number_index >= 0 {
+      guard number_count == 1 else {
+        fail("scalar number requires one Solo binding")
+      }
+    } else {
+      guard number_count == 0 else { fail("unexpected scalar number binding") }
+    }
   }
   let clips = @rive.animations(source)
   for clip in clips {
@@ -450,6 +513,11 @@ fn validate_scalar_control(
           track.property == 296 {
           fail("unsupported scalar Solo animation")
         }
+        if binding.property == 13 &&
+          track.target == binding.target &&
+          track.property == 13 {
+          fail("unsupported scalar number animation")
+        }
       }
     }
   }
@@ -459,6 +527,7 @@ fn validate_scalar_control(
     number_path,
     number_initial,
     number_index,
+    timed,
     bindings,
     directives,
     option_ids,

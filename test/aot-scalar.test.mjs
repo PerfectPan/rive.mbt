@@ -15,7 +15,10 @@ import { assertStrictPixels } from "./layout-fixtures.mjs";
 import { load } from "./upstream/snapshot.mjs";
 
 const scalarWrite = records =>
-  write(records, id => id === 555 ? "color" : id === 593 ? "bool" : stored(id));
+  write(records, id => id === 555 ? "color"
+    : id === 593 ? "bool"
+    : id === 757 || id === 758 ? "uint"
+    : stored(id));
 const record = (b, kind, index = 0) => b.records.filter(([k]) => k === kind)[index][1];
 
 function insertDirectives(b, entries) {
@@ -105,6 +108,38 @@ function soloBoard({
   return finishModel(b, prefix, alter, {
     solo, first, second, firstColor, secondColor, extraPaint,
   });
+}
+
+function timedBoard({
+  numberFirst = false, colorPath = "col", numberPath = "xPos",
+  colorInitial, numberInitial = 20, converter = {}, alter,
+} = {}) {
+  const b = new Board("Timed scalar", 240, 120, { 196: false, 236: 0, 583: 0 });
+  const box = b.rect(0, 20, 15, 80, 50, 4, "3355AA");
+  b.clip("Timeline 1", 60, [], 0);
+  addMachine(b);
+  const colorIndex = numberFirst ? 1 : 0;
+  const numberIndex = numberFirst ? 0 : 1;
+  insertDirectives(b, [
+    { after: box.id, props: { 586: 13, 588: [0, numberIndex], 660: 0 } },
+    { after: box.color, props: { 586: 37, 588: [0, colorIndex], 660: 0 } },
+  ]);
+  const properties = numberFirst
+    ? [[431, { 557: numberPath }], [440, { 557: colorPath }]]
+    : [[440, { 557: colorPath }], [431, { 557: numberPath }]];
+  const colorValue = { 554: colorIndex };
+  if (colorInitial !== undefined) colorValue[555] = colorInitial;
+  const prefix = [
+    [534, { 662: "time-interpolator", ...converter }],
+    [435, { 557: "vm" }],
+    ...properties,
+    [437, { 4: "Instance", 566: 0 }],
+    [442, { 554: numberIndex, 575: numberInitial }],
+    [426, colorValue],
+  ];
+  b.records.splice(1, 0, ...prefix);
+  if (alter) alter(b, { shape: box.id, color: box.color });
+  return scalarWrite(b.records);
 }
 
 const frameKeys = ["clips", "frames", "rates", "inputs", "contributions"];
@@ -425,22 +460,34 @@ test("AOT scalar templates accept unnamed Solo options, reversed property order 
 });
 
 test("AOT scalar helper is emitted only for scalar programs", () => {
-  const prelude = { core: "/*core*/", scalar: "/*scalar*/", boolean: "/*boolean*/" };
+  const prelude = {
+    core: "/*core*/", scalar: "/*scalar*/", boolean: "/*boolean*/", timed: "/*timed*/",
+  };
   const plain = new Board("Plain", 40, 40);
   plain.rect(0, 5, 5, 20, 20, 0, "EEAA33");
   const plainCode = generate(plain.bytes(), { static: true }, prelude).contents;
   assert.ok(!plainCode.includes("/*scalar*/"));
+  assert.ok(!plainCode.includes("/*timed*/"));
   assert.ok(!plainCode.includes("scalarControls"));
   assert.ok(!plainCode.includes("applyScalar"));
   const color = generate(load("scripted_color.riv"), { machine: 0 }, prelude).contents;
   assert.ok(color.includes("/*scalar*/"));
   assert.ok(!color.includes("/*boolean*/"));
+  assert.ok(!color.includes("/*timed*/"));
   assert.ok(color.includes("scalarControls("));
   assert.ok(color.includes("applyScalar("));
+  assert.ok(!color.includes("applyTimedScalar"));
   const solo = generate(load("collapsable_data_binding.riv"), { machine: 0 }, prelude).contents;
   assert.ok(solo.includes("/*scalar*/"));
+  assert.ok(!solo.includes("/*timed*/"));
   assert.ok(solo.includes("scalarControls("));
   assert.ok(solo.includes("applyScalar("));
+  assert.ok(!solo.includes("applyTimedScalar"));
+  const timed = generate(load("data_converter_interpolator_reset.riv"), { machine: 0 }, prelude).contents;
+  assert.ok(timed.includes("/*timed*/"));
+  assert.ok(!timed.includes("/*scalar*/"));
+  assert.ok(timed.includes("scalarControls("));
+  assert.ok(timed.includes("applyTimedScalar("));
 });
 
 test("AOT standalone scalar page exposes labeled color alpha and Solo number fields", async () => {
@@ -649,8 +696,206 @@ test("AOT scalar validation rejects wrong models, paths, values and unsupported 
       );
     }
   }
-  await assert.rejects(compile(load("data_converter_interpolator_reset.riv"), { machine: 0 }),
-    error => error instanceof CompileError);
   await assert.rejects(compile(load("bidirectional_precedence.riv"), { machine: 0 }),
     error => error instanceof CompileError);
+});
+
+test("AOT data converter interpolator reset matches Movie and official timing", async () => {
+  const bytes = load("data_converter_interpolator_reset.riv");
+  const { createPlayer, info } = await moduleFor(bytes, { machine: 0 });
+  assert.deepEqual(info.color, { path: "col", initial: 0xff000000 });
+  assert.deepEqual(info.number, { path: "xPos", initial: 250 });
+  assert.equal("options" in info.number, false);
+  assert.equal(Object.isFrozen(info.color), true);
+  assert.equal(Object.isFrozen(info.number), true);
+  const player = createPlayer();
+  try {
+    assert.equal(player.vmGet("xPos"), 250);
+    assert.equal(player.vmGet("col"), 0xff000000);
+    assert.equal(player.vmGet("_missing"), null);
+    assert.throws(() => player.vmSetColor("xPos", 0), RangeError);
+    assert.throws(() => player.vmSetNumber("col", 1), RangeError);
+    for (const value of [NaN, Infinity, -Infinity, 1e40, "1", null, undefined, true]) {
+      assert.throws(() => player.vmSetNumber("xPos", value), RangeError);
+    }
+    for (const value of [-1, 0x100000000, 1.5, "1", null]) {
+      assert.throws(() => player.vmSetColor("col", value), RangeError);
+    }
+    player.vmSetNumber("xPos", -0.1);
+    assert.equal(player.vmGet("xPos"), -0.1, "timed numbers keep the raw double");
+    player.vmSetNumber("xPos", 1.25);
+    assert.equal(player.vmGet("xPos"), 1.25);
+    player.vmSetColor("col", 0x8044aa22);
+    assert.equal(player.vmGet("col"), 0x8044aa22);
+  } finally {
+    player.dispose();
+  }
+  const tokens = [
+    0,
+    { number: { path: "xPos", value: 37 } },
+    0, 0.03, 0.02,
+    { number: { path: "xPos", value: 110 } },
+    0, 0, 1 / 60, 1 / 60,
+    { number: { path: "xPos", value: 20 } },
+    0.03, 0.03, 0.03,
+    { color: { path: "col", value: 0x8044aa22 } },
+    0, 0.04, 0.04,
+    { number: { path: "xPos", value: 1 } },
+    0.01, 0.1, 0.9,
+    { color: { path: "col", value: 0x00ffffff } },
+    0, 0.2, 0.8,
+    0,
+    { color: { path: "col", value: 0xff445566 }, number: { path: "xPos", value: 220 } },
+    0, 0.5, 0.5,
+  ];
+  const expectedX = new Map([
+    [1, 250],
+    [2, 37],
+    [5, 37],
+    [6, 37],
+    [8, 38.21666717529297],
+    [9, 39.43333435058594],
+    [11, 41.62333297729492],
+    [12, 40.974632263183594],
+    [27, 1],
+    [28, 1],
+    [29, 110.5],
+    [30, 220],
+  ]);
+  await drivePair(bytes, {
+    label: "data_converter_interpolator_reset",
+    tokens,
+    inspect(index, movie) {
+      const expected = expectedX.get(index);
+      if (expected === undefined) return;
+      const draw = movie.picture().draws.find(item => item.id === 1);
+      assert.ok(draw, `shape draw at token ${index}`);
+      assert.equal(draw.transform.x, expected, `x at token ${index}`);
+    },
+  });
+  const setNumber = value => ({ dt: 0, update(vm, movie) {
+    vm.number("xPos").value = value;
+    movie.vmSetNumber("xPos", value);
+  } });
+  const setColor = value => ({ dt: 0, update(vm, movie) {
+    vm.color("col").value = value >>> 0;
+    movie.vmSetColor("col", value);
+  } });
+  const compareSteps = [
+    { dt: 0 },
+    setNumber(37), { dt: 0 }, { dt: 0.03 }, { dt: 0.02 },
+    setNumber(110), { dt: 0 }, { dt: 0 }, { dt: 1 / 60 }, { dt: 1 / 60 },
+    setNumber(20), { dt: 0.03 }, { dt: 0.03 }, { dt: 0.03 },
+    setColor(0x8044aa22), { dt: 0 }, { dt: 0.04 }, { dt: 0.04 },
+    setNumber(1), { dt: 0.01 }, { dt: 0.1 }, { dt: 0.9 },
+    setColor(0x00ffffff), { dt: 0 }, { dt: 0.2 }, { dt: 0.8 },
+    { dt: 0 },
+    { dt: 0, update(vm, movie) {
+      vm.color("col").value = 0xff445566;
+      movie.vmSetColor("col", 0xff445566);
+      vm.number("xPos").value = 220;
+      movie.vmSetNumber("xPos", 220);
+    } },
+    { dt: 0.5 }, { dt: 0.5 },
+  ];
+  const metrics = await compare(bytes, { machine: 0, bind: true, steps: compareSteps });
+  assertStrictPixels("data_converter_interpolator_reset", metrics);
+  for (const options of [{ static: true }, { clip: 0 }, { machine: 1 }]) {
+    await assert.rejects(compile(bytes, options), error => error instanceof CompileError);
+  }
+});
+
+test("AOT timed scalar accepts default linear one-second converters in both property orders", async () => {
+  const defaults = [
+    ["omitted", {}],
+    ["duration", { 756: 1 }],
+    ["interpolation", { 757: 1 }],
+    ["empty easing", { 758: 0xffffffff }],
+    ["all defaults", { 756: 1, 757: 1, 758: 0xffffffff }],
+  ];
+  const tokens = [
+    { number: { path: "xPos", value: 37 } },
+    0, 0.03, 0.02,
+    { number: { path: "xPos", value: 110 } },
+    0, 1 / 60, 1 / 60,
+    { color: { path: "col", value: 0x8044aa22 } },
+    0, 0.04,
+  ];
+  for (const [label, converter] of defaults) {
+    for (const numberFirst of [false, true]) {
+      const info = await drivePair(timedBoard({ numberFirst, converter }), {
+        label: `timed ${label} ${numberFirst ? "number-first" : "color-first"}`,
+        tokens,
+      });
+      assert.deepEqual(info.color, { path: "col", initial: 0xff000000 }, label);
+      assert.deepEqual(info.number, { path: "xPos", initial: 20 }, label);
+      assert.equal("options" in info.number, false, label);
+      assert.equal(Object.isFrozen(info.color), true, label);
+      assert.equal(Object.isFrozen(info.number), true, label);
+    }
+  }
+});
+
+test("AOT timed scalar rejects nondefault converters and invalid bindings", async () => {
+  for (const [label, converter] of [
+    ["duration zero", { 756: 0 }],
+    ["duration short", { 756: 0.5 }],
+    ["duration long", { 756: 2 }],
+    ["interpolation zero", { 757: 0 }],
+    ["interpolation two", { 757: 2 }],
+    ["easing id zero", { 758: 0 }],
+    ["easing real id", { 758: 5 }],
+    ["converter extra property", { 679: 0 }],
+  ]) {
+    await assert.rejects(
+      compile(timedBoard({ converter }), { machine: 0 }),
+      error => error instanceof CompileError,
+      label,
+    );
+  }
+  const directives = b => b.records.filter(([k]) => k === 447).map(([, props]) => props);
+  const directive = (b, property) => directives(b).find(props => props[586] === property);
+  const removeDirective = (b, property) => {
+    const index = b.records.findIndex(([k, props]) => k === 447 && props[586] === property);
+    b.records.splice(index, 1);
+  };
+  const removeRecord = (b, kind) => {
+    const index = b.records.findIndex(([k]) => k === kind);
+    b.records.splice(index, 1);
+  };
+  const mutations = {
+    secondConverter: b => { b.records.splice(2, 0, [534, {}]); },
+    converterChain: b => { b.records.splice(2, 0, [499, {}]); },
+    duplicatePath: b => { record(b, 431)[557] = "col"; },
+    missingNumberProperty: b => { removeRecord(b, 431); },
+    missingColorProperty: b => { removeRecord(b, 440); },
+    swappedNumberIndex: b => { record(b, 442)[554] = 0; },
+    swappedColorIndex: b => { record(b, 426)[554] = 1; },
+    extraInstance: b => { b.records.splice(b.records.findIndex(([k]) => k === 426) + 1, 0, [426, { 554: 0 }]); },
+    bindingFlags: b => { directive(b, 13)[587] = 1; },
+    missingFlagsOkayButWrongId: b => { directive(b, 13)[660] = 1; },
+    missingConverterId: b => { delete directive(b, 13)[660]; },
+    shapePath: b => { directive(b, 13)[588] = [0, 0]; },
+    colorPath: b => { directive(b, 37)[588] = [0, 1]; },
+    wrongNumberTarget: b => { directive(b, 13)[586] = 37; },
+    wrongColorTarget: b => { directive(b, 37)[586] = 13; },
+    wrongNumberProperty: b => { directive(b, 13)[586] = 14; },
+    wrongColorProperty: b => { directive(b, 37)[586] = 38; },
+    missingNumberBinding: b => { removeDirective(b, 13); },
+    missingColorBinding: b => { removeDirective(b, 37); },
+    animationConflict: (b, ids) => {
+      const index = b.records.findIndex(([k]) => k === 31);
+      b.records.splice(index + 1, 0,
+        [25, { 51: ids.shape }],
+        [26, { 53: 13 }],
+        [30, { 67: 0, 68: 1, 69: 0, 70: 250 }]);
+    },
+  };
+  for (const [label, alter] of Object.entries(mutations)) {
+    await assert.rejects(
+      compile(timedBoard({ alter }), { machine: 0 }),
+      error => error instanceof CompileError,
+      label,
+    );
+  }
 });

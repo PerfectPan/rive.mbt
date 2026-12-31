@@ -12,6 +12,7 @@ fn fields(
   empty_model : Bool,
   boolean_model : Bool,
   scalar_model : Bool,
+  scalar_timed : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 => [1148]
@@ -117,7 +118,9 @@ fn fields(
     442 if scalar_model => [554, 575]
     448 if boolean_model => [557]
     449 if boolean_model => [554, 593]
+    447 if scalar_timed => [586, 587, 588, 660]
     447 if boolean_model || scalar_model => [586, 587, 588]
+    534 if scalar_timed => [662, 756, 757, 758]
     472 if boolean_model => [634]
     479 if boolean_model => []
     481 if boolean_model => [647]
@@ -154,7 +157,8 @@ fn props_json(
       fail("unsupported property \{k} on " + @rive.type_name(obj.kind))
     }
     if k == 588 ||
-      (obj.kind is (30 | 37) && k == 69 && v is @rive.Uint(0xFFFF_FFFFU)) {
+      (obj.kind is (30 | 37) && k == 69 && v is @rive.Uint(0xFFFF_FFFFU)) ||
+      (obj.kind == 534 && k == 758 && v is @rive.Uint(0xFFFF_FFFFU)) {
       continue
     }
     props[k.to_string()] = if rig_weight_field(obj.kind, k) {
@@ -359,6 +363,9 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     !string_control &&
     !boolean_model &&
     scalar_model_shape(source.objects)
+  let scalar_timed = scalar_model &&
+    source.objects.length() > 1 &&
+    source.objects[1].kind == 534
   let scalar_spec : ScalarControlSpec? = if scalar_model {
     Some(validate_scalar_control(source, board))
   } else {
@@ -432,6 +439,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       empty_model,
       boolean_model,
       scalar_model,
+      scalar_timed,
     ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
     }
@@ -474,7 +482,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432) ||
       (string_control && obj.kind is (443 | 433)) ||
       (boolean_model && obj.kind is (448 | 449)) ||
-      (scalar_model && obj.kind is (431 | 440 | 426 | 442))
+      (scalar_model && obj.kind is (431 | 440 | 426 | 442)) ||
+      (scalar_timed && obj.kind == 534)
     if obj.kind == 1 {
       current += 1
       in_tail = false
@@ -815,12 +824,20 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         ({ "property": property, "target": binding.target } : Json)
       })
       let number_json = if spec.number_index >= 0 {
-        (
-          {
-            "path": spec.number_path,
-            "initial": @json.to_json(spec.number_initial),
-            "options": spec.option_ids.length(),
-          } : Json)
+        if spec.timed {
+          (
+            {
+              "path": spec.number_path,
+              "initial": @json.to_json(spec.number_initial),
+            } : Json)
+        } else {
+          (
+            {
+              "path": spec.number_path,
+              "initial": @json.to_json(spec.number_initial),
+              "options": spec.option_ids.length(),
+            } : Json)
+        }
       } else {
         Json::null()
       }
@@ -832,6 +849,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
               "initial": @json.to_json(spec.color_initial),
             } : Json),
           "number": number_json,
+          "timed": spec.timed,
           "bindings": @json.to_json(bindings),
         } : Json)
     }
@@ -850,7 +868,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     Json::null()
   }
   let draws = match scalar_spec {
-    Some(spec) if spec.number_index >= 0 => scalar_draws(movie, board, spec)
+    Some(spec) if spec.number_index >= 0 && !spec.timed =>
+      scalar_draws(movie, board, spec)
     Some(_) => movie.vector_geometry(board~)
     None =>
       match string_spec {

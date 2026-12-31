@@ -125,6 +125,24 @@ With a numeric Solo binding, `info.number.options` counts the available shapes. 
 
 The setters update the value you can read immediately. A direct binding changes the picture on the next advance. Use a single artboard, a single root model and one simple state machine. See the [binding examples](../../test/aot-scalar.test.mjs) for accepted files and refusal cases.
 
+### Interpolating a position and a color
+
+A single default time converter can bind a root number to a shape’s horizontal position and a root color to one solid paint. The number accepts finite values representable as a Float32, including negative and fractional positions. `info.number` has no `options` field in this mode.
+
+A write during startup can snap to the new value. To see an animation from the initial pose, start the player with two advances of positive duration. Repeated reads and zero-time advances do not count toward startup.
+
+```js
+player.advance(1 / 60);
+player.advance(1 / 60);
+player.vmSetNumber(info.number.path, 150.5);
+player.vmSetColor(info.color.path, 0xff00aacc);
+player.advance(0);
+player.advance(0.25);
+player.draw(ctx);
+```
+
+The zero-time advance picks up both targets. The last advance shows the first quarter of the one-second transition. If you change a target in motion, the old transition continues to influence its starting point. Calling `vmGet` returns the requested value, even while the shape is moving. Custom curves, other durations and chains of converters are outside this subset.
+
 ### String-bound Solo controls
 
 A string property on the root view model selects one of 2 to 64 named, static Node children of a Solo. The file must contain one artboard and one state machine. A single listener writes a literal string on a click or semantic tap. Its target is a filled rounded rectangle outside the Solo with one `SemanticData` child. See [binding validation](../../rive/aot/control.mbt) and [geometry checks](../../packages/aot/string-control.mjs) for the supported records.
