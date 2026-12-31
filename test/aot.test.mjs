@@ -394,6 +394,8 @@ test("every compiled upstream asset has an independent renderer comparison", asy
   covered.add("semantic/tabtest.riv"); // covered by the enum controls suite
   covered.add("early_exit_reversal_blend.riv"); // covered by the reversals suite
   covered.add("early_exit_reversal_blend_elastic.riv"); // covered by the reversals suite
+  covered.add("early_exit_reversal.riv"); // covered by the Boolean suite
+  covered.add("scripted_boolean.riv"); // covered by the Boolean suite
   for (const suite of corpus()) {
     for (const name of suite.files) {
       try {

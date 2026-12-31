@@ -10,6 +10,7 @@ fn fields(
   parent : Bool,
   masks : Bool,
   empty_model : Bool,
+  boolean_model : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 => [1148]
@@ -19,7 +20,7 @@ fn fields(
     1 =>
       if tabs {
         [4, 7, 8, 9, 10, 11, 12, 18, 23, 196, 236, 494, 583]
-      } else if control || empty_model {
+      } else if control || empty_model || boolean_model {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494, 583]
       } else {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494]
@@ -105,8 +106,15 @@ fn fields(
     658 | 669 => [965]
     670 => []
     42 if !tabs && !control && masks => [5, 92, 93, 94]
-    435 if !tabs && !control && empty_model => [557]
-    437 if !tabs && !control && empty_model => [4, 566]
+    435 if !tabs && !control && (empty_model || boolean_model) => [557]
+    437 if !tabs && !control && (empty_model || boolean_model) => [4, 566]
+    448 if boolean_model => [557]
+    449 if boolean_model => [554, 593]
+    447 if boolean_model => [586, 587, 588]
+    472 if boolean_model => [634]
+    479 if boolean_model => []
+    481 if boolean_model => [647]
+    482 if boolean_model => [650]
     134 => [4, 5, 13, 14]
     135 => [4, 5, 268, 272]
     137 => [4, 5, 274]
@@ -334,6 +342,12 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     None
   }
+  let boolean_model = !tabs && !string_control && boolean_prefix(source.objects)
+  let boolean_spec : BooleanModelSpec? = if boolean_model {
+    Some(validate_boolean_model(source, board))
+  } else {
+    None
+  }
   let starts = board_starts(source.objects)
   let boards = starts.length()
   let has_callbacks = source.objects.any(obj => obj.kind == 171)
@@ -395,6 +409,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       parent_board,
       masks_enabled,
       empty_model,
+      boolean_model,
     ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
     }
@@ -435,7 +450,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       fail(record_message("unsupported exit time outside selected artboard"))
     }
     let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432) ||
-      (string_control && obj.kind is (443 | 433))
+      (string_control && obj.kind is (443 | 433)) ||
+      (boolean_model && obj.kind is (448 | 449))
     if obj.kind == 1 {
       current += 1
       in_tail = false
@@ -457,6 +473,9 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
     if obj.kind == 447 && tabs {
       check_enum_binding(obj)
+    }
+    if obj.kind == 447 && boolean_model {
+      check_boolean_binding(obj)
     }
     if obj.kind == 42 {
       if tabs {
@@ -689,7 +708,6 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     if obj.kind == 65 {
       match obj.get(152) {
         Some(@rive.Uint(v)) => if v == 32U { return true }
-        Some(@rive.Float32(v)) => if v == 32.0 { return true }
         _ => ()
       }
     }
@@ -747,6 +765,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
     None => Json::null()
   }
+  let boolean_model_json = match boolean_spec {
+    Some(spec) => ({ "path": spec.path, "initial": spec.initial } : Json)
+    None => Json::null()
+  }
   let taps = if tap_count > 0 {
     guard b.machines.length() == 1 else {
       fail("input taps require one state machine")
@@ -774,6 +796,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "defaultMachine": b.default_machine,
     "tabs": model,
     "string": string_model,
+    "boolean": boolean_model_json,
     "taps": taps,
     "records": @json.to_json(records),
     "clips": @json.to_json(clips),

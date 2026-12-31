@@ -394,3 +394,109 @@ fn control_draws(
   merged.sort_by(control_draw_order)
   merged
 }
+
+///|
+fn boolean_prefix(objects : Array[@rive.RivObject]) -> Bool {
+  objects.length() >= 6 &&
+  objects[0].kind == 23 &&
+  objects[1].kind == 435 &&
+  objects[2].kind == 448 &&
+  objects[3].kind == 437 &&
+  objects[4].kind == 449 &&
+  objects[5].kind == 1
+}
+
+///|
+priv struct BooleanModelSpec {
+  path : String
+  initial : Bool
+}
+
+///|
+/// Why: direct Boolean transitions can only be modelled on the single-root
+/// ordinary vector subset. Incompatible families fail here even when a mode
+/// other than the state machine is selected.
+fn boolean_blocked_kind(kind : Int32) -> Bool {
+  constraint_kind(kind) ||
+  constraint_blocked_kind(kind) ||
+  kind
+  is (114
+  | 115
+  | 117
+  | 118
+  | 147
+  | 171
+  | 446
+  | 643
+  | 654
+  | 658
+  | 669
+  | 670
+  | 92
+  | 95
+  | 96
+  | 98
+  | 148
+  | 972)
+}
+
+///|
+fn validate_boolean_model(
+  source : @rive.RivFile,
+  board : Int32,
+) -> BooleanModelSpec raise {
+  let objects = source.objects
+  guard boolean_prefix(objects) else {
+    fail("invalid boolean model definitions")
+  }
+  let starts = board_starts(objects)
+  guard starts.length() == 1 else {
+    fail("boolean property requires a single artboard")
+  }
+  guard board == 0 else { fail("unknown artboard") }
+  guard starts[0] == 5 && objects[5].kind == 1 else {
+    fail("invalid boolean model definitions")
+  }
+  let model_name = control_text(objects[1], 557, "model name")
+  let path = control_text(objects[2], 557, "model property name")
+  let instance_name = control_text(objects[3], 4, "model instance name")
+  guard !model_name.contains("/") &&
+    !path.contains("/") &&
+    !instance_name.contains("/") else {
+    fail("invalid model path name")
+  }
+  control_uint(objects[3], 566, 0U, "model instance reference")
+  control_uint(objects[4], 554, 0U, "model property reference")
+  guard objects[5].get(583) == Some(@rive.Uint(0U)) else {
+    fail("invalid ViewModel reference")
+  }
+  let initial = match objects[4].get(593) {
+    None => false
+    Some(@rive.Flag(value)) => value
+    _ => fail("invalid boolean initial value")
+  }
+  for obj in objects {
+    let kind = obj.kind
+    if boolean_blocked_kind(kind) {
+      fail(
+        "unsupported boolean property record \{kind} " + @rive.type_name(kind),
+      )
+    }
+  }
+  { path, initial, }
+}
+
+///|
+fn check_boolean_binding(obj : @rive.RivObject) -> Unit raise {
+  guard obj.get(586) == Some(@rive.Uint(634U)) else {
+    fail("invalid boolean binding property")
+  }
+  match obj.get(587) {
+    None => ()
+    Some(@rive.Uint(0U)) => ()
+    _ => fail("invalid boolean binding flags")
+  }
+  guard obj.get(588) == Some(@rive.Blob(b"\x00\x00")) else {
+    fail("invalid boolean binding path")
+  }
+}

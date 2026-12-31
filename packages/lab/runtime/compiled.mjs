@@ -16,10 +16,13 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
       if (!info.enum || path !== info.enum.path) throw Error("Unknown compiled property " + path);
     } else if (kind === "string") {
       if (!info.string || path !== info.string.path) throw Error("Unknown compiled property " + path);
+    } else if (kind === "boolean") {
+      if (!info.boolean || path !== info.boolean.path) throw Error("Unknown compiled property " + path);
     } else {
       throw Error("Unsupported compiled property kind " + kind + " at " + path);
     }
   }
+  const booleanPaths = watch.filter(w => w.kind === "boolean").map(w => w.path);
   const player = module.createPlayer();
   const handlers = { advance: s => player.advance(s.seconds) };
   if (info.inputs.length) handlers.input = s => player.input(s.index, s.value);
@@ -36,6 +39,14 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
       if (s.path !== info.string.path) throw Error("Unknown compiled property " + s.path);
       player.vmSetString(s.path, s.value);
     };
+  } else if (info.boolean) {
+    handlers.set = s => {
+      if (s.kind !== "boolean" || typeof s.value !== "boolean") {
+        throw Error("Compiled boolean property requires a boolean value");
+      }
+      if (s.path !== info.boolean.path) throw Error("Unknown compiled property " + s.path);
+      player.vmSetBoolean(s.path, s.value);
+    };
   }
   if (info.pointer) Object.assign(handlers, {
     pointerDown: s => player.pointerDown(s.x, s.y, s.button),
@@ -45,6 +56,7 @@ export function openCompiled(module, { board, machine, clip, watch, canvas }) {
   });
   return {
     width: info.width, height: info.height, inputs: info.inputs, capabilities: Object.keys(handlers),
+    ...(booleanPaths.length ? { booleanPaths } : {}),
     ...(info.buttonMask ? { buttonMask: info.buttonMask } : {}),
     do(step) {
       if (!Object.hasOwn(handlers, step.op)) throw Error("Unsupported compiled operation " + step.op);

@@ -146,7 +146,6 @@ function syncNavigation() {
     notice: moonbit ? modeNotice(board, log, log.board) : "",
     pair,
   }));
-  $("settleControl").hidden = !views[0].driver.inputs.length;
   $("hoverControl").hidden = !views.every(v => v.driver.capabilities.includes("pointerMove"));
   syncRuntime();
   $("explore").disabled = log.machine === -1;
@@ -214,6 +213,7 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
   for (const view of old?.views ?? []) view.dispose();
   syncNavigation();
   live.inputCount = inputControls(views[0].driver, send);
+  $("settleControl").hidden = !live.inputCount;
   refresh(old?.asset === asset && old.position !== position);
   updateWorkbench(true);
 }
@@ -250,7 +250,8 @@ function send(steps, playing = false) {
     refresh(!playing && steps[0]?.op !== "pointerMove" && steps[0]?.op !== "scroll");
     updateWorkbench(!playing);
     if (!playing && !reducedMotion.matches && $("settle").checked && !$("settleControl").hidden &&
-        steps.some(s => s.op === "input" || s.op === "pointerUp")) animate();
+        steps.some(s => s.op === "input" || s.op === "pointerUp" ||
+          (s.op === "set" && s.kind === "boolean"))) animate();
     return handled !== false;
   } catch (error) {
     // If a secondary backend rejected an action, both instances must go

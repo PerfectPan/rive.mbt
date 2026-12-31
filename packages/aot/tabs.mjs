@@ -1,7 +1,7 @@
 // Why: tab comparisons and tap listeners span several records. Validate
 // each expression at its use site so a misplaced binding cannot change the
 // apparent target of the next transition or action.
-export function controlMachine(records, check, inputs, stringMode = false) {
+export function controlMachine(records, check, inputs, stringMode = false, booleanMode = false) {
   const body = [], listeners = [];
   let i = 0;
   function take(kind) {
@@ -12,6 +12,7 @@ export function controlMachine(records, check, inputs, stringMode = false) {
   while (i < records.length) {
     const { kind } = records[i];
     if (kind === 654) {
+      check(!booleanMode, "unsupported boolean machine listener");
       const target = take(654)[224];
       check(take(658)[965] === 6 && take(669)[965] === 16, "controls require click and semantic tap");
       take(670);
@@ -48,6 +49,28 @@ export function controlMachine(records, check, inputs, stringMode = false) {
     } else if (stringMode) {
       check([57, 61, 62, 63, 64, 65].includes(kind), `unsupported string machine record ${kind}`);
       body.push(records[i++]);
+    } else if (booleanMode) {
+      if (kind === 482) {
+        check(body.at(-1)?.kind === 65, "boolean comparison requires a transition");
+        const op = take(482)[650] ?? 0;
+        check(op === 0 || op === 1, "unsupported boolean comparison");
+        const bindable = take(472);
+        check(bindable[634] === undefined || typeof bindable[634] === "boolean",
+          "invalid boolean comparison value");
+        const bind = take(447);
+        check(bind[586] === 634 && (bind[587] === undefined || bind[587] === 0),
+          "boolean comparison must read its bound property");
+        take(479);
+        const literal = take(481);
+        check(literal[647] === undefined || typeof literal[647] === "boolean",
+          "invalid boolean comparison value");
+        const wanted = literal[647] === true;
+        body.push({ kind: 482, props: { value: op === 0 ? wanted : !wanted } });
+      } else {
+        check([57, 61, 62, 63, 64, 65].includes(kind),
+          `unsupported boolean machine record ${kind}`);
+        body.push(records[i++]);
+      }
     } else if (kind === 482) {
       check(body.at(-1)?.kind === 65, "enum comparison requires a transition");
       take(482);

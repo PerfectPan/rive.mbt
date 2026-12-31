@@ -160,7 +160,7 @@ function elasticCurve(node) {
   return [4, easing, amplitude, period];
 }
 
-function checkReversibleClip(clip, scene, label) {
+function checkReversibleClip(clip, label) {
   check(clip && Array.isArray(clip.tracks) && clip.tracks.length > 0 &&
     Number.isFinite(clip.fps) && clip.fps > 0,
     `missing reversible ${label} tracks`);
@@ -175,54 +175,93 @@ function checkReversibleClip(clip, scene, label) {
   }
 }
 
-function validateReversibleLayer(layer, machine, scene, nodes) {
+// Why: both reversible layers share the two-state Entry/Any/Exit layout and
+// transition timing rules. Derive their order from the Entry transition and
+// keep each pair's state sources, driver and conditions in its validator.
+function reversiblePair(layer, pairKinds, nodes) {
   const { states, entry, any } = layer;
   check(Number.isInteger(entry) && entry >= 0 && entry < states.length,
     "unsupported reversible entry");
-  let anim = -1, blend = -1, entryIdx = -1, anyIdx = -1, exitIdx = -1;
+  let entryIdx = -1, anyIdx = -1, exitIdx = -1;
+  const pair = [];
   for (let i = 0; i < states.length; i++) {
     const state = states[i];
     check(!state.enters.length, "unsupported reversible event action");
-    if (state.kind === 61) {
-      check(anim < 0, "reversible layer requires one animation state");
-      anim = i;
-    } else if (state.kind === 76) {
-      check(blend < 0, "reversible layer requires one blend state");
-      blend = i;
+    if (pairKinds.includes(state.kind)) {
+      pair.push(i);
     } else if (state.kind === 63) {
-      check(entryIdx < 0, "reversible layer requires one entry state");
+      check(entryIdx < 0, "unsupported reversible states");
       entryIdx = i;
     } else if (state.kind === 62) {
-      check(anyIdx < 0, "reversible layer requires one any state");
+      check(anyIdx < 0, "unsupported reversible states");
       anyIdx = i;
     } else if (state.kind === 64) {
-      check(exitIdx < 0, "reversible layer requires one exit state");
+      check(exitIdx < 0, "unsupported reversible states");
       exitIdx = i;
-    } else throw new CompileError("unsupported reversible state");
+    } else {
+      throw new CompileError("unsupported reversible state");
+    }
   }
-  check(anim >= 0 && blend >= 0 && entryIdx === entry && states.length <= 5 &&
+  check(pair.length === 2 && entryIdx === entry && states.length <= 5 &&
     (any < 0 || any === anyIdx), "unsupported reversible states");
-  const animState = states[anim], blendState = states[blend];
   for (let i = 0; i < states.length; i++) {
     const state = states[i];
     if (i === anyIdx || i === exitIdx) {
-      check(!state.edges.length && !state.sources.length, "unsupported reversible state graph");
-    }
-    if (i === entryIdx) {
-      check(!state.sources.length && state.edges.length === 1, "unsupported reversible entry");
-      const edge = state.edges[0];
-      check(edge.to === anim && !edge.ms && !edge.conditions.length &&
-        edge.flags === 0 && edge.exit === undefined && edge.interpolatorId === undefined,
-        "unsupported reversible entry transition");
+      check(!state.edges.length && !state.sources.length,
+        "unsupported reversible state graph");
     }
   }
-  check(animState.speed === 1 && blendState.speed === 1,
+  const entryState = states[entryIdx];
+  check(!entryState.sources.length && entryState.edges.length === 1,
+    "unsupported reversible entry");
+  const entryEdge = entryState.edges[0];
+  check(pair.includes(entryEdge.to) && !entryEdge.ms && !entryEdge.conditions.length &&
+    entryEdge.flags === 0 && entryEdge.exit === undefined &&
+    entryEdge.interpolatorId === undefined, "unsupported reversible entry transition");
+  const firstIdx = entryEdge.to;
+  const secondIdx = pair.find(index => index !== firstIdx);
+  const first = states[firstIdx], second = states[secondIdx];
+  check(first.kind === pairKinds[0] && second.kind === pairKinds[1],
+    "unsupported reversible entry transition");
+  check(first.speed === 1 && second.speed === 1,
     "unsupported reversible state speed");
+  check(first.edges.length === 1, "reversible animation requires one transition");
+  check(second.edges.length === 1, "reversible blend requires one transition");
+  const forwardEdge = first.edges[0], backEdge = second.edges[0];
+  check(forwardEdge.to === secondIdx && backEdge.to === firstIdx,
+    "unsupported reversible transition target");
+  const verify = (edge, allowCurve) => {
+    check(edge.flags === 32, "unsupported reversible transition flags");
+    check(Number.isFinite(edge.ms) && edge.ms > 0 &&
+      Math.fround(Math.fround(edge.ms) / 1000) > 0,
+      "unsupported reversible transition duration");
+    check(edge.exit === undefined, "unsupported reversible exit time");
+    check(edge.conditions.length === 1,
+      "reversible transition requires one condition");
+    let curve = null;
+    if (edge.interpolatorId !== undefined) {
+      check(allowCurve, "unsupported transition interpolation");
+      const id = edge.interpolatorId;
+      check(Number.isInteger(id) && id >= 0 && id < nodes.length && nodes[id]?.kind === 174,
+        "invalid transition interpolator");
+      curve = elasticCurve(nodes[id]);
+    }
+    return { condition: edge.conditions[0], ms: edge.ms, curve };
+  };
+  return {
+    first, second,
+    forward: verify(forwardEdge, false),
+    back: verify(backEdge, true),
+  };
+}
+
+function validateReversibleLayer(layer, machine, scene, nodes) {
+  const { first: animState, second: blendState, forward: rawForward, back: rawBack } =
+    reversiblePair(layer, [61, 76], nodes);
   check(Number.isInteger(animState.clip) && animState.clip >= 0 &&
     animState.clip < scene.clips.length, "invalid reversible timeline");
   check(!animState.sources.length, "invalid reversible animation state");
-  check(animState.edges.length === 1, "reversible animation requires one transition");
-  checkReversibleClip(scene.clips[animState.clip], scene, "animation");
+  checkReversibleClip(scene.clips[animState.clip], "animation");
   check(blendState.clip === undefined, "invalid reversible blend state");
   check(blendState.resetFlags === 2, "unsupported blend reset flags");
   const infos = machine.inputs ?? [];
@@ -235,51 +274,58 @@ function validateReversibleLayer(layer, machine, scene, nodes) {
     check(Number.isInteger(source.clip) && source.clip >= 0 &&
       source.clip < scene.clips.length, "invalid blend animation");
     check(Number.isFinite(source.at), "invalid blend threshold");
-    checkReversibleClip(scene.clips[source.clip], scene, "blend");
+    checkReversibleClip(scene.clips[source.clip], "blend");
   }
-  check(blendState.edges.length === 1, "reversible blend requires one transition");
-  const forwardEdge = animState.edges[0], backEdge = blendState.edges[0];
-  check(forwardEdge.to === blend && backEdge.to === anim,
-    "unsupported reversible transition target");
-  const describe = (edge, allowCurve) => {
-    check(edge.flags === 32, "unsupported reversible transition flags");
-    check(Number.isFinite(edge.ms) && edge.ms > 0 &&
-      Math.fround(Math.fround(edge.ms) / 1000) > 0, "unsupported reversible transition duration");
-    check(edge.exit === undefined, "unsupported reversible exit time");
-    check(edge.conditions.length === 1, "reversible transition requires one condition");
-    const condition = edge.conditions[0];
+  const describe = ({ condition, ms, curve }) => {
     check(condition.kind === 71 && (condition.op === 0 || condition.op === 1),
       "unsupported reversible condition");
     check(Number.isInteger(condition.input) && condition.input >= 0 &&
       condition.input < infos.length, "invalid transition input");
     check(infos[condition.input]?.kind === "boolean", "invalid transition input");
-    let curve = null;
-    if (edge.interpolatorId !== undefined) {
-      check(allowCurve, "unsupported transition interpolation");
-      const id = edge.interpolatorId;
-      check(Number.isInteger(id) && id >= 0 && id < nodes.length && nodes[id]?.kind === 174,
-        "invalid transition interpolator");
-      curve = elasticCurve(nodes[id]);
-    }
-    return { op: condition.op, input: condition.input, ms: edge.ms, curve };
+    return { op: condition.op, input: condition.input, ms, curve };
   };
-  const forward = describe(forwardEdge, false);
-  const backward = describe(backEdge, true);
-  check(forward.input === backward.input && forward.op !== backward.op,
+  const forward = describe(rawForward);
+  const back = describe(rawBack);
+  check(forward.input === back.input && forward.op !== back.op,
     "reversible transitions require opposite boolean tests");
   check(infos.length === 2 &&
     infos.filter(input => input.kind === "boolean").length === 1 &&
     infos.filter(input => input.kind === "number").length === 1,
     "unsupported reversible machine inputs");
-  check(infos[forward.input]?.kind === "boolean", "invalid transition input");
-  check(infos[blendState.driver]?.kind === "number", "invalid blend driver input");
   return {
     animation: animState.clip,
     sources: blendState.sources.map(source => ({ clip: source.clip, at: source.at })),
     driver: blendState.driver,
     input: forward.input,
     forward: { op: forward.op, ms: forward.ms },
-    back: { op: backward.op, ms: backward.ms, curve: backward.curve },
+    back: { op: back.op, ms: back.ms, curve: back.curve },
+  };
+}
+
+function validateBooleanReversibleLayer(layer, scene, nodes) {
+  const { first, second, forward: rawForward, back: rawBack } =
+    reversiblePair(layer, [61, 61], nodes);
+  check(!first.sources.length && !second.sources.length,
+    "invalid boolean animation state");
+  check(Number.isInteger(first.clip) && first.clip >= 0 && first.clip < scene.clips.length &&
+    Number.isInteger(second.clip) && second.clip >= 0 && second.clip < scene.clips.length,
+    "invalid boolean timeline");
+  checkReversibleClip(scene.clips[first.clip], "boolean animation");
+  checkReversibleClip(scene.clips[second.clip], "boolean animation");
+  const describe = ({ condition, ms, curve }) => {
+    check(condition.kind === 482 && condition.vm === true &&
+      typeof condition.value === "boolean", "unsupported boolean reversible condition");
+    return { value: condition.value, ms, curve };
+  };
+  const forward = describe(rawForward);
+  const back = describe(rawBack);
+  check(forward.value !== back.value,
+    "boolean reversible transitions require opposite boolean tests");
+  return {
+    animation: first.clip,
+    second: second.clip,
+    forward,
+    back,
   };
 }
 
@@ -288,8 +334,9 @@ function validateReversibleLayer(layer, machine, scene, nodes) {
 function readMachine(records, machine, scene, nodes, structural = false) {
   check(machine, "unsupported machine");
   check(!machine.unsupported, `unsupported machine: ${machine.unsupported}`);
-  const controls = (scene.tabs || scene.taps || scene.string) &&
-    controlMachine(records, check, scene.taps ? machine.inputs : undefined, Boolean(scene.string));
+  const controls = (scene.tabs || scene.taps || scene.string || scene.boolean) &&
+    controlMachine(records, check, scene.taps ? machine.inputs : undefined,
+      Boolean(scene.string), Boolean(scene.boolean));
   const layers = [];
   let layer, state, edge, listener, modern;
   let actions = 0, eventActions = 0, inputs = 0, modernActions = 0;
@@ -407,9 +454,13 @@ function readMachine(records, machine, scene, nodes, structural = false) {
       check(state.kind === 61, "unsupported event target state");
       check((p[393] ?? 0) === 0, "unsupported exit fire event");
       state.enters.push(eventName(nodes, p[392]));
-    } else if (kind === 482 && scene.tabs) {
-      edge.conditions.push({ kind, value: p[653] ?? 0 });
+    } else if (kind === 482 && (scene.tabs || scene.boolean)) {
+      check(edge && !listener, "misplaced condition");
+      edge.conditions.push(scene.boolean
+        ? { kind, vm: true, value: p.value === true }
+        : { kind, value: p[653] ?? 0 });
     } else if ([68, 70, 71].includes(kind)) {
+      check(!scene.boolean, "unsupported boolean transition condition");
       check(edge && !listener, "misplaced condition");
       check(kind !== 71 || (p[156] ?? 0) <= 1, "invalid boolean comparison");
       if (structural) {
@@ -466,8 +517,17 @@ function readMachine(records, machine, scene, nodes, structural = false) {
     const once = first.length === 1 && !first[0].ms && !first[0].conditions.length &&
       !states[first[0].to]?.edges.length && !states[any]?.edges.length;
     const hasBlend = states.some(state => state.kind === 76);
+    const hasBooleanCondition = states.some(state => state.edges.some(edge =>
+      edge.conditions.some(condition => condition.vm === true)));
+    if (scene.boolean && hasBlend) {
+      throw new CompileError("unsupported boolean transition blend");
+    }
     if (hasBlend && !once) {
       layer.reversible = validateReversibleLayer(layer, machine, scene, nodes);
+      reversibleLayer = true;
+    } else if (hasBooleanCondition) {
+      check(scene.boolean, "unsupported boolean transition condition");
+      layer.reversible = validateBooleanReversibleLayer(layer, scene, nodes);
       reversibleLayer = true;
     }
     for (const state of states) {
@@ -1472,7 +1532,7 @@ function planPointPaths(scene, nodes, draws, listeners, shapeIds) {
     }
   }
   if (animatedPaths.size === 0) return false;
-  check(!scene.tabs && !scene.string && !scene.taps,
+  check(!scene.tabs && !scene.string && !scene.taps && !scene.boolean,
     "animated point paths do not support controls");
   check(!scene.definitions || scene.definitions.length === 0,
     "animated point paths do not support nested artboards");
@@ -1576,7 +1636,17 @@ export function plan(scene, { board, machine, clip, still }) {
     allowSoloShapes: !scene.tabs && !scene.string,
   });
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
+  check(!scene.boolean || (!scene.tabs && !scene.string && !scene.taps),
+    "unsupported mixed boolean controls");
   const { machines, callbacks: rawCallbacks, callbackTargets } = sections(scene, nodes);
+  if (scene.boolean) {
+    check(!scene.definitions || scene.definitions.length === 0,
+      "unsupported boolean property nested artboards");
+    check(!scene.validation?.length, "unsupported boolean property scene validation");
+    check(machines.every(machine => !machine.listeners.length &&
+      !machine.clickListeners.length && !machine.buttonListeners.length),
+      "unsupported boolean machine actions");
+  }
   validateEvents(nodes, callbackTargets);
   const callbacks = new Map();
   for (const [clipIndex, tracks] of rawCallbacks) {
@@ -1642,7 +1712,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const clips = scene.clips.flatMap((c, id) => selected.has(id) ? [{ ...c, id }] : []);
   const initial = allocate(nodes, clips);
   check(initial.length <= 2048, "animated property limit exceeded");
-  const solo = !scene.tabs && !scene.string
+  const solo = !scene.tabs && !scene.string && !scene.boolean
     ? soloDraws(nodes, scene.draws, machines, scene.records)
     : null;
   const draws = solo ? solo.draws : scene.draws;
@@ -1668,6 +1738,7 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(buttonMask & 6 ? { buttonMask } : {}),
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
     ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
+    ...(scene.boolean ? { boolean: { path: scene.boolean.path, initial: scene.boolean.initial } } : {}),
   };
   const layers = active?.layers ?? [];
   const eventful = Boolean(firing[machine]) || selectedCallbacks.size > 0;

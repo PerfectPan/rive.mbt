@@ -132,7 +132,7 @@ export function sample(keys, frame, seconds, fps, interpolate = mix, ease, curve
     : ease(from, to, t, interpolate, curves[code - 2], numeric);
 }
 
-function spill([clip, speed], elapsed, dt) {
+export function spill([clip, speed], elapsed, dt) {
   if (!dt || !clip) return 0;
   const span = (clip.end - clip.start) / clip.fps;
   const rate = Math.abs(speed * clip.speed);

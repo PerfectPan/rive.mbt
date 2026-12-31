@@ -27,7 +27,8 @@ export function generate(bytes, options = {}, prelude) {
   const header = prelude && typeof prelude === "object"
     ? prelude.core + (program.points ? prelude.points : "") +
       (program.callbacks?.size ? prelude.callbacks ?? "" : "") +
-      (program.reversals ? prelude.reversals ?? "" : "")
+      (program.reversals ? prelude.reversals ?? "" : "") +
+      (program.info.boolean ? prelude.boolean ?? "" : "")
     : prelude;
   return { contents: emit(program, header), info: program.info };
 }

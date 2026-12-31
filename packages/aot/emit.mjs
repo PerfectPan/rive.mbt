@@ -122,8 +122,22 @@ function emitTimeline(index, { clip, speed }, machine, callbacks, constant) {
   };`;
 }
 
-function emitReversible({ animation, sources, driver, input, forward, back }, index, clips) {
+function emitReversible({ animation, second, sources, driver, input, forward, back }, index, clips) {
   const byId = new Map(clips.map(clip => [clip.id, clip]));
+  if (second !== undefined) {
+    const firstClip = byId.get(animation), secondClip = byId.get(second);
+    const snapshot = [], seen = new Set();
+    for (const clip of [firstClip, secondClip]) {
+      for (const track of clip.tracks) {
+        if (seen.has(track.slot)) continue;
+        seen.add(track.slot);
+        snapshot.push(track.slot);
+      }
+    }
+    const edge = value =>
+      `{value:${literal(value.value)},ms:${literal(value.ms)},curve:${literal(value.curve ?? null)}}`;
+    return `const run${index}=reversible(pose,inputs,{anim:c${firstClip.id},second:c${secondClip.id},vm:flag,forward:${edge(forward)},back:${edge(back)},snapshot:${literal(snapshot)},layer:${index}});`;
+  }
   const anim = byId.get(animation);
   const blend = sources.map(source => ({ clip: byId.get(source.clip), at: source.at }));
   const reset = [], seen = new Set();
@@ -631,6 +645,9 @@ function emitStringBounds(plan, constant) {
 }
 
 function emitControls(plan, constant, bounds) {
+  if (plan.info.boolean) {
+    return `,booleanControls(${literal(plan.info.boolean.path)},flag)`;
+  }
   if (plan.string) {
     const rows = constant(plan.string.rows);
     return `,stringControls(${rows},pose,control,${literal(plan.string.path)},${bounds})`;
@@ -723,9 +740,11 @@ export const helpers = {
   points: "points",
   callbacks: "advanceTimeline",
   reversals: "reversible",
+  boolean: "booleanControls",
 };
 const imports = Object.entries(helpers)
-  .filter(([name]) => name !== "points" && name !== "callbacks" && name !== "reversals")
+  .filter(([name]) =>
+    name !== "points" && name !== "callbacks" && name !== "reversals" && name !== "boolean")
   .map(([name, symbols]) => `import { ${symbols} } from "./${name}.mjs";`).join("\n");
 function importsFor(plan) {
   let result = imports;
@@ -735,6 +754,9 @@ function importsFor(plan) {
   }
   if (plan.reversals) {
     result += `\nimport { ${helpers.reversals} } from "./reversals.mjs";`;
+  }
+  if (plan.info.boolean) {
+    result += `\nimport { ${helpers.boolean} } from "./boolean.mjs";`;
   }
   return result;
 }
@@ -767,14 +789,14 @@ export function emit(plan, prelude) {
     ${head}
     export const info=describe(${literal(info)});
     ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
-    ${info.string ? "Object.freeze(info.string);" : ""}
+    ${info.string ? "Object.freeze(info.string);" : ""}${info.boolean ? "Object.freeze(info.boolean);" : ""}
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[]${buttonState ? ", bphase=[], bbutton=[], bheld=[]" : ""};
       ${clicks.length ? "const capture=[];" : ""}
       ${eventful ? "const events=[];" : ""}
       ${info.enum ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
-      ${string ? `const control={value:${literal(string.initial)},choice:${string.active}};const names=${literal(string.options.map(option => option.name))};` : ""}
+      ${string ? `const control={value:${literal(string.initial)},choice:${string.active}};const names=${literal(string.options.map(option => option.name))};` : ""}${info.boolean ? `const flag={value:${literal(info.boolean.initial)}};` : ""}
       ${bounds ? bounds.code : ""}
       ${animations.join("\n")}
       ${steps.join("\n")}

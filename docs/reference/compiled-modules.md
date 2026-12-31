@@ -96,7 +96,19 @@ Use a single artboard and at most one simple state machine that starts the timel
 
 Use a Boolean input to switch between an animation and a one-dimensional blend with pose reset enabled. A number input selects the blend position between ordered thresholds. Both transitions use a fixed positive duration, allow early exit and test opposite values of the same Boolean. The return can use elastic easing.
 
-If you reverse partway through, the return starts from the pose being displayed. Read `current().contributions` for each source's weight and frame. The supported machine has one layer, a direct entry into the animation, and a single numeric key per track. Extra actions, listeners and timeline events are outside this subset. See the [reversal examples](../../test/aot-reversals.test.mjs).
+When a reset blend starts, it restores the first source's first keys. To avoid a jump on the first moving frame, match these values to the starting pose. If you reverse partway through, the return starts from the pose being displayed. Read `current().contributions` for each source's weight and frame.
+
+The supported machine has one layer, a direct entry into the animation, and a single numeric key per track. Extra actions, listeners and timeline events are outside this subset. See the [reversal examples](../../test/aot-reversals.test.mjs).
+
+### Boolean properties
+
+A standalone control can expose a single Boolean on the root view model. In a reversible switch, two animations test opposite values of that property. The [Boolean examples](../../test/aot-boolean.test.mjs) also cover a property that the host reads and writes without a visual transition.
+
+Use `info.boolean.path` and `info.boolean.initial` to discover the property. Call `player.vmSetBoolean(path, true)` or `player.vmSetBoolean(path, false)`. A read through `player.vmGet(path)` immediately reflects the write. The displayed pose and active animation stay at the last evaluated frame until the next advance. Use `player.advance(0)` to evaluate the new direction without moving the clock.
+
+In Lab's AOT view, **语义与输入** shows a switch for the watched property. Switching records the value and a zero-time advance as separate steps. Select **操作后播放过渡** to play the transition after a change, or advance one frame at a time. With reduced motion enabled, playback stays manual.
+
+In Lab recordings, use `"kind": "boolean"` for both the watch and the set operation. Each player has its own value. The compiler rejects unsupported paths, comparators and extra model definitions.
 
 ### String-bound Solo controls
 

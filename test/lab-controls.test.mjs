@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { mountControls } from "../app/lab/controls.mjs";
 import { createBackend, replay } from "../packages/lab/session.mjs";
+import { assetDigest } from "../packages/lab/trace.mjs";
+import { moduleFor } from "./aot-fixtures.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { nodeOfficial } from "../tools/lab/official.mjs";
 import { labDOM, flush } from "./fixtures/lab-dom.mjs";
@@ -182,6 +184,148 @@ test("frame and runtime updates preserve numeric drafts; change dispatches once 
   document.activeElement = document.body;
   field.dispatchEvent(new document.defaultView.Event("focusout", { bubbles: true }));
   assert.equal(field.value, "8");
+});
+
+test("compiled watched Boolean renders a separate switch and logs typed set plus zero advance", async t => {
+  const bytes = load("scripted_boolean.riv");
+  const module = await moduleFor(bytes, { board: 0, machine: 0 });
+  const sha256 = await assetDigest(bytes);
+  const backend = await createBackend("aot", bytes, { compiled: { module, sha256 } });
+  const trace = {
+    version: 1, sha256, board: 0, machine: 0, clip: -1,
+    watch: [{ path: "BoolProp", kind: "boolean" }], steps: [],
+  };
+  const session = await replay(backend, trace);
+  t.after(session.dispose);
+  const document = labDOM(t, renderLab());
+  const root = document.getElementById("inputs");
+  const sent = [];
+  const driver = session.driver;
+  const send = steps => {
+    sent.push(steps);
+    for (const step of steps) session.record(step);
+    showValues(driver, driver.read());
+  };
+  assert.equal(inputControls(driver, send), 1);
+  showValues(driver, driver.read());
+  await flush();
+  const button = root.querySelector('button[data-boolean-path="BoolProp"]');
+  assert.ok(button, "watched Boolean switch");
+  assert.equal(button.textContent, "切换 BoolProp");
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  assert.equal(button.hasAttribute("data-input"), false, "VM property stays separate from machine slots");
+  assert.equal(root.querySelectorAll("button[data-boolean-path]").length, 1);
+  focus(button);
+  button.click();
+  await flush();
+  assert.deepEqual(sent, [[
+    { op: "set", kind: "boolean", path: "BoolProp", value: true },
+    { op: "advance", seconds: 0 },
+  ]]);
+  assert.equal(driver.read().values.BoolProp, true);
+  assert.equal(button.getAttribute("aria-pressed"), "true");
+  assert.equal(document.activeElement, button);
+  button.click();
+  await flush();
+  assert.equal(driver.read().values.BoolProp, false);
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1], [
+    { op: "set", kind: "boolean", path: "BoolProp", value: false },
+    { op: "advance", seconds: 0 },
+  ]);
+});
+
+test("Boolean switches require an advertised watched path and survive stale remounts", async t => {
+  const document = labDOM(t, renderLab());
+  const root = document.getElementById("inputs");
+  const makeDriver = ({ booleanPaths, values = { on: false } }) => {
+    const state = { values: { ...values }, inputs: [2] };
+    return {
+      inputs: [{ name: "speed", kind: "number" }],
+      capabilities: ["set"],
+      booleanPaths,
+      state,
+      read() {
+        return {
+          values: { ...state.values }, inputs: [...state.inputs],
+          nodes: [], events: [], focus: null,
+        };
+      },
+      do(step) {
+        if (step.op === "set" && step.kind === "boolean" &&
+          this.booleanPaths?.includes(step.path) && typeof step.value === "boolean") {
+          state.values[step.path] = step.value;
+        } else if (step.op === "input") {
+          state.inputs[step.index] = step.value;
+        }
+      },
+    };
+  };
+  const sent = [];
+  let driver = makeDriver({ booleanPaths: undefined });
+  const send = steps => {
+    sent.push(steps);
+    for (const step of steps) driver.do(step);
+    showValues(driver, driver.read());
+  };
+  assert.equal(inputControls(driver, send), 1);
+  showValues(driver, driver.read());
+  await flush();
+  assert.equal(root.querySelector("button[data-boolean-path]"), null,
+    "other backends keep no Boolean switch");
+  assert.ok(root.querySelector('input[data-slot="0"]'));
+
+  driver = makeDriver({ booleanPaths: ["on"] });
+  assert.equal(inputControls(driver, send), 2);
+  showValues(driver, driver.read());
+  await flush();
+  const button = root.querySelector('button[data-boolean-path="on"]');
+  assert.ok(button);
+  assert.equal(button.hasAttribute("data-input"), false);
+  assert.equal(button.getAttribute("aria-pressed"), "false");
+  button.click();
+  await flush();
+  assert.deepEqual(sent, [[
+    { op: "set", kind: "boolean", path: "on", value: true },
+    { op: "advance", seconds: 0 },
+  ]]);
+  assert.equal(driver.read().values.on, true);
+
+  driver = makeDriver({ booleanPaths: ["off"], values: { on: true, off: true } });
+  assert.equal(inputControls(driver, send), 2);
+  button.click();
+  assert.equal(sent.length, 1, "stale advertised path is rejected before sending");
+  showValues(driver, driver.read());
+  await flush();
+  const next = root.querySelector('button[data-boolean-path="off"]');
+  assert.ok(next);
+  assert.equal(next.getAttribute("aria-pressed"), "true");
+  assert.equal(root.querySelector('button[data-boolean-path="on"]'), null);
+  next.click();
+  await flush();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(sent[1][0], { op: "set", kind: "boolean", path: "off", value: false });
+
+  driver = makeDriver({ booleanPaths: ["off"], values: { off: "pending" } });
+  assert.equal(inputControls(driver, send), 1);
+  await flush();
+  assert.equal(root.querySelector("button[data-boolean-path]"), null,
+    "unobserved Boolean properties are hidden");
+
+  const replacement = document.createElement("div");
+  replacement.id = "inputs";
+  root.replaceWith(replacement);
+  driver = makeDriver({ booleanPaths: ["on"] });
+  assert.equal(inputControls(driver, send), 2);
+  showValues(driver, driver.read());
+  await flush();
+  const remounted = replacement.querySelector('button[data-boolean-path="on"]');
+  assert.ok(remounted);
+  remounted.click();
+  await flush();
+  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[2][0], { op: "set", kind: "boolean", path: "on", value: true });
 });
 
 test("analysis replays the chosen path or scan point and a replacement hint cancels a pending scan", async t => {

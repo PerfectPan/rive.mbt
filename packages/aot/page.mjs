@@ -46,6 +46,11 @@ for (const node of p.semanticNodes?.() ?? []) {
   const b=button(node.label,()=>p.semanticAction(node.key,"tap"))
   states.push((values,nodes)=>b.setAttribute("aria-pressed",String(Boolean(nodes.find(n=>n.key===node.key)?.stateFlags&2))))
 }
+if (info.boolean) {
+  const path=info.boolean.path
+  const b=button(path,()=>{p.vmSetBoolean(path,!p.vmGet(path));p.advance(0)})
+  states.push(()=>b.setAttribute("aria-pressed",String(Boolean(p.vmGet(path)))))
+}
 for (const [i,input] of info.inputs.entries()) {
   if(input.kind==="number"){
     const label=document.createElement("label"), field=document.createElement("input"), out=document.createElement("output")

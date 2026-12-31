@@ -109,6 +109,18 @@ fn inspector_inputs(inputs : Array[InspectorInput]) -> @html.Html {
           ],
         ),
       )
+    } else if spec.kind == "boolean-property" {
+      let attrs = @html.Attrs::build().attribute("data-boolean-path", spec.name)
+      attrs.aria_pressed(if spec.value == "true" { "true" } else { "false" })
+      |> ignore
+      children.push(
+        @html.button(
+          type_="button",
+          class="min-w-0 wrap-anywhere",
+          attrs~,
+          "切换 " + spec.name,
+        ),
+      )
     } else {
       children.push(
         @html.button(

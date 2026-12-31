@@ -1,7 +1,7 @@
 // Why: reversible timed transitions need the portable cursor's continuity
 // snapshot, fixed-duration mix, optional elastic ease and reset blend pose.
 // Keep it out of the core helper prelude unless a module uses this shape.
-import { advance, apply } from "./motion.mjs";
+import { advance, apply, spill } from "./motion.mjs";
 import { ease } from "./curve.mjs";
 
 const f = Math.fround;
@@ -42,7 +42,8 @@ function blendWeights(sources, value) {
 }
 
 export function reversible(pose, inputs, spec) {
-  const { anim, blend, driver, input, forward, back, reset, snapshot, layer } = spec;
+  const { anim, blend, driver, input, forward, back, reset = [], snapshot, layer, vm, second } = spec;
+  const booleanMode = second !== undefined;
   let selected = 0, previous = -1, active = null;
   let duration = 0, mix = 1, mixFrom = 1, transitionCompleted = true;
   let transitionReset = null, resetPose = [], lastReset = [];
@@ -65,19 +66,22 @@ export function reversible(pose, inputs, spec) {
   }
 
   function matches(edge) {
+    if (booleanMode) return Boolean(vm.value) === edge.value;
     const value = Boolean(inputs[input]);
     return edge.op === 0 ? value : !value;
   }
 
   function ready() {
     if (selected === 0) {
-      return matches(forward) ? { to: 1, ms: forward.ms, curve: null } : null;
+      return matches(forward)
+        ? { to: 1, ms: forward.ms, curve: forward.curve ?? null } : null;
     }
-    return matches(back) ? { to: 0, ms: back.ms, curve: back.curve } : null;
+    return matches(back) ? { to: 0, ms: back.ms, curve: back.curve ?? null } : null;
   }
 
   function paintState(state, time, weight, base, contributions, folded) {
     if (state === 0) return apply(anim, time, weight, 1, folded);
+    if (booleanMode) return apply(second, time, weight, 1, folded);
     const weights = blendWeights(blend, inputs[driver]);
     if (weight !== 0) {
       for (const [slot, value] of base) pose[slot] = value;
@@ -112,13 +116,14 @@ export function reversible(pose, inputs, spec) {
       stateMix = easedMix;
     }
     return paintState(selected, selectedClock, stateMix, resetPose, contributions,
-      selected === 0);
+      booleanMode || selected === 0);
   }
 
   return (dt, contributions) => {
     const start = contributions.length;
-    if (selected === 0) advance(selectedClock, dt, anim, 1);
-    else advance(selectedClock, dt, null, 1);
+    const stateClip = selected === 0 ? anim : (booleanMode ? second : null);
+    const carry = booleanMode ? spill([stateClip, 1], selectedClock.elapsed, dt) : 0;
+    advance(selectedClock, dt, stateClip, 1);
     if (previous >= 0) {
       previousClock.elapsed += dt;
       previousClock.reference = f(previousClock.reference + f(dt));
@@ -152,6 +157,9 @@ export function reversible(pose, inputs, spec) {
       selectedClock.reference = 0;
       selectedClock.seconds = undefined;
       selectedClock.direction = 1;
+      if (booleanMode) {
+        advance(selectedClock, carry, selected === 0 ? anim : second, 1);
+      }
       enterState(selected);
       contributions.length = start;
       result = paint(contributions);
