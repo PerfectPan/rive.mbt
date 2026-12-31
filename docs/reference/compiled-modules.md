@@ -96,7 +96,11 @@ Keep the drawables in each nested box together in the file. Interleaving sibling
 
 A Solo shows one of its direct children. The compiler supports fixed selections in a nested tree and one animated Solo with a single track of child IDs. Each option is a rectangle or ellipse with a solid fill. The animation switches options at keyframes. Static export keeps the authored selection, which can differ from the first key.
 
-Use a single artboard and at most one simple state machine that starts the timeline directly. Blended transitions, extra layers and pointer listeners are outside this subset. See the [option checks](../../rive/aot/solo.mbt) and [playback comparisons](../../test/aot.test.mjs).
+For a Solo with shape children, use one artboard and at most one simple state machine that starts the timeline directly. Blended transitions, extra layers and pointer listeners are outside this subset. See the [option checks](../../rive/aot/solo.mbt) and [playback comparisons](../../test/aot.test.mjs).
+
+A second supported arrangement puts the Solo **inside one shape**. Its 2 to 64 rectangular or elliptical paths share a solid fill. The ID timeline switches the entire path, including the part that accepts pointer input. A second machine layer can use a Boolean to select and blend two colors. The listener can be on the shape or its group when that is the group's only drawable.
+
+Use the [Florist example](../../tools/artboards/florist.mjs) to see the difference. Holding the pointer still lets the path change without generating a new pointer event. The next move checks the current path. When comparing a timed color change with the Web SDK, send the same input to both players and call `advance(0)` on both before advancing time.
 
 ### Reversing a transition into a blend
 
@@ -175,7 +179,7 @@ For supported group clicks, press and release the primary button inside the unio
 
 If `info.hover` is true, send `player.pointerMove(x, y)` in artboard coordinates and `player.pointerExit(-1, -1)` when the pointer leaves the canvas or the gesture is cancelled. The [standalone page](../../test/aot-hover-page.test.mjs) does this for the primary pointer. A press or release can enter a target even without a preceding move. Moving within the same target does not fire another entry. Read `player.current().inputs` for the resulting Boolean values. Advance time to play a transition.
 
-A supported listener sets, clears or toggles one Boolean input. Its target is a fixed filled shape directly under the artboard. Targets must have disjoint transformed bounds. Other colors and group opacity can animate when they leave the targets unchanged. For an opaque pointer target, the entire drawing must be static and the target must be isolated from other drawn shapes. The compiler rejects ambiguous overlaps, unsupported flags and mixed click actions.
+A supported listener sets, clears or toggles one Boolean input. Ordinary targets are fixed filled shapes directly under the artboard. For a Solo inside a shape the selected path supplies the hit area. Distinct targets must have disjoint transformed bounds. Other colors and group opacity can animate when they leave the targets unchanged. For an opaque pointer target, the entire drawing must be static and the target must be isolated from other drawn shapes. The compiler rejects ambiguous overlaps, unsupported flags and mixed click actions.
 
 The MoonBit and compiled players test a point against the filled outline. The official runtime [also checks a small area around the point](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/src/shapes/shape.cpp#L198-L215). Close to curved or diagonal edges it can report a hit where both players report a miss. Check boundary positions separately when sizing a target.
 

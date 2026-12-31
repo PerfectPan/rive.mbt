@@ -24,6 +24,8 @@ In `珊瑚潮汐`, choose `风暴`, tap `投喂` and advance a frame, then selec
 
 When the compiled control uses [pointer entry or exit](../reference/compiled-modules.md#pointer-entry-movement-and-exit), switching to **AOT** enables **记录悬停和移出** by default. Turn it off to omit free pointer movement from the recording. Lab remembers your choice when switching runtimes or seeking in the same machine. Advance a frame or press **播放** to inspect a timed transition.
 
+Choose **更多样本** → **深夜花店**, select **AOT** and press **播放**. The lit window moves every 1.5 seconds. Hover over it or tap it to turn the light and the center of the flower sign green. Try the previous window again after the light moves. In the toolkit, open `examples/florist.html` directly, or import `examples/florist.json` in Lab with this sample selected to replay 85 steps.
+
 ## Scroll and selectors
 
 Ordinary mouse wheel and touch panning scroll the page and add no trace steps, even when a scene supports scrolling. Hold **Alt/Option** while wheeling over an interactive board to scroll the board when it accepts the gesture; Ctrl/Command zoom and browser shortcuts stay native. A touch pan is not recorded as a click; only a completed tap or horizontal gesture adds pointer steps.
