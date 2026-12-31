@@ -26,7 +26,8 @@ export function generate(bytes, options = {}, prelude) {
   const program = plan(scene, { board, clip, machine, still });
   const header = prelude && typeof prelude === "object"
     ? prelude.core + (program.points ? prelude.points : "") +
-      (program.callbacks?.size ? prelude.callbacks ?? "" : "")
+      (program.callbacks?.size ? prelude.callbacks ?? "" : "") +
+      (program.reversals ? prelude.reversals ?? "" : "")
     : prelude;
   return { contents: emit(program, header), info: program.info };
 }

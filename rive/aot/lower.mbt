@@ -58,12 +58,12 @@ fn fields(
     57 | 58 => [138]
     59 => [138, 141]
     61 => [149, 292]
-    65 => [151, 152, 158, 160]
+    65 => [151, 152, 158, 160, 350]
     68 => [155]
     70 => [155, 156, 157]
     71 => [155, 156]
     75 => [165, 166]
-    76 => [167]
+    76 => [167, 536]
     174 => [5, 405, 406, 407]
     128 => if tabs { tab_fields(kind) } else { [4, 5, 396, 397] }
     169 => if tabs { tab_fields(kind) } else { [392, 393] }
@@ -679,14 +679,29 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
   }
   let validation : Array[Json] = []
+  fn validation_gate(obj : @rive.RivObject) -> Bool {
+    if obj.kind is (128 | 169 | 168 | 654 | 658 | 155 | 117 | 115 | 118 | 114) {
+      return true
+    }
+    if obj.get(350) is Some(_) || obj.get(536) is Some(_) {
+      return true
+    }
+    if obj.kind == 65 {
+      match obj.get(152) {
+        Some(@rive.Uint(v)) => if v == 32U { return true }
+        Some(@rive.Float32(v)) => if v == 32.0 { return true }
+        _ => ()
+      }
+    }
+    false
+  }
   if !tabs {
     for bi in 0..<boards {
       if bi != board && !reachable[bi] && !text_boards[bi] {
         let (start, stop) = board_bounds(starts, bi, source.objects.length())
         let mut has_event_records = false
         for j = start; j < stop; j = j + 1 {
-          if source.objects[j].kind
-            is (128 | 169 | 168 | 654 | 658 | 155 | 117 | 115 | 118 | 114) {
+          if validation_gate(source.objects[j]) {
             has_event_records = true
             break
           }

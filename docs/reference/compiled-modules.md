@@ -92,6 +92,12 @@ A Solo shows one of its direct children. The compiler supports fixed selections 
 
 Use a single artboard and at most one simple state machine that starts the timeline directly. Blended transitions, extra layers and pointer listeners are outside this subset. See the [option checks](../../rive/aot/solo.mbt) and [playback comparisons](../../test/aot.test.mjs).
 
+### Reversing a transition into a blend
+
+Use a Boolean input to switch between an animation and a one-dimensional blend with pose reset enabled. A number input selects the blend position between ordered thresholds. Both transitions use a fixed positive duration, allow early exit and test opposite values of the same Boolean. The return can use elastic easing.
+
+If you reverse partway through, the return starts from the pose being displayed. Read `current().contributions` for each source's weight and frame. The supported machine has one layer, a direct entry into the animation, and a single numeric key per track. Extra actions, listeners and timeline events are outside this subset. See the [reversal examples](../../test/aot-reversals.test.mjs).
+
 ### String-bound Solo controls
 
 A string property on the root view model selects one of 2 to 64 named, static Node children of a Solo. The file must contain one artboard and one state machine. A single listener writes a literal string on a click or semantic tap. Its target is a filled rounded rectangle outside the Solo with one `SemanticData` child. See [binding validation](../../rive/aot/control.mbt) and [geometry checks](../../packages/aot/string-control.mjs) for the supported records.

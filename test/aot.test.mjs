@@ -392,6 +392,8 @@ const cases = [
 test("every compiled upstream asset has an independent renderer comparison", async () => {
   const covered = new Set(cases.map(([name]) => name + ".riv"));
   covered.add("semantic/tabtest.riv"); // covered by the enum controls suite
+  covered.add("early_exit_reversal_blend.riv"); // covered by the reversals suite
+  covered.add("early_exit_reversal_blend_elastic.riv"); // covered by the reversals suite
   for (const suite of corpus()) {
     for (const name of suite.files) {
       try {

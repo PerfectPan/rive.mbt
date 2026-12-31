@@ -122,7 +122,32 @@ function emitTimeline(index, { clip, speed }, machine, callbacks, constant) {
   };`;
 }
 
-function emitLayer({ states, entry, any }, index, callbacks, constant) {
+function emitReversible({ animation, sources, driver, input, forward, back }, index, clips) {
+  const byId = new Map(clips.map(clip => [clip.id, clip]));
+  const anim = byId.get(animation);
+  const blend = sources.map(source => ({ clip: byId.get(source.clip), at: source.at }));
+  const reset = [], seen = new Set();
+  for (const [sourceIndex, source] of blend.entries()) {
+    for (const track of source.clip.tracks) {
+      if (seen.has(track.slot)) continue;
+      seen.add(track.slot);
+      reset.push([track.slot, sourceIndex === 0 ? track.keys[0][1] : null]);
+    }
+  }
+  const snapshot = [], snapSeen = new Set();
+  for (const clip of [anim, ...blend.map(source => source.clip)]) {
+    for (const track of clip.tracks) {
+      if (snapSeen.has(track.slot)) continue;
+      snapSeen.add(track.slot);
+      snapshot.push(track.slot);
+    }
+  }
+  const blendCode = blend.map(source => `[c${source.clip.id},${literal(source.at)}]`).join(",");
+  return `const run${index}=reversible(pose,inputs,{anim:c${anim.id},blend:[${blendCode}],driver:${driver},input:${input},forward:{op:${forward.op},ms:${literal(forward.ms)}},back:{op:${back.op},ms:${literal(back.ms)},curve:${literal(back.curve)}},reset:${literal(reset)},snapshot:${literal(snapshot)},layer:${index}});`;
+}
+
+function emitLayer({ states, entry, any, reversible }, index, callbacks, constant, clips = []) {
+  if (reversible) return emitReversible(reversible, index, clips);
   const first = states[entry].edges;
   const target = states[first[0]?.to];
   if (first.length === 1 && !first[0].ms && !first[0].conditions.length &&
@@ -697,15 +722,19 @@ export const helpers = {
   player: "describe, player, stringControls, tabs, inputTaps",
   points: "points",
   callbacks: "advanceTimeline",
+  reversals: "reversible",
 };
 const imports = Object.entries(helpers)
-  .filter(([name]) => name !== "points" && name !== "callbacks")
+  .filter(([name]) => name !== "points" && name !== "callbacks" && name !== "reversals")
   .map(([name, symbols]) => `import { ${symbols} } from "./${name}.mjs";`).join("\n");
 function importsFor(plan) {
   let result = imports;
   if (plan.points) result += `\nimport { ${helpers.points} } from "./points.mjs";`;
   if (plan.callbacks?.size) {
     result += `\nimport { ${helpers.callbacks} } from "./callbacks.mjs";`;
+  }
+  if (plan.reversals) {
+    result += `\nimport { ${helpers.reversals} } from "./reversals.mjs";`;
   }
   return result;
 }
@@ -727,7 +756,7 @@ export function emit(plan, prelude) {
   const string = plan.string ?? null;
   const bounds = string ? emitStringBounds(plan, constant) : null;
   const controls = emitControls(plan, constant, bounds?.name);
-  const steps = layers.map((l, i) => emitLayer(l, i, callbacks, constant));
+  const steps = layers.map((l, i) => emitLayer(l, i, callbacks, constant, clips));
   if (info.clip !== undefined) {
     steps.push(emitTimeline(0, { clip: info.clip, speed: 1 }, false,
       callbacks?.get(info.clip), constant));

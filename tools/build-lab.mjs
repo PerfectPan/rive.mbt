@@ -85,11 +85,12 @@ async function prebundle(modules, globalName) {
   });
   return outputFiles[0].text + "\nconst {" + Object.values(modules).join(",") + "}=" + globalName + ";\n";
 }
-const { points, callbacks, ...common } = helpers;
-const [core, pointSupport, callbackSupport] = await Promise.all([
+const { points, callbacks, reversals, ...common } = helpers;
+const [core, pointSupport, callbackSupport, reversalSupport] = await Promise.all([
   prebundle(common, "support"),
   prebundle({ points }, "pointSupport"),
   prebundle({ callbacks }, "callbackSupport"),
+  prebundle({ reversals }, "reversalSupport"),
 ]);
 const [template, css, notices, validation, license, tailwind, apache] = await Promise.all([
   file("app/lab/index.html", "utf8"), file("_build/lab-ui.css", "utf8"),
@@ -118,6 +119,7 @@ const bundle = await build({
       core: "/*!\n" + license + "\n*/\n" + core,
       points: pointSupport,
       callbacks: callbackSupport,
+      reversals: reversalSupport,
     }),
   },
   loader: { ".wasm": "binary" },
