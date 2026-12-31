@@ -13,6 +13,7 @@ fn fields(
   boolean_model : Bool,
   scalar_model : Bool,
   scalar_timed : Bool,
+  pointer_flag : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 => [1148]
@@ -28,7 +29,12 @@ fn fields(
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494]
       }
     2 => [4, 5, 13, 14, 15, 16, 17, 18]
-    3 => [4, 5, 13, 14, 15, 16, 17, 18, 23]
+    3 =>
+      if pointer_flag {
+        [4, 5, 13, 14, 15, 16, 17, 18, 23, 129]
+      } else {
+        [4, 5, 13, 14, 15, 16, 17, 18, 23]
+      }
     4 | 8 => [4, 5, 13, 14, 15, 16, 17, 20, 21, 123, 124]
     7 => [4, 5, 13, 14, 15, 16, 17, 20, 21, 31, 123, 124, 161, 162, 163, 164]
     51 | 52 => [4, 5, 13, 14, 15, 16, 17, 20, 21, 123, 124, 125, 126, 127]
@@ -438,6 +444,15 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     let parent_board = on_board >= 0 &&
       on_board < boards &&
       candidates[on_board]
+    let flag_ok = obj.get(129) is Some(@rive.Uint(8U))
+    let pointer_flag = obj.kind == 3 &&
+      !tabs &&
+      !string_control &&
+      !scalar_model &&
+      board >= 0 &&
+      board < boards &&
+      current == board &&
+      flag_ok
     let allowed = fields(
       obj.kind,
       tabs,
@@ -450,6 +465,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       boolean_model,
       scalar_model,
       scalar_timed,
+      pointer_flag,
     ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
     }

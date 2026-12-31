@@ -391,6 +391,7 @@ const cases = [
 
 test("every compiled upstream asset has an independent renderer comparison", async () => {
   const covered = new Set(cases.map(([name]) => name + ".riv"));
+  covered.add("pointer_events.riv"); // covered by the pointer actions suite
   covered.add("semantic/tabtest.riv"); // covered by the enum controls suite
   covered.add("early_exit_reversal_blend.riv"); // covered by the reversals suite
   covered.add("early_exit_reversal_blend_elastic.riv"); // covered by the reversals suite
@@ -1401,4 +1402,213 @@ test("AOT rejects unsupported event records, scopes and firing rules", async () 
   childFire.add(65, { 151: 0 });
   await assert.rejects(compile(packBoards([plain, childFire])),
     compileError(/artboard 1: invalid event reference/));
+});
+
+function appendPointerMachine(b, listeners) {
+  b.add(53, { 55: "Pointer" });
+  b.add(59, { 138: "flag" });
+  b.add(57);
+  b.add(63);
+  b.add(65, { 151: 1 });
+  b.add(61, { 149: 0 });
+  for (const { target, event, value } of listeners) {
+    b.add(114, { 224: target, 225: event });
+    b.add(117, { 227: 0, 228: value });
+  }
+  return b;
+}
+
+async function checkPointerActions(t, name, bytes, events) {
+  const { createPlayer, info } = await moduleFor(bytes, { machine: 0 });
+  assert.equal(info.board, 0);
+  assert.equal(info.machine, 0);
+  assert.equal(info.pointer, true);
+  assert.equal(info.hover, true);
+  assert.equal(info.inputs.length, 1);
+  assert.equal(info.inputs[0].kind, "boolean");
+  const p = createPlayer();
+  t.after(() => p.dispose());
+  const ctx = createCanvas(Math.round(info.width), Math.round(info.height)).getContext("2d");
+  let official;
+  const steps = events.map(({ op, x, y, dt = 0, fired, input }) => ({
+    dt,
+    update(_, movie, state) {
+      official = state;
+      if (!op) return;
+      const args = op === "pointerMove" || op === "pointerExit" ? [x, y] : [x, y, 0];
+      assert.equal(p[op](...args), fired, `${op} ${x},${y}`);
+      assert.equal(movie[op](...args), fired, `${op} ${x},${y}`);
+      state[op](x, y, 0);
+    },
+    inspect({ picture, pixels }) {
+      p.advance(dt);
+      equalFrame(p, ctx, picture, pixels);
+      assert.deepEqual(p.current().inputs, [input]);
+      assert.equal(Number(official.input(0).asBool().value), input);
+    },
+  }));
+  const samples = await compare(bytes, { board: info.board, machine: info.machine, steps });
+  assertStrictPixels(name, samples);
+}
+
+test("AOT pointer_events matches hover, press and dispatch actions", async t => {
+  const legacy = await moduleFor(load("click_event.riv"), { machine: 0 });
+  assert.equal("hover" in legacy.info, false);
+  await checkPointerActions(t, "pointer_events", load("pointer_events.riv"), [
+    { op: "pointerDown", x: 425, y: 75, fired: true, input: 1 },
+    { op: "pointerMove", x: 425, y: 75, fired: false, input: 1 },
+    { op: "pointerUp", x: 425, y: 75, fired: false, input: 1 },
+    { op: "pointerExit", x: 425, y: 75, fired: false, input: 1 },
+    { op: "pointerMove", x: 425, y: 75, fired: true, input: 0 },
+    { op: "pointerDown", x: 75, y: 75, fired: true, input: 1 },
+    { op: "pointerUp", x: 75, y: 75, fired: true, input: 0 },
+    { op: "pointerMove", x: 425, y: 425, fired: false, input: 0 },
+    { op: "pointerDown", x: 425, y: 425, fired: true, input: 1 },
+    { op: "pointerDown", x: 425, y: 425, fired: true, input: 0 },
+    { op: "pointerUp", x: 425, y: 425, fired: false, input: 0 },
+    { op: "pointerMove", x: 75, y: 425, fired: false, input: 0 },
+    { op: "pointerDown", x: 75, y: 425, fired: true, input: 1 },
+    { op: "pointerUp", x: 75, y: 425, fired: false, input: 1 },
+    { op: "pointerMove", x: 0, y: 0, fired: false, input: 1 },
+    { op: "pointerMove", x: 149, y: 75, fired: false, input: 1 },
+    { op: "pointerMove", x: 151, y: 75, fired: false, input: 1 },
+    { op: "pointerDown", x: 250, y: 250, fired: false, input: 1 },
+    { op: "pointerExit", x: 0, y: 0, fired: false, input: 1 },
+  ]);
+});
+
+test("AOT hover on rounded and oval targets preserves unrelated color and opacity tracks", async t => {
+  const b = new Board("Pointer art", 260, 160);
+  const rounded = b.rect(0, 50, 50, 80, 60, 16, "3366CC");
+  const oval = b.oval(0, 190, 50, 80, 60, "CC6633");
+  const group = b.group("Decor", 0, 0, 0);
+  const deco = b.rect(group, 140, 130, 30, 30, 8, "22AA88");
+  b.clip("Deco", 60, [
+    [deco.color, 37, [[0, rgb("22AA88")], [60, rgb("FFAA00")]]],
+    [group, 18, [[0, 0.25], [60, 1]]],
+  ], 1);
+  appendPointerMachine(b, [
+    { target: rounded.id, event: 0, value: 1 },
+    { target: rounded.id, event: 1, value: 0 },
+    { target: oval.id, event: 2, value: 2 },
+    { target: oval.id, event: 3, value: 2 },
+    { target: oval.id, event: 4, value: 2 },
+  ]);
+  await checkPointerActions(t, "pointer art", b.bytes(), [
+    { dt: .2, input: 0 },
+    { op: "pointerMove", x: 50, y: 50, fired: true, input: 1 },
+    { op: "pointerMove", x: 55, y: 55, dt: .2, fired: false, input: 1 },
+    { op: "pointerExit", x: 55, y: 55, fired: true, input: 0 },
+    { op: "pointerMove", x: 190, y: 50, dt: .1, fired: true, input: 1 },
+    { op: "pointerDown", x: 190, y: 50, fired: true, input: 0 },
+    { op: "pointerUp", x: 190, y: 50, fired: true, input: 1 },
+    { op: "pointerMove", x: 190, y: 50, dt: .15, fired: true, input: 0 },
+    { op: "pointerMove", x: 120, y: 120, fired: false, input: 0 },
+    { op: "pointerMove", x: 190, y: 50, dt: .1, fired: true, input: 1 },
+    { op: "pointerExit", x: 190, y: 50, fired: false, input: 1 },
+    { op: "pointerDown", x: 50, y: 50, dt: .1, fired: true, input: 1 },
+    { op: "pointerMove", x: 140, y: 130, fired: true, input: 0 },
+  ]);
+});
+
+test("AOT scopes drawable flag 129 to the selected pointer action root", async () => {
+  const root = new Board("Root", 60, 40);
+  root.rect(0, 30, 20, 20, 20, 0, "EEAA33");
+  for (const flag of [1, 8, 16, 24, 255]) {
+    const child = new Board("Child", 60, 40);
+    child.rect(0, 30, 20, 20, 20, 0, "3366CC", { 129: flag });
+    await assert.rejects(compile(packBoards([root, child]), { board: 0, static: true }),
+      /unsupported property 129 on Shape/);
+    const host = new Board("Host", 60, 40);
+    host.rect(0, 30, 20, 20, 20, 0, "EEAA33");
+    host.add(92, { 5: 0, 197: 1 });
+    await assert.rejects(compile(packBoards([host, child]), { board: 0, static: true }),
+      /unsupported property 129 on Shape/);
+  }
+  const selected = new Board("Selected", 60, 40);
+  selected.rect(0, 30, 20, 20, 20, 0, "3366CC", { 129: 8 });
+  await assert.rejects(compile(selected.bytes(), { static: true }), /unsupported pointer flag 129/);
+  const bad = new Board("Bad flag", 60, 40);
+  const shape = bad.rect(0, 30, 20, 20, 20, 0, "3366CC", { 129: 4 });
+  bad.clip("Idle", 60, [], 0);
+  appendPointerMachine(bad, [{ target: shape.id, event: 0, value: 1 }]);
+  await assert.rejects(compile(bad.bytes(), { machine: 0 }), /unsupported property 129 on Shape/);
+});
+
+test("AOT rejects unsupported pointer targets, opaque occupancy and animations", async () => {
+  const overlapping = new Board("Overlap", 200, 120);
+  const first = overlapping.oval(0, 50, 60, 80, 60, "3366CC");
+  const second = overlapping.rect(0, 100, 60, 80, 60, 10, "CC6633");
+  overlapping.clip("Idle", 60, [], 0);
+  appendPointerMachine(overlapping, [
+    { target: first.id, event: 0, value: 1 },
+    { target: second.id, event: 1, value: 0 },
+  ]);
+  await rejectsBoard(overlapping, /overlapping pointer targets/);
+
+  const opaque = new Board("Opaque overlap", 200, 120);
+  const opaqueTarget = opaque.oval(0, 50, 60, 80, 60, "3366CC", { 129: 8 });
+  opaque.rect(0, 90, 60, 80, 60, 0, "CC6633");
+  opaque.clip("Idle", 60, [], 0);
+  appendPointerMachine(opaque, [{ target: opaqueTarget.id, event: 0, value: 1 }]);
+  await rejectsBoard(opaque, /unsupported opaque pointer overlap/);
+
+  const opaqueAnim = new Board("Opaque animation", 200, 120);
+  const animatedOpaque = opaqueAnim.oval(0, 40, 60, 60, 50, "3366CC", { 129: 8 });
+  const deco = opaqueAnim.rect(0, 160, 20, 30, 30, 0, "22AA88");
+  opaqueAnim.clip("Idle", 60,
+    [[deco.color, 37, [[0, rgb("22AA88")], [60, rgb("FFAA00")]]]], 0);
+  appendPointerMachine(opaqueAnim, [{ target: animatedOpaque.id, event: 0, value: 1 }]);
+  await rejectsBoard(opaqueAnim, /unsupported animated opaque pointer actions/);
+
+  const targetAnim = new Board("Target animation", 200, 120);
+  const animatedTarget = targetAnim.oval(0, 40, 60, 60, 50, "3366CC");
+  targetAnim.clip("Idle", 60, [[animatedTarget.id, 18, [[0, 1], [60, 0.5]]]], 0);
+  appendPointerMachine(targetAnim, [{ target: animatedTarget.id, event: 0, value: 1 }]);
+  await rejectsBoard(targetAnim, /unsupported animated pointer actions/);
+
+  const rootAnim = new Board("Root animation", 200, 120);
+  const rootTarget = rootAnim.oval(0, 40, 60, 60, 50, "3366CC");
+  rootAnim.clip("Idle", 60, [[0, 18, [[0, 1], [60, 0.5]]]], 0);
+  appendPointerMachine(rootAnim, [{ target: rootTarget.id, event: 0, value: 1 }]);
+  await rejectsBoard(rootAnim, /unsupported animated pointer actions/);
+
+  const grouped = new Board("Grouped target", 200, 120);
+  const group = grouped.group("Group", 0, 0, 0);
+  const nestedTarget = grouped.oval(group, 40, 60, 60, 50, "3366CC");
+  grouped.clip("Idle", 60, [], 0);
+  appendPointerMachine(grouped, [{ target: nestedTarget.id, event: 0, value: 1 }]);
+  await rejectsBoard(grouped, /unsupported pointer action target/);
+
+  const stray = new Board("Stray opaque", 200, 120);
+  const plainTarget = stray.oval(0, 40, 60, 60, 50, "3366CC");
+  stray.rect(0, 160, 20, 30, 30, 0, "22AA88", { 129: 8 });
+  stray.clip("Idle", 60, [], 0);
+  appendPointerMachine(stray, [{ target: plainTarget.id, event: 0, value: 1 }]);
+  await rejectsBoard(stray, /unsupported opaque pointer target/);
+
+  const mixed = new Board("Mixed", 200, 120);
+  const mixedTarget = mixed.oval(0, 40, 60, 60, 50, "3366CC");
+  mixed.clip("Idle", 60, [], 0);
+  appendPointerMachine(mixed, [
+    { target: mixedTarget.id, event: 0, value: 1 },
+    { target: mixedTarget.id, event: 6, value: 1 },
+  ]);
+  await rejectsBoard(mixed, /unsupported mixed pointer actions/);
+
+  const duplicate = new Board("Duplicate", 200, 120);
+  const duplicateTarget = duplicate.oval(0, 40, 60, 60, 50, "3366CC");
+  duplicate.clip("Idle", 60, [], 0);
+  appendPointerMachine(duplicate, [
+    { target: duplicateTarget.id, event: 0, value: 1 },
+    { target: duplicateTarget.id, event: 0, value: 2 },
+  ]);
+  await rejectsBoard(duplicate, /duplicate pointer listener/);
+
+  const many = new Board("Many actions", 200, 120);
+  const manyTarget = many.oval(0, 40, 60, 60, 50, "3366CC");
+  many.clip("Idle", 60, [], 0);
+  appendPointerMachine(many, [{ target: manyTarget.id, event: 0, value: 1 }]);
+  many.add(117, { 227: 0, 228: 0 });
+  await rejectsBoard(many, /unsupported pointer action/);
 });

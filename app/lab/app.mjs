@@ -201,11 +201,16 @@ async function install({ asset, log, runtime, pair = false, position = log.steps
       });
     }
   }
-  if (old?.asset !== asset || old.log.board !== log.board || old.log.machine !== log.machine) {
+  const sameMachine = old?.asset === asset && old.log.board === log.board && old.log.machine === log.machine;
+  const manualHover = sameMachine && old.manualHover;
+  if (!sameMachine) {
     const machine = asset.boards[log.board].machines[log.machine];
     $("hover").checked = Boolean(machine?.listeners.some(l => [0, 1, 4].includes(l.event)));
   }
-  live = { asset, log: trace, position, runtime, pair, backup, views,
+  // The compiler can discover enter/leave actions absent from the machine's
+  // public listener list. Keep an explicit recording choice across rebuilds.
+  if (!manualHover && runtime === "aot" && asset.artifact.module.info.hover) $("hover").checked = true;
+  live = { asset, log: trace, position, runtime, pair, backup, views, manualHover,
     module: runtime === "aot" ? asset.artifact.blob : null };
   $("screens").replaceChildren(...views.map(v => v.figure));
   $("screens").toggleAttribute("data-dual", pair);
@@ -333,6 +338,7 @@ function selectMode(board, requested) {
 }
 $("board").onchange = e => selectMode(+e.target.value);
 $("mode").onchange = e => selectMode(live.log.board, modeFromValue(e.target.value));
+$("hover").onchange = () => { live.manualHover = true; };
 
 for (const el of $("engines").children) el.onclick = () => task(async () => {
   await install({ ...live, runtime: el.dataset.engine });

@@ -377,6 +377,30 @@ function emitPointer(d, actions, shape, transform, targets, pointer, declared) {
   }`);
 }
 
+function emitPointerActions(d, actions, shape, transform, targets, pointer, declared) {
+  const id = d.id;
+  ensureHit(d, shape, targets, declared);
+  const writes = actions.map(({ input, event, value: amount }) => {
+    const slot = `inputs[${input}]`;
+    const next = amount === 2 ? `1-${slot}` : amount;
+    let when;
+    if (event === 0) when = "enter";
+    else if (event === 1) when = "exit";
+    else if (event === 2) when = "now&&event===2&&button===0";
+    else if (event === 3) when = "now&&event===3&&button===0";
+    else if (event === 4) when = "now&&event===4";
+    else return "";
+    return `if(${when}){${slot}=${next};fired=true;}`;
+  }).filter(Boolean);
+  pointer.unshift(`{
+    const over=event!==1&&hit(h${id},${transform},x,y,${d.paints[0].evenodd},${literal(bounds(d.paths))});
+    const now=over?1:0, was=hover[${id}]||0;
+    const enter=now===1&&was===0, exit=now===0&&was===1;
+    hover[${id}]=now;
+    ${writes.join("\n")}
+  }`);
+}
+
 function emitButtonPointer(d, listeners, shape, transform, targets, pointer, declared) {
   const id = d.id;
   ensureHit(d, shape, targets, declared);
@@ -438,7 +462,8 @@ function emitClickGroup(group, index, members, targets, pointer, declared) {
   }`);
 }
 
-function emitDispatch(hits, pointer, clicks, eventful, buttonState = false, appendEvents = false) {
+function emitDispatch(hits, pointer, clicks, eventful, buttonState = false, appendEvents = false,
+  pointerActions = false) {
   if (!pointer.length) return "undefined";
   const hasClicks = clicks.length > 0;
   const preserve = appendEvents
@@ -448,6 +473,14 @@ function emitDispatch(hits, pointer, clicks, eventful, buttonState = false, appe
     : hasClicks
       ? "if(fired){events.length=0;for(const name of pending){if(events.length>=256)break;events.push(name);}}"
       : "if(fired)events.length=0;";
+  if (pointerActions) {
+    return `(event,x,y,button)=>{
+    let fired=false;
+    ${[...hits, ...pointer].join("\n")}
+    ${eventful ? preserve : ""}
+    return fired;
+  }`;
+  }
   return `(event,x,y,button)=>{
     if(event===1){held.length=0;${hasClicks ? "capture.length=0;" : ""}${buttonState ? "bphase.length=0;bbutton.length=0;bheld.length=0;" : ""}return false;}
     if(event===4)return false;
@@ -460,7 +493,7 @@ function emitDispatch(hits, pointer, clicks, eventful, buttonState = false, appe
 }
 
 function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful = false,
-  buttonState = false, appendEvents = false }, constant) {
+  buttonState = false, appendEvents = false, pointerActions = false }, constant) {
   const targets = [], render = [], pointer = [], dynamic = new Set(), hits = new Set();
   const declared = new Set(), members = new Map();
   const memberIds = new Set(clicks.flatMap(group => group.shapes.map(shape => shape.id)));
@@ -520,7 +553,13 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
     if (actions.length) {
       const legacy = actions.filter(l => !Array.isArray(l.actions));
       const buttons = actions.filter(l => Array.isArray(l.actions));
-      if (legacy.length) emitPointer(d, legacy, shape, transform, targets, pointer, declared);
+      if (legacy.length) {
+        if (pointerActions) {
+          emitPointerActions(d, legacy, shape, transform, targets, pointer, declared);
+        } else {
+          emitPointer(d, legacy, shape, transform, targets, pointer, declared);
+        }
+      }
       if (buttons.length) emitButtonPointer(d, buttons, shape, transform, targets, pointer, declared);
     }
     if (memberIds.has(d.id)) members.set(d.id, { transform, shape, bounds: bounds(d.paths) });
@@ -531,7 +570,7 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
   }
   clicks.forEach((group, index) =>
     emitClickGroup(group, index, members, targets, pointer, declared));
-  const dispatch = emitDispatch(hits, pointer, clicks, eventful, buttonState, appendEvents);
+  const dispatch = emitDispatch(hits, pointer, clicks, eventful, buttonState, appendEvents, pointerActions);
   return { targets, render: [...dynamic, ...bones.lines, ...render].join("\n"), dispatch };
 }
 
@@ -797,6 +836,7 @@ export function emit(plan, prelude) {
   const eventful = plan.eventful;
   const clicks = plan.clicks ?? [];
   const listeners = plan.listeners ?? [];
+  const pointerActions = Boolean(plan.pointerActions);
   const buttonState = listeners.some(listener => Array.isArray(listener.actions));
   const appendEvents = Boolean(plan.appendEvents);
   const { constant, lines } = constantPool();
@@ -824,7 +864,7 @@ export function emit(plan, prelude) {
     ${freezeMetadata}
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
-      const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[]${buttonState ? ", bphase=[], bbutton=[], bheld=[]" : ""};
+      const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[]${buttonState ? ", bphase=[], bbutton=[], bheld=[]" : ""}${pointerActions ? ", hover=[]" : ""};
       ${clicks.length ? "const capture=[];" : ""}
       ${eventful ? "const events=[];" : ""}
       ${info.enum ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}

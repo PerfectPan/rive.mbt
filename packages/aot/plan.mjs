@@ -473,18 +473,18 @@ function readMachine(records, machine, scene, nodes, structural = false) {
       }
       edge.conditions.push({ kind, input: p[155], op: p[156] ?? 0, value: p[157] ?? 0 });
     } else if (kind === 114) {
+      const event = p[225] ?? 0;
+      const target = p[224];
       if (structural) {
-        const event = p[225] ?? 0;
         check([0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 17].includes(event),
           "unsupported pointer listener");
-        const target = p[224];
         const node = Number.isInteger(target) && target >= 0 ? nodes[target] : undefined;
         check(node && [2, 3, 409].includes(node.kind), "invalid listener target");
-        listener = { target, kind: event, writes: 0, events: [] };
       } else {
-        check([2, 3, 6].includes(p[225]) && p[224] !== undefined, "unsupported pointer listener");
-        listener = { target: p[224], kind: p[225], writes: 0, events: [] };
+        check([0, 1, 2, 3, 4, 6].includes(event) && target !== undefined,
+          "unsupported pointer listener");
       }
+      listener = { target, kind: event, events: [], actions: [] };
       rawListeners.push(listener);
     } else if ([115, 117, 118].includes(kind)) {
       check(listener && (kind !== 117 || (p[228] ?? 1) <= 2), "unsupported listener action");
@@ -494,7 +494,10 @@ function readMachine(records, machine, scene, nodes, structural = false) {
         const expected = kind === 115 ? "trigger" : kind === 117 ? "boolean" : "number";
         check(info && info.kind === expected, "invalid listener input");
       }
-      listener.writes++;
+      listener.actions.push({
+        kind, input: p[227],
+        value: kind === 117 ? (p[228] ?? 1) : kind === 115 ? 1 : (p[229] ?? 0),
+      });
       actions++;
     } else if (kind === 168) {
       check(listener, "unsupported record 168");
@@ -506,10 +509,41 @@ function readMachine(records, machine, scene, nodes, structural = false) {
     }
   }
   finishModern();
+  const pointerActions = !structural &&
+    rawListeners.some(listener => [0, 1, 4].includes(listener.kind));
+  const pointerListeners = [];
+  if (pointerActions) {
+    const seen = new Set();
+    check(!buttonListeners.length && !controls?.listeners?.length,
+      "unsupported mixed pointer actions");
+    for (const listener of rawListeners) {
+      check([0, 1, 2, 3, 4].includes(listener.kind), "unsupported mixed pointer actions");
+      check(listener.actions.length === 1 && !listener.events.length, "unsupported pointer action");
+      const [action] = listener.actions;
+      check(action.kind === 117, "unsupported pointer action");
+      const input = action.input;
+      const info = Number.isInteger(input) && input >= 0 ? machine.inputs?.[input] : undefined;
+      check(info?.kind === "boolean", "invalid pointer action input");
+      check(action.value === 0 || action.value === 1 || action.value === 2,
+        "unsupported pointer action value");
+      const target = listener.target;
+      check(Number.isInteger(target) && target >= 0 && nodes[target], "invalid pointer action target");
+      check(nodes[target].kind === 3, "unsupported pointer listener");
+      const key = target + ":" + listener.kind;
+      check(!seen.has(key), "duplicate pointer listener");
+      seen.add(key);
+      pointerListeners.push({
+        target, event: listener.kind, input, action: 117, value: action.value,
+      });
+    }
+  }
   check(layers.length && layers.length <= 32 && layers.length === machine.layers, "invalid layer count");
   check(actions + eventActions + modernActions <= 256, "listener action limit exceeded");
-  check(inputs === machine.inputs.length &&
-    (structural || actions === machine.listeners.length), "incomplete machine");
+  // The public machine only lists down, up and click writes. Count the
+  // remaining actions separately so a missing button write still fails.
+  const hoverWrites = pointerListeners.filter(l => [0, 1, 4].includes(l.event)).length;
+  check(inputs === machine.inputs.length && (structural || actions === machine.listeners.length + hoverWrites),
+    "incomplete machine");
   let reversibleLayer = false;
   for (const layer of layers) {
     const { states, entry, any } = layer;
@@ -552,7 +586,7 @@ function readMachine(records, machine, scene, nodes, structural = false) {
   const clickListeners = [];
   for (const listener of rawListeners) {
     if (!listener.events.length) continue;
-    check(!listener.writes, "unsupported mixed listener actions");
+    check(!listener.actions.length, "unsupported mixed listener actions");
     clickListeners.push({ target: listener.target, events: listener.events });
   }
   check(!clickListeners.length || actions === 0, "unsupported mixed listener scopes");
@@ -560,8 +594,9 @@ function readMachine(records, machine, scene, nodes, structural = false) {
     (!rawListeners.length && actions === 0 && eventActions === 0),
     "unsupported mixed listener scopes");
   return {
-    ...machine, layers, listeners: controls?.listeners ?? machine.listeners,
-    clickListeners, buttonListeners,
+    ...machine, layers,
+    listeners: controls?.listeners ?? (pointerActions ? pointerListeners : machine.listeners),
+    pointerActions, clickListeners, buttonListeners,
   };
 }
 
@@ -879,6 +914,127 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts
       !shape.masks.length && shape.paints.length === 1 &&
       !shape.paints[0].width && !shape.paints[0].paths, "listener requires a single filled shape");
     check(shape.paths.reduce((n, p) => n + p.segments.length, 0) <= 1024, "hit geometry limit exceeded");
+  }
+}
+
+function pointerWorldBounds(draw) {
+  const { a, b, c, d, x, y } = draw.transform;
+  check([a, b, c, d, x, y].every(Number.isFinite), "invalid pointer geometry");
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const path of draw.paths) {
+    check(path && Array.isArray(path.segments), "invalid pointer geometry");
+    for (const segment of path.segments) {
+      check(Array.isArray(segment) && segment.length >= 2 && segment.length % 2 === 0,
+        "invalid pointer geometry");
+      for (let i = 0; i < segment.length; i += 2) {
+        const px = a * segment[i] + c * segment[i + 1] + x;
+        const py = b * segment[i] + d * segment[i + 1] + y;
+        check(Number.isFinite(px) && Number.isFinite(py), "invalid pointer geometry");
+        left = Math.min(left, px);
+        top = Math.min(top, py);
+        right = Math.max(right, px);
+        bottom = Math.max(bottom, py);
+      }
+    }
+  }
+  check(left <= right && top <= bottom, "invalid pointer geometry");
+  return [left, top, right, bottom];
+}
+
+function pointerBoxesOverlap(a, b) {
+  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+}
+
+// Why: hover/enter/move actions need independent simple shape targets and
+// static geometry. Opaque hit ordering is admitted only when its conservative
+// world bounds cannot occlude any other drawable, so draw ordering is inert.
+function validatePointerActions(
+  scene, nodes, draws, listeners, clips, clicks, buttons, pointerActions,
+) {
+  const flagged = [];
+  for (let i = 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node?.kind === 3 && node.props[129] !== undefined) {
+      check(node.props[129] === 8, "unsupported pointer flag 129");
+      flagged.push(i);
+    } else if (node?.props?.[129] !== undefined) {
+      check(false, "unsupported pointer flag 129");
+    }
+  }
+  if (!pointerActions) {
+    check(!flagged.length, "unsupported pointer flag 129");
+    return;
+  }
+  check(!clicks.length && !buttons.length, "unsupported mixed pointer actions");
+  check(!scene.definitions || scene.definitions.length === 0,
+    "unsupported nested pointer actions");
+  check(!nodes.some(node => [40, 41, 42, 43, 44, 46, 48, 49, 92, 95, 96, 98,
+    147, 409, 451, 452, 559, 569].includes(node.kind)),
+    "unsupported pointer actions structure");
+  const targets = new Set();
+  for (const listener of listeners) {
+    check(!Array.isArray(listener.actions), "unsupported mixed pointer actions");
+    check([0, 1, 2, 3, 4].includes(listener.event), "unsupported pointer action event");
+    check(listener.action === 117 && Number.isInteger(listener.input) &&
+      (listener.value === 0 || listener.value === 1 || listener.value === 2),
+      "unsupported pointer action");
+    const target = listener.target;
+    check(Number.isInteger(target) && target > 0 && target < nodes.length &&
+      nodes[target]?.kind === 3 && nodes[target].parent === 0,
+      "unsupported pointer action target");
+    targets.add(target);
+  }
+  const tracks = clips.flatMap(clip => clip.tracks ?? []);
+  check(!tracks.length || !flagged.length, "unsupported animated opaque pointer actions");
+  for (const track of tracks) {
+    check(track && Number.isInteger(track.target) && track.target > 0 &&
+      track.target < nodes.length && nodes[track.target],
+      "unsupported animated pointer actions");
+    check(track.property === 18 || (track.property === 37 && nodes[track.target].kind === 18),
+      "unsupported animated pointer actions");
+    // Targets are direct children of the artboard. Exclude each target and
+    // its paints without walking the same ancestry once for every listener.
+    for (let at = track.target, depth = 0; at; at = nodes[at].parent) {
+      check(++depth <= nodes.length && nodes[at], "invalid component hierarchy");
+      check(!targets.has(at), "unsupported animated pointer actions");
+    }
+  }
+  for (const id of [0, ...targets]) {
+    check(!nodes[id]?.slots?.size, "unsupported animated pointer actions");
+  }
+  check(nodes[0]?.props?.[18] === undefined || nodes[0].props[18] === 1,
+    "unsupported pointer opacity");
+  const drawById = new Map(draws.map(draw => [draw.id, draw]));
+  const boxes = new Map();
+  for (const target of targets) {
+    const node = nodes[target];
+    check(node.props[18] === undefined || node.props[18] === 1,
+      "unsupported pointer opacity");
+    const draw = drawById.get(target);
+    check(draw && draw.masks.length === 0 && draw.paints.length === 1 &&
+      !draw.paints[0].width && !draw.paints[0].paths, "unsupported pointer target geometry");
+    boxes.set(target, pointerWorldBounds(draw));
+  }
+  if (flagged.length) {
+    for (const draw of draws) {
+      if (draw.id === 0) continue;
+      check(nodes[draw.id]?.kind === 3, "unsupported pointer scene drawable");
+      if (!boxes.has(draw.id)) boxes.set(draw.id, pointerWorldBounds(draw));
+    }
+  }
+  const ids = [...targets];
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      check(!pointerBoxesOverlap(boxes.get(ids[i]), boxes.get(ids[j])),
+        "overlapping pointer targets");
+    }
+  }
+  for (const id of flagged) {
+    check(targets.has(id), "unsupported opaque pointer target");
+    for (const [other, box] of boxes) {
+      if (other === id) continue;
+      check(!pointerBoxesOverlap(boxes.get(id), box), "unsupported opaque pointer overlap");
+    }
   }
 }
 
@@ -1954,6 +2110,9 @@ export function plan(scene, { board, machine, clip, still }) {
   const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
   validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null, layouts);
   const { clicks, shapeIds } = planClicks(nodes, draws, active?.clickListeners ?? []);
+  const pointerActions = Boolean(active?.pointerActions);
+  validatePointerActions(scene, nodes, draws, listeners, clips, clicks,
+    modernListeners, pointerActions);
   const points = planPointPaths(scene, nodes, draws, listeners, shapeIds);
   const tabs = scene.tabs && tabPlan(scene.tabs, nodes, active, clips, check);
   const controls = tabs || (scene.taps && inputTapPlan(scene.taps, nodes, active, clips, check));
@@ -1963,6 +2122,7 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(machine === undefined ? {} : { machine }), ...(clip === undefined ? {} : { clip }),
     inputs: active?.inputs ?? [], pointer: listeners.length > 0 || clicks.length > 0,
     ...(buttonMask & 6 ? { buttonMask } : {}),
+    ...(pointerActions ? { hover: true } : {}),
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
     ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
     ...(scene.boolean ? { boolean: { path: scene.boolean.path, initial: scene.boolean.initial } } : {}),
@@ -2007,6 +2167,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const result = {
     info, nodes, draws, clips, initial, listeners, clicks, layers, controls, eventful,
     ...(appendEvents ? { appendEvents } : {}),
+    ...(pointerActions ? { pointerActions: true } : {}),
     ...(reversible ? { reversals: true } : {}),
     ...(rig ? { rig } : {}), ...(string ? { string } : {}), ...(points ? { points } : {}),
     ...(selectedCallbacks.size ? { callbacks: selectedCallbacks } : {}),

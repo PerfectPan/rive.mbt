@@ -64,6 +64,13 @@ export function standalonePage(bytes, info) {
   const hasColor = !info || info.color;
   const hasNumber = !info || info.number;
   const hasLayouts = !info || info.layouts?.length;
+  const cancel = "canvas.onpointercancel=()=>p.pointerExit(-1,-1)";
+  const pointerMotion = !info || info.hover ? `if(info.hover){
+    canvas.onpointermove=e=>{if(e.isPrimary&&p.pointerMove(...point(e)))render()}
+    canvas.onpointerleave=canvas.onpointercancel=e=>{
+      if(e.isPrimary&&p.pointerExit(-1,-1))render()
+    }
+  }else ${cancel}` : cancel;
   const booleanCode = hasBoolean ? `if (info.boolean) {
   const path=info.boolean.path
   const b=button(path,()=>{p.vmSetBoolean(path,!p.vmGet(path));p.advance(0)})
@@ -237,7 +244,7 @@ if(info.pointer){
     const button=allowed(e)
     if(e.isPrimary&&button>=0){if(button>0)e.preventDefault();p.pointerUp(...point(e),button);render()}
   }
-  canvas.onpointercancel=()=>p.pointerExit(-1,-1)
+  ${pointerMotion}
   if(mask&2)canvas.oncontextmenu=e=>{if(buttonOf(e)===1)e.preventDefault()}
 }
 let last,frame=0
