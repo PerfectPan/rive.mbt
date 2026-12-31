@@ -351,36 +351,20 @@ fn control_draw_order(a : @player.Draw, b : @player.Draw) -> Int32 {
 
 ///|
 /// Why: vector_geometry keeps only the Solo child selected in the authored
-/// pose. Static playback with the bound string selects every option so both
-/// option draw sets are available in the same authored draw order. Work is
-/// bounded by the validated 64-option limit and the file record limit.
-fn control_draws(
+/// pose. Static playback with a selected option collects every option draw set
+/// in authored draw order. Work is bounded by the validated 64-option limit and
+/// the file record limit.
+fn sampled_option_draws(
   movie : @player.Movie,
   board : Int32,
-  spec : StringControlSpec,
+  count : Int32,
+  skip : Int32,
+  select : (@player.Player, Int32) -> Unit raise,
 ) -> Array[@player.Draw] raise {
-  let base = movie.vector_geometry(board~)
   let merged : Array[@player.Draw] = []
   let seen : Map[Int32, Bool] = Map([])
-  for d in base {
-    if d.id >= 0 &&
-      d.text is None &&
-      d.image is None &&
-      d.surface is None &&
-      !seen.contains(d.id) {
-      seen[d.id] = true
-      merged.push(d)
-    }
-  }
-  for option in spec.options {
-    if option.id == spec.options[spec.active].id {
-      continue
-    }
-    let player = movie.play_static(board~)
-    player.vm_set_string(spec.path, option.name)
-    player.advance(0.0)
-    let picture = player.picture()
-    for d in picture.draws {
+  fn merge(draws : Array[@player.Draw]) -> Unit {
+    for d in draws {
       if d.id >= 0 &&
         d.text is None &&
         d.image is None &&
@@ -391,8 +375,32 @@ fn control_draws(
       }
     }
   }
+  merge(movie.vector_geometry(board~))
+  for index in 0..<count {
+    if index == skip {
+      continue
+    }
+    let player = movie.play_static(board~)
+    select(player, index)
+    player.advance(0.0)
+    merge(player.picture().draws)
+  }
   merged.sort_by(control_draw_order)
   merged
+}
+
+///|
+fn control_draws(
+  movie : @player.Movie,
+  board : Int32,
+  spec : StringControlSpec,
+) -> Array[@player.Draw] raise {
+  sampled_option_draws(movie, board, spec.options.length(), spec.active, fn(
+    player,
+    index,
+  ) -> Unit raise {
+    player.vm_set_string(spec.path, spec.options[index].name)
+  })
 }
 
 ///|

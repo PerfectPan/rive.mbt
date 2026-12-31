@@ -28,7 +28,8 @@ export function generate(bytes, options = {}, prelude) {
     ? prelude.core + (program.points ? prelude.points : "") +
       (program.callbacks?.size ? prelude.callbacks ?? "" : "") +
       (program.reversals ? prelude.reversals ?? "" : "") +
-      (program.info.boolean ? prelude.boolean ?? "" : "")
+      (program.info.boolean ? prelude.boolean ?? "" : "") +
+      (program.scalar ? prelude.scalar ?? "" : "")
     : prelude;
   return { contents: emit(program, header), info: program.info };
 }

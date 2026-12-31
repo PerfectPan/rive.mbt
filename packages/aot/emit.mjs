@@ -645,6 +645,7 @@ function emitStringBounds(plan, constant) {
 }
 
 function emitControls(plan, constant, bounds) {
+  if (plan.scalar) return ",scalarControls(scalar)";
   if (plan.info.boolean) {
     return `,booleanControls(${literal(plan.info.boolean.path)},flag)`;
   }
@@ -741,10 +742,12 @@ export const helpers = {
   callbacks: "advanceTimeline",
   reversals: "reversible",
   boolean: "booleanControls",
+  scalar: "applyScalar, scalarControls",
 };
 const imports = Object.entries(helpers)
   .filter(([name]) =>
-    name !== "points" && name !== "callbacks" && name !== "reversals" && name !== "boolean")
+    name !== "points" && name !== "callbacks" && name !== "reversals" &&
+    name !== "boolean" && name !== "scalar")
   .map(([name, symbols]) => `import { ${symbols} } from "./${name}.mjs";`).join("\n");
 function importsFor(plan) {
   let result = imports;
@@ -758,6 +761,9 @@ function importsFor(plan) {
   if (plan.info.boolean) {
     result += `\nimport { ${helpers.boolean} } from "./boolean.mjs";`;
   }
+  if (plan.scalar) {
+    result += `\nimport { ${helpers.scalar} } from "./scalar.mjs";`;
+  }
   return result;
 }
 
@@ -765,6 +771,7 @@ export function emit(plan, prelude) {
   const head = prelude ?? importsFor(plan);
   if (plan.nested) return emitNested(plan, head);
   const { info, clips, layers, initial, callbacks } = plan;
+  const scalar = plan.scalar ?? null;
   const eventful = plan.eventful;
   const clicks = plan.clicks ?? [];
   const listeners = plan.listeners ?? [];
@@ -789,7 +796,7 @@ export function emit(plan, prelude) {
     ${head}
     export const info=describe(${literal(info)});
     ${info.enum ? "Object.freeze(info.enum.values);Object.freeze(info.enum);" : ""}
-    ${info.string ? "Object.freeze(info.string);" : ""}${info.boolean ? "Object.freeze(info.boolean);" : ""}
+    ${info.string ? "Object.freeze(info.string);" : ""}${info.boolean ? "Object.freeze(info.boolean);" : ""}${info.color ? "Object.freeze(info.color);" : ""}${info.number ? "Object.freeze(info.number);" : ""}
     ${[...constants, ...targets].join("\n")}
     export function createPlayer(){
       const pose=${literal(initial)}, inputs=info.inputs.map(v=>v.initial), held=[]${buttonState ? ", bphase=[], bbutton=[], bheld=[]" : ""};
@@ -797,10 +804,10 @@ export function emit(plan, prelude) {
       ${eventful ? "const events=[];" : ""}
       ${info.enum ? `const choice={value:${info.enum.values.indexOf(info.enum.initial)}};` : ""}
       ${string ? `const control={value:${literal(string.initial)},choice:${string.active}};const names=${literal(string.options.map(option => option.name))};` : ""}${info.boolean ? `const flag={value:${literal(info.boolean.initial)}};` : ""}
-      ${bounds ? bounds.code : ""}
+      ${scalar ? `const scalar=${literal(scalar)};` : ""}${bounds ? bounds.code : ""}
       ${animations.join("\n")}
       ${steps.join("\n")}
-      return player(info,inputs,(dt,contributions)=>{
+      return player(info,inputs,(dt,contributions)=>{${scalar ? "applyScalar(pose,scalar);" : ""}
         const result=[${steps.map((_, i) => `run${i}(dt,contributions${eventful ? ",events" : ""})`)}];
         ${clear.join("\n")}
         ${string ? "const s=names.indexOf(control.value);if(s>=0)control.choice=s;" : ""}

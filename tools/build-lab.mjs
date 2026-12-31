@@ -85,14 +85,16 @@ async function prebundle(modules, globalName) {
   });
   return outputFiles[0].text + "\nconst {" + Object.values(modules).join(",") + "}=" + globalName + ";\n";
 }
-const { points, callbacks, reversals, boolean, ...common } = helpers;
-const [core, pointSupport, callbackSupport, reversalSupport, booleanSupport] = await Promise.all([
-  prebundle(common, "support"),
-  prebundle({ points }, "pointSupport"),
-  prebundle({ callbacks }, "callbackSupport"),
-  prebundle({ reversals }, "reversalSupport"),
-  prebundle({ boolean }, "booleanSupport"),
-]);
+const { points, callbacks, reversals, boolean, scalar, ...common } = helpers;
+const [core, pointSupport, callbackSupport, reversalSupport, booleanSupport, scalarSupport] =
+  await Promise.all([
+    prebundle(common, "support"),
+    prebundle({ points }, "pointSupport"),
+    prebundle({ callbacks }, "callbackSupport"),
+    prebundle({ reversals }, "reversalSupport"),
+    prebundle({ boolean }, "booleanSupport"),
+    prebundle({ scalar }, "scalarSupport"),
+  ]);
 const [template, css, notices, validation, license, tailwind, apache] = await Promise.all([
   file("app/lab/index.html", "utf8"), file("_build/lab-ui.css", "utf8"),
   file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
@@ -122,6 +124,7 @@ const bundle = await build({
       callbacks: callbackSupport,
       reversals: reversalSupport,
       boolean: booleanSupport,
+      scalar: scalarSupport,
     }),
   },
   loader: { ".wasm": "binary" },
@@ -138,9 +141,9 @@ for (const { id, bytes, emit } of assets) {
   if (emit) await writeFile(destination + id + ".riv", bytes);
 }
 
-const { code } = await compile(skyBytes());
+const { code, info } = await compile(skyBytes());
 await writeFile(destination + "sky.mjs", code);
-await writeFile(destination + "sky.html", standalonePage(Buffer.from(code)));
+await writeFile(destination + "sky.html", standalonePage(Buffer.from(code), info));
 
 // Produce a real reloadable case with the same probe as the UI. A runtime
 // fix can close the discrepancy, in which case keep the centre sample.

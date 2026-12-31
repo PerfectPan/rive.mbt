@@ -666,8 +666,9 @@ function sections(scene, nodes, structural = false) {
   return { machines, callbacks, callbackTargets };
 }
 
-// Why: only values keyed by an active clip need a mutable slot per instance.
-function allocate(nodes, clips) {
+// Why: static values can stay in the generated code. Only active tracks and
+// writable bindings need a separate slot for each player.
+function allocate(nodes, clips, scalar = null) {
   const initial = [];
   for (const clip of clips) {
     for (const track of clip.tracks) {
@@ -679,6 +680,20 @@ function allocate(nodes, clips) {
         initial.push(props[property] ?? fallback[property] ?? 0);
       }
       track.slot = slots.get(property);
+    }
+  }
+  if (scalar) {
+    for (const target of scalar.color.targets) {
+      const node = nodes[target];
+      check(!node.slots.has(37), "scalar color binding conflicts with animation");
+      node.slots.set(37, initial.length);
+      initial.push(scalar.color.initial);
+    }
+    if (scalar.number) {
+      const node = nodes[scalar.number.solo];
+      check(!node.slots.has(296), "scalar Solo binding conflicts with animation");
+      node.slots.set(296, initial.length);
+      initial.push(node.props[296]);
     }
   }
   return initial;
@@ -1431,6 +1446,95 @@ function soloDraws(nodes, sceneDraws, machines, records) {
   return { draws: sceneDraws.filter(d => !collapsed.has(d.id)), collapsed };
 }
 
+function scalarPlan(scene, nodes, check) {
+  const source = scene.scalar;
+  check(source && typeof source === "object" && !Array.isArray(source),
+    "invalid scalar model");
+  const color = source.color;
+  check(color && typeof color === "object" &&
+    typeof color.path === "string" && color.path.length > 0 &&
+    color.path.length <= 4096 && !color.path.includes("/") &&
+    Number.isInteger(color.initial) && color.initial >= 0 &&
+    color.initial <= 0xffffffff, "invalid scalar color property");
+  let number = null;
+  if (source.number !== undefined && source.number !== null) {
+    check(typeof source.number === "object", "invalid scalar number property");
+    number = source.number;
+    check(typeof number.path === "string" && number.path.length > 0 &&
+      number.path.length <= 4096 && !number.path.includes("/") &&
+      number.path !== color.path && typeof number.initial === "number" &&
+      Number.isFinite(number.initial) && Number.isInteger(number.initial) &&
+      number.initial >= 0 && number.initial <= 2147483647, "invalid scalar number property");
+  }
+  check(Array.isArray(source.bindings) && source.bindings.length > 0 &&
+    source.bindings.length <= 1024, "invalid scalar bindings");
+  const targets = [], colorTargets = new Set();
+  let solo = -1;
+  for (const binding of source.bindings) {
+    check(binding && typeof binding === "object" &&
+      Number.isInteger(binding.target) && binding.target > 0 &&
+      binding.target < nodes.length, "invalid scalar binding target");
+    if (binding.property === "color") {
+      check(nodes[binding.target].kind === 18, "invalid scalar color binding target");
+      check(!colorTargets.has(binding.target), "duplicate scalar color binding");
+      colorTargets.add(binding.target);
+      targets.push(binding.target);
+    } else if (binding.property === "number") {
+      check(number && nodes[binding.target].kind === 147 && solo < 0,
+        "invalid scalar number binding target");
+      solo = binding.target;
+    } else {
+      throw new CompileError("invalid scalar binding property");
+    }
+  }
+  check(targets.length > 0, "scalar color requires a binding");
+  let options = 0, optionIds = null;
+  if (number) {
+    check(solo > 0, "scalar number requires a Solo binding");
+    const node = nodes[solo];
+    check(node.children.every(id => nodes[id].kind === 3),
+      "unsupported scalar Solo child");
+    optionIds = node.children.slice();
+    options = optionIds.length;
+    check(options >= 2 && options <= 64, "invalid scalar Solo option count");
+    check(optionIds.includes(node.props[296]), "invalid scalar Solo active option");
+    check(source.number.options === undefined || source.number.options === options,
+      "invalid scalar Solo option count");
+    number = {
+      path: number.path, initial: number.initial, options, solo, optionIds,
+    };
+  } else {
+    check(solo < 0, "unexpected scalar number binding");
+  }
+  return { color: { path: color.path, initial: color.initial, targets }, number };
+}
+
+function scalarDraws(nodes, sceneDraws, scalar, check) {
+  if (!scalar.number) return sceneDraws;
+  const solo = scalar.number.solo;
+  const slot = nodes[solo].slots.get(296);
+  check(slot !== undefined, "missing scalar Solo selection slot");
+  const options = new Set(scalar.number.optionIds);
+  for (const d of sceneDraws) {
+    let at = d.id, option = null;
+    while (at && at !== solo) {
+      if (nodes[at]?.parent === solo) {
+        option = at;
+        break;
+      }
+      at = nodes[at]?.parent;
+    }
+    if (option !== null) {
+      check(options.has(option), "unsupported scalar Solo option draw");
+      check(d.option === undefined && d.soloSlot === undefined,
+        "unsupported scalar Solo option draw");
+      d.soloSlot = slot;
+      d.soloValue = option;
+    }
+  }
+  return sceneDraws;
+}
+
 function pointClosed(node) {
   return flagValue(node.props[32], false);
 }
@@ -1532,7 +1636,7 @@ function planPointPaths(scene, nodes, draws, listeners, shapeIds) {
     }
   }
   if (animatedPaths.size === 0) return false;
-  check(!scene.tabs && !scene.string && !scene.taps && !scene.boolean,
+  check(!scene.tabs && !scene.string && !scene.taps && !scene.boolean && !scene.scalar,
     "animated point paths do not support controls");
   check(!scene.definitions || scene.definitions.length === 0,
     "animated point paths do not support nested artboards");
@@ -1638,6 +1742,9 @@ export function plan(scene, { board, machine, clip, still }) {
   check(!scene.tabs || !nodes.some(node => node.kind === 128), "unsupported events in enum tabs");
   check(!scene.boolean || (!scene.tabs && !scene.string && !scene.taps),
     "unsupported mixed boolean controls");
+  check(!scene.scalar || (!scene.tabs && !scene.string && !scene.boolean && !scene.taps),
+    "unsupported mixed scalar controls");
+  const scalar = scene.scalar ? scalarPlan(scene, nodes, check) : null;
   const { machines, callbacks: rawCallbacks, callbackTargets } = sections(scene, nodes);
   if (scene.boolean) {
     check(!scene.definitions || scene.definitions.length === 0,
@@ -1646,6 +1753,16 @@ export function plan(scene, { board, machine, clip, still }) {
     check(machines.every(machine => !machine.listeners.length &&
       !machine.clickListeners.length && !machine.buttonListeners.length),
       "unsupported boolean machine actions");
+  }
+  if (scalar) {
+    check(!scene.definitions || scene.definitions.length === 0,
+      "unsupported scalar property nested artboards");
+    check(!scene.validation?.length, "unsupported scalar property scene validation");
+    check(machines.every(machine => !machine.listeners.length &&
+      !machine.clickListeners.length && !machine.buttonListeners.length),
+      "unsupported scalar machine actions");
+    validateSoloMachines(machines, scene.records);
+    check(scene.clips.length > 0, "invalid scalar machine timeline");
   }
   validateEvents(nodes, callbackTargets);
   const callbacks = new Map();
@@ -1667,11 +1784,12 @@ export function plan(scene, { board, machine, clip, still }) {
   check(!scene.tabs || machine === 0, "enum tabs require their state machine");
   check(!scene.taps || machine === 0, "input taps require their state machine");
   check(!scene.string || machine === 0, "string controls require their state machine");
+  check(!scene.scalar || machine === 0, "scalar controls require their state machine");
   const active = machines[machine];
   check(machine === undefined || active, "unknown state machine");
   const reversible = Boolean(active?.layers.some(layer => layer.reversible));
   if (reversible) {
-    check(!scene.tabs && !scene.string && !scene.taps &&
+    check(!scene.tabs && !scene.string && !scene.taps && !scene.scalar &&
       (!scene.definitions || scene.definitions.length === 0) &&
       !nodes.some(node => node.kind === 92), "unsupported reversible transition scope");
   }
@@ -1690,7 +1808,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const selectedCallbacks = new Map();
   const selectedCallbackIds = [...selected].filter(id => callbacks.has(id));
   if (selectedCallbackIds.length) {
-    check(!scene.tabs && !scene.string && !scene.taps,
+    check(!scene.tabs && !scene.string && !scene.taps && !scene.scalar,
       "timeline callbacks do not support controls");
     check(!scene.definitions || scene.definitions.length === 0,
       "timeline callbacks do not support nested artboards");
@@ -1710,15 +1828,17 @@ export function plan(scene, { board, machine, clip, still }) {
   check(!reversible || selectedCallbacks.size === 0,
     "reversible transitions do not support timeline callbacks");
   const clips = scene.clips.flatMap((c, id) => selected.has(id) ? [{ ...c, id }] : []);
-  const initial = allocate(nodes, clips);
+  const initial = allocate(nodes, clips, scalar);
   check(initial.length <= 2048, "animated property limit exceeded");
-  const solo = !scene.tabs && !scene.string && !scene.boolean
+  const solo = !scene.tabs && !scene.string && !scene.boolean && !scene.scalar
     ? soloDraws(nodes, scene.draws, machines, scene.records)
     : null;
-  const draws = solo ? solo.draws : scene.draws;
+  const draws = scalar
+    ? scalarDraws(nodes, scene.draws, scalar, check)
+    : solo ? solo.draws : scene.draws;
   const modernListeners = active?.buttonListeners ?? [];
   check(!modernListeners.length ||
-    (!scene.tabs && !scene.string && !scene.taps &&
+    (!scene.tabs && !scene.string && !scene.taps && !scene.scalar &&
       (!scene.definitions || scene.definitions.length === 0) &&
       !nodes.some(node => node.kind === 92)), "unsupported button listener scope");
   const listeners = [...(active?.listeners ?? []), ...modernListeners];
@@ -1739,7 +1859,29 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(tabs ? { enum: { path: scene.tabs.path, values: scene.tabs.values, initial: scene.tabs.initial } } : {}),
     ...(string ? { string: { path: string.path, initial: string.initial } } : {}),
     ...(scene.boolean ? { boolean: { path: scene.boolean.path, initial: scene.boolean.initial } } : {}),
+    ...(scalar ? { color: { path: scalar.color.path, initial: scalar.color.initial } } : {}),
+    ...(scalar?.number ? {
+      number: {
+        path: scalar.number.path, initial: scalar.number.initial, options: scalar.number.options,
+      },
+    } : {}),
   };
+  const scalarRuntime = scalar ? {
+    color: {
+      path: scalar.color.path, value: scalar.color.initial,
+      targets: scalar.color.targets.map(id => nodes[id].slots.get(37)),
+    },
+    ...(scalar.number ? {
+      number: {
+        path: scalar.number.path, value: scalar.number.initial,
+        options: scalar.number.options,
+        solo: {
+          slot: nodes[scalar.number.solo].slots.get(296),
+          ids: scalar.number.optionIds.slice(),
+        },
+      },
+    } : {}),
+  } : null;
   const layers = active?.layers ?? [];
   const eventful = Boolean(firing[machine]) || selectedCallbacks.size > 0;
   const appendEvents = eventful &&
@@ -1750,6 +1892,7 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(reversible ? { reversals: true } : {}),
     ...(rig ? { rig } : {}), ...(string ? { string } : {}), ...(points ? { points } : {}),
     ...(selectedCallbacks.size ? { callbacks: selectedCallbacks } : {}),
+    ...(scalar ? { scalar: scalarRuntime } : {}),
   };
   if (!scene.definitions || scene.definitions.length === 0) return result;
   return buildNested(scene, { board, machine, clip, still }, result);

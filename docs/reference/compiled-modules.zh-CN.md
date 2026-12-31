@@ -110,6 +110,21 @@ Solo 每次显示一个直接子项。编译器支持在嵌套结构中保持固
 
 在 Lab 操作记录中，监听属性和设置属性都使用 `"kind": "boolean"`。每个播放器独立保存自己的值。对于不支持的路径、比较方式和额外的模型定义，编译器会拒绝导出。
 
+### 颜色与 Solo 序号绑定
+
+给控件换色时，先编译它的状态机，再读取 `info.color.path`。根视图模型的一个颜色属性可以同时控制多处纯色绘制。`info.color.initial` 和 `player.vmGet(path)` 都采用 32 位无符号 ARGB，最高字节表示不透明度。例如 `0x8066ccff` 表示半透明蓝色。
+
+```js
+player.vmSetColor(info.color.path, 0x8066ccff);
+if (info.number?.options) player.vmSetNumber(info.number.path, 1);
+player.advance(0);
+player.draw(ctx);
+```
+
+用数值属性切换 Solo 时，`info.number.options` 表示可选形状的数量。序号从 0 开始，形状可以没有名称。序号超出最后一项时，保存的数字会更新，当前选择保持不变。只接受 0 到 2147483647 之间的整数，写入被拒绝后原值保持不变。
+
+写入后立即可以读到新值，直接绑定的画面在下次推进时更新。请使用单个画板、单个根视图模型和一台简单状态机。可编译的文件与拒绝情况见[绑定示例](../../test/aot-scalar.test.mjs)。
+
 ### 字符串绑定的 Solo 控件
 
 根视图模型的一个字符串属性按名称选择 Solo 的子项。Solo 有 2 到 64 个具名的静态 Node 子项。文件须包含一个画板和一台状态机。唯一的监听器在指针点击或语义点按时写入指定的字符串。点击目标位于 Solo 外部，是一个带有单个 `SemanticData` 子节点的填充圆角矩形。支持的记录见[绑定校验](../../rive/aot/control.mbt)和[几何检查](../../packages/aot/string-control.mjs)。

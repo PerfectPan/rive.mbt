@@ -2,8 +2,95 @@ import { encodeBase64 } from "../host/asset.mjs";
 
 // Embed the compiler's output as a module URL. Asset-controlled names
 // stay inside the module and can never close a script or create markup.
-export function standalonePage(bytes) {
+export function standalonePage(bytes, info) {
   const source = encodeBase64(bytes);
+  const hasBoolean = !info || info.boolean;
+  const hasColor = !info || info.color;
+  const hasNumber = !info || info.number;
+  const booleanCode = hasBoolean ? `if (info.boolean) {
+  const path=info.boolean.path
+  const b=button(path,()=>{p.vmSetBoolean(path,!p.vmGet(path));p.advance(0)})
+  states.push(()=>b.setAttribute("aria-pressed",String(Boolean(p.vmGet(path)))))
+}` : "";
+  const colorCode = hasColor ? `if (info.color) {
+  const path=info.color.path
+  const colorLabel=document.createElement("label"), alphaLabel=document.createElement("label")
+  const field=document.createElement("input"), alpha=document.createElement("input"), out=document.createElement("output")
+  field.type="color"
+  field.setAttribute("aria-label",path+" 颜色")
+  alpha.type="number"
+  alpha.className="alpha"
+  alpha.min=0
+  alpha.max=255
+  alpha.step=1
+  alpha.setAttribute("aria-label",path+" 不透明度")
+  colorLabel.append("颜色",field)
+  colorLabel.title=alphaLabel.title=path
+  alphaLabel.append("不透明度",alpha)
+  controls.append(colorLabel,alphaLabel,out)
+  const current=()=>p.vmGet(path)
+  const update=value=>{
+    p.vmSetColor(path,value>>>0)
+    p.advance(0)
+    render()
+  }
+  field.oninput=()=>update((current()&0xff000000)|Number.parseInt(field.value.slice(1),16))
+  alpha.oninput=()=>{
+    const a=alpha.valueAsNumber
+    if(alpha.validity.valid&&Number.isInteger(a)&&a>=0&&a<=255)update((a<<24)|(current()&0xffffff))
+  }
+  alpha.onblur=()=>{alpha.value=String(current()>>>24)}
+  let previous
+  states.push(()=>{
+    const value=current()
+    if(value===previous)return
+    previous=value
+    const rgb="#"+(value&0xffffff).toString(16).padStart(6,"0")
+    if(document.activeElement!==field)field.value=rgb
+    if(document.activeElement!==alpha)alpha.value=String(value>>>24)
+    out.value=rgb+(value>>>24).toString(16).padStart(2,"0")
+  })
+}` : "";
+  const numberCode = hasNumber ? `if (info.number) {
+  const path=info.number.path, options=info.number.options
+  const label=document.createElement("label"), field=document.createElement("input")
+  field.type="number"
+  field.className="scalar"
+  field.step=options===undefined?"any":1
+  if(options!==undefined)field.min=0
+  field.value=String(info.number.initial)
+  const range=options===undefined?"":" (0-"+(options-1)+")"
+  field.setAttribute("aria-label",path+range)
+  label.append(path+range,field)
+  controls.append(label)
+  field.oninput=()=>{
+    if(!field.validity.valid)return
+    const value=field.valueAsNumber
+    if(!Number.isFinite(value))return
+    if(options!==undefined&&(!Number.isInteger(value)||value<0||value>2147483647))return
+    if(!Number.isFinite(Math.fround(value)))return
+    p.vmSetNumber(path,value)
+    p.advance(0)
+    render()
+  }
+  field.onblur=()=>{field.value=String(p.vmGet(path))}
+  states.push(()=>{
+    const value=String(p.vmGet(path))
+    if(document.activeElement!==field&&field.value!==value)field.value=value
+  })
+}` : "";
+  const scalarStyle = hasColor || hasNumber ? `
+nav,label{max-width:100%;min-width:0;overflow-wrap:anywhere}
+label{color:#d6e5f7;font-size:14px}
+nav>output{width:auto;white-space:nowrap;font:14px ui-monospace,monospace;color:#9ddfd5}
+input{border:1px solid #577294;background:#192d48;border-radius:8px;color:inherit;padding:6px 8px;height:36px;max-width:100%;min-width:0;font-size:16px;color-scheme:dark}
+input[type=color]{width:48px;padding:2px;cursor:pointer}
+input.alpha{width:76px}
+input.scalar{width:110px}
+input:hover{border-color:#b7cfe6}
+input:focus-visible{outline:2px solid #9ddfd5;outline-offset:2px}
+input:invalid{border-color:#ffa389}
+@media(max-width:480px){main{width:100vw;padding:12px}footer,nav{gap:12px}label{gap:7px}input.scalar{width:95px}}` : "";
   return `<!doctype html>
 <html lang="zh-CN">
 <meta charset="utf-8">
@@ -21,7 +108,7 @@ button,input{font:inherit;accent-color:#ffcc82}
 button{cursor:pointer;background:#223356;color:inherit;border:1px solid #526588;border-radius:10px;font-size:14px;padding:9px 15px}
 button[aria-pressed=true]{background:#ffe4ae;color:#14213e;border-color:#ffe4ae}
 button:hover{border-color:white}button:focus-visible{outline:3px solid white;outline-offset:3px}
-nav:empty{display:none}nav{justify-content:center}input{width:155px}output{width:56px;text-align:right}
+nav:empty{display:none}nav{justify-content:center}input{width:155px}output{width:56px;text-align:right}${scalarStyle}
 </style>
 <main><canvas></canvas><footer><nav aria-label="操作"></nav><button id="play">暂停</button></footer></main>
 <script type="module">
@@ -46,11 +133,9 @@ for (const node of p.semanticNodes?.() ?? []) {
   const b=button(node.label,()=>p.semanticAction(node.key,"tap"))
   states.push((values,nodes)=>b.setAttribute("aria-pressed",String(Boolean(nodes.find(n=>n.key===node.key)?.stateFlags&2))))
 }
-if (info.boolean) {
-  const path=info.boolean.path
-  const b=button(path,()=>{p.vmSetBoolean(path,!p.vmGet(path));p.advance(0)})
-  states.push(()=>b.setAttribute("aria-pressed",String(Boolean(p.vmGet(path)))))
-}
+${booleanCode}
+${colorCode}
+${numberCode}
 for (const [i,input] of info.inputs.entries()) {
   if(input.kind==="number"){
     const label=document.createElement("label"), field=document.createElement("input"), out=document.createElement("output")

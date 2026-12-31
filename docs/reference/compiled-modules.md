@@ -110,6 +110,21 @@ In Lab's AOT view, **语义与输入** shows a switch for the watched property. 
 
 In Lab recordings, use `"kind": "boolean"` for both the watch and the set operation. Each player has its own value. The compiler rejects unsupported paths, comparators and extra model definitions.
 
+### Color and Solo index bindings
+
+To recolor a control, compile its state machine and read `info.color.path`. The root color can drive several solid paints. Both `info.color.initial` and `player.vmGet(path)` use unsigned 32-bit ARGB, with alpha in the high byte. For example, `0x8066ccff` is a translucent blue.
+
+```js
+player.vmSetColor(info.color.path, 0x8066ccff);
+if (info.number?.options) player.vmSetNumber(info.number.path, 1);
+player.advance(0);
+player.draw(ctx);
+```
+
+With a numeric Solo binding, `info.number.options` counts the available shapes. The first shape is 0. Names are optional. An index beyond the last shape updates the stored number and leaves the selection unchanged. Only integers from 0 to 2147483647 are valid. A rejected write leaves the value intact.
+
+The setters update the value you can read immediately. A direct binding changes the picture on the next advance. Use a single artboard, a single root model and one simple state machine. See the [binding examples](../../test/aot-scalar.test.mjs) for accepted files and refusal cases.
+
 ### String-bound Solo controls
 
 A string property on the root view model selects one of 2 to 64 named, static Node children of a Solo. The file must contain one artboard and one state machine. A single listener writes a literal string on a click or semantic tap. Its target is a filled rounded rectangle outside the Solo with one `SemanticData` child. See [binding validation](../../rive/aot/control.mbt) and [geometry checks](../../packages/aot/string-control.mjs) for the supported records.

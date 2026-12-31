@@ -11,6 +11,7 @@ fn fields(
   masks : Bool,
   empty_model : Bool,
   boolean_model : Bool,
+  scalar_model : Bool,
 ) -> Array[Int32] raise {
   match kind {
     23 => [1148]
@@ -20,7 +21,7 @@ fn fields(
     1 =>
       if tabs {
         [4, 7, 8, 9, 10, 11, 12, 18, 23, 196, 236, 494, 583]
-      } else if control || empty_model || boolean_model {
+      } else if control || empty_model || boolean_model || scalar_model {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494, 583]
       } else {
         [4, 7, 8, 9, 10, 11, 12, 13, 14, 18, 23, 196, 236, 494]
@@ -106,11 +107,17 @@ fn fields(
     658 | 669 => [965]
     670 => []
     42 if !tabs && !control && masks => [5, 92, 93, 94]
-    435 if !tabs && !control && (empty_model || boolean_model) => [557]
-    437 if !tabs && !control && (empty_model || boolean_model) => [4, 566]
+    435 if !tabs && !control && (empty_model || boolean_model || scalar_model) =>
+      [557]
+    437 if !tabs && !control && (empty_model || boolean_model || scalar_model) =>
+      [4, 566]
+    431 if scalar_model => [557]
+    440 if scalar_model => [557]
+    426 if scalar_model => [554, 555]
+    442 if scalar_model => [554, 575]
     448 if boolean_model => [557]
     449 if boolean_model => [554, 593]
-    447 if boolean_model => [586, 587, 588]
+    447 if boolean_model || scalar_model => [586, 587, 588]
     472 if boolean_model => [634]
     479 if boolean_model => []
     481 if boolean_model => [647]
@@ -348,6 +355,15 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     None
   }
+  let scalar_model = !tabs &&
+    !string_control &&
+    !boolean_model &&
+    scalar_model_shape(source.objects)
+  let scalar_spec : ScalarControlSpec? = if scalar_model {
+    Some(validate_scalar_control(source, board))
+  } else {
+    None
+  }
   let starts = board_starts(source.objects)
   let boards = starts.length()
   let has_callbacks = source.objects.any(obj => obj.kind == 171)
@@ -357,12 +373,17 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     board,
     tabs,
     string_control,
+    scalar_model,
   )
   let empty_model = masks_enabled && empty_model_declaration(source.objects)
   let host_edges = nested_host_edges(source.objects, starts)
   let has_nested_hosts = host_edges.any(edges => edges.length() > 0)
   let (reachable, predecessor) = board_reachability(host_edges, board)
-  let candidates = if !tabs && !string_control && board >= 0 && board < boards {
+  let candidates = if !tabs &&
+    !string_control &&
+    !scalar_model &&
+    board >= 0 &&
+    board < boards {
     parent_candidates(source.objects, starts, host_edges, reachable)
   } else {
     Array::makei(boards, fn(_) { false })
@@ -410,6 +431,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       masks_enabled,
       empty_model,
       boolean_model,
+      scalar_model,
     ) catch {
       e => fail(record_message(failure_reason(e.to_string())))
     }
@@ -451,7 +473,8 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     }
     let definition = obj.kind is (438 | 445 | 435 | 439 | 437 | 432) ||
       (string_control && obj.kind is (443 | 433)) ||
-      (boolean_model && obj.kind is (448 | 449))
+      (boolean_model && obj.kind is (448 | 449)) ||
+      (scalar_model && obj.kind is (431 | 440 | 426 | 442))
     if obj.kind == 1 {
       current += 1
       in_tail = false
@@ -553,7 +576,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
       // Why: component data-bind directives do not own a component slot; the
       // player's ids and the lowered record ids must stay aligned.
-      if !(string_control && !in_tail && obj.kind == 447) {
+      if !((string_control || scalar_model) && !in_tail && obj.kind == 447) {
         // Why: interpolators occupy object slots and must keep their placeholder
         // so later component ids still match the player's draw and clip targets.
         records.push({ "kind": obj.kind, "props": @json.to_json(props) })
@@ -565,21 +588,28 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     ("", "")
   }
-  let bindable_boards = check_bindable_slots(source)
-  check_constraints(source) catch {
+  let graph_source = match scalar_spec {
+    Some(spec) => {
+      let objects = aligned_scalar_objects(source.objects, spec.directives)
+      aligned_scalar_file(source, objects)
+    }
+    None => source
+  }
+  let bindable_boards = check_bindable_slots(graph_source)
+  check_constraints(graph_source) catch {
     e =>
       fail(
         dependency_board_message(
           predecessor,
           board,
           reachable,
-          constraint_failure_board(source.objects, starts),
+          constraint_failure_board(graph_source.objects, starts),
           failure_reason(e.to_string()),
         ),
       )
   }
   if !tabs {
-    check_root_styles(source, layout) catch {
+    check_root_styles(graph_source, layout) catch {
       e =>
         fail(
           dependency_board_message(
@@ -612,6 +642,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   }
   let parent_boards = if !tabs &&
     !string_control &&
+    !scalar_model &&
     board >= 0 &&
     board < boards {
     validate_parent_boards(source.objects, starts, all_clips, candidates)
@@ -631,7 +662,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
   }
-  let solo_spec = if string_control || !solo_outside_parents {
+  let solo_spec = if string_control || scalar_model || !solo_outside_parents {
     None
   } else {
     validate_solos(source, all_clips) catch {
@@ -647,9 +678,13 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
         )
     }
   }
-  let graph_objects = match string_spec {
-    Some(spec) => aligned_control_objects(source.objects, spec.directive)
-    None => source.objects
+  let graph_objects = match scalar_spec {
+    Some(_) => graph_source.objects
+    None =>
+      match string_spec {
+        Some(spec) => aligned_control_objects(source.objects, spec.directive)
+        None => source.objects
+      }
   }
   if !tabs && board >= 0 && board < boards {
     for bi in 0..<boards {
@@ -670,7 +705,11 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   check_nested_graph(
     graph_objects, all_clips, host_edges, parent_boards, predecessor, board, reachable,
   )
-  let point_scope = !tabs && !string_control && !layout && !solo
+  let point_scope = !tabs &&
+    !string_control &&
+    !scalar_model &&
+    !layout &&
+    !solo
   check_rig_graph(graph_objects, all_clips, point_scope)
   let movie = @player.load(data)
   if empty_model {
@@ -769,6 +808,35 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     Some(spec) => ({ "path": spec.path, "initial": spec.initial } : Json)
     None => Json::null()
   }
+  let scalar_model_json = match scalar_spec {
+    Some(spec) => {
+      let bindings : Array[Json] = spec.bindings.map(fn(binding) {
+        let property = if binding.property == 37 { "color" } else { "number" }
+        ({ "property": property, "target": binding.target } : Json)
+      })
+      let number_json = if spec.number_index >= 0 {
+        (
+          {
+            "path": spec.number_path,
+            "initial": @json.to_json(spec.number_initial),
+            "options": spec.option_ids.length(),
+          } : Json)
+      } else {
+        Json::null()
+      }
+      (
+        {
+          "color": (
+            {
+              "path": spec.color_path,
+              "initial": @json.to_json(spec.color_initial),
+            } : Json),
+          "number": number_json,
+          "bindings": @json.to_json(bindings),
+        } : Json)
+    }
+    None => Json::null()
+  }
   let taps = if tap_count > 0 {
     guard b.machines.length() == 1 else {
       fail("input taps require one state machine")
@@ -781,12 +849,17 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     Json::null()
   }
-  let draws = match string_spec {
-    Some(spec) => control_draws(movie, board, spec)
+  let draws = match scalar_spec {
+    Some(spec) if spec.number_index >= 0 => scalar_draws(movie, board, spec)
+    Some(_) => movie.vector_geometry(board~)
     None =>
-      match solo_spec {
-        Some(spec) if spec.animated => solo_draws(movie, board, spec)
-        _ => movie.vector_geometry(board~)
+      match string_spec {
+        Some(spec) => control_draws(movie, board, spec)
+        None =>
+          match solo_spec {
+            Some(spec) if spec.animated => solo_draws(movie, board, spec)
+            _ => movie.vector_geometry(board~)
+          }
       }
   }
   {
@@ -797,6 +870,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "tabs": model,
     "string": string_model,
     "boolean": boolean_model_json,
+    "scalar": scalar_model_json,
     "taps": taps,
     "records": @json.to_json(records),
     "clips": @json.to_json(clips),

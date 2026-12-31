@@ -725,7 +725,7 @@ export function downloadAot({ host, asset, result, format = "mjs" } = {}) {
   if (!asset) throw Error("当前没有已加载素材");
   if (format === "html") {
     const name = `${asset.id || "rive"}-control.html`;
-    const html = standalonePage(new TextEncoder().encode(result.contents));
+    const html = standalonePage(new TextEncoder().encode(result.contents), result.info ?? undefined);
     host.download(name, new Blob([html], { type: "text/html" }));
     return name;
   }

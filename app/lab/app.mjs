@@ -433,8 +433,12 @@ $("saveTrace").onclick = () => {
 $("savePage").onclick = () => exportPage();
 $("saveModule").onclick = () => download(live.asset.id + ".mjs", live.module);
 $("saveControl").onclick = () => task(async () => {
-  const html = standalonePage(new Uint8Array(await live.module.arrayBuffer()));
-  download(live.asset.id + "-control.html", new Blob([html], { type: "text/html" }));
+  const { asset, module } = live;
+  const { artifact } = asset;
+  const info = artifact && artifact.blob === module && artifact.sha256 === asset.sha256
+    ? artifact.module.info : undefined;
+  const html = standalonePage(new Uint8Array(await module.arrayBuffer()), info);
+  download(asset.id + "-control.html", new Blob([html], { type: "text/html" }));
 });
 try {
   workbench = mountWorkbench($("workbench"), {

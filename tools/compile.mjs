@@ -26,8 +26,8 @@ async function main() {
   }
   const file = await stat(input);
   if (!file.isFile() || file.size > 1024 * 1024) throw Error("expected a regular file of at most 1 MiB");
-  const { code } = await compile(await readFile(input), options);
-  const output = values.html ? standalonePage(Buffer.from(code)) : code;
+  const { code, info } = await compile(await readFile(input), options);
+  const output = values.html ? standalonePage(Buffer.from(code), info) : code;
   await writeFile(values.out, output, { flag: "wx" });
   console.log(`Wrote ${values.out} (${Buffer.byteLength(output)} bytes)`);
 }

@@ -33,8 +33,9 @@ fn mask_scene_supported(
   board : Int32,
   tabs : Bool,
   string_control : Bool,
+  scalar_model : Bool,
 ) -> Bool {
-  if tabs || string_control || boards != 1 || board != 0 {
+  if tabs || string_control || scalar_model || boards != 1 || board != 0 {
     return false
   }
   let mut has_mask = false
