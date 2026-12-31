@@ -37,7 +37,7 @@ try {
   writeFileSync(join(client, "moon.mod"), `name = "downstream/check"
 version = "0.0.1"
 import {
-  "PerfectPan/rive@0.1.9",
+  "PerfectPan/rive@0.1.10",
 }
 `);
   writeFileSync(join(client, "moon.pkg"), `import {
