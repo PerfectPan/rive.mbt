@@ -16,6 +16,7 @@ import { skyBytes } from "../tools/artboards/sky.mjs";
 import { pulseBytes } from "../tools/artboards/pulse.mjs";
 import { tideBytes } from "../tools/artboards/tide.mjs";
 import { atlasBytes } from "../tools/artboards/atlas.mjs";
+import { floristBytes } from "../tools/artboards/florist.mjs";
 import { moduleFor } from "./aot-fixtures.mjs";
 import { load } from "./upstream/snapshot.mjs";
 
@@ -352,11 +353,12 @@ test("all built-in Lab samples compile in their default mode", async () => {
     ...featuredSamples().map(({ id, bytes }) => [id, bytes]),
     ["tide", tideBytes()],
     ["atlas", atlasBytes()],
+    ["florist", floristBytes()],
     ["sky", skyBytes()],
     ["pulse", pulseBytes()],
     ...legacy.map(id => [id, readFileSync(new URL(`../examples/${id}.riv`, import.meta.url))]),
   ];
-  assert.equal(samples.length, 12);
+  assert.equal(samples.length, 13);
   for (const [id, bytes] of samples) {
     assert.ok(bytes instanceof Uint8Array && bytes.length > 0, id);
     const movie = new Movie(bytes);

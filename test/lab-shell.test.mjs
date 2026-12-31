@@ -13,6 +13,7 @@ import { gateBytes } from "../tools/artboards/gate.mjs";
 import { pulseBytes } from "../tools/artboards/pulse.mjs";
 import { tideBytes } from "../tools/artboards/tide.mjs";
 import { atlasBytes } from "../tools/artboards/atlas.mjs";
+import { floristBytes } from "../tools/artboards/florist.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 
 const lab = readFileSync(new URL("../_build/lab/index.html", import.meta.url), "utf8");
@@ -68,6 +69,7 @@ test("the built Lab embeds featured samples in order and keeps the legacy output
   assert.doesNotMatch(shell, /id="classicSamples"/);
   for (const [name, bytes] of [
     ["sky", skyBytes()], ["pulse", pulseBytes()], ["tide", tideBytes()], ["atlas", atlasBytes()],
+    ["florist", floristBytes()],
   ]) {
     assert.ok(lab.includes(base64(bytes)), `missing embedded ${name} sample`);
     assert.deepEqual(readFileSync(new URL("../_build/lab/" + name + ".riv", import.meta.url)), Buffer.from(bytes));
