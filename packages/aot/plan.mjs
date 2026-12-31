@@ -115,7 +115,7 @@ function components(records, {
     else if (allowParents && kind === 148) owner = [1, 2, 3, 40, 41].includes(parentKind);
     check(owner ||
       (allowLayoutShapes && parentKind === 409 && [2, 3, 147].includes(kind)) ||
-      (allowSoloShapes && kind === 3 && parentKind === 147),
+      (allowSoloShapes && parentKind === 147 && [3, 4, 7].includes(kind)),
       `unsupported parent of component ${i}`);
     nodes[parent].children.push(i);
     if (kind === 420) {
@@ -528,12 +528,13 @@ function readMachine(records, machine, scene, nodes, structural = false) {
         "unsupported pointer action value");
       const target = listener.target;
       check(Number.isInteger(target) && target >= 0 && nodes[target], "invalid pointer action target");
-      check(nodes[target].kind === 3, "unsupported pointer listener");
+      const shape = nodes[target].kind === 3 ? target : pathSoloGroupShape(nodes, target);
+      check(shape > 0, "unsupported pointer listener");
       const key = target + ":" + listener.kind;
       check(!seen.has(key), "duplicate pointer listener");
       seen.add(key);
       pointerListeners.push({
-        target, event: listener.kind, input, action: 117, value: action.value,
+        target: shape, event: listener.kind, input, action: 117, value: action.value,
       });
     }
   }
@@ -752,6 +753,53 @@ function nodeIsAncestor(nodes, ancestor, id) {
   return false;
 }
 
+function shapePathSoloIds(nodes) {
+  const out = [];
+  for (let i = 1; i < nodes.length; i++) {
+    if (nodes[i].kind === 147 &&
+      nodes[i].children.some(id => [4, 7].includes(nodes[id]?.kind))) out.push(i);
+  }
+  return out;
+}
+
+function pathSoloInfo(nodes, id) {
+  const node = nodes[id];
+  if (node?.kind !== 147) return null;
+  const shape = nodes[node.parent];
+  if (shape?.kind !== 3) return null;
+  const paths = node.children;
+  if (!paths.length) return null;
+  if (!paths.every(child => {
+    const path = nodes[child];
+    return path && [4, 7].includes(path.kind) && !path.children.length &&
+      Number.isFinite(path.props[20]) && path.props[20] > 0 &&
+      Number.isFinite(path.props[21]) && path.props[21] > 0;
+  })) return null;
+  return { soloId: id, shapeId: node.parent, pathIds: paths.slice() };
+}
+
+// A group can share a single hit test with its only drawable when that
+// drawable owns the animated path. General group routing stays unsupported.
+function pathSoloGroupShape(nodes, target) {
+  if (nodes[target]?.kind !== 2) return -1;
+  let shape = -1;
+  function visit(id, depth) {
+    if (depth > 8) return false;
+    for (const child of nodes[id].children) {
+      const node = nodes[child];
+      if (node.kind === 2) {
+        if (!visit(child, depth + 1)) return false;
+      } else if (node.kind === 3 && shape === -1 && node.children.some(i => pathSoloInfo(nodes, i))) {
+        shape = child;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+  return visit(target, 0) ? shape : -1;
+}
+
 function activeLayoutClipCount(nodes, layoutBoxes, id) {
   let count = 0;
   for (let at = id; at > 0; at = nodes[at].parent) {
@@ -844,11 +892,16 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts
     }
     if ([4, 7, 8, 16, 51, 52].includes(node.kind)) {
       let at = node.parent;
-      while (nodes[at].kind === 2) {
+      while (nodes[at]?.kind === 2) {
         check(!nodes[at].slots.size, `animated local path group ${at} is unsupported`);
         at = nodes[at].parent;
       }
-      check(nodes[at].kind === 3, "path has no shape");
+      if (nodes[at]?.kind === 147) {
+        check([4, 7].includes(node.kind) && pathSoloInfo(nodes, at),
+          "path has no shape");
+        at = nodes[at].parent;
+      }
+      check(nodes[at]?.kind === 3, "path has no shape");
     }
     if (node.kind === 20 || node.kind === 24) {
       const sources = node.children.filter(id => nodes[id].kind !== 47);
@@ -884,6 +937,37 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts
   let totalMaskContours = 0;
   for (const d of draws) {
     check(Object.values(d.transform).every(Number.isFinite), "non-finite transform");
+    if (d.soloPaths !== undefined) {
+      check(nodes[d.id]?.kind === 3, "unsupported Solo option geometry");
+      let info = null;
+      for (const child of nodes[d.id].children) {
+        const candidate = pathSoloInfo(nodes, child);
+        if (candidate) {
+          check(!info, "unsupported Solo option geometry");
+          info = candidate;
+        }
+      }
+      check(info && Array.isArray(d.soloPaths) && d.soloPaths.length > 0 &&
+        d.soloPaths.length <= 64, "unsupported Solo option geometry");
+      const seen = new Set();
+      let segments = 0;
+      for (const entry of d.soloPaths) {
+        check(entry && Number.isInteger(entry.value) && !seen.has(entry.value) &&
+          info.pathIds.includes(entry.value), "unsupported Solo option geometry");
+        seen.add(entry.value);
+        check(Array.isArray(entry.paths) && entry.paths.length > 0,
+          "unsupported Solo option geometry");
+        for (const path of entry.paths) {
+          check(path && Array.isArray(path.segments) && path.segments.length >= 2 &&
+            typeof path.closed === "boolean" &&
+            path.segments.every(segment => Array.isArray(segment) &&
+              segment.length >= 2 && segment.every(Number.isFinite)),
+            "invalid Solo option geometry");
+          segments += path.segments.length;
+        }
+      }
+      check(segments <= 4096, "hit geometry limit exceeded");
+    }
     d.paintIds = nodes[d.id].children.filter(i =>
       [20, 24].includes(nodes[i].kind) && nodes[i].props[41] !== false);
     check(d.paintIds.length === d.paints.length, "unsupported paint projection");
@@ -913,15 +997,19 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts
     check([3, 409].includes(nodes[target]?.kind) && !nodes[target].hasShapes && shape &&
       !shape.masks.length && shape.paints.length === 1 &&
       !shape.paints[0].width && !shape.paints[0].paths, "listener requires a single filled shape");
-    check(shape.paths.reduce((n, p) => n + p.segments.length, 0) <= 1024, "hit geometry limit exceeded");
+    const variants = shape.soloPaths ?? [{ paths: shape.paths }];
+    for (const variant of variants) {
+      check(variant.paths.reduce((n, p) => n + p.segments.length, 0) <= 1024,
+        "hit geometry limit exceeded");
+    }
   }
 }
 
-function pointerWorldBounds(draw) {
+function pointerWorldBounds(draw, paths = draw.paths) {
   const { a, b, c, d, x, y } = draw.transform;
   check([a, b, c, d, x, y].every(Number.isFinite), "invalid pointer geometry");
   let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-  for (const path of draw.paths) {
+  for (const path of paths) {
     check(path && Array.isArray(path.segments), "invalid pointer geometry");
     for (const segment of path.segments) {
       check(Array.isArray(segment) && segment.length >= 2 && segment.length % 2 === 0,
@@ -968,8 +1056,17 @@ function validatePointerActions(
   check(!clicks.length && !buttons.length, "unsupported mixed pointer actions");
   check(!scene.definitions || scene.definitions.length === 0,
     "unsupported nested pointer actions");
-  check(!nodes.some(node => [40, 41, 42, 43, 44, 46, 48, 49, 92, 95, 96, 98,
-    147, 409, 451, 452, 559, 569].includes(node.kind)),
+  const pathSoloIds = new Set(shapePathSoloIds(nodes));
+  const pathShapes = new Set();
+  for (const id of pathSoloIds) {
+    const info = pathSoloInfo(nodes, id);
+    check(info, "unsupported Solo option geometry");
+    pathShapes.add(info.shapeId);
+  }
+  check(!nodes.some((node, i) =>
+    [40, 41, 42, 43, 44, 46, 48, 49, 92, 95, 96, 98,
+      409, 451, 452, 559, 569].includes(node.kind) ||
+    (node.kind === 147 && !pathSoloIds.has(i))),
     "unsupported pointer actions structure");
   const targets = new Set();
   for (const listener of listeners) {
@@ -980,9 +1077,24 @@ function validatePointerActions(
       "unsupported pointer action");
     const target = listener.target;
     check(Number.isInteger(target) && target > 0 && target < nodes.length &&
-      nodes[target]?.kind === 3 && nodes[target].parent === 0,
+      nodes[target]?.kind === 3 &&
+      (nodes[target].parent === 0 || pathShapes.has(target)),
       "unsupported pointer action target");
+    if (nodes[target].parent !== 0) {
+      let at = nodes[target].parent, steps = 0;
+      while (at) {
+        check(++steps <= nodes.length && nodes[at], "invalid component hierarchy");
+        check(nodes[at].kind === 2, "unsupported pointer action target");
+        check(!nodes[at].slots?.size, "unsupported animated pointer actions");
+        check(nodes[at].props[18] === undefined || nodes[at].props[18] === 1,
+          "unsupported pointer opacity");
+        at = nodes[at].parent;
+      }
+    }
     targets.add(target);
+  }
+  for (const shape of pathShapes) {
+    check(targets.has(shape), "unsupported pointer action target");
   }
   const tracks = clips.flatMap(clip => clip.tracks ?? []);
   check(!tracks.length || !flagged.length, "unsupported animated opaque pointer actions");
@@ -990,14 +1102,36 @@ function validatePointerActions(
     check(track && Number.isInteger(track.target) && track.target > 0 &&
       track.target < nodes.length && nodes[track.target],
       "unsupported animated pointer actions");
-    check(track.property === 18 || (track.property === 37 && nodes[track.target].kind === 18),
-      "unsupported animated pointer actions");
-    // Targets are direct children of the artboard. Exclude each target and
-    // its paints without walking the same ancestry once for every listener.
-    for (let at = track.target, depth = 0; at; at = nodes[at].parent) {
-      check(++depth <= nodes.length && nodes[at], "invalid component hierarchy");
-      check(!targets.has(at), "unsupported animated pointer actions");
+    const node = nodes[track.target];
+    if (track.property === 37 && node.kind === 18) {
+      let ownerTarget = -1;
+      for (let at = track.target, depth = 0; at; at = nodes[at].parent) {
+        check(++depth <= nodes.length && nodes[at], "invalid component hierarchy");
+        if (targets.has(at)) {
+          ownerTarget = at;
+          break;
+        }
+      }
+      if (ownerTarget >= 0) {
+        check(pathShapes.has(ownerTarget) &&
+          nodes[node.parent]?.kind === 20 &&
+          nodes[node.parent].parent === ownerTarget,
+          "unsupported animated pointer actions");
+      }
+      // Unrelated indicator colors and the validated Solo paint are inert for
+      // hit geometry and opacity.
+      continue;
     }
+    if (track.property === 18) {
+      for (const target of targets) {
+        check(!nodeIsAncestor(nodes, target, track.target) &&
+          !nodeIsAncestor(nodes, track.target, target),
+          "unsupported animated pointer actions");
+      }
+      continue;
+    }
+    check(track.property === 296 && pathSoloIds.has(track.target),
+      "unsupported animated pointer actions");
   }
   for (const id of [0, ...targets]) {
     check(!nodes[id]?.slots?.size, "unsupported animated pointer actions");
@@ -1013,27 +1147,33 @@ function validatePointerActions(
     const draw = drawById.get(target);
     check(draw && draw.masks.length === 0 && draw.paints.length === 1 &&
       !draw.paints[0].width && !draw.paints[0].paths, "unsupported pointer target geometry");
-    boxes.set(target, pointerWorldBounds(draw));
+    if (draw.soloPaths !== undefined) {
+      check(!flagged.includes(target), "unsupported opaque pointer target");
+      boxes.set(target, draw.soloPaths.map(entry => pointerWorldBounds(draw, entry.paths)));
+    } else {
+      boxes.set(target, [pointerWorldBounds(draw)]);
+    }
   }
   if (flagged.length) {
     for (const draw of draws) {
       if (draw.id === 0) continue;
       check(nodes[draw.id]?.kind === 3, "unsupported pointer scene drawable");
-      if (!boxes.has(draw.id)) boxes.set(draw.id, pointerWorldBounds(draw));
+      if (!boxes.has(draw.id)) boxes.set(draw.id, [pointerWorldBounds(draw)]);
     }
   }
   const ids = [...targets];
   for (let i = 0; i < ids.length; i++) {
     for (let j = i + 1; j < ids.length; j++) {
-      check(!pointerBoxesOverlap(boxes.get(ids[i]), boxes.get(ids[j])),
-        "overlapping pointer targets");
+      check(!boxes.get(ids[i]).some(a => boxes.get(ids[j]).some(b =>
+        pointerBoxesOverlap(a, b))), "overlapping pointer targets");
     }
   }
   for (const id of flagged) {
     check(targets.has(id), "unsupported opaque pointer target");
-    for (const [other, box] of boxes) {
+    for (const [other, otherBoxes] of boxes) {
       if (other === id) continue;
-      check(!pointerBoxesOverlap(boxes.get(id), box), "unsupported opaque pointer overlap");
+      check(!boxes.get(id).some(a => otherBoxes.some(b =>
+        pointerBoxesOverlap(a, b))), "unsupported opaque pointer overlap");
     }
   }
 }
@@ -1589,6 +1729,96 @@ function buildNested(scene, options, root) {
   return { info: root.info, ...root, nested: { boards, rootCode: 0 } };
 }
 
+function validatePathSoloMachines(machines, records, selectorClip, sceneClips) {
+  check(machines.length <= 1, "unsupported Solo machines");
+  if (!machines.length) return;
+  const machine = machines[0];
+  check(machine.layers.length >= 1 && machine.layers.length <= 2, "unsupported Solo layers");
+  const inputs = machine.inputs ?? [];
+  check(inputs.every(input => input.kind === "boolean"), "unsupported Solo machine");
+  let selectorLayers = 0, controlLayers = 0;
+  for (const layer of machine.layers) {
+    const { states, entry, any } = layer;
+    check(Number.isInteger(entry) && entry >= 0 && entry < states.length,
+      "unsupported Solo machine");
+    let entries = 0, anys = 0, exits = 0;
+    const animations = [];
+    for (const state of states) {
+      check([61, 62, 63, 64].includes(state.kind) && state.speed === 1 &&
+        state.enters.length === 0 && state.sources.length === 0 &&
+        state.driver === undefined && state.resetFlags === 0, "unsupported Solo machine");
+      if (state.kind === 61) {
+        check(Number.isInteger(state.clip) && state.clip >= 0 &&
+          state.clip < sceneClips.length, "invalid Solo timeline");
+        animations.push(state);
+      } else {
+        check(state.clip === undefined, "unsupported Solo machine");
+        if (state.kind === 63) entries += 1;
+        else if (state.kind === 62) anys += 1;
+        else exits += 1;
+      }
+    }
+    check(entries === 1 && anys <= 1 && exits <= 1, "unsupported Solo machine");
+    const entryState = states[entry];
+    check(entryState?.kind === 63, "unsupported Solo machine");
+    if (animations.length === 1 && animations[0].clip === selectorClip) {
+      selectorLayers += 1;
+      for (const state of states) {
+        if (state !== entryState) check(state.edges.length === 0, "unsupported Solo transition");
+      }
+      check(entryState.edges.length === 1, "unsupported Solo transition");
+      const edge = entryState.edges[0];
+      check(edge.to >= 0 && edge.to < states.length && states[edge.to] === animations[0] &&
+        edge.ms === 0 && edge.conditions.length === 0 && edge.flags === 0 &&
+        edge.exit === undefined && edge.interpolatorId === undefined,
+        "unsupported Solo transition");
+    } else if (animations.length === 2 && animations.every(state => state.clip !== selectorClip)) {
+      controlLayers += 1;
+      check(entryState.edges.length === 0, "unsupported Solo transition");
+      check(any >= 0 && any < states.length && states[any].kind === 62,
+        "unsupported Solo transition");
+      const anyState = states[any];
+      for (const state of states) {
+        if (state !== anyState) check(state.edges.length === 0, "unsupported Solo transition");
+      }
+      check(anyState.edges.length === 2, "unsupported Solo transition");
+      const targets = new Set();
+      for (const edge of anyState.edges) {
+        check(edge.to >= 0 && edge.to < states.length &&
+          animations.includes(states[edge.to]) && !targets.has(edge.to),
+          "unsupported Solo transition");
+        targets.add(edge.to);
+        check(Number.isFinite(edge.ms) && edge.ms >= 0 && edge.ms <= 1_000_000 &&
+          edge.flags === 0 && edge.exit === undefined && edge.interpolatorId === undefined &&
+          edge.conditions.length === 1, "unsupported Solo transition");
+        const condition = edge.conditions[0];
+        check(condition.kind === 71 && Number.isInteger(condition.input) &&
+          condition.input >= 0 && condition.input < inputs.length &&
+          inputs[condition.input].kind === "boolean" &&
+          (condition.op === 0 || condition.op === 1), "unsupported Solo transition");
+      }
+      check(targets.size === 2, "unsupported Solo transition");
+      const [a, b] = anyState.edges.map(edge => edge.conditions[0]);
+      check(a.input === b.input && a.op !== b.op, "unsupported Solo condition");
+      check(animations[0].clip !== animations[1].clip &&
+        animations.every(state => state.clip >= 0 && state.clip < sceneClips.length),
+        "invalid Solo timeline");
+    } else {
+      throw new CompileError("unsupported Solo transition");
+    }
+  }
+  check(selectorLayers === 1 && controlLayers === machine.layers.length - 1 &&
+    controlLayers <= 1, "unsupported Solo layers");
+  if (controlLayers === 1) {
+    check(inputs.length > 0, "unsupported Solo machine");
+  }
+  for (const { kind, props } of records) {
+    if (kind === 65) {
+      check(props[160] === undefined, "unsupported Solo transition");
+    }
+  }
+}
+
 function validateSoloMachines(machines, records) {
   check(machines.length <= 1, "unsupported Solo machines");
   if (!machines.length) return;
@@ -1634,7 +1864,41 @@ function validateSoloMachines(machines, records) {
   }
 }
 
-function soloDraws(nodes, sceneDraws, machines, records) {
+function soloDraws(nodes, sceneDraws, machines, records, sceneClips = []) {
+  const pathSolos = shapePathSoloIds(nodes);
+  if (pathSolos.length) {
+    check(pathSolos.length === 1, "unsupported Solo animation");
+    const soloId = pathSolos[0];
+    const info = pathSoloInfo(nodes, soloId);
+    check(info, "unsupported Solo option geometry");
+    let selectorClip = -1;
+    for (const [clipIndex, clip] of sceneClips.entries()) {
+      for (const track of clip.tracks ?? []) {
+        if (track.property === 296) {
+          check(track.target === soloId && selectorClip < 0, "unsupported Solo animation");
+          selectorClip = clipIndex;
+        } else {
+          check(track.property === 37 && nodes[track.target]?.kind === 18,
+            "unsupported Solo animation");
+        }
+      }
+    }
+    check(selectorClip >= 0, "unsupported Solo animation");
+    validatePathSoloMachines(machines, records, selectorClip, sceneClips);
+    const slot = nodes[soloId].slots.get(296);
+    let shaped = 0;
+    for (const d of sceneDraws) {
+      if (d.soloPaths === undefined) continue;
+      check(d.id === info.shapeId, "unsupported Solo option geometry");
+      if (slot !== undefined) {
+        check(d.soloSlot === undefined, "unsupported Solo option draw");
+        d.soloSlot = slot;
+      }
+      shaped += 1;
+    }
+    check(shaped === 1, "unsupported Solo option geometry");
+    return { draws: sceneDraws };
+  }
   let solo = -1, animated = -1;
   for (let i = 0; i < nodes.length; i++) {
     if (nodes[i].kind !== 147) continue;
@@ -2094,7 +2358,7 @@ export function plan(scene, { board, machine, clip, still }) {
   const initial = allocate(nodes, clips, scalar);
   check(initial.length <= 2048, "animated property limit exceeded");
   const solo = !scene.tabs && !scene.string && !scene.boolean && !scene.scalar
-    ? soloDraws(nodes, scene.draws, machines, scene.records)
+    ? soloDraws(nodes, scene.draws, machines, scene.records, scene.clips)
     : null;
   const draws = scalar
     ? scalarDraws(nodes, scene.draws, scalar, check)
@@ -2105,12 +2369,12 @@ export function plan(scene, { board, machine, clip, still }) {
       (!scene.definitions || scene.definitions.length === 0) &&
       !nodes.some(node => node.kind === 92)), "unsupported button listener scope");
   const listeners = [...(active?.listeners ?? []), ...modernListeners];
+  const pointerActions = Boolean(active?.pointerActions);
   const buttonMask = modernListeners.reduce((mask, listener) =>
     mask | (1 << listener.button), 0);
   const string = geometry && stringControlPlan(scene, nodes, scene.draws, active, geometry, check);
   validateDraws(nodes, draws, listeners, clips, solo?.collapsed ?? null, layouts);
   const { clicks, shapeIds } = planClicks(nodes, draws, active?.clickListeners ?? []);
-  const pointerActions = Boolean(active?.pointerActions);
   validatePointerActions(scene, nodes, draws, listeners, clips, clicks,
     modernListeners, pointerActions);
   const points = planPointPaths(scene, nodes, draws, listeners, shapeIds);

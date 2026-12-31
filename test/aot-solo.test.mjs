@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compile, CompileError } from "../packages/aot/compile.mjs";
-import { Board } from "../tools/artboards/format.mjs";
+import { Board, rgb } from "../tools/artboards/format.mjs";
 import { soloBoard, soloBytes } from "./aot-fixtures.mjs";
 import { load } from "./upstream/snapshot.mjs";
 
@@ -13,8 +13,8 @@ function editKey(board, edit) {
   edit(record);
 }
 
-test("AOT validates ordinary Solo structure and keeps hit_test_solos refused", async () => {
-  await assert.rejects(compile(load("hit_test_solos.riv"), { machine: 0 }), /Solo/);
+test("AOT validates ordinary Solo structure and compiles hit_test_solos", async () => {
+  await compile(load("hit_test_solos.riv"), { machine: 0 });
   const missingParent = new Board("Missing parent", 120, 80);
   missingParent.add(147, { 296: 1 });
   await assert.rejects(compile(missingParent.bytes(), { static: true }),
@@ -164,4 +164,86 @@ test("AOT rejects malformed or mixed Solo animation and machines", async () => {
   } });
   await assert.rejects(compile(soloBytes(twoMachines), { machine: 0 }),
     compileError(/unsupported Solo machines/));
+});
+
+function pathSoloBoard({ count = 3, order, rotate = 0, setup = () => {} } = {}) {
+  const b = new Board("Path Solo", 260, 180, { 196: false });
+  const signal = b.oval(0, 230, 30, 24, 24, "223344");
+  const group = b.group("Group", 20, 20, 0, rotate ? { 15: rotate } : {});
+  const shape = b.add(3, { 4: "Shape", 5: group });
+  const solo = b.add(147, { 5: shape, 13: 6, 14: 4 });
+  const ids = [];
+  for (let i = 0; i < count; i++) {
+    ids.push(b.add(7, { 4: "P" + i, 5: solo, 13: 20 + i * 36, 14: 40, 20: 28, 21: 44 }));
+  }
+  b.records[solo + 1][1][296] = ids[0];
+  const color = b.paint(shape, "FFAA00");
+  b.clip("Select", count * 30, [], 1);
+  b.add(25, { 51: solo });
+  b.add(26, { 53: 296 });
+  const seq = order ?? ids.map((_, i) => i);
+  for (const [i, index] of seq.entries()) b.add(50, { 67: i * 30, 122: ids[index] });
+  for (const [name, value] of [["Idle", "336699"], ["Hot", "99CC88"]]) {
+    b.clip(name, 60, [[color, 37, [[0, rgb(value)]]], [signal.color, 37, [[0, rgb(value)]]]], 1);
+  }
+  b.add(53, { 55: "Machine" });
+  b.add(59, { 138: "Hover" });
+  b.add(57, { 138: "Color" });
+  b.add(63); b.add(62); b.add(65, { 151: 3 }); b.add(71, { 155: 0 });
+  b.add(65, { 151: 4, 158: 100 }); b.add(71, { 155: 0, 156: 1 });
+  b.add(64); b.add(61, { 149: 2 }); b.add(61, { 149: 1 });
+  b.add(57, { 138: "Path" });
+  b.add(61, { 149: 0 }); b.add(63); b.add(65, { 151: 0 }); b.add(62); b.add(64);
+  b.add(114, { 224: group, 225: 1 }); b.add(117, { 227: 0, 228: 0 });
+  b.add(114, { 224: group }); b.add(117, { 227: 0 });
+  setup(b, { group, shape, solo, color, ids, signal });
+  return { b, ids, color, solo, shape, group };
+}
+
+test("AOT accepts structurally varied path Solo files and rejects malformed writes", async () => {
+  for (const options of [
+    { count: 2, order: [1, 0] },
+    { count: 4, order: [0, 2, 1, 3], rotate: .08 },
+    { count: 6, order: [0, 3, 2, 1, 4, 5] },
+  ]) {
+    await compile(soloBytes(pathSoloBoard(options).b), { machine: 0 });
+  }
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b, { solo }) => {
+      b.records[solo + 1][1][5] = 0;
+    } }).b), { machine: 0 }), compileError(/invalid Solo parent/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b, { solo, shape }) => {
+      b.records[solo + 1][1][296] = shape;
+    } }).b), { machine: 0 }), compileError(/invalid Solo active option/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b, { ids }) => {
+      b.records[ids[0] + 1][1][20] = 0;
+    } }).b), { machine: 0 }), compileError(/unsupported Solo option geometry/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b) => {
+      const key = b.records.find(([kind]) => kind === 50);
+      key[1][67] = 999;
+    } }).b), { machine: 0 }), compileError(/invalid Solo keyframe/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b) => {
+      const key = b.records.find(([kind]) => kind === 50);
+      key[1][122] = 999;
+    } }).b), { machine: 0 }), compileError(/invalid Solo option id/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b) => {
+      const prop = b.records.find(([kind, props]) => kind === 26 && props[53] === 296);
+      prop[1][53] = 37;
+    } }).b), { machine: 0 }), compileError(/unsupported Solo animation/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b, { ids }) => {
+      b.clip("Move", 60, [[ids[0], 13, [[0, 10], [60, 60]]]], 0);
+    } }).b), { machine: 0 }), compileError(/unsupported Solo animation/));
+  await assert.rejects(
+    compile(soloBytes(pathSoloBoard({ setup: (b) => {
+      b.add(57, { 138: "Extra" });
+      b.add(63);
+      b.add(65, { 151: 1 });
+      b.add(61, { 149: 0 });
+    } }).b), { machine: 0 }), compileError(/unsupported Solo layers/));
 });

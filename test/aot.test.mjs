@@ -384,6 +384,8 @@ const cases = [
     timeSteps(0, .2, .2), []],
   ["looping_timeline_events", () => load("looping_timeline_events.riv"), { machine: 0 },
     timeSteps(0, 0), []],
+  ["hit_test_solos", () => load("hit_test_solos.riv"), { machine: 0 },
+    timeSteps(1, 1 / 60, 1 / 60, 58 / 60, 1 / 60, 1 / 60, 57 / 60, 1 / 60, 1 / 60)],
   ["pointer_buttons", () => load("pointer_buttons.riv"), { machine: 0 }, timeSteps(0)],
   ["pointer_button_secondary", () => load("pointer_button_secondary.riv"), { machine: 0 },
     timeSteps(0), []],
@@ -1611,4 +1613,50 @@ test("AOT rejects unsupported pointer targets, opaque occupancy and animations",
   appendPointerMachine(many, [{ target: manyTarget.id, event: 0, value: 1 }]);
   many.add(117, { 227: 0, 228: 0 });
   await rejectsBoard(many, /unsupported pointer action/);
+});
+
+test("AOT hit_test_solos follows the active Solo path and two-layer hover state", async t => {
+  await checkPointerActions(t, "hit_test_solos", load("hit_test_solos.riv"), [
+    { op: "pointerMove", x: 200, y: 100, fired: true, input: 1 },
+    { op: "pointerMove", x: 200, y: 300, fired: true, input: 0 },
+    { op: "pointerMove", x: 200, y: 400, fired: false, input: 0 },
+    { dt: 1.5, input: 0 },
+    { op: "pointerMove", x: 200, y: 100, fired: false, input: 0 },
+    { op: "pointerMove", x: 200, y: 300, fired: true, input: 1 },
+    { op: "pointerMove", x: 200, y: 400, fired: true, input: 0 },
+    { dt: 1, input: 0 },
+    { op: "pointerMove", x: 200, y: 100, fired: false, input: 0 },
+    { op: "pointerMove", x: 200, y: 300, fired: false, input: 0 },
+    { op: "pointerMove", x: 200, y: 400, fired: true, input: 1 },
+    { op: "pointerExit", x: 200, y: 400, fired: true, input: 0 },
+    { dt: 0, input: 0 },
+  ]);
+});
+
+test("AOT hit_test_solos keeps hover across a path switch until the next pointer event", async t => {
+  await checkPointerActions(t, "hit_test_solos stationary", load("hit_test_solos.riv"), [
+    { op: "pointerMove", x: 200, y: 100, fired: true, input: 1 },
+    { dt: 1.5, input: 1 },
+    { op: "pointerMove", x: 200, y: 100, fired: true, input: 0 },
+    { op: "pointerMove", x: 200, y: 300, fired: true, input: 1 },
+  ]);
+});
+
+test("AOT keeps color animation restricted on ordinary pointer targets", async () => {
+  const plain = new Board("Plain target color", 120, 80);
+  const box = plain.rect(0, 40, 40, 40, 40, 0, "3366CC");
+  plain.clip("Color", 60, [[box.color, 37, [[0, 0xff102030], [59, 0x01020304]]]], 0);
+  appendPointerMachine(plain, [{ target: box.id, event: 0, value: 1 }]);
+  await rejectsBoard(plain, /unsupported animated pointer actions/);
+  const grouped = new Board("Grouped listener", 120, 80);
+  const group = grouped.group("Group", 20, 20, 0);
+  grouped.rect(group, 20, 20, 30, 30, 0, "3366CC");
+  grouped.clip("Idle", 60, [], 0);
+  appendPointerMachine(grouped, [{ target: group, event: 0, value: 1 }]);
+  await assert.rejects(compile(grouped.bytes(), { machine: 0 }),
+    compileError(/unsupported pointer listener/));
+  for (const options of [{ board: 1, static: true }, { board: 1, clip: 0 }, { board: 1, clip: 1 }]) {
+    await assert.rejects(compile(load("click_event.riv"), options),
+      compileError(/unsupported pointer listener/));
+  }
 });

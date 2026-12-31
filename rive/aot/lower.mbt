@@ -896,17 +896,20 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
   } else {
     Json::null()
   }
-  let draws = match scalar_spec {
+  let draws : Json = match scalar_spec {
     Some(spec) if spec.number_index >= 0 && !spec.timed =>
-      scalar_draws(movie, board, spec)
-    Some(_) => movie.vector_geometry(board~)
+      @json.to_json(scalar_draws(movie, board, spec))
+    Some(_) => @json.to_json(movie.vector_geometry(board~))
     None =>
       match string_spec {
-        Some(spec) => control_draws(movie, board, spec)
+        Some(spec) => @json.to_json(control_draws(movie, board, spec))
         None =>
           match solo_spec {
-            Some(spec) if spec.animated => solo_draws(movie, board, spec)
-            _ => movie.vector_geometry(board~)
+            Some(spec) if spec.shape >= 0 =>
+              @json.to_json(path_solo_draws(movie, board, spec))
+            Some(spec) if spec.animated =>
+              @json.to_json(solo_draws(movie, board, spec))
+            _ => @json.to_json(movie.vector_geometry(board~))
           }
       }
   }
@@ -928,7 +931,7 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
     "records": @json.to_json(records),
     "clips": @json.to_json(clips),
     "machines": @json.to_json(b.machines),
-    "draws": @json.to_json(draws),
+    "draws": draws,
     "layouts": layouts,
     "definitions": @json.to_json(definitions),
     "validation": @json.to_json(validation),

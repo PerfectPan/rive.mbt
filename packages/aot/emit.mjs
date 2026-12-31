@@ -377,9 +377,24 @@ function emitPointer(d, actions, shape, transform, targets, pointer, declared) {
   }`);
 }
 
-function emitPointerActions(d, actions, shape, transform, targets, pointer, declared) {
+function emitPointerActions(d, actions, shape, transform, targets, pointer, declared, contours) {
   const id = d.id;
-  ensureHit(d, shape, targets, declared);
+  let over;
+  if (d.soloPaths && d.soloSlot !== undefined) {
+    const tests = d.soloPaths.map((entry, index) => {
+      const key = `${d.id}_${index}`;
+      const hit = `h${key}`;
+      if (!declared.has(key)) {
+        declared.add(key);
+        targets.push(`const ${hit}=flatten(${contours(entry.paths)});`);
+      }
+      return `pose[${d.soloSlot}]===${entry.value}&&hit(${hit},${transform},x,y,${d.paints[0].evenodd},${literal(bounds(entry.paths))})`;
+    });
+    over = `event!==1&&(${tests.join("||")})`;
+  } else {
+    ensureHit(d, shape, targets, declared);
+    over = `event!==1&&hit(h${id},${transform},x,y,${d.paints[0].evenodd},${literal(bounds(d.paths))})`;
+  }
   const writes = actions.map(({ input, event, value: amount }) => {
     const slot = `inputs[${input}]`;
     const next = amount === 2 ? `1-${slot}` : amount;
@@ -393,7 +408,7 @@ function emitPointerActions(d, actions, shape, transform, targets, pointer, decl
     return `if(${when}){${slot}=${next};fired=true;}`;
   }).filter(Boolean);
   pointer.unshift(`{
-    const over=event!==1&&hit(h${id},${transform},x,y,${d.paints[0].evenodd},${literal(bounds(d.paths))});
+    const over=${over};
     const now=over?1:0, was=hover[${id}]||0;
     const enter=now===1&&was===0, exit=now===0&&was===1;
     hover[${id}]=now;
@@ -525,7 +540,16 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
     const { alpha, transform } = project(nodes, d, info, constant, dynamic, needsHit ? hits : undefined);
     const rigDraw = rig?.draws.get(d.id);
     let shape;
-    if (d.dynamicPaths) {
+    if (d.soloPaths && d.soloSlot !== undefined) {
+      const fallback = contours(d.paths);
+      let selected = fallback;
+      for (let i = d.soloPaths.length - 1; i >= 0; i--) {
+        const entry = d.soloPaths[i];
+        selected = `pose[${d.soloSlot}]===${entry.value}?${contours(entry.paths)}:${selected}`;
+      }
+      shape = `sp${d.id}`;
+      render.push(`const ${shape}=${selected};`);
+    } else if (d.dynamicPaths) {
       const dynamicPaths = new Map(d.dynamicPaths.map(entry => [entry.index, entry]));
       const exprs = d.paths.map((path, index) => {
         const dynamicPath = dynamicPaths.get(index);
@@ -545,7 +569,7 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
     emitPaints(paintLines, nodes, d, shape, transform, alpha, constant, contours);
     if (d.option !== undefined) {
       render.push(`if(control.choice===${d.option}){${paintLines.join("\n")}}`);
-    } else if (d.soloSlot !== undefined) {
+    } else if (d.soloSlot !== undefined && d.soloPaths === undefined) {
       render.push(`if(pose[${d.soloSlot}]===${d.soloValue}){${paintLines.join("\n")}}`);
     } else {
       render.push(...paintLines);
@@ -555,7 +579,7 @@ function emitScene({ nodes, draws, listeners, clicks = [], info, rig, eventful =
       const buttons = actions.filter(l => Array.isArray(l.actions));
       if (legacy.length) {
         if (pointerActions) {
-          emitPointerActions(d, legacy, shape, transform, targets, pointer, declared);
+          emitPointerActions(d, legacy, shape, transform, targets, pointer, declared, contours);
         } else {
           emitPointer(d, legacy, shape, transform, targets, pointer, declared);
         }
