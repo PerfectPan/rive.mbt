@@ -67,6 +67,32 @@ test("AOT fixed masks intersect in authored order and leave following siblings u
   assert.ok(sibling[2] > 140 && sibling[3] > 200, `expected unclipped sibling: ${sibling}`);
 });
 
+function nestedLayoutClips(depth) {
+  const b = new Board("Layout intersection", 228, 162);
+  let parent = 0;
+  for (let i = 0; i < depth; i++) {
+    const box = b.add(409, {
+      5: parent, 7: i === 0 ? 125 : 146, 8: i === depth - 1 ? 72 : 124, 196: true,
+    });
+    b.records[box + 1][1][494] = b.add(420, { 5: box });
+    parent = box;
+  }
+  b.path(parent, "FFAE33", [[-80, -60], [202, -60], [202, 149], [-80, 149]]);
+  return b.bytes();
+}
+
+test("layout clips independently bound both axes and count towards the mask limit", async () => {
+  // Why: if one box fits completely inside the other, dropping the outer
+  // clip can leave the visible pixels unchanged.
+  for (const depth of [2, 8]) {
+    const { width, pixels } = await referenceAndPixels("layout intersection", nestedLayoutClips(depth));
+    assert.deepEqual(pixel(pixels, width, 124, 71), [255, 174, 51, 255]);
+    assert.equal(pixel(pixels, width, 125, 60)[3], 0);
+    assert.equal(pixel(pixels, width, 100, 72)[3], 0);
+  }
+  await assert.rejects(compile(nestedLayoutClips(9), { static: true }), /clipping mask limit exceeded/);
+});
+
 function groupMaskBoard() {
   const b = new Board("Group mask", 120, 100);
   b.rect(0, 60, 90, 30, 16, 0, "2C6FB7");
