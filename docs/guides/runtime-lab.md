@@ -22,6 +22,8 @@ To inspect fixed layout, open **更多样本** → **旅行图鉴**, then select
 
 In `珊瑚潮汐`, choose `风暴`, tap `投喂` and advance a frame, then select **AOT** under **运行时** to replay. If compilation fails, the runtime panel explains why and Lab keeps the current view and recording.
 
+When the compiled control uses [pointer entry or exit](../reference/compiled-modules.md#pointer-entry-movement-and-exit), switching to **AOT** enables **记录悬停和移出** by default. Turn it off to omit free pointer movement from the recording. Lab remembers your choice when switching runtimes or seeking in the same machine. Advance a frame or press **播放** to inspect a timed transition.
+
 ## Scroll and selectors
 
 Ordinary mouse wheel and touch panning scroll the page and add no trace steps, even when a scene supports scrolling. Hold **Alt/Option** while wheeling over an interactive board to scroll the board when it accepts the gesture; Ctrl/Command zoom and browser shortcuts stay native. A touch pan is not recorded as a click; only a completed tap or horizontal gesture adds pointer steps.

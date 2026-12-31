@@ -171,6 +171,14 @@ Read `player.current().events` after each advance. Reading, drawing or changing 
 
 For supported group clicks, press and release the primary button inside the union of filled outlines. Crossing children still fires once. Releasing outside or cancelling does not fire. Check `current().events` immediately, before another input or advance replaces the batch. See the [event examples](../../test/aot-click.test.mjs).
 
+### Pointer entry, movement and exit
+
+If `info.hover` is true, send `player.pointerMove(x, y)` in artboard coordinates and `player.pointerExit(-1, -1)` when the pointer leaves the canvas or the gesture is cancelled. The [standalone page](../../test/aot-hover-page.test.mjs) does this for the primary pointer. A press or release can enter a target even without a preceding move. Moving within the same target does not fire another entry. Read `player.current().inputs` for the resulting Boolean values. Advance time to play a transition.
+
+A supported listener sets, clears or toggles one Boolean input. Its target is a fixed filled shape directly under the artboard. Targets must have disjoint transformed bounds. Other colors and group opacity can animate when they leave the targets unchanged. For an opaque pointer target, the entire drawing must be static and the target must be isolated from other drawn shapes. The compiler rejects ambiguous overlaps, unsupported flags and mixed click actions.
+
+The MoonBit and compiled players test a point against the filled outline. The official runtime [also checks a small area around the point](https://github.com/rive-app/rive-runtime/blob/8f65f9129ea55002c5021a4c631a1642368de7c2/src/shapes/shape.cpp#L198-L215). Close to curved or diagonal edges it can report a hit where both players report a miss. Check boundary positions separately when sizing a target.
+
 ### Mouse buttons on filled shapes
 
 For a machine with button-specific listeners, pass the Rive button number as the third argument to `pointerDown(x, y, button)` and `pointerUp(x, y, button)`. Omitting it selects the primary button. The standalone page and Lab's AOT view translate browser buttons for you. In a recording, store the Rive number.
