@@ -86,7 +86,9 @@ The compiler resolves supported flex, stack and grid layouts at the artboard's a
 
 Read `info.layouts` for the resolved boxes, in the same order as `Movie.picture().layouts`. Each entry has a component `id`, a `name` that may be empty, and `x`, `y`, `width` and `height` in artboard units. These are layout coordinates before artwork transforms. The array and entries are frozen in the exported module. A layout with no paint still reports its boxes and draws a transparent frame.
 
-Open a standalone HTML control and use **查看布局** to outline all boxes or one component. The overlay leaves the actual canvas untouched. See [the Atlas example](../../tools/artboards/atlas.mjs) and [page checks](../../test/aot-layout-page.test.mjs).
+A shape with a `LayoutParticipant` can take a fixed size, fill its slot or use its content size. Look up its box by the shape’s component ID. Static groups can contain these shapes. Hidden participants and inactive Solo options stay out of the layout. The compiler resolves the initial size of the supported unbounded containers once.
+
+Open a standalone HTML control and use **查看布局** to outline all boxes or one component. The overlay leaves the actual canvas untouched. When there are boxes but no drawing commands, the module reports `info.layoutOnly` as true. The page opens with the outlines visible. Select **隐藏布局框** to hide them. See [the Atlas example](../../tools/artboards/atlas.mjs) and [page checks](../../test/aot-layout-page.test.mjs).
 
 Keep the drawables in each nested box together in the file. Interleaving siblings' children can change the clipping order. The compiler rejects disjoint subtrees, mixed layout and plain boards, animated layout tracks, scrolling, nested artboards, rigging and constraints in this subset. See the [layout checks](../../rive/aot/layout.mbt) and [layout tests](../../test/aot-layout.test.mjs).
 

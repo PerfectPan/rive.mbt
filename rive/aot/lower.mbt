@@ -89,14 +89,20 @@ fn fields(
         control_fields(kind)
       } else if layout {
         [
-          5, 498, 499, 508, 509, 510, 511, 512, 513, 514, 515, 598, 604, 606, 607,
-          608, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626, 632, 655, 656, 1059,
+          5, 451, 498, 499, 500, 501, 502, 503, 508, 509, 510, 511, 512, 513, 514,
+          515, 589, 590, 591, 592, 598, 604, 606, 607, 608, 613, 614, 615, 616, 617,
+          618, 619, 620, 625, 626, 627, 628, 629, 630, 632, 655, 656, 1059,
         ]
       } else {
         [5, 613, 614, 615, 616, 617, 618, 619, 620, 625, 626]
       }
     1058 if !tabs && !control && layout => [5, 1061, 1062, 1063, 1064, 1065]
     1068 if !tabs && !control && layout => [5, 1047, 1048, 1049, 1050]
+    1066 if !tabs && !control && layout =>
+      [
+        4, 5, 451, 500, 501, 502, 503, 596, 607, 608, 627, 628, 629, 630, 655, 656,
+        1046, 1057, 1058, 1066, 1067,
+      ]
     114 => [138, 224, 225]
     168 => [389]
     115 => [227]
@@ -160,6 +166,7 @@ fn props_json(
       fail("unsupported property \{k} on " + @rive.type_name(obj.kind))
     }
     if k == 588 ||
+      (obj.kind == 420 && k == 591 && v is @rive.Uint(0xFFFF_FFFFU)) ||
       (obj.kind is (30 | 37) && k == 69 && v is @rive.Uint(0xFFFF_FFFFU)) ||
       (obj.kind == 534 && k == 758 && v is @rive.Uint(0xFFFF_FFFFU)) {
       continue
@@ -674,7 +681,10 @@ fn lower(data : Bytes, board : Int32) -> Json raise {
       }
     }
   }
-  let solo_spec = if string_control || scalar_model || !solo_outside_parents {
+  let solo_spec = if string_control ||
+    scalar_model ||
+    layout ||
+    !solo_outside_parents {
     None
   } else {
     validate_solos(source, all_clips) catch {

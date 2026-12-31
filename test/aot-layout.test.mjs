@@ -181,6 +181,11 @@ function paintedGridBoard({ disjoint = false, noTracks = false, alter } = {}) {
   return b;
 }
 
+function assertGeometryOnly(info, pixels, label) {
+  assert.equal(info.layoutOnly, true, label);
+  assert.ok(!pixels.some((value, index) => index % 4 === 3 && value !== 0), `${label} produced ink`);
+}
+
 const GEOMETRY_ONLY_LAYOUTS = [
   ["layout/grid_2x2", 0, [[0, 0, 0, 0], [0, 0, 100, 50], [100, 0, 100, 50], [0, 50, 200, 50]]],
   ["layout/grid_auto_rows", 0, [
@@ -199,21 +204,21 @@ const GEOMETRY_ONLY_LAYOUTS = [
 test("AOT solved fixed layout boxes are exact, frozen and ink-free when geometry-only", async () => {
   for (const [file, board, expected] of GEOMETRY_ONLY_LAYOUTS) {
     const { info, pixels } = await layoutRuntime(load(file + ".riv"), board);
+    assertGeometryOnly(info, pixels, file);
     assert.deepEqual(info.layouts.map(({ x, y, width, height }) => [x, y, width, height]),
       expected, file);
-    for (let i = 3; i < pixels.length; i += 4) {
-      assert.equal(pixels[i], 0, `${file} produced ink`);
-    }
   }
   const plain = new Board("Plain", 40, 40);
   plain.rect(0, 5, 5, 20, 20, 0, "EEAA33");
   const { info: plainInfo } = await moduleFor(plain.bytes(), { static: true });
   assert.equal("layouts" in plainInfo, false);
+  assert.equal("layoutOnly" in plainInfo, false);
 });
 
 test("AOT fixed layout paints, grids and multiple layout-only boards match Movie and official", async () => {
   const painted = load("layout/artboard_percent_margin.riv");
   const margin = await layoutRuntime(painted, 0);
+  assert.equal("layoutOnly" in margin.info, false);
   assert.deepEqual(margin.info.layouts.map(({ x, y, width, height }) => [x, y, width, height]), [
     [0, 0, 501, 89], [0, 0, 501, 0], [0, 0, 501, 89], [0, 0, 172, 89],
     [172, 0, 157, 89], [329, 0, 172, 89],
@@ -224,6 +229,7 @@ test("AOT fixed layout paints, grids and multiple layout-only boards match Movie
   const grids = load("layout/grid_min_content.riv");
   for (let board = 0; board < 5; board++) {
     const result = await layoutRuntime(grids, board);
+    assert.equal("layoutOnly" in result.info, false);
     assert.ok(result.info.layouts.length > 0, `grid_min_content board ${board}`);
     assert.ok(result.pixels.some((value, index) => index % 4 === 3 && value !== 0),
       `grid_min_content board ${board} paints`);
@@ -256,6 +262,7 @@ test("enum selections keep the exported layout boxes at their original positions
 test("AOT clips a painted grid and refuses disjoint drawable order", async () => {
   const bytes = paintedGridBoard().bytes();
   const result = await layoutRuntime(bytes, 0);
+  assert.equal("layoutOnly" in result.info, false);
   assert.deepEqual(result.info.layouts.map(({ name, x, y, width, height }) => [name, x, y, width, height]), [
     ["Root", 0, 0, 200, 100],
     ["Left", 0, 0, 100, 100],
@@ -343,5 +350,158 @@ test("AOT rejects malformed extended layout owners, styles, tracks and placement
   await assert.rejects(
     compile(packBoards([new Board("Plain", 40, 40), layoutBoard()]), { board: 0 }),
     compileError(/layout requires a single artboard/),
+  );
+});
+
+test("AOT solved participant layout boxes match Movie and stay frozen", async () => {
+  const cases = [
+    ["layout/fixed_participant", 0, [[1, 0, 0, 200, 200], [2, 0, 0, 60, 40]]],
+    ["layout/hug_participant", 0, [[1, 0, 0, 100, 100], [4, 0, 0, 10, 10]]],
+    ["layout/constrained_participant", 0, [[1, 0, 0, 200, 200], [2, 0, 0, 50, 30]]],
+    ["layout/grid_participant", 0, [
+      [1, 0, 0, 0, 0], [5, 0, 0, 100, 200], [8, 100, 0, 100, 50],
+    ]],
+    ["layout/nested_group_participant", 0, [
+      [1, 0, 0, 200, 200], [4, 0, 0, 200, 200], [8, 0, 0, 200, 200],
+    ]],
+    ["layout/group_participant", 0, [[1, 0, 0, 200, 200], [3, 0, 0, 200, 200]]],
+    ["layout/solo_participant", 0, [[1, 0, 0, 200, 200], [3, 0, 0, 200, 200]]],
+    ["layout/solo_legacy_child", 0, [[1, 0, 0, 200, 200]]],
+    ["layout/stack_participant", 0, [[1, 0, 0, 200, 200], [2, 0, 0, 200, 200]]],
+    ["layout/display_none_participant", 0, [[1, 0, 0, 200, 200], [2, 0, 0, 200, 200]]],
+    ["layout/animated_participant", 0, [[1, 0, 0, 200, 200], [2, 0, 0, 200, 200]]],
+    ["layout/animated_cubic_participant", 0, [[1, 0, 0, 200, 200], [2, 0, 0, 200, 200]]],
+  ];
+  for (const [file, board, expected] of cases) {
+    const { info, pixels } = await layoutRuntime(load(file + ".riv"), board);
+    assertGeometryOnly(info, pixels, file);
+    assert.deepEqual(info.layouts.map(({ id, x, y, width, height }) =>
+      [id, x, y, width, height]), expected, file);
+  }
+});
+
+test("AOT solves participant hug bounds on every unbounded board", async () => {
+  const bytes = load("layout/hug_unbounded.riv");
+  for (const [board, name, width, height] of [
+    [0, "LeafBounded", 200, 120],
+    [1, "LeafUnbounded", 260, 180],
+    [2, "ParticipantBounded", 200, 120],
+    [3, "ParticipantUnbounded", 260, 180],
+    [4, "UnboundedMaxed", 180, 150],
+    [5, "UnboundedFixedHeight", 260, 40],
+  ]) {
+    const { info, pixels } = await layoutRuntime(bytes, board);
+    assert.equal(info.name, name);
+    assertGeometryOnly(info, pixels, name);
+    const subject = info.layouts.find(box => box.name === "Subject");
+    assert.ok(subject, name);
+    assert.deepEqual([subject.x, subject.y, subject.width, subject.height],
+      [60, 0, width, height], name);
+  }
+});
+
+function paintedDisplayNoneBoard({ width = 200, height = 200, boxPaint = true } = {}) {
+  const b = new Board("Display None Painted", width, height);
+  const rootStyle = b.add(420, {
+    5: 0, 613: 1, 614: 1, 615: 1, 616: 1, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
+  });
+  b.records[1][1][494] = rootStyle;
+  const root = b.add(409, { 4: "Box", 5: 0, 7: width, 8: height, 196: true });
+  const boxStyle = b.add(420, {
+    5: root, 613: 1, 614: 1, 615: 1, 616: 1, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
+  });
+  b.records[root + 1][1][494] = boxStyle;
+  const visible = b.add(3, { 5: root });
+  b.add(7, { 5: visible, 20: 10, 21: 10 });
+  b.paint(visible, "3366CC");
+  b.add(1066, { 5: visible, 655: 1, 656: 1 });
+  const hidden = b.add(3, { 5: root });
+  b.add(7, { 5: hidden, 20: 10, 21: 10 });
+  b.paint(hidden, "CC3366");
+  b.add(1066, { 5: hidden, 596: 1, 655: 1, 656: 1 });
+  if (boxPaint) b.paint(root, "EEEEEE");
+  return b;
+}
+
+test("AOT keeps display-none participant paints hidden without dropping them", async () => {
+  for (const [width, height, boxPaint] of [
+    [200, 200, false],
+    [200, 200, true],
+    [120, 80, true],
+  ]) {
+    const bytes = paintedDisplayNoneBoard({ width, height, boxPaint }).bytes();
+    const result = await layoutRuntime(bytes, 0);
+    assert.equal("layoutOnly" in result.info, false);
+    assert.ok(result.pixels.some((value, index) => index % 4 === 3 && value !== 0));
+    assertStrictPixels(`display_none_painted ${width}x${height}`,
+      await compare(bytes, { board: 0 }));
+  }
+});
+
+function participantLayoutBoard(alter, { withPath = true } = {}) {
+  const b = new Board("Participant", 200, 200);
+  const rootStyle = b.add(420, {
+    5: 0, 613: 1, 614: 1, 615: 1, 616: 1, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
+  });
+  b.records[1][1][494] = rootStyle;
+  const box = b.add(409, { 4: "Box", 5: 0, 7: 200, 8: 200 });
+  const boxStyle = b.add(420, {
+    5: box, 617: 1, 618: 1, 619: 1, 620: 1, 625: 1, 626: 1,
+  });
+  b.records[box + 1][1][494] = boxStyle;
+  const shape = b.add(3, { 5: box });
+  const path = withPath ? b.add(7, { 5: shape, 20: 10, 21: 10, 123: 0, 124: 0 }) : -1;
+  const participant = b.add(1066, { 5: shape, 1066: 60, 1067: 40 });
+  alter?.(b, { rootStyle, box, boxStyle, shape, path, participant });
+  return b;
+}
+
+test("AOT rejects malformed layout participants and remains strict about scroll", async () => {
+  await assert.rejects(
+    compile(participantLayoutBoard(undefined, { withPath: false }).bytes(), { static: true }),
+    compileError(/invalid layout shape/),
+  );
+  for (const [label, alter, pattern] of [
+    ["bad parent kind", (b, { box, participant }) => {
+      b.records[participant + 1][1][5] = box;
+    }, /invalid layout participant owner/],
+    ["missing parent", (b, { participant }) => {
+      b.records[participant + 1][1][5] = 99;
+    }, /invalid layout parent/],
+    ["duplicate participant", (b, { shape }) => {
+      b.add(1066, { 5: shape, 1066: 10, 1067: 10 });
+    }, /duplicate layout participant/],
+    ["bad display none", (b, { participant }) => {
+      b.records[participant + 1][1][596] = 2;
+    }, /invalid layout participant property/],
+    ["bad width scale", (b, { participant }) => {
+      b.records[participant + 1][1][655] = 3;
+    }, /invalid layout participant property/],
+    ["bad justify self", (b, { participant }) => {
+      b.records[participant + 1][1][1046] = 10;
+    }, /invalid layout participant property/],
+    ["bad units", (b, { participant }) => {
+      b.records[participant + 1][1][627] = 4;
+    }, /invalid layout participant property/],
+    ["bad float range", (b, { participant }) => {
+      b.records[participant + 1][1][1066] = 1000001;
+    }, /invalid layout participant property|out-of-range property value/],
+    ["placement on plain shape", (b, { shape }) => {
+      b.add(1068, { 5: shape, 1047: 2 });
+    }, /invalid layout grid placement/],
+  ]) {
+    await assert.rejects(
+      compile(participantLayoutBoard(alter).bytes(), { static: true }),
+      pattern,
+      label,
+    );
+  }
+  await assert.rejects(
+    compile(load("layout/scroll_participant.riv"), { board: 0 }),
+    error => error instanceof CompileError,
+  );
+  await assert.rejects(
+    compile(load("layout/layout_complex1.riv"), { board: 0 }),
+    error => error instanceof CompileError,
   );
 });

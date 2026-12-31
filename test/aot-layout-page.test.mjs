@@ -43,6 +43,23 @@ test("standalone layout inspection leaves the artboard and playback state untouc
   assert.ok(initial.equals(pixels()));
 });
 
+test("a geometry-only control starts with removable outlines over a transparent canvas", async t => {
+  const { code, info } = await compile(load("layout/grid_2x2.riv"), { static: true });
+  const page = standalonePage(Buffer.from(code), info);
+  const { createPlayer } = await import(page.match(/"(data:text\/javascript;base64,[\w+/=]+)"/)[1]);
+  const player = createPlayer();
+  t.after(() => player.dispose());
+  const { document, context } = renderControlPage(page, info, player);
+  const menu = document.querySelector('select[aria-label="查看布局"]');
+  assert.equal(menu.selectedIndex, 1);
+  assert.equal(document.querySelectorAll("svg rect").length, 4);
+  assert.match(document.querySelector("output").value, /仅布局数据/);
+  menu.selectedIndex = 0;
+  menu.onchange();
+  assert.equal(document.querySelectorAll("svg rect").length, 0);
+  assert.ok(context.getImageData(0, 0, info.width, info.height).data.every(byte => byte === 0));
+});
+
 test("Atlas keeps each oversized landscape inside its grid cell", async t => {
   const bytes = checkedBytes(atlasBytes());
   const { info, createPlayer } = await moduleFor(bytes, { static: true });

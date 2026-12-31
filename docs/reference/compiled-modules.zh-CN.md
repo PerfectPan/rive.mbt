@@ -86,7 +86,9 @@ node tools/compile.mjs before.riv --board 1 --machine 0 --html -o _build/checkou
 
 通过 `info.layouts` 读取布局框，顺序与 `Movie.picture().layouts` 一致。每项包含组件 `id`、可以为空的 `name`，以及以画板为单位的 `x`、`y`、`width` 和 `height`。这些坐标表示图形变换前的布局位置。导出模块中的数组及各项均已冻结。没有绘制内容的布局也会返回布局框，并绘制透明帧。
 
-打开独立 HTML 控件，在**查看布局**中选择全部布局框或单个组件即可显示边界。边界单独叠加，不会改动画布本身。详见[旅行图鉴示例](../../tools/artboards/atlas.mjs)和[页面检查](../../test/aot-layout-page.test.mjs)。
+带有 `LayoutParticipant` 的形状可以采用固定尺寸、填满分配的空间，或按内容确定大小。用形状的组件 ID 即可查找它的布局框。静态分组可以包含这些形状。隐藏的布局参与项和未选中的 Solo 子项不参与排布。对于支持的无界容器，编译器只计算一次初始尺寸。
+
+打开独立 HTML 控件，在**查看布局**中选择全部布局框或单个组件即可显示边界。边界单独叠加，画布本身保持不变。只有布局框、没有绘制指令时，模块会返回 `info.layoutOnly` 为真。页面默认显示边界，选择**隐藏布局框**即可关闭。详见[旅行图鉴示例](../../tools/artboards/atlas.mjs)和[页面检查](../../test/aot-layout-page.test.mjs)。
 
 文件中每个嵌套布局框及其内部的可绘制对象需要连续排列。交错放置不同布局框的子项可能改变裁剪顺序。这个子集会拒绝不连续的子树、布局画板与普通画板混用、布局动画、滚动、嵌套画板、骨骼绑定和约束。详见[布局检查](../../rive/aot/layout.mbt)和[布局测试](../../test/aot-layout.test.mjs)。
 

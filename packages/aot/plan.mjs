@@ -26,7 +26,7 @@ const owners = new Map([
   ...[5, 6, 34, 35].map(kind => [kind, [16]]),
   [20, [1, 3, 409]], [24, [1, 3]], [42, [2, 3]],
   [409, [1, 409]], [420, [1, 409]], [668, [3, 409]],
-  [1058, [409]], [1068, [409]],
+  [1058, [409]], [1068, [409, 3]], [1066, [3]],
   [17, [20, 24]], [18, [20, 24]], [22, [20, 24]], [19, [17, 22]], [47, [24]],
   [92, [1, 2, 3]], [96, [92]],
 ]);
@@ -114,7 +114,7 @@ function components(records, {
     else if (allowParents && (kind === 95 || kind === 98)) owner = parentKind === 92;
     else if (allowParents && kind === 148) owner = [1, 2, 3, 40, 41].includes(parentKind);
     check(owner ||
-      (allowLayoutShapes && kind === 3 && parentKind === 409) ||
+      (allowLayoutShapes && parentKind === 409 && [2, 3, 147].includes(kind)) ||
       (allowSoloShapes && kind === 3 && parentKind === 147),
       `unsupported parent of component ${i}`);
     nodes[parent].children.push(i);
@@ -730,9 +730,20 @@ function activeLayoutClipCount(nodes, layoutBoxes, id) {
 }
 
 function validateLayoutBoxes(scene, nodes) {
-  if (scene.layouts === undefined || scene.layouts === null) {
-    check(!nodes.some(node => node.kind === 409), "missing layout boxes");
+  if (scene.layouts == null) {
+    check(!nodes.some(node => node.kind === 409 || node.kind === 1066), "missing layout boxes");
     return null;
+  }
+  const participantHosts = new Set();
+  for (let i = 1; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.kind !== 1066) continue;
+    check(node.parent > 0 && nodes[node.parent]?.kind === 3 &&
+      !node.children.length, "invalid layout participant");
+    check(node.props[596] === undefined || node.props[596] === 0 ||
+      node.props[596] === 1, "invalid layout participant");
+    check(!participantHosts.has(node.parent), "duplicate layout participant");
+    participantHosts.add(node.parent);
   }
   check(Array.isArray(scene.layouts) && scene.layouts.length <= 8192,
     "invalid layout boxes");
@@ -741,7 +752,15 @@ function validateLayoutBoxes(scene, nodes) {
     check(raw && typeof raw === "object" && !Array.isArray(raw), "invalid layout box");
     const { id, name, x, y, width, height } = raw;
     check(Number.isInteger(id) && id > 0 && id < nodes.length && !seen.has(id) &&
-      nodes[id]?.kind === 409, "invalid layout box");
+      (nodes[id]?.kind === 409 || participantHosts.has(id)), "invalid layout box");
+    if (participantHosts.has(id)) {
+      let at = nodes[id].parent, steps = 0, boxed = false;
+      while (at && steps++ <= nodes.length) {
+        if (nodes[at].kind === 409) { boxed = true; break; }
+        at = nodes[at].parent;
+      }
+      check(boxed, "invalid layout box");
+    }
     check(typeof name === "string" && name.length <= 4096, "invalid layout box");
     check([x, y, width, height].every(value =>
       typeof value === "number" && Number.isFinite(value)) && width >= 0 && height >= 0,
@@ -758,6 +777,12 @@ function validateLayoutBoxes(scene, nodes) {
 function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts = null) {
   const layoutBoxes = layouts && new Map(layouts.map(box => [box.id, box]));
   const drawn = new Map(draws.map(d => [d.id, d]));
+  const hiddenByParticipant = layouts && new Set();
+  if (layouts) {
+    for (const node of nodes) {
+      if (node.kind === 1066 && node.props[596] === 1) hiddenByParticipant.add(node.parent);
+    }
+  }
   const clipSources = clipSourceIds(nodes);
   const visibleClips = nodes.filter(node => node.kind === 42 && node.props[94] !== false);
   for (const [i, node] of nodes.entries()) {
@@ -795,7 +820,8 @@ function validateDraws(nodes, draws, listeners, clips, collapsed = null, layouts
       const hasDraw = drawn.has(node.parent);
       const disabledSourcePaint = node.props[41] === false && clipSources.has(node.parent);
       check(sources.length === 1 &&
-        (hasDraw || collapsed?.has(node.parent) === true || disabledSourcePaint),
+        (hasDraw || collapsed?.has(node.parent) === true ||
+          hiddenByParticipant?.has(node.parent) || disabledSourcePaint),
         `incomplete or hidden paint ${i}`);
       node.source = sources[0];
       const trims = node.children.filter(id => nodes[id].kind === 47);
@@ -1942,6 +1968,7 @@ export function plan(scene, { board, machine, clip, still }) {
     ...(scene.boolean ? { boolean: { path: scene.boolean.path, initial: scene.boolean.initial } } : {}),
     ...(scalar ? { color: { path: scalar.color.path, initial: scalar.color.initial } } : {}),
     ...(layouts ? { layouts } : {}),
+    ...(layouts?.length && draws.length === 0 ? { layoutOnly: true } : {}),
     ...(scalar?.number ? {
       number: scalar.timed ? {
         path: scalar.number.path, initial: scalar.number.initial,

@@ -24,6 +24,7 @@ priv struct Target {
   info : String
   layout_count : Int32
   layouts : Array[CompiledBox]
+  layout_only : Bool
 }
 
 ///|
@@ -32,7 +33,13 @@ fn Target::layout_boxes(self : Target) -> @html.Html {
     return @html.text("")
   }
   @html.details(class="wb-details layout-boxes", [
-    @html.summary("布局框（\{self.layout_count}）"),
+    @html.summary(
+      if self.layout_only {
+        "布局框（\{self.layout_count}）· 原画板无绘制内容"
+      } else {
+        "布局框（\{self.layout_count}）"
+      },
+    ),
     @html.ul(
       class="mx-0 mt-2 mb-0 grid max-h-72 min-w-0 list-none gap-1.5 overflow-auto overscroll-contain p-0",
       self.layouts.map(box => {

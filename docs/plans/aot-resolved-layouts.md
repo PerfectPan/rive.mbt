@@ -23,6 +23,8 @@ Use the portable player's static placement results in artboard coordinates. Keep
 
 Expose optional, frozen `info.layouts` on supported layout controls. Each box has the same `id`, `name`, `x`, `y`, `width` and `height` as `Movie.picture().layouts`. List the boxes in player order, including occupied cells inside zero-size parents. Keep coordinates distinct from later artwork transforms. Other programs retain their old output. The HTML control should provide a way to inspect box positions and dimensions without changing the actual drawing or capturing input. Never add paint to a geometry-only source to simulate support.
 
+If the plan has layout boxes and no draws, expose `info.layoutOnly` as true. The standalone page starts with its inspection overlay visible and Lab explains that the canvas is transparent. The overlay must be dismissible, and the player must still produce a transparent frame. Painted controls omit the field and start with outlines hidden.
+
 ## 4. Verification and delivery
 
 Test [grid and stack positions](../../test/upstream/layout.mjs) and [participant boxes](../../test/upstream/participants.mjs) against explicit expected coordinates and the portable player. Require frozen values across calls and fresh instances. For paintless fixtures, verify transparent output directly and include painted equivalents with distinct child colors and visible geometry. Compare real painted examples and these equivalents against both renderers with unchanged thresholds. Test clipping at the boundary and invalid parents, references, mixed scenes and modes. Keep the source, clip, machine and every previously passing sample.

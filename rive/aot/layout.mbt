@@ -217,7 +217,8 @@ fn check_root_styles(source : @rive.RivFile, has_layout : Bool) -> Unit raise {
       fail("layout requires a single artboard")
     }
     for obj in objects {
-      if constraint_track_kind(obj.kind) {
+      if (constraint_track_kind(obj.kind) && !(obj.kind is (28 | 138 | 174))) ||
+        obj.kind is (29 | 50 | 142 | 170 | 175) {
         fail("unsupported animated layout scene")
       }
       if obj.kind is (40 | 41 | 43 | 44 | 45 | 46 | 92 | 96) ||
@@ -263,7 +264,7 @@ fn layout_board_extended(
   for i = start + 1; i < comp_stop; i = i + 1 {
     let obj = objects[i]
     let kind = obj.kind
-    if kind is (1058 | 1068) {
+    if kind is (1058 | 1068 | 1066 | 2 | 147) {
       return true
     }
     if kind == 409 {
@@ -303,6 +304,11 @@ fn layout_board_extended(
       if parent > 0 && parent < comp_len && objects[start + parent].kind == 409 {
         return true
       }
+    }
+  }
+  for i = start + 1; i < stop; i = i + 1 {
+    if objects[i].kind is (28 | 138 | 174) {
+      return true
     }
   }
   false
@@ -430,6 +436,41 @@ fn layout_check_style_fields(obj : @rive.RivObject) -> Unit raise {
           @rive.Uint(v) if v <= 11U => ()
           _ => fail("unsupported layout style value")
         }
+      451 =>
+        match value {
+          @rive.Flag(_) => ()
+          _ => fail("unsupported layout style value")
+        }
+      500 | 501 | 502 | 503 =>
+        match value {
+          @rive.Float32(v) if v.is_finite() && v.abs() <= 1000000.0 => ()
+          _ => fail("unsupported layout style value")
+        }
+      589 =>
+        match value {
+          @rive.Uint(v) if v <= 2U => ()
+          _ => fail("unsupported layout style value")
+        }
+      590 =>
+        match value {
+          @rive.Uint(v) if v <= 3U => ()
+          _ => fail("unsupported layout style value")
+        }
+      591 =>
+        match value {
+          @rive.Uint(_) => ()
+          _ => fail("unsupported layout style value")
+        }
+      592 =>
+        match value {
+          @rive.Float32(v) if v.is_finite() && v >= 0.0 && v <= 1000000.0 => ()
+          _ => fail("unsupported layout style value")
+        }
+      627 | 628 | 629 | 630 =>
+        match value {
+          @rive.Uint(v) if v <= 3U => ()
+          _ => fail("unsupported layout style value")
+        }
       655 | 656 =>
         match value {
           @rive.Uint(v) if v <= 2U => ()
@@ -509,12 +550,16 @@ fn check_extended_layout_board(
     }
     box_styles[slot] = style_local
   }
+  let interpolator_refs = Array::makei(comp_len, fn(_) { false })
   for slot in 1..<comp_len {
     let obj = objects[start + slot]
     if obj.kind != 420 {
       continue
     }
     layout_check_style_fields(obj)
+    layout_check_style_interpolator(
+      objects, start, comp_len, slot, interpolator_refs,
+    )
     let owner = parent_of[slot]
     if slot == artboard_style {
       if owner != 0 {
@@ -554,6 +599,27 @@ fn check_extended_layout_board(
       _ => fail("unsupported layout style value")
     }
   }
+  for slot in 1..<comp_len {
+    let obj = objects[start + slot]
+    if obj.kind == 2 {
+      layout_check_group_fields(obj)
+    } else if obj.kind == 147 {
+      // Why: a Solo outside the layout tree still follows the ordinary Solo
+      // restrictions, even when its artboard also has a fixed layout.
+      guard layout_closest_box(objects, start, parent_of, parent_of[slot]) > 0 else {
+        let conflict = if artboard_style > 0 { 420 } else { 409 }
+        fail("unsupported Solo feature " + @rive.type_name(conflict))
+      }
+      layout_check_solo_fields(obj)
+    } else if obj.kind == 1066 {
+      layout_check_participant_fields(obj)
+    } else if obj.kind is (28 | 138 | 174) {
+      guard interpolator_refs[slot] else {
+        fail("unsupported layout scene feature " + @rive.type_name(obj.kind))
+      }
+      layout_check_interpolator_fields(obj)
+    }
+  }
   let box_content = Array::makei(comp_len, fn(_) { false })
   let nested_boxes = Array::makei(comp_len, fn(_) { false })
   for slot in 1..<comp_len {
@@ -564,39 +630,67 @@ fn check_extended_layout_board(
       }
     }
   }
+  let participant_of = Array::makei(comp_len, fn(_) { 0 })
+  let has_child = Array::makei(comp_len, fn(_) { false })
+  let under_wrapper = Array::makei(comp_len, fn(_) { false })
   let has_path = Array::makei(comp_len, fn(_) { false })
   let has_paint = Array::makei(comp_len, fn(_) { false })
   let paint_sources = Array::makei(comp_len, fn(_) { 0 })
   let paint_kind = Array::makei(comp_len, fn(_) { -1 })
   for slot in 1..<comp_len {
     let kind = objects[start + slot].kind
-    if kind is (409 | 420) {
+    if kind is (409 | 420 | 28 | 138 | 174) {
       continue
     }
     let parent = parent_of[slot]
     if parent == 0 {
       guard kind is (20 | 24) else { fail("unsupported layout child") }
+    } else if kind == 1066 {
+      let parent_kind = objects[start + parent].kind
+      guard parent_kind == 3 else { fail("invalid layout participant owner") }
+      guard parent < slot else { fail("invalid layout parent") }
+      guard participant_of[parent] == 0 else {
+        fail("duplicate layout participant")
+      }
+      guard layout_closest_box(objects, start, parent_of, parent_of[parent]) > 0 else {
+        fail("invalid layout participant owner")
+      }
+      participant_of[parent] = slot
+      has_child[parent] = true
     } else {
       let parent_kind = objects[start + parent].kind
       if parent_kind == 409 {
-        guard kind is (3 | 20 | 24 | 1058 | 1068) else {
+        guard kind is (3 | 2 | 147 | 20 | 24 | 1058 | 1068) else {
           fail("unsupported layout child")
         }
-        if kind is (3 | 1058 | 1068) && parent >= slot {
+        if kind is (3 | 2 | 147 | 1058 | 1068) && parent >= slot {
           fail("invalid layout parent")
         }
-        if kind is (3 | 20 | 24) {
+        if kind is (3 | 2 | 147 | 20 | 24) {
           box_content[parent] = true
         }
+        has_child[parent] = true
+      } else if parent_kind == 2 {
+        guard kind is (3 | 2 | 147) else { fail("unsupported layout child") }
+        guard parent < slot else { fail("invalid layout parent") }
+        has_child[parent] = true
+      } else if parent_kind == 147 {
+        guard kind == 3 else { fail("unsupported layout child") }
+        guard parent < slot else { fail("invalid layout parent") }
+        under_wrapper[slot] = true
+        has_child[parent] = true
       } else if parent_kind == 3 {
-        guard kind is (4 | 7 | 8 | 16 | 20 | 24 | 51 | 52) else {
+        guard kind is (4 | 7 | 8 | 16 | 20 | 24 | 51 | 52 | 1068) else {
           fail("unsupported layout child")
         }
-        if kind is (20 | 24) {
+        if kind == 1068 {
+          guard parent < slot else { fail("invalid layout parent") }
+        } else if kind is (20 | 24) {
           has_paint[parent] = true
         } else {
           has_path[parent] = true
         }
+        has_child[parent] = true
       } else if parent_kind is (20 | 24) {
         guard kind is (17 | 18 | 22 | 47) else {
           fail("unsupported layout child")
@@ -618,9 +712,21 @@ fn check_extended_layout_board(
   }
   for slot in 1..<comp_len {
     let kind = objects[start + slot].kind
-    if kind == 3 {
-      guard has_path[slot] && has_paint[slot] else {
-        fail("invalid layout shape")
+    if kind is (2 | 147) {
+      guard has_child[slot] else { fail("unsupported layout child") }
+      if kind == 147 {
+        layout_check_solo_active(objects, start, slot, comp_len, parent_of)
+      }
+    } else if kind == 3 {
+      guard has_path[slot] else { fail("invalid layout shape") }
+      if !has_paint[slot] && participant_of[slot] == 0 && !under_wrapper[slot] {
+        let parent = parent_of[slot]
+        guard parent > 0 &&
+          objects[start + parent].kind == 409 &&
+          box_styles[parent] >= 0 &&
+          layout_style_has_intrinsic(objects[start + box_styles[parent]]) else {
+          fail("invalid layout shape")
+        }
       }
     } else if kind is (20 | 24) {
       guard paint_sources[slot] == 1 else { fail("invalid layout paint") }
@@ -629,59 +735,9 @@ fn check_extended_layout_board(
       }
     }
   }
-  let track_counts : Map[(Int32, Int32), Int32] = Map([])
-  let grid_tracks = Array::makei(comp_len, fn(_) { 0 })
-  for slot in 1..<comp_len {
-    let obj = objects[start + slot]
-    if obj.kind != 1058 {
-      continue
-    }
-    let owner = parent_of[slot]
-    guard owner > 0 && owner < slot && owner < comp_len else {
-      fail("invalid layout grid track owner")
-    }
-    guard objects[start + owner].kind == 409 else {
-      fail("invalid layout grid track owner")
-    }
-    guard box_types[owner] == 1 else { fail("invalid layout grid track owner") }
-    let collection = match obj.get(1061) {
-      None => 0
-      Some(@rive.Uint(v)) if v <= 3U => v.reinterpret_as_int()
-      _ => fail("invalid layout grid track")
-    }
-    match obj.get(1062) {
-      None => ()
-      Some(@rive.Uint(v)) if v <= 3U => ()
-      _ => fail("invalid layout grid track")
-    }
-    match obj.get(1063) {
-      None => ()
-      Some(@rive.Float32(v)) if v.is_finite() && v >= 0.0 && v <= 1000000.0 =>
-        ()
-      _ => fail("invalid layout grid track")
-    }
-    match (obj.get(1064), obj.get(1065)) {
-      (None, None) => ()
-      (Some(@rive.Uint(kind)), Some(@rive.Float32(value))) if kind >= 1U &&
-        kind <= 4U &&
-        value.is_finite() &&
-        value >= 0.0 &&
-        value <= 1000000.0 => ()
-      _ => fail("invalid layout grid track")
-    }
-    let key = (owner, collection)
-    let count = track_counts.get(key).unwrap_or(0) + 1
-    guard count <= MAX_LAYOUT_TRACKS else {
-      fail("layout grid track limit exceeded")
-    }
-    track_counts[key] = count
-    grid_tracks[owner] += 1
-  }
-  for slot in 1..<comp_len {
-    if box_types[slot] == 1 {
-      guard grid_tracks[slot] > 0 else { fail("invalid layout grid tracks") }
-    }
-  }
+  let grid_tracks = layout_check_grid_tracks(
+    objects, start, comp_len, parent_of, box_types,
+  )
   for slot in 1..<comp_len {
     if objects[start + slot].kind == 409 && parent_of[slot] == 0 {
       guard box_content[slot] || nested_boxes[slot] || grid_tracks[slot] > 0 else {
@@ -689,103 +745,15 @@ fn check_extended_layout_board(
       }
     }
   }
-  let placements = Array::makei(comp_len, fn(_) { 0 })
-  for slot in 1..<comp_len {
-    let obj = objects[start + slot]
-    if obj.kind != 1068 {
-      continue
-    }
-    let owner = parent_of[slot]
-    guard owner > 0 && owner < slot && owner < comp_len else {
-      fail("invalid layout grid placement")
-    }
-    guard objects[start + owner].kind == 409 else {
-      fail("invalid layout grid placement")
-    }
-    let grand = parent_of[owner]
-    guard grand > 0 && grand < owner else {
-      fail("invalid layout grid placement")
-    }
-    guard objects[start + grand].kind == 409 else {
-      fail("invalid layout grid placement")
-    }
-    guard box_types[grand] == 1 else { fail("invalid layout grid placement") }
-    guard placements[owner] == 0 else {
-      fail("duplicate layout grid placement")
-    }
-    placements[owner] += 1
-    let mut explicit = false
-    for key, value in obj.props {
-      match key {
-        5 => ()
-        1047 | 1048 =>
-          match value {
-            @rive.Uint(u) => {
-              explicit = true
-              let line = layout_zigzag_decode(u)
-              if line < -MAX_LAYOUT_LINE || line > MAX_LAYOUT_LINE {
-                fail("invalid layout grid placement")
-              }
-            }
-            _ => fail("invalid layout grid placement")
-          }
-        1049 | 1050 =>
-          match value {
-            @rive.Uint(v) if v >= 1U && v <= MAX_LAYOUT_SPAN => explicit = true
-            _ => fail("invalid layout grid placement")
-          }
-        _ => fail("invalid layout grid placement")
-      }
-    }
-    guard explicit else { fail("invalid layout grid placement") }
-  }
-  let structural : Array[Int32] = []
-  for slot in 1..<comp_len {
-    let kind = objects[start + slot].kind
-    if kind is (409 | 3) {
-      structural.push(slot)
-    }
-  }
-  let children : Array[Array[Int32]] = Array::makei(comp_len, fn(_) { [] })
-  let roots : Array[Int32] = []
-  for slot in structural {
-    let parent = parent_of[slot]
-    if parent == 0 {
-      roots.push(slot)
-    } else {
-      children[parent].push(slot)
-    }
-  }
-  let stack : Array[Int32] = []
-  for i = roots.length() - 1; i >= 0; i = i - 1 {
-    stack.push(roots[i])
-  }
-  let order : Array[Int32] = []
-  while stack.length() > 0 {
-    match stack.pop() {
-      Some(node) => {
-        order.push(node)
-        let kids = children[node]
-        for i = kids.length() - 1; i >= 0; i = i - 1 {
-          stack.push(kids[i])
-        }
-      }
-      None => ()
-    }
-  }
-  guard order.length() == structural.length() else {
-    fail("invalid layout drawable order")
-  }
-  for i = 0; i < structural.length(); i = i + 1 {
-    guard order[i] == structural[i] else {
-      fail("disjoint layout drawable order")
-    }
-  }
+  layout_check_grid_placements(
+    objects, start, comp_len, parent_of, box_types, participant_of,
+  )
+  layout_check_drawable_order(objects, start, comp_len, parent_of)
   for i = comp_stop; i < stop; i = i + 1 {
     if objects[i].kind == 420 {
       fail("misplaced layout style")
     }
-    if objects[i].kind is (409 | 1058 | 1068) {
+    if objects[i].kind is (409 | 1058 | 1068 | 28 | 138 | 174) {
       fail("misplaced layout component")
     }
   }

@@ -101,6 +101,7 @@ export function mountWorkbench(root, host) {
         info: result?.details ?? "",
         layout_count: result?.info?.layouts?.length ?? 0,
         layouts: result?.info?.layouts?.slice(0, 32) ?? [],
+        layout_only: result?.info?.layoutOnly === true,
       },
     });
   }

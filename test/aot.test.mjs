@@ -408,6 +408,19 @@ test("every compiled upstream asset has an independent renderer comparison", asy
   covered.add("layout/transform_offset.riv"); // covered by the layout suite
   covered.add("layout/transform_offset_legacy.riv"); // covered by the layout suite
   covered.add("layout/artboard_percent_margin.riv"); // covered by the layout suite
+  covered.add("layout/fixed_participant.riv"); // covered by the layout suite
+  covered.add("layout/hug_participant.riv"); // covered by the layout suite
+  covered.add("layout/constrained_participant.riv"); // covered by the layout suite
+  covered.add("layout/grid_participant.riv"); // covered by the layout suite
+  covered.add("layout/nested_group_participant.riv"); // covered by the layout suite
+  covered.add("layout/group_participant.riv"); // covered by the layout suite
+  covered.add("layout/solo_participant.riv"); // covered by the layout suite
+  covered.add("layout/solo_legacy_child.riv"); // covered by the layout suite
+  covered.add("layout/stack_participant.riv"); // covered by the layout suite
+  covered.add("layout/display_none_participant.riv"); // covered by the layout suite
+  covered.add("layout/animated_participant.riv"); // covered by the layout suite
+  covered.add("layout/animated_cubic_participant.riv"); // covered by the layout suite
+  covered.add("layout/hug_unbounded.riv"); // covered by the layout suite
   for (const suite of corpus()) {
     for (const name of suite.files) {
       try {

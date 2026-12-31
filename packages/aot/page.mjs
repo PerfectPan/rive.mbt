@@ -5,6 +5,9 @@ const overlayStyle = `
 .layout-stage svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .layout-stage rect{fill:none;stroke:#a5f7e4;stroke-width:1.5px;vector-effect:non-scaling-stroke;filter:drop-shadow(0 1px 1px #041731d9)}
 .layout-stage rect:only-child{fill:#94e3d11a;stroke:#eefff7;stroke-width:2px}
+.layout-only{background:linear-gradient(#a5f7e41c 1px,transparent 1px),linear-gradient(90deg,#a5f7e41c 1px,transparent 1px),#142440;background-size:20px 20px}
+.layout-only rect{fill:#90e7dc20}
+.layout-only rect:nth-child(2n){fill:#ffcc8224}
 .layout-fields{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px 14px;min-width:0;max-width:100%}
 .layout-fields select{max-width:100%;min-width:0;min-height:40px;background:#1b3151;color:#fff;border:1px solid #597396;border-radius:10px;padding:7px 12px;font:inherit;cursor:pointer}
 .layout-fields select:hover{border-color:#9aebda}
@@ -15,7 +18,7 @@ const layoutControls = `
 if (info.layouts?.length) {
   const boxes=info.layouts, ns="http://www.w3.org/2000/svg"
   const stage=document.createElement("div"), overlay=document.createElementNS(ns,"svg")
-  stage.className="layout-stage"
+  stage.className=info.layoutOnly?"layout-stage layout-only":"layout-stage"
   overlay.setAttribute("viewBox","0 0 "+info.width+" "+info.height)
   overlay.setAttribute("aria-hidden","true")
   canvas.before(stage)
@@ -28,7 +31,7 @@ if (info.layouts?.length) {
     option.textContent=title
     menu.append(option)
   }
-  add("查看布局 ("+boxes.length+")")
+  add(info.layoutOnly?"隐藏布局框":"查看布局 ("+boxes.length+")")
   add("全部布局框")
   for(const box of boxes)add("#"+box.id+(box.name?" "+box.name:" 布局框"))
   detail.setAttribute("aria-live","polite")
@@ -44,11 +47,12 @@ if (info.layouts?.length) {
     const choice=menu.selectedIndex, box=boxes[choice-2]
     if(choice===1)boxes.forEach(outline)
     else if(box)outline(box)
+    const label=info.layoutOnly?"仅布局数据 · ":""
     detail.value=box?"x "+box.x+"   y "+box.y+"   "+box.width+" × "+box.height:
-      choice===1?"画板 "+info.width+" × "+info.height:""
-    detail.hidden=choice===0
+      label+"画板 "+info.width+" × "+info.height
+    detail.hidden=choice===0&&!info.layoutOnly
   }
-  menu.selectedIndex=0
+  menu.selectedIndex=info.layoutOnly?1:0
   menu.onchange()
 }`;
 

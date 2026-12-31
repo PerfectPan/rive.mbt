@@ -157,7 +157,9 @@ function syncRuntime(rejection = "") {
   const details = {
     moonbit: "MoonBit · " + (backend === "wasm-gc" ? "Wasm-GC" : "JavaScript"),
     official: "官方 SDK · Rive Canvas Advanced 2.59.0",
-    aot: "仅使用本次编译的独立 JS 模块",
+    aot: live.asset.artifact?.module?.info?.layoutOnly
+      ? "画板只有布局数据。导出控件页即可查看布局框。"
+      : "仅使用本次编译的独立 JS 模块",
   };
   const note = rejection ? `${rejection}\n已保留当前运行时和记录。\n${details[runtime]}` : details[runtime];
   presentRuntime(runtime, note, runtime === "aot" ? size(live.module.size) + " · 未压缩" : "");
