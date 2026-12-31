@@ -41,7 +41,7 @@ export function selection(asset, board = 0, mode = playbackFor(asset.boards[boar
     if (mode.clip < 0 && mode.machine < 0) movie.selectStatic(board);
     else movie.select(board, mode.clip, mode.machine);
     const watch = movie.vmProperties()
-      .filter(p => ["enum", "number", "boolean", "string"].includes(p.kind))
+      .filter(p => ["enum", "number", "boolean", "string", "color"].includes(p.kind))
       .slice(0, 12).map(p => ({ path: p.name, kind: p.kind }));
     return parseTrace({ version: 1, sha256: asset.sha256, board, ...mode, watch, steps: [] });
   } finally {

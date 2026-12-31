@@ -1,4 +1,5 @@
 import * as v from "valibot";
+import { argbToHexAndAlpha, hexAndAlphaToArgb } from "../host/preview-logic.mjs";
 
 export const MAX_STEPS = 2048;
 export const MAX_TRACE_BYTES = 1024 * 1024;
@@ -6,6 +7,8 @@ const index = v.pipe(v.number(), v.integer(), v.minValue(0), v.maxValue(0x7fffff
 const slot = v.union([v.literal(-1), index]);
 const numeric = v.pipe(v.number(), v.finite(), v.check(x => Number.isFinite(Math.fround(x))));
 const string = v.pipe(v.string(), v.maxLength(4096));
+const colorPattern = /^#[0-9a-f]{8}$/;
+const color = v.pipe(v.string(), v.regex(colorPattern));
 const path = v.pipe(string, v.minLength(1));
 const point = { x: numeric, y: numeric };
 const button = v.optional(v.pipe(index, v.maxValue(4)), 0);
@@ -15,7 +18,7 @@ const target = v.strictObject({
   ancestors: v.optional(v.pipe(v.array(v.strictObject(identity)), v.maxLength(64))),
   occurrence: v.optional(index),
 });
-const kinds = v.picklist(["boolean", "number", "string", "enum"]);
+const kinds = v.picklist(["boolean", "number", "string", "enum", "color"]);
 const property = v.strictObject({ path, kind: kinds });
 const primitive = v.union([numeric, v.boolean(), string]);
 const step = (op, fields = {}) => v.strictObject({ op: v.literal(op), ...fields });
@@ -39,6 +42,7 @@ const schema = v.variant("op", [
   v.variant("kind", [
     step("set", { kind: v.literal("number"), path, value: numeric }),
     step("set", { kind: v.literal("boolean"), path, value: v.boolean() }),
+    step("set", { kind: v.literal("color"), path, value: color }),
     step("set", { kind: v.picklist(["enum", "string"]), path, value: string }),
   ]),
   v.variant("kind", [
@@ -56,7 +60,12 @@ const trace = v.pipe(v.strictObject({
   watch: v.optional(v.pipe(v.array(property), v.maxLength(64)), () => []),
   steps: v.pipe(v.array(schema), v.maxLength(MAX_STEPS)),
 }), v.check(x => !(x.machine >= 0 && x.clip >= 0), "Select either clip or machine"),
-v.check(x => new Set(x.watch.map(w => w.path)).size === x.watch.length, "Duplicate watch path"));
+v.check(x => new Set(x.watch.map(w => w.path)).size === x.watch.length, "Duplicate watch path"),
+v.check(x => x.steps.every(step => {
+  if (step.op !== "expect" || step.kind !== "value") return true;
+  const kind = x.watch.find(item => item.path === step.path)?.kind;
+  return kind !== "color" || isColorCss(step.equals);
+}), "Invalid color expectation"));
 
 function parse(type, data) {
   const result = v.safeParse(type, data, { abortEarly: true });
@@ -80,8 +89,27 @@ export async function assetDigest(bytes) {
   return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
 }
 
+export function isColorCss(value) {
+  return typeof value === "string" && colorPattern.test(value);
+}
+
+export function argbToCss(argb) {
+  if (typeof argb !== "number" || !Number.isInteger(argb) ||
+    argb < 0 || argb > 0xffffffff) {
+    throw new RangeError("Invalid ARGB color");
+  }
+  const { hex, alpha } = argbToHexAndAlpha(argb);
+  return hex + alpha.toString(16).padStart(2, "0");
+}
+
+export function cssToArgb(value) {
+  if (!isColorCss(value)) throw new RangeError("Invalid CSS color " + JSON.stringify(value));
+  return hexAndAlphaToArgb(value.slice(0, 7), Number.parseInt(value.slice(7), 16));
+}
+
 // The Web SDK stores Rive numbers as Float32. Round both operands at that
 // boundary rather than erasing small but representable values near zero.
+// Color observations use CSS strings so this rounding cannot merge adjacent bytes.
 export function sameValue(a, b) {
   return a === b || (typeof a === "number" && typeof b === "number" && Math.fround(a) === Math.fround(b));
 }

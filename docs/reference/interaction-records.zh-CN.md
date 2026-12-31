@@ -40,6 +40,24 @@ node tools/lab.mjs compare @sky _build/night.json
 - 同名控件可用标签、角色和祖先路径区分。重新载入后不能继续使用上次的节点键。
 - 使用 `--watch path:kind` 监视绑定属性。多次指定会以新列表替换记录中的列表。用 `expect` 校验预期，操作送达本身无法确认结果。
 
+### 记录颜色变化
+
+使用 `kind: "color"` 时，颜色写成小写的 CSS 色值 `#rrggbbaa`，八位都要填写。最后两位表示不透明度，`00` 为全透明，`ff` 为完全不透明。以下示例把名为 `ink` 的颜色属性设为半透明蓝色，再检查全部四个通道。
+
+```json
+{
+  "version": 1,
+  "watch": [{ "path": "ink", "kind": "color" }],
+  "steps": [
+    { "op": "set", "path": "ink", "kind": "color", "value": "#66ccff80" },
+    { "op": "advance", "seconds": 0 },
+    { "op": "expect", "kind": "value", "path": "ink", "equals": "#66ccff80" }
+  ]
+}
+```
+
+命令行用 `--watch ink:color` 观察同一个值。直接调用[编译后的播放器](compiled-modules.zh-CN.md#颜色与-solo-序号绑定)时，传入对应的无符号 ARGB 数值 `0x8066ccff`。
+
 ## 搜索与覆盖范围
 
 用 `reach` 寻找到达目标的操作，用 `coverage` 查看采样过的输入和事件，用 `mutate` 检查记录能否发现数值转场阈值的改动。没有符合条件的阈值时返回 `no-sites`，退出 2。

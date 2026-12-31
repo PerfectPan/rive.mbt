@@ -78,6 +78,9 @@ body:where(:has(#night:checked)) #wbPanel .primary-action { background:linear-gr
 #inspector .heading { justify-content:space-between; margin-bottom:10px; }
 #response { display:flex; flex-wrap:wrap; align-items:center; gap:0 12px; }
 #response :is(#responseFacts,#controls,#inputs,#extra[open]) { flex-basis:100%; min-width:0; }
+#response:has(#inputs :is(input,button)) #controls:has(.semantic-empty) { display:none; }
+#inputs input[type=color] { cursor:pointer; }
+#inputs input[type=color]:hover { border-color:var(--color-accent-text); box-shadow:0 0 0 2px var(--color-accent-soft); }
 #responseFacts:has(#readouts>div:only-child):not(:has(#indicator:not(:empty))) { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; }
 #responseFacts:has(#readouts>div:only-child):not(:has(#indicator:not(:empty))) .heading { margin-bottom:0; }
 #response #extra { margin-left:auto; }

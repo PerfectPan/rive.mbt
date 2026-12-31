@@ -412,3 +412,254 @@ test("a comparison renders the difference as text and loads the reduced trace on
   assert.deepEqual(loaded[0].record.steps, []);
   assert.deepEqual(loaded[0].record.watch, trace.watch);
 });
+
+test("compiled watched color keeps canonical CSS, sends exact uint32 writes and restores drafts", async t => {
+  const bytes = load("scripted_color.riv");
+  const module = await moduleFor(bytes, { board: 0, machine: 0 });
+  const sha256 = await assetDigest(bytes);
+  const backend = await createBackend("aot", bytes, { compiled: { module, sha256 } });
+  const trace = {
+    version: 1, sha256, board: 0, machine: 0, clip: -1,
+    watch: [{ path: "colorProp", kind: "color" }], steps: [],
+  };
+  const session = await replay(backend, trace);
+  t.after(session.dispose);
+  const document = labDOM(t, renderLab());
+  const root = document.getElementById("inputs");
+  const sent = [];
+  const driver = session.driver;
+  const send = steps => {
+    sent.push(steps);
+    for (const step of steps) session.record(step);
+    showValues(driver, driver.read());
+  };
+  assert.equal(inputControls(driver, send), 1);
+  showValues(driver, driver.read());
+  await flush();
+  const swatch = root.querySelector('input[data-color-swatch="colorProp"]');
+  const text = root.querySelector('input[data-color-path="colorProp"]');
+  assert.ok(swatch && text);
+  assert.equal(swatch.type, "color");
+  assert.equal(text.type, "text");
+  assert.equal(swatch.value, "#101566");
+  assert.equal(text.value, "#101566ff");
+  assert.equal(swatch.getAttribute("aria-label"), "colorProp 颜色");
+  assert.equal(text.getAttribute("aria-label"), "colorProp 颜色值");
+  const row = text.closest('[role="group"]');
+  assert.equal(swatch.closest('[role="group"]'), row);
+  assert.equal(row.getAttribute("aria-label"), "colorProp");
+  assert.equal(row.querySelectorAll("input").length, 2);
+  assert.equal(row.querySelector("span").textContent, "colorProp");
+  assert.equal(root.querySelectorAll("input[data-number-path]").length, 0);
+  assert.equal(swatch.hasAttribute("data-input"), false);
+  assert.equal(text.hasAttribute("data-input"), false);
+
+  focus(text);
+  text.value = "#ABCDEF01";
+  showValues(driver, driver.read());
+  await flush();
+  assert.equal(text.value, "#ABCDEF01");
+  text.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
+  assert.equal(sent.length, 0);
+  text.value = "#00000001";
+  text.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
+  assert.deepEqual(sent, [[
+    { op: "set", kind: "color", path: "colorProp", value: "#00000001" },
+    { op: "advance", seconds: 0 },
+  ]]);
+  assert.equal(driver.read().values.colorProp, "#00000001");
+  assert.equal(swatch.value, "#000000");
+  assert.equal(text.value, "#00000001");
+  text.value = "#DEADBEEF";
+  document.activeElement = document.body;
+  text.dispatchEvent(new document.defaultView.Event("focusout", { bubbles: true }));
+  assert.equal(text.value, "#00000001");
+
+  focus(swatch);
+  swatch.value = "#ff8800";
+  swatch.dispatchEvent(new document.defaultView.Event("input", { bubbles: true }));
+  assert.deepEqual(sent.at(-1), [
+    { op: "set", kind: "color", path: "colorProp", value: "#ff880001" },
+    { op: "advance", seconds: 0 },
+  ]);
+  assert.equal(driver.read().values.colorProp, "#ff880001");
+  assert.equal(text.value, "#ff880001");
+  const before = sent.length;
+  swatch.dispatchEvent(new document.defaultView.Event("change", { bubbles: true }));
+  assert.equal(sent.length, before);
+  swatch.value = "#00ff00";
+  document.activeElement = document.body;
+  swatch.dispatchEvent(new document.defaultView.Event("focusout", { bubbles: true }));
+  assert.equal(swatch.value, "#ff8800");
+});
+
+test("compiled Solo and general number fields enforce options, preserve drafts and survive prototype names", async t => {
+  const bytes = load("collapsable_data_binding.riv");
+  const module = await moduleFor(bytes, { board: 0, machine: 0 });
+  const sha256 = await assetDigest(bytes);
+  const backend = await createBackend("aot", bytes, { compiled: { module, sha256 } });
+  const trace = {
+    version: 1, sha256, board: 0, machine: 0, clip: -1,
+    watch: [{ path: "col", kind: "color" }, { path: "soloIndex", kind: "number" }], steps: [],
+  };
+  const session = await replay(backend, trace);
+  t.after(session.dispose);
+  const document = labDOM(t, renderLab());
+  const root = document.getElementById("inputs");
+  const sent = [];
+  const driver = session.driver;
+  const send = steps => {
+    sent.push(steps);
+    for (const step of steps) session.record(step);
+    showValues(driver, driver.read());
+  };
+  assert.equal(inputControls(driver, send), driver.inputs.length + 2);
+  showValues(driver, driver.read());
+  await flush();
+  const color = root.querySelector('input[data-color-path="col"]');
+  const number = root.querySelector('input[data-number-path="soloIndex"]');
+  assert.ok(color && number);
+  assert.equal(color.value, "#000000ff");
+  assert.equal(number.value, "0");
+  assert.equal(number.getAttribute("type"), "number");
+  assert.equal(number.getAttribute("aria-label"), "soloIndex");
+  assert.equal(number.getAttribute("step"), "1");
+  assert.equal(number.getAttribute("min"), "0");
+  const numberLabel = number.closest("label");
+  assert.equal(numberLabel.querySelector("span").textContent, "soloIndex 0–1");
+  Object.defineProperty(number, "valueAsNumber", {
+    configurable: true, get() { return Number(this.value); },
+  });
+  const change = field => field.dispatchEvent(
+    new document.defaultView.Event("change", { bubbles: true }),
+  );
+  focus(number);
+  for (const invalid of ["", "-1", "0.5", "2147483648"]) {
+    number.value = invalid;
+    change(number);
+  }
+  assert.equal(sent.length, 0);
+  number.value = "1";
+  change(number);
+  assert.deepEqual(sent, [[
+    { op: "set", kind: "number", path: "soloIndex", value: 1 },
+    { op: "advance", seconds: 0 },
+  ]]);
+  assert.equal(driver.read().values.soloIndex, 1);
+  number.value = "9";
+  showValues(driver, driver.read());
+  await flush();
+  assert.equal(number.value, "9");
+  document.activeElement = document.body;
+  number.dispatchEvent(new document.defaultView.Event("focusout", { bubbles: true }));
+  assert.equal(number.value, "1");
+
+  const values = Object.fromEntries([
+    ["general", -1.5], ["constructor", 0.5], ["__proto__", 0],
+  ]);
+  const makeDriver = () => {
+    const state = { values: { ...values } };
+    return {
+      inputs: [],
+      capabilities: ["set"],
+      numberPaths: ["general", "constructor", "__proto__"],
+      numberOptions: Object.fromEntries([["__proto__", 2]]),
+      state,
+      read() {
+        return {
+          values: { ...state.values }, inputs: [], nodes: [], events: [], focus: null,
+        };
+      },
+      do(step) {
+        if (step.op === "set" && step.kind === "number") state.values[step.path] = step.value;
+      },
+    };
+  };
+  let synthetic = makeDriver();
+  const genericSent = [];
+  const genericSend = steps => {
+    genericSent.push(steps);
+    for (const step of steps) synthetic.do(step);
+    showValues(synthetic, synthetic.read());
+  };
+  assert.equal(inputControls(synthetic, genericSend), 3);
+  showValues(synthetic, synthetic.read());
+  await flush();
+  const field = path => root.querySelector(`input[data-number-path="${path}"]`);
+  const general = field("general");
+  const ctor = field("constructor");
+  const proto = field("__proto__");
+  assert.ok(general && ctor && proto);
+  assert.equal(general.getAttribute("step"), "any");
+  assert.equal(general.hasAttribute("min"), false);
+  assert.equal(general.getAttribute("aria-label"), "general");
+  assert.equal(general.closest("label").querySelector("span").textContent, "general");
+  assert.equal(general.value, "-1.5");
+  assert.equal(ctor.getAttribute("step"), "any");
+  assert.equal(ctor.hasAttribute("min"), false);
+  assert.equal(ctor.value, "0.5");
+  assert.equal(proto.getAttribute("step"), "1");
+  assert.equal(proto.getAttribute("min"), "0");
+  assert.equal(proto.closest("label").querySelector("span").textContent, "__proto__ 0–1");
+  for (const node of [general, ctor, proto]) {
+    Object.defineProperty(node, "valueAsNumber", {
+      configurable: true, get() { return Number(this.value); },
+    });
+  }
+  focus(general);
+  general.value = "-2.25";
+  change(general);
+  assert.deepEqual(genericSent.at(-1), [
+    { op: "set", kind: "number", path: "general", value: -2.25 },
+    { op: "advance", seconds: 0 },
+  ]);
+  assert.equal(synthetic.read().values.general, -2.25);
+  general.value = "-7";
+  showValues(synthetic, synthetic.read());
+  await flush();
+  assert.equal(general.value, "-7");
+  document.activeElement = document.body;
+  general.dispatchEvent(new document.defaultView.Event("focusout", { bubbles: true }));
+  assert.equal(general.value, "-2.25");
+
+  focus(ctor);
+  ctor.value = "0.75";
+  change(ctor);
+  assert.deepEqual(genericSent.at(-1), [
+    { op: "set", kind: "number", path: "constructor", value: 0.75 },
+    { op: "advance", seconds: 0 },
+  ]);
+
+  const count = genericSent.length;
+  focus(proto);
+  proto.value = "0.5";
+  change(proto);
+  proto.value = "-1";
+  change(proto);
+  assert.equal(genericSent.length, count);
+  proto.value = "1";
+  change(proto);
+  assert.equal(genericSent.length, count + 1);
+  assert.deepEqual(genericSent.at(-1), [
+    { op: "set", kind: "number", path: "__proto__", value: 1 },
+    { op: "advance", seconds: 0 },
+  ]);
+  assert.equal(synthetic.read().values["__proto__"], 1);
+
+  const readonly = {
+    inputs: [],
+    capabilities: [],
+    colorPaths: ["col"],
+    numberPaths: ["soloIndex"],
+    read() {
+      return {
+        values: { col: "#000000ff", soloIndex: 0 },
+        inputs: [], nodes: [], events: [], focus: null,
+      };
+    },
+  };
+  assert.equal(inputControls(readonly, () => { throw Error("must not send"); }), 0);
+  await flush();
+  assert.equal(root.querySelector("input[data-number-path]"), null);
+  assert.equal(root.querySelector("input[data-color-path]"), null);
+});

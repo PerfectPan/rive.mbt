@@ -14,6 +14,7 @@ import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { skyBytes } from "./artboards/sky.mjs";
 import { pulseBytes } from "./artboards/pulse.mjs";
+import { tideBytes } from "./artboards/tide.mjs";
 import { featuredSamples } from "./artboards/featured.mjs";
 import { gateBytes } from "./artboards/gate.mjs";
 
@@ -25,7 +26,8 @@ if (!Array.isArray(featured) ||
     featured.map(item => item?.id).join(",") !== expectedFeatured.join(",")) {
   throw Error("featuredSamples() must return aurora, reef, foundry in order");
 }
-const legacy = [
+const moreSamples = [
+  ["tide", "双生水母", "换色与图层切换", tideBytes()],
   ["sky", "山湖天色", "语义选择", skyBytes()],
   ["pulse", "脉冲信标", "动态命中", pulseBytes()],
   ["signal", "轻触开关", "触发器"],
@@ -44,7 +46,7 @@ for (const item of featured) {
   seen.add(item.id);
   assets.push({ ...item, featured: true, emit: false });
 }
-for (const [id, name, topic, embedded] of legacy) {
+for (const [id, name, topic, embedded] of moreSamples) {
   if (seen.has(id)) throw Error("Duplicate sample id: " + id);
   seen.add(id);
   const bytes = embedded ?? await file("examples/" + id + ".riv");

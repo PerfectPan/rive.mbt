@@ -1,4 +1,5 @@
 import { checkedBytes } from "../guard.mjs";
+import { argbToCss, cssToArgb } from "../trace.mjs";
 
 // Why: the SDK reuses integer IDs when a hidden subtree reappears. A key
 // belongs to one uninterrupted appearance in one instance.
@@ -100,6 +101,7 @@ function property(vm, { kind, path }) {
     case "number": prop = vm.number(path); break;
     case "string": prop = vm.string(path); break;
     case "enum": prop = vm.enum(path); break;
+    case "color": prop = vm.color(path); break;
     default: throw Error(`Unsupported official property kind ${kind}`);
   }
   if (!prop) throw Error(`No official ${kind} property at ${path}`);
@@ -125,7 +127,7 @@ function createDriver(R, { watch, canvas }, { art, vm, state, animation, rendere
     if (step.kind === "enum" && !prop.values.includes(step.value)) {
       throw RangeError(`Unknown enum value ${step.value} at ${step.path}`);
     }
-    prop.value = step.value;
+    prop.value = step.kind === "color" ? cssToArgb(step.value) : step.value;
   };
   // Why: earlier Web SDKs predate pointer IDs. Later ones accept an
   // optional button, so a primary click only needs the pointer ID.
@@ -170,7 +172,7 @@ function createDriver(R, { watch, canvas }, { art, vm, state, animation, rendere
   state?.enableSemantics?.();
   advance({ seconds: 0 });
   tree.update(state?.drainSemanticsDiff?.());
-  const watched = watch.map(field => [field.path, property(vm, field)]);
+  const watched = watch.map(field => [field.path, field.kind, property(vm, field)]);
   const { minX, minY, maxX, maxY } = art.bounds;
   return {
     width: maxX - minX, height: maxY - minY,
@@ -189,7 +191,9 @@ function createDriver(R, { watch, canvas }, { art, vm, state, animation, rendere
         nodes: tree.read(),
         focus: state?.focusState?.().hasFocus ?? false,
         inputs: slots.map(slot => slot.read()),
-        values: Object.fromEntries(watched.map(([path, prop]) => [path, prop.value])),
+        values: Object.fromEntries(watched.map(([path, kind, prop]) => [
+          path, kind === "color" ? argbToCss(prop.value >>> 0) : prop.value,
+        ])),
         events: Array.from({ length: state?.reportedEventCount() ?? 0 }, (_, i) => state.reportedEventAt(i).name),
       };
     },

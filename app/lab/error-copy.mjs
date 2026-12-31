@@ -16,6 +16,12 @@ export function aotRejection(raw) {
   if (/limit exceeded|budget exceeded|^file exceeds /i.test(raw)) {
     return `AOT 编译超出资源限制（${raw}）。请精简素材，或改用完整播放器。`;
   }
+  if (raw === "invalid Solo number default") {
+    return `用数值切换 Solo 时，请把默认序号设为从 0 开始的整数。\n${raw}`;
+  }
+  if (/^(?:scalar |(?:invalid|unsupported|duplicate|unexpected) scalar )/.test(raw)) {
+    return `请检查颜色和数值的绑定路径。AOT 只支持单画板的根属性，其他结构可继续用 MoonBit 播放。\n${raw}`;
+  }
   if (/^(?:invalid (?:string|Solo|model path name)|duplicate Solo option name|string control|unsupported (?:Solo|string control|rig component in string control)|one semantic target|mixed control bindings|animated (?:Solo|semantic control|target geometry)|unsupported animated target property|unsupported control fill|misplaced semantic control)/.test(raw)) {
     return `字符串/Solo 控件未通过 AOT 检查：${raw}。请核对根字符串路径和 Solo 子项名称，或继续使用 MoonBit 播放器。`;
   }

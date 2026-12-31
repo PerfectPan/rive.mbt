@@ -152,6 +152,7 @@ fn Workbench::coverage_form(
               match prop {
                 Some({ kind: "boolean", .. }) => "true 或 false"
                 Some({ kind: "number", .. }) => "数值，例如 0.5"
+                Some({ kind: "color", .. }) => "#rrggbbaa，例如 #ff8800cc"
                 _ => "文本或枚举值"
               },
             ),

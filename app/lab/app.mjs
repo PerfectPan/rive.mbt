@@ -251,7 +251,7 @@ function send(steps, playing = false) {
     updateWorkbench(!playing);
     if (!playing && !reducedMotion.matches && $("settle").checked && !$("settleControl").hidden &&
         steps.some(s => s.op === "input" || s.op === "pointerUp" ||
-          (s.op === "set" && s.kind === "boolean"))) animate();
+          (s.op === "set" && ["boolean", "color", "number"].includes(s.kind)))) animate();
     return handled !== false;
   } catch (error) {
     // If a secondary backend rejected an action, both instances must go

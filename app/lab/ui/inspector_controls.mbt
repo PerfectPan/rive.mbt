@@ -76,6 +76,8 @@ priv struct InspectorInput {
   kind : String
   value : String
   range : Array[String]
+  options : Int32?
+  swatch : String?
 }
 
 ///|
@@ -119,6 +121,66 @@ fn inspector_inputs(inputs : Array[InspectorInput]) -> @html.Html {
           class="min-w-0 wrap-anywhere",
           attrs~,
           "切换 " + spec.name,
+        ),
+      )
+    } else if spec.kind == "number-property" {
+      let label_text = match spec.options {
+        Some(count) => spec.name + " 0–" + (count - 1).to_string()
+        None => spec.name
+      }
+      let attrs = @html.Attrs::build()
+        .attribute("data-number-path", spec.name)
+        .attribute("aria-label", spec.name)
+        .attribute("value", spec.value)
+        .attribute("step", if spec.options is Some(_) { "1" } else { "any" })
+      if spec.options is Some(_) {
+        attrs.attribute("min", "0") |> ignore
+      }
+      children.push(
+        @html.label(
+          class="grid min-w-0 grid-cols-[fit-content(42%)_minmax(0,1fr)] items-center gap-[13px] text-label wrap-anywhere",
+          [
+            @html.span(label_text),
+            @html.input(
+              class="w-full min-w-0 accent-accent",
+              input_type=Number,
+              attrs~,
+            ),
+          ],
+        ),
+      )
+    } else if spec.kind == "color-property" {
+      let swatch = match spec.swatch {
+        Some(value) => value
+        None => ""
+      }
+      let text_attrs = @html.Attrs::build()
+        .attribute("data-color-path", spec.name)
+        .attribute("value", spec.value)
+        .attribute("spellcheck", "false")
+        .attribute("autocomplete", "off")
+        .attribute("aria-label", spec.name + " 颜色值")
+      let swatch_attrs = @html.Attrs::build()
+        .attribute("data-color-swatch", spec.name)
+        .attribute("value", swatch)
+        .attribute("aria-label", spec.name + " 颜色")
+      children.push(
+        @html.div(
+          class="grid min-w-0 grid-cols-[fit-content(42%)_auto_minmax(0,1fr)] items-center gap-[13px] text-label",
+          attrs=@html.Attrs::build().role("group").aria_label(spec.name),
+          [
+            @html.span(class="min-w-0 wrap-anywhere", spec.name),
+            @html.input(
+              class="size-9 shrink-0 appearance-none rounded-control border border-line bg-surface p-0 [&::-webkit-color-swatch-wrapper]:p-0 [&::-webkit-color-swatch]:rounded-[6px] [&::-webkit-color-swatch]:border-0 [&::-moz-color-swatch]:rounded-[6px] [&::-moz-color-swatch]:border-0",
+              input_type=Color,
+              attrs=swatch_attrs,
+            ),
+            @html.input(
+              class="w-full min-w-0 accent-accent",
+              input_type=Text,
+              attrs=text_attrs,
+            ),
+          ],
         ),
       )
     } else {

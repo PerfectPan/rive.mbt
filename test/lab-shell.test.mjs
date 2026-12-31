@@ -11,6 +11,7 @@ import { flush, labDOM } from "./fixtures/lab-dom.mjs";
 import { featuredSamples } from "../tools/artboards/featured.mjs";
 import { gateBytes } from "../tools/artboards/gate.mjs";
 import { pulseBytes } from "../tools/artboards/pulse.mjs";
+import { tideBytes } from "../tools/artboards/tide.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 
 const lab = readFileSync(new URL("../_build/lab/index.html", import.meta.url), "utf8");
@@ -64,7 +65,8 @@ test("the built Lab embeds featured samples in order and keeps the legacy output
   assert.match(shell, /id="workbench"/);
   assert.match(shell, /id="sampleShelf"/);
   assert.doesNotMatch(shell, /id="classicSamples"/);
-  for (const [name, bytes] of [["sky", skyBytes()], ["pulse", pulseBytes()]]) {
+  for (const [name, bytes] of [["sky", skyBytes()], ["pulse", pulseBytes()], ["tide", tideBytes()]]) {
+    assert.ok(lab.includes(base64(bytes)), `missing embedded ${name} sample`);
     assert.deepEqual(readFileSync(new URL("../_build/lab/" + name + ".riv", import.meta.url)), Buffer.from(bytes));
   }
   for (const name of ["sky.mjs", "sky.html", "pulse.json", "pulse-replay.html"]) {

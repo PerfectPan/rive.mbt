@@ -28,7 +28,7 @@ const common = {
   board: option(number, "Zero-based artboard index."),
   machine: option(number, "Zero-based machine index. Use --machine=-1 for a static board."),
   clip: option(number, "Zero-based clip index. Mutually exclusive with --machine."),
-  watch: option(v.array(path), "Repeat path:boolean|number|string|enum to replace trace watches. @sky defaults to mode:enum, @pulse to lastPressed:string."),
+  watch: option(v.array(path), "Repeat path:boolean|number|string|enum|color to replace trace watches. Colors use exact lowercase #rrggbbaa. @sky defaults to mode:enum, @pulse to lastPressed:string."),
 };
 function commonFor(command) {
   if (command !== "mutate") return common;

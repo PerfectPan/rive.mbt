@@ -40,6 +40,24 @@ The [v1 schema](../../packages/lab/trace.mjs) defines operations, fields and lim
 - Use the target’s label, role and ancestor path to disambiguate repeated controls. A live node key cannot identify a target after a reload.
 - Monitor bound properties with `--watch path:kind`. Repeated flags replace the saved list. `expect` checks a requirement. A successful dispatch alone does not check the outcome.
 
+### Record a color change
+
+Use `kind: "color"` with a lowercase CSS color in `#rrggbbaa` format. All eight digits are required. The last two set the alpha channel, so `00` is transparent and `ff` is opaque. For a model with a color property named `ink`, this record sets a translucent blue and checks all four channels.
+
+```json
+{
+  "version": 1,
+  "watch": [{ "path": "ink", "kind": "color" }],
+  "steps": [
+    { "op": "set", "path": "ink", "kind": "color", "value": "#66ccff80" },
+    { "op": "advance", "seconds": 0 },
+    { "op": "expect", "kind": "value", "path": "ink", "equals": "#66ccff80" }
+  ]
+}
+```
+
+Use `--watch ink:color` to watch the same value from the CLI. The [generated player](compiled-modules.md#color-and-solo-index-bindings) takes the corresponding unsigned ARGB number `0x8066ccff`.
+
 ## Search and coverage
 
 Use `reach` to find a path to a goal, `coverage` to inspect sampled inputs and events, and `mutate` to test whether a recording detects a numeric transition threshold change. No eligible threshold gives `no-sites`, exit 2.

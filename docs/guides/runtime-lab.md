@@ -16,6 +16,8 @@ Lab opens on `极光观测站`. The sample shelf offers `极光观测站`, `珊�
 
 All built-in samples support **AOT** in their default mode. In a local build, choose **更多样本** → `脉冲信标` and keep **状态机 · Pulse**. The timeline mode rejects AOT. Click the coral rounded rectangle or the `Pulse` semantic button. The ring turns mint and `lastPressed` becomes `pulse`. At 1.50 s both scale axes reach zero, so pointer clicks miss while semantic tap still switches the ring. Switch **运行时** → **AOT** to replay the recorded steps at the same position, or choose **静态编译** → **编译当前控件** to generate and download the control independently.
 
+To try a color change, open **更多样本** → **双生水母**. Keep the state machine selected and switch **运行时** to **AOT**. In **语义与输入**, set **荧光** to `#ffcc4480` and press Tab. Change **水母** from `0` to `1` and press Tab again. The pale yellow light moves from left to right. Click step 2 to bring it back to the left, then step 4 to see it on the right. Switch to MoonBit or the official SDK to replay the same steps. See [color records](../reference/interaction-records.md#record-a-color-change) for the file format.
+
 In `珊瑚潮汐`, choose `风暴`, tap `投喂` and advance a frame, then select **AOT** under **运行时** to replay. If compilation fails, the runtime panel explains why and Lab keeps the current view and recording.
 
 ## Scroll and selectors

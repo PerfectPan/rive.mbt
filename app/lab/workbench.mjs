@@ -20,6 +20,7 @@ import {
 } from "./workbench-logic.mjs";
 import { createResults } from "./workbench-results.mjs";
 import { CompileError } from "../../packages/aot/source.mjs";
+import { isColorCss } from "../../packages/lab/trace.mjs";
 import { aotRejection } from "./error-copy.mjs";
 
 const TOOLS = ["aot", "compare", "coverage", "history"];
@@ -452,6 +453,11 @@ export function mountWorkbench(root, host) {
         throw Error("请输入有效的数字，例如 0.5。");
       }
       equals = value;
+    } else if (prop.kind === "color") {
+      if (!isColorCss(raw)) {
+        throw Error("请输入颜色值 #rrggbbaa（小写十六进制），例如 #ff8800cc。");
+      }
+      equals = raw;
     } else {
       if (raw === "") throw Error("请输入期望的文本或枚举值");
       equals = raw;

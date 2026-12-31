@@ -14,6 +14,7 @@ import { Board } from "../tools/artboards/format.mjs";
 import { featuredSamples } from "../tools/artboards/featured.mjs";
 import { skyBytes } from "../tools/artboards/sky.mjs";
 import { pulseBytes } from "../tools/artboards/pulse.mjs";
+import { tideBytes } from "../tools/artboards/tide.mjs";
 import { moduleFor } from "./aot-fixtures.mjs";
 import { load } from "./upstream/snapshot.mjs";
 
@@ -344,15 +345,16 @@ test("Lab copy maps string-control and limit diagnostics", () => {
   assert.match(aotRejection("string controls require their state machine"), /播放模式/);
 });
 
-test("all ten built-in Lab samples compile in their default mode", async () => {
+test("all built-in Lab samples compile in their default mode", async () => {
   const legacy = ["signal", "airship", "radio", "orbit", "koi"];
   const samples = [
     ...featuredSamples().map(({ id, bytes }) => [id, bytes]),
+    ["tide", tideBytes()],
     ["sky", skyBytes()],
     ["pulse", pulseBytes()],
     ...legacy.map(id => [id, readFileSync(new URL(`../examples/${id}.riv`, import.meta.url))]),
   ];
-  assert.equal(samples.length, 10);
+  assert.equal(samples.length, 11);
   for (const [id, bytes] of samples) {
     assert.ok(bytes instanceof Uint8Array && bytes.length > 0, id);
     const movie = new Movie(bytes);

@@ -1,12 +1,14 @@
 import { Movie } from "../../host/runtime.mjs";
 import { drawFrame } from "../../host/canvas.mjs";
 import { prepareFonts } from "../../host/text.mjs";
+import { argbToCss, cssToArgb } from "../trace.mjs";
 
 let nextKey = 0;
 
 function property(movie, { path, kind }) {
   const prop = movie.vmGet(path);
   if (!prop || prop.kind !== kind) throw Error("Expected " + kind + " property at " + path);
+  if (kind === "color") return argbToCss(prop.color);
   return prop[kind === "enum" ? "enum_value" : kind === "string" ? "text" : kind];
 }
 
@@ -16,6 +18,7 @@ function write(movie, step) {
   switch (step.kind) {
     case "number": return movie.vmSetNumber(path, value);
     case "boolean": return movie.vmSetBoolean(path, value);
+    case "color": return movie.vmSetColor(path, cssToArgb(value));
     case "enum": return movie.vmSetEnum(path, value);
     case "string": return movie.vmSetString(path, value);
     default: throw Error("Unsupported property kind " + step.kind);

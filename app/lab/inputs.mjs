@@ -1,11 +1,23 @@
 import { difference } from "../../packages/lab/compare.mjs";
 import { observation } from "../../packages/lab/session.mjs";
+import { isColorCss } from "../../packages/lab/trace.mjs";
 import { byId as $, format } from "./elements.mjs";
 import { bindView } from "./view.mjs";
 import { mountInputFields, mountResponseFacts, mountRuntimePane } from "./ui/_build/js/release/build/lab.js";
 
 export const mountInspectorRuntime = () => bindView(mountRuntimePane);
-let presentFacts, presentInputs, activeInputs, factsRoot, inputRoot;
+let presentFacts, presentInputs, activeInputs, activeValues = {}, factsRoot, inputRoot;
+
+function syncField(field) {
+  const slot = field.getAttribute("data-slot");
+  const swatch = field.getAttribute("data-color-swatch");
+  const path = swatch ?? field.getAttribute("data-color-path") ?? field.getAttribute("data-number-path");
+  if (slot === null && (path === null || !Object.hasOwn(activeValues, path))) return;
+  const value = slot === null ? activeValues[path] : activeInputs[Number(slot)];
+  if (swatch !== null && !isColorCss(value)) return;
+  const text = swatch === null ? String(value ?? "") : value.slice(0, 7);
+  if (field.value !== text) field.value = text;
+}
 
 export function showValues(driver, first, peer) {
   const rows = Object.entries(first.values).map(([name, value]) => [name, format(value)]);
@@ -21,12 +33,12 @@ export function showValues(driver, first, peer) {
   }
   presentFacts(JSON.stringify(rows), diff ? "差异 · " + diff.field : peer ? "当前观测一致" : "", Boolean(diff));
   activeInputs = first.inputs;
-  for (const field of $("inputs").querySelectorAll("input[data-slot]")) {
-    const value = first.inputs[Number(field.dataset.slot)];
-    if (field !== document.activeElement && value != null && field.value !== String(value)) field.value = String(value);
+  activeValues = first.values;
+  for (const field of $("inputs").querySelectorAll("input")) {
+    if (field !== document.activeElement) syncField(field);
   }
   for (const button of $("inputs").querySelectorAll("button[data-boolean-path]")) {
-    const value = first.values[button.dataset.booleanPath];
+    const value = first.values[button.getAttribute("data-boolean-path")];
     if (typeof value === "boolean") button.setAttribute("aria-pressed", String(value));
   }
 }
@@ -38,17 +50,22 @@ export function inputControls(driver, send) {
     presentInputs = bindView(mountInputFields);
     inputRoot = root;
     root.addEventListener("focusout", ({ target }) => {
-      if (target.matches("input[data-slot]")) {
-        target.value = String(activeInputs[Number(target.dataset.slot)] ?? "");
-      }
+      if (target.matches("input")) syncField(target);
     });
   }
   const snapshot = driver.read();
   activeInputs = snapshot.inputs;
-  const booleanPaths = driver.capabilities.includes("set") && Array.isArray(driver.booleanPaths)
-    ? driver.booleanPaths.filter(path =>
-      Object.hasOwn(snapshot.values, path) && typeof snapshot.values[path] === "boolean")
-    : [];
+  activeValues = snapshot.values;
+  function watched(paths, accepts) {
+    if (!driver.capabilities.includes("set") || !Array.isArray(paths)) return [];
+    return paths.filter(path =>
+      Object.hasOwn(snapshot.values, path) && accepts(snapshot.values[path]));
+  }
+  const booleanPaths = watched(driver.booleanPaths, value => typeof value === "boolean");
+  const colorPaths = watched(driver.colorPaths, isColorCss);
+  const numberPaths = watched(driver.numberPaths, Number.isFinite);
+  const optionsFor = path => Object.hasOwn(driver.numberOptions ?? {}, path)
+    ? driver.numberOptions[path] : undefined;
   const specs = driver.inputs.map(({ kind, name, range }, index) => ({
     kind, name, value: String(activeInputs[index] ?? ""), range: (range ?? []).map(String),
   }));
@@ -58,17 +75,59 @@ export function inputControls(driver, send) {
       value: String(snapshot.values[path]), range: [],
     });
   }
+  for (const path of colorPaths) {
+    const value = snapshot.values[path];
+    specs.push({
+      kind: "color-property", name: path, value, swatch: value.slice(0, 7), range: [],
+    });
+  }
+  for (const path of numberPaths) {
+    const options = optionsFor(path);
+    specs.push({
+      kind: "number-property", name: path, value: String(snapshot.values[path]), range: [],
+      ...(Number.isInteger(options) ? { options } : {}),
+    });
+  }
   presentInputs(JSON.stringify(specs));
   const change = (index, value) => send([{ op: "input", index, value }, zero]);
+  const advertised = (key, path) => driver.capabilities.includes("set") &&
+    Array.isArray(driver[key]) && driver[key].includes(path);
+  function commitNumber(field) {
+    const path = field.getAttribute("data-number-path");
+    if (!advertised("numberPaths", path) || field.value === "") return;
+    const values = driver.read().values;
+    if (!Object.hasOwn(values, path) || !Number.isFinite(values[path])) return;
+    const value = field.valueAsNumber;
+    if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value))) return;
+    if (Number.isInteger(optionsFor(path)) &&
+        (!Number.isInteger(value) || value < 0 || value > 2147483647)) return;
+    send([{ op: "set", kind: "number", path, value }, zero]);
+  }
+  function commitColor(field) {
+    const swatch = field.getAttribute("data-color-swatch");
+    const path = swatch ?? field.getAttribute("data-color-path");
+    if (!advertised("colorPaths", path)) return;
+    const values = driver.read().values;
+    if (!Object.hasOwn(values, path) || !isColorCss(values[path])) return;
+    const current = values[path];
+    // Why: native color inputs expose RGB only and can emit both input and change.
+    const value = swatch === null ? field.value : field.value.toLowerCase() + current.slice(7);
+    if (!isColorCss(value) || value === current) return;
+    send([{ op: "set", kind: "color", path, value }, zero]);
+  }
   root.onchange = ({ target }) => {
     if (target.matches("input[data-slot]")) change(Number(target.dataset.slot), target.valueAsNumber);
+    else if (target.matches("input[data-number-path]")) commitNumber(target);
+    else if (target.matches("input[data-color-path],input[data-color-swatch]")) commitColor(target);
+  };
+  root.oninput = ({ target }) => {
+    if (target.matches("input[data-color-swatch]")) commitColor(target);
   };
   root.onclick = ({ target }) => {
     const button = target.closest("button[data-boolean-path]");
     if (button) {
-      const path = button.dataset.booleanPath;
-      if (!driver.capabilities.includes("set") ||
-        !Array.isArray(driver.booleanPaths) || !driver.booleanPaths.includes(path)) return;
+      const path = button.getAttribute("data-boolean-path");
+      if (!advertised("booleanPaths", path)) return;
       const values = driver.read().values;
       const current = values[path];
       if (!Object.hasOwn(values, path) || typeof current !== "boolean") return;
@@ -92,5 +151,5 @@ export function inputControls(driver, send) {
     send([{ op: "text", text: field.value }, zero]);
     field.value = "";
   };
-  return driver.inputs.length + booleanPaths.length;
+  return specs.length;
 }
