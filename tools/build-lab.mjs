@@ -9,7 +9,7 @@ import { sweep } from "../packages/lab/explore.mjs";
 import { nodeOfficial } from "./lab/official.mjs";
 import { packPage } from "../app/lab/reproduction.mjs";
 import { renderLab } from "../app/lab/ui/_build/js/release/build/lab.js";
-import { helpers } from "../packages/aot/emit.mjs";
+import { buildAotPrelude } from "./lab/aot-prelude.mjs";
 import { Movie } from "../packages/host/runtime.mjs";
 import { drawFrame } from "../packages/host/canvas.mjs";
 import { skyBytes } from "./artboards/sky.mjs";
@@ -77,29 +77,6 @@ for (const { id, name, topic, bytes, featured } of assets) {
   });
 }
 
-// Why: Lab runs offline without esbuild. Ship separate code for animated
-// vertices so a control with fixed paths keeps its existing download size.
-async function prebundle(modules, globalName) {
-  const exports = Object.entries(modules).map(([mod, symbols]) =>
-    'export { ' + symbols + ' } from "./' + mod + '.mjs";').join("\n");
-  const { outputFiles } = await build({
-    stdin: { contents: exports, resolveDir: root + "packages/aot" },
-    format: "iife", globalName, platform: "neutral",
-    minify: true, bundle: true, write: false, target: "es2020",
-  });
-  return outputFiles[0].text + "\nconst {" + Object.values(modules).join(",") + "}=" + globalName + ";\n";
-}
-const { points, callbacks, reversals, boolean, scalar, timed, ...common } = helpers;
-const [core, pointSupport, callbackSupport, reversalSupport, booleanSupport, scalarSupport, timedSupport] =
-  await Promise.all([
-    prebundle(common, "support"),
-    prebundle({ points }, "pointSupport"),
-    prebundle({ callbacks }, "callbackSupport"),
-    prebundle({ reversals }, "reversalSupport"),
-    prebundle({ boolean }, "booleanSupport"),
-    prebundle({ scalar }, "scalarSupport"),
-    prebundle({ timed }, "timedSupport"),
-  ]);
 const [template, css, notices, validation, license, tailwind, apache] = await Promise.all([
   file("app/lab/index.html", "utf8"), file("_build/lab-ui.css", "utf8"),
   file("THIRD_PARTY_NOTICES.md", "utf8"), file("node_modules/valibot/LICENSE.md", "utf8"),
@@ -107,6 +84,7 @@ const [template, css, notices, validation, license, tailwind, apache] = await Pr
   file("node_modules/tailwindcss/LICENSE", "utf8"),
   file("app/lab/ui/.mooncakes/moonbitlang/moonback/LICENSE", "utf8"),
 ]);
+const aotPrelude = await buildAotPrelude({ root, license });
 for (const marker of ["/* STYLE */", "/* SCRIPT */", "<!-- LAB -->"]) {
   if (!template.includes(marker)) throw Error("Missing Lab template marker: " + marker);
 }
@@ -123,15 +101,7 @@ const bundle = await build({
     LAB_SHELL: JSON.stringify(shell),
     LAB_EXAMPLES: JSON.stringify(catalog),
     LAB_GATE_PAIR: JSON.stringify(gatePair),
-    LAB_PRELUDE: JSON.stringify({
-      core: "/*!\n" + license + "\n*/\n" + core,
-      points: pointSupport,
-      callbacks: callbackSupport,
-      reversals: reversalSupport,
-      boolean: booleanSupport,
-      scalar: scalarSupport,
-      timed: timedSupport,
-    }),
+    LAB_PRELUDE: JSON.stringify(aotPrelude),
   },
   loader: { ".wasm": "binary" },
 });

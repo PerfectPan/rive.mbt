@@ -745,6 +745,25 @@ export const helpers = {
   scalar: "applyScalar, scalarControls",
   timed: "applyTimedScalar, scalarControls",
 };
+// Why: offline Lab prebundles fixed groups once, then generate picks only the
+// groups the compiler plan needs. Reversals carries motion and curve in its
+// single bundle so selecting it never duplicates them as separate groups.
+// String-control bounds need box(), so the model group owns that symbol while
+// the pointer group keeps only flatten()/hit().
+export const preludeParts = {
+  core: { canvas: helpers.canvas, player: "describe, player" },
+  motion: { motion: helpers.motion },
+  curve: { curve: helpers.curve },
+  rig: { rig: helpers.rig },
+  pointer: { pointer: "flatten, hit" },
+  model: { player: "stringControls, tabs, inputTaps", pointer: "box" },
+  points: { points: helpers.points },
+  callbacks: { callbacks: helpers.callbacks },
+  reversals: { motion: helpers.motion, curve: helpers.curve, reversals: helpers.reversals },
+  boolean: { boolean: helpers.boolean },
+  scalar: { scalar: helpers.scalar },
+  timed: { timed: helpers.timed },
+};
 const imports = Object.entries(helpers)
   .filter(([name]) =>
     name !== "points" && name !== "callbacks" && name !== "reversals" &&
