@@ -74,8 +74,14 @@ To reproduce each row, follow [development setup](../../CONTRIBUTING.md#developm
 | Boolean switches (`ef5e943`) | 647 | 1 | 47 | 599 | 1250, none compiled |
 | Color and Solo bindings (`db0e71b`) | 647 | 1 | 49 | 597 | 1246, none compiled |
 | Position and color interpolation (`8b370ed`) | 647 | 1 | 50 | 596 | 1244, none compiled |
+| Fixed layout geometry and clips (`438b991`) | 647 | 1 | 59 | 587 | 1242, none compiled |
+| Shape layout participants (`2af229c`) | 647 | 1 | 72 | 574 | 1242, none compiled |
 
-At `8b370ed`, 50 of the 646 loaded files generated a standalone module (7.74%). All 47 successes from 0.1.10 still compiled. Each file contributes only the default mode on board 0. Of the remaining files, 574 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
+At `2af229c`, 72 of the 646 loaded files generated a standalone module (11.15%). All 50 successes from 0.1.11 still compiled. Each file contributes only the default mode on board 0. Of the remaining files, 552 had unsupported or invalid structures and 22 hit a resource limit. No unexpected compiler errors occurred.
+
+[Layout checks](../../test/aot-layout.test.mjs) cover 22 more files. Two have visible fills. The other 20 contain layout data only. The compiler reports their boxes in `info.layouts` and marks them with `info.layoutOnly`. The [HTML viewer](../../test/aot-layout-page.test.mjs) draws removable outlines on a separate layer.
+
+Of the 72 generated defaults, 50 produced visible pixels in a first-second check. The 20 geometry-only controls and the two reset-blend samples stayed transparent. To repeat the check, draw each new player on a 256 × 160 transparent canvas, then advance by 0, 0.1, 0.15, 0.25 and 0.5 seconds in that order, drawing after each step. Count a file once if any alpha byte is nonzero. No inputs are sent during this check.
 
 [Color and position tests](../../test/aot-scalar.test.mjs) compare a recolored artboard, two shapes sharing one color and a moving shape with a one-second time converter. They cover deferred updates, retargeting and the fully transparent frame. [Replay checks](../../test/lab-scalar.test.mjs) compare all four color channels across the three runtimes. The file named `scripted_color.riv` contains no script records.
 
@@ -83,9 +89,9 @@ The two reset-blend fixtures have no paint. [Reversal tests](../../test/aot-reve
 
 The [renderer tests](../../test/aot.test.mjs) compare pinned fixtures with the MoonBit player and the official renderer. [Timeline tests](../../test/aot-timeline-events.test.mjs) check event timing, loop boundaries and repeated reads. [Button tests](../../test/aot-buttons.test.mjs) check input changes and click events. Lab runs [preflight](../../packages/lab/guard.mjs) before handing an external file to the official SDK. For example, AOT can compile `looping_timeline_events.riv`, but switching to the official SDK in Lab stops at property 396 on its Event record.
 
-All 11 [built-in samples](../../test/aot-pulse-control.test.mjs) compiled in their default modes, including [Tide](../../test/lab-tide.test.mjs). The 10 original samples still compile. That separate set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
+All 12 [built-in samples](../../test/aot-pulse-control.test.mjs) compiled in their default modes, including [Tide](../../test/lab-tide.test.mjs) and [Atlas](../../test/aot-layout-page.test.mjs). The original sample set rose from 9/10 to 10/10 with Pulse support. For that earlier comparison, copy `tools/check-aot-coverage.mjs` from `a0d6cae` into clean checkouts of `2962de1` and `387b0b8` before running the same checks. Both upstream reports match the 0.1.4 baseline file by file.
 
-The table groups rejections at `8b370ed` by the first reported reason. Each file contributes once.
+The table groups rejections at `2af229c` by the first reported reason. Each file contributes once.
 
 | First rejection | Files | Next work |
 | --- | ---: | --- |
@@ -93,10 +99,10 @@ The table groups rejections at `8b370ed` by the first reported reason. Each file
 | ScriptModuleAsset or ScriptAsset | 136 | Embedded scripts stay excluded and never run |
 | ViewModel | 84 | Nested models, lists and converters |
 | ImageAsset | 32 | Images |
-| LayoutComponent property 196 | 25 | Clipping inside layout boxes |
+| ManifestAsset | 15 | File manifests and external resources |
 | File over 1 MiB | 18 | Keep the file-size limit |
 | Record limit | 4 | Keep the record limit |
-| Other first rejections | 152 | Scrolling, nested machines, constraints, clipping, transitions and other vector features |
+| Other first rejections | 140 | Scrolling, nested machines, constraints, clipping, transitions and other vector features |
 
 These counts measure generation rejections only. They do not predict interaction or pixel compatibility, or which feature will yield the next gains.
 

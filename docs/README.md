@@ -31,5 +31,4 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
-| Inspect fixed layouts in standalone controls / 在独立控件中查看固定布局 | [Design / 方案](plans/aot-resolved-layouts.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
