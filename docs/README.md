@@ -31,5 +31,4 @@
 
 | Question / 问题 | Document / 文档 |
 | --- | --- |
-| Export reversible controls / 导出可反向切换的控件 | [Design / 方案](plans/aot-interrupted-transitions.md) |
 | 如何编写实施计划？ / How to write an implementation plan? | [计划模板 / Plan template](plans/) |
